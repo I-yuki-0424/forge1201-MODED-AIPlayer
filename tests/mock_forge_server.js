@@ -42,7 +42,7 @@ class MockForgeServer extends EventEmitter {
             });
         });
 
-        this.server.listen(this.port, '0.0.0.0');
+        this.server.listen(this.port, '127.0.0.1');
     }
 
     handleHandshake(client) {

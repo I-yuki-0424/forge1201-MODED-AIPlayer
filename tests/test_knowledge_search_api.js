@@ -29,7 +29,7 @@ async function main() {
     const port = 34123;
     await new Promise((resolve, reject) => {
         web.server.once('error', reject);
-        web.server.listen(port, () => resolve());
+        web.server.listen(port, '127.0.0.1', () => resolve());
     });
 
     try {
