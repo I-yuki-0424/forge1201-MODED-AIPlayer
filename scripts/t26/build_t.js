@@ -35,6 +35,9 @@ const STACK = (it) => (/(_bed|_bucket|flint_and_steel|shulker_box|_sword|_pickax
 async function main() {
     const rep = T.reporter(`${NETHER ? 'build_t_nether' : 'build_t'}${CREW ? `-c${CREW}` : ''}`);
     const { S: S0, svc, seed } = await T.open(names, { teleport: 'off', autoKit: false });
+    // no weather for the build (owner's target note 2026-11-29: the test site must not collect snow while the crew works): b081af6 (1.21.1, seed -8020336877539039455) ended with
+    // 2 091 snow layers in cells to stay empty and 1 840 clear tasks from them; WEATHER=1 keeps the world's weather
+    if (process.env.WEATHER !== '1') { await S0.cmd('weather clear'); await S0.cmd('gamerule do_weather_cycle false'); console.log('[build_t] weather: clear, no weather cycle'); }
     const srv = { cmd: (c) => S0.cmd(dimCmd(c)), must: (c) => S0.must(dimCmd(c)) };
     const bot0 = () => svc.bots.get(names[0]).bot;
     // the bot whose chunks the scans and the judge's readout use: one in the build's dimension, the nearest to the site (b081x5: bot0 had respawned in the Overworld, the

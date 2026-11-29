@@ -38,6 +38,7 @@ test('a scaffold task whose block stands holds no stage: the place stage is exha
 test('nothing done by anybody for the no-progress time with tasks left and none claimed: surveyed again (negative control: recent progress, or a claim held)', () => {
     const t = new Target(spec(), O), job = new BuildJob(t, {}); job.stage = 'place';
     job.tasks.set('11,64,11', { k: '11,64,11', kind: 'place', i: t.idx(11, 64, 11), x: 11, y: 64, z: 11 });
+    for (let i = 0; i < 40; i++) job.tasks.set(`m${i}`, { k: `m${i}`, kind: 'place', i: -1, x: 100 + i, y: 64, z: 0 });          // more than a tail: the tail rule stays out of this
     job.started = Date.now() - 10 * 60000; job.okAt = Date.now() - 10000;
     assert.strictEqual(job.exhausted(), false, 'negative control: something was done 10 s ago');
     job.okAt = Date.now() - 4 * 60000;
@@ -71,6 +72,26 @@ test('a temporary block in a piston head\'s cell is offered (negative control: a
     job._offerTemps(Date.now(), true);
     assert(job.tasks.has('11,65,11') && job.tasks.get('11,65,11').kind === 'untemp', 'the head\'s cell: untemp');
     assert(!job.tasks.has('11,64,11'), 'negative control: a stone cell is not an untemp task (its place task digs it)');
+});
+
+test('the quiet tail: cells waiting on parked cells bring the end round now, then the stage ends (negative controls: a big stage is no tail; progress keeps it)', () => {
+    const t = new Target(spec(), O), job = new BuildJob(t, {}); job.stage = 'place'; job.buckets = new Map();
+    const mk = (x, z) => ({ k: `${x},64,${z}`, kind: 'place', i: t.idx(x, 64, z), x, y: 64, z });
+    const waiting = mk(10, 10), parked = mk(12, 12);
+    job.tasks.set(waiting.k, waiting); job._park(parked, 'no stance (3 in range)');
+    job.started = Date.now() - 10 * 60000; job.okAt = Date.now() - 1000;
+    assert.strictEqual(job.exhausted(), false, 'negative control: something was done a second ago');
+    job.okAt = Date.now() - 4 * 60000;
+    assert.strictEqual(job.exhausted(), true);
+    assert(job.tasks.has(parked.k) && !job.parked.has(parked.k) && job.rounds === 1, 'round 2: the parked cell is work again');
+    // the rounds used up: the waiting cells are parked, the stage has nothing open
+    job.rounds = 3; job.okAt = Date.now() - 4 * 60000; job._park(parked, 'no stance'); job.tasks.delete(parked.k);
+    assert.strictEqual(job.exhausted(), true);
+    assert(job.parked.has(waiting.k) && !job.tasks.has(waiting.k), 'the waiting cell is parked: the stage can end');
+    // a stage of more than the tail is never parked by this rule (the first trips of a build are quiet too)
+    const job2 = new BuildJob(t, {}); job2.stage = 'place'; job2.started = Date.now() - 10 * 60000; job2.okAt = Date.now() - 4 * 60000;
+    for (let i = 0; i < 41; i++) job2.tasks.set(`k${i}`, { k: `k${i}`, kind: 'place', i: -1, x: 100 + i, y: 64, z: 0 });
+    job2.rounds = 3; assert.strictEqual(job2.exhausted(), true); assert.strictEqual(job2.parked.size, 0, 'negative control: 41 open cells are no tail');
 });
 
 (async () => { for (const [name, fn] of queue) { await fn(); n++; console.log(`  ok ${name}`); } console.log(`test_build_stall_pure: ${n} passed`); })().catch((e) => { console.error(e); process.exit(1); });

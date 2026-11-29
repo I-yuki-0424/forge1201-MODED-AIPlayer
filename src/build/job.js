@@ -29,6 +29,7 @@ const REVIVE_MAX = 3;               // revivals of one cell while its stage last
 const PIT_ROUNDS = 3;               // pit jobs over the site's terrain (job.planPit): the first, and up to two more over what a pit left
 const FEW_LEFT = 150, FEW_MS = 300000;   // the place stage's tail: under this many place tasks for this long, the machine rule goes (job._fewLeft)
 const STALL_MS = 40000;
+const QUIET_TAIL = 40;             // at most this many open cells in the stage: the quiet crew's tail rule (_quietTail); more is not a tail (the first trips of a build are quiet too)
 const NOPROGRESS_MS = Number(process.env.BUILD_NOPROGRESS_S || 180) * 1000;          // nothing done by anybody this long while tasks are left and none is claimed: the box is surveyed again (b081ae5: 98 min idle on 4 scaffold tasks no claim could see)            // nothing ready for anybody this long while work is left: the ordering rules are relaxed (a dependency that cannot be met)
 const STAGE_OF = { seal: 'prepare', fill: 'prepare', clear: 'prepare', place: 'place', fix: 'place', scaffold: 'place', pour: 'late', ignite: 'late', contents: 'late', untemp: 'cleanup' };
 // a task's stage: its kind's, or the one it was given (a block of the build dug out of a cell to stay empty is part of placing, not the site's clearing)
@@ -1331,13 +1332,39 @@ class BuildJob {
         // (b081ae5, 1.21.1: four scaffold tasks for blocks already standing kept the place stage open from minute 162 to the time limit, claims scanned none, no survey ran, the
         // nine cells the escapes had dug never came back and the end rounds, which take the temporary blocks away, never came)
         const now = Date.now(), quiet = now - Math.max(this.okAt || 0, this.surveyAt || 0, this.started) > NOPROGRESS_MS;
+        const open = [];
         for (const tk of this.tasks.values()) {
             if (stageOf(tk) !== this.stage || this.parked.has(tk.k)) continue;
             if (tk.kind === 'scaffold' && tk.for && !this.tasks.has(tk.for)) continue;
-            if (quiet) { if (!this._quietLogged) { this._quietLogged = true; this.log(`no progress for ${Math.round(NOPROGRESS_MS / 1000)} s with ${this.tasks.size} tasks left in ${this.stage} and none claimed: surveyed again`); } return true; }
-            return false;
+            if (!quiet) return false;
+            open.push(tk);
+        }
+        if (open.length) {
+            if (!this._quietLogged) { this._quietLogged = true; this.log(`no progress for ${Math.round(NOPROGRESS_MS / 1000)} s with ${this.tasks.size} tasks left in ${this.stage} and none claimed: surveyed again`); }
+            if (open.length <= QUIET_TAIL) this._quietTail(open, now);
         }
         return true;
+    }
+
+    /**
+     * The tail with the crew quiet (exhausted's no-progress rule): the cells left wait for cells that are parked (a power source for its machine, a comparator above the window of a
+     * parked cell), and parked cells come back only in the end rounds, which wait for the stage to have no open cell: nobody moves (b081af5 / b081af7, 1.21.1: 9 and 5 cells
+     * 'above the window' or 'placed when its machine stands' and 69 / 34 parked, idle from minute ~220 to the time limit). The end round is taken now: every parked cell is
+     * tried again (up to ROUNDS); with the rounds used up the waiting cells are parked too, so the stage ends, the cleanup takes the temporary blocks and the build ends by itself.
+     */
+    _quietTail(open, now) {
+        if (this.parked.size && this.rounds < ROUNDS) {
+            this.rounds++;
+            this.log(`round ${this.rounds + 1} (the crew quiet with ${open.length} cells left waiting): ${this.parked.size} parked cells are tried again`);
+            if (this.revived) this.revived.clear();
+            for (const [k, { tk }] of [...(this.parkedTk || new Map())]) if (!OUT_OF_STOCK.test(this.parked.get(k) || '')) this._unpark(k, tk);
+            for (const k of [...this.parked.keys()]) if (!OUT_OF_STOCK.test(this.parked.get(k) || '')) this.parked.delete(k);
+            this.fails.clear(); this.cool.clear();
+        } else {
+            for (const tk of open) { this._park(tk, `waited with the crew quiet (round ${this.rounds + 1})`); this.tasks.delete(tk.k); }
+            this.log(`the crew quiet, the end rounds used: ${open.length} waiting cells parked, the stage can end`);
+        }
+        this.okAt = now; this._quietLogged = false; this._frontier();
     }
 
     /** For the page and the logs. */
