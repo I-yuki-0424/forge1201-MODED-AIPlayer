@@ -15,6 +15,11 @@ if ! docker ps --format '{{.Names}}' | grep -qx "$TW_SERVER"; then
   [ "$avail" -ge "$need" ] || { echo "world $N: not enough memory: ${avail} MB available, ${need} MB needed (a 4 GB server and its console); stop a test world first (scripts/t26/down.sh N --purge)" >&2; exit 1; }
 fi
 "$TW_REPO/scripts/t26/mods.sh" >/dev/null
+# server-side replays (TASK-20261130-086): the profile's replayMods are copied in by the image's MODS list (REPLAY=0: a world without them); the server writes into raw/wN (mode 777:
+# the server's uid is not coder's), the harness (scripts/t26/replay.js) names, keeps or deletes the files
+mkdir -p "$TW_REPLAY_RAW" && chmod 777 "$TW_REPLAY_RAW"
+TW_REPLAY_JARS=""; [ "${REPLAY:-1}" = 0 ] || TW_REPLAY_JARS=$(python3 -I -c 'import json,sys; print(",".join("/replay-mods/" + m["file"] for m in json.load(open(sys.argv[1])).get("replayMods", [])))' "$TW_LOCK")
+export TW_REPLAY_JARS
 [ -f "$TW_HOME/.env" ] || { umask 077; echo "RCON_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 24)" > "$TW_HOME/.env"; }
 . "$TW_HOME/.env"; export RCON_PASSWORD
 C=(docker compose -f "$TW_REPO/docker/tw/compose.yaml" --project-directory "$TW_REPO/docker/tw")
@@ -40,6 +45,11 @@ R() { "$TW_REPO/scripts/t26/rcon.sh" "$N" "$@"; }
 for g in keep_inventory send_command_feedback log_admin_commands; do "$TW_REPO/scripts/t26/rule.sh" "$N" "$g" false >/dev/null; done      # the console echoed every display command
 docker exec "$TW_SERVER" sh -c 'mkdir -p /data/world/scripts && cp /dev-app/dev.sc /data/world/scripts/dev.sc'
 R script load dev global >/dev/null
+# ServerReplay's settings (docker/tw/server-replay.json over the mod's own defaults, which it writes on its first start), then reloaded (read whole first: a pipe into the same file truncates it)
+RCFG=/data/config/ServerReplay/config.json
+if [ -n "$TW_REPLAY_JARS" ] && cur=$(docker exec "$TW_SERVER" cat "$RCFG" 2>/dev/null) && new=$(python3 -I -c 'import json,sys; c=json.loads(sys.argv[2]); c.update({k: v for k, v in json.load(open(sys.argv[1])).items() if not k.startswith("_")}); print(json.dumps(c, indent=2))' "$TW_REPO/docker/tw/server-replay.json" "$cur"); then
+  printf '%s\n' "$new" | docker exec -i "$TW_SERVER" sh -c "cat > $RCFG" && R replay reload >/dev/null || echo "(world $N: the ServerReplay settings were not applied)" >&2
+elif [ -n "$TW_REPLAY_JARS" ]; then echo "(world $N: no ServerReplay config to set: replays off)" >&2; fi
 "$TW_REPO/scripts/t26/speed.sh" "$N" "${SPEED:-$TW_SPEED}" >/dev/null     # the game speed (docs/implemented/SPEED-v1.md): the profile's `speed`, SPEED=k for one start; the bots follow the server
 "$TW_REPO/scripts/t26/dev.sh" "$N" start >/dev/null
 # the world's own console (a process of 1 GB, idle most of the time) and its place in the registry: the one console lists it, the dashboard finds it (TW_CONSOLE=0: none)

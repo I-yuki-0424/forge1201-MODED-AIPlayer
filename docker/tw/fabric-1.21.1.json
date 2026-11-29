@@ -121,5 +121,26 @@
    "sha512": "9fe267c0396f1a7a1de8b5b6b876da67fc273cb06ea466bb56d212b5b1f80d59bb6de9393a985b6398ea21576966cd2f3fc81af744f96c9beddf8f0a48f83372",
    "url": "https://cdn.modrinth.com/data/iYoFUc8R/versions/tMJC0jD9/invpeeker-1.6.0-fabric-1.21.0-1.jar"
   }
- ]
+ ],
+ "replayMods": [
+  {
+   "project": "server-replay",
+   "version": "1.2.10+mc1.21.1",
+   "type": "release",
+   "license": "MIT",
+   "file": "ServerReplay-1.2.10+mc1.21.1.jar",
+   "sha512": "109f633a0a94aa33a33f6460bbec722867acbda8cda6af6a6ae76cdd503890866cf8bfe90fa4d4504cd52af528c15a64b72d32fb326850aa45b80fadef6b1e2f",
+   "url": "https://cdn.modrinth.com/data/qCvSZ8ra/versions/DsQNSbT9/ServerReplay-1.2.10%2Bmc1.21.1.jar"
+  },
+  {
+   "project": "fabric-language-kotlin",
+   "version": "1.14.2+kotlin.2.4.21",
+   "type": "release",
+   "license": "Apache-2.0",
+   "file": "fabric-language-kotlin-1.14.2+kotlin.2.4.21.jar",
+   "sha512": "7fb475c4a7e7bdf8d0aca4b5798a58a354c51443d5b1fbde3e8cf34dfbf7191ef4238b5f07d08ec9490ec180b371624523326c3ad45d4ed2b2be541de9407e5d",
+   "url": "https://cdn.modrinth.com/data/Ha28R6CL/versions/SKW1BTL3/fabric-language-kotlin-1.14.2%2Bkotlin.2.4.21.jar"
+  }
+ ],
+ "replayNote": "Test worlds only (not the creative/survival servers): server-side replay recording of each harness run (TASK-20261130-086, docs/implemented/TEST-WORLDS-T26.md 'Replays'). Synced by scripts/t26/mods.sh to tw/<tag>/replay-mods, copied in by the image's MODS list; REPLAY=0 on up.sh starts a world without them."
 }

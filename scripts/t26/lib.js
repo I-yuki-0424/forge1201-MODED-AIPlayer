@@ -8,6 +8,7 @@ const L = require('../real/lib');
 const sleep = L.sleep;
 const strip = (s) => String(s).replace(/\x1b\[[0-9;]*m/g, '').replace(/§./g, '');
 let CURRENT_DIFFICULTY = null;
+let LAST_REPORT = null;                                    // the last reporter write of this run: the verdict its server replay is kept or deleted by (scripts/t26/replay.js)
 const PROFILE = process.env.TW_PROFILE || null;            // the test-world profile (docker/tw/<name>.json): the game version every result is stated with
 const WORLD = Number(process.env.T26_WORLD || 0), RUN = process.env.RUN || `r${Date.now().toString(36)}`, CONTROL = process.env.CONTROL || '';
 
@@ -109,8 +110,10 @@ function reporter(test) {
         trial(bot, ok, detail) { trials.push({ bot, ok: !!ok, detail }); console.log(`[${test} w${WORLD}] ${ok ? 'PASS' : 'FAIL'} ${bot} ${JSON.stringify(detail).slice(0, 700)}`); },
         write(extra = {}) {
             const dir = `/out/${RUN}`; fs.mkdirSync(dir, { recursive: true });
-            const k = trials.filter((t) => t.ok).length;
-            fs.writeFileSync(`${dir}/${test}-w${WORLD}${CONTROL ? '-' + CONTROL : ''}.json`, JSON.stringify({ ...meta, difficulty: CURRENT_DIFFICULTY, speed: require('../../src/transport/time_scale').scale, ...extra, sec: Math.round((Date.now() - t0) / 1000), passed: k, trials }, null, 1));
+            const k = trials.filter((t) => t.ok).length, file = `${dir}/${test}-w${WORLD}${CONTROL ? '-' + CONTROL : ''}.json`;
+            const out = { ...meta, difficulty: CURRENT_DIFFICULTY, speed: require('../../src/transport/time_scale').scale, ...extra, sec: Math.round((Date.now() - t0) / 1000), passed: k, trials };
+            fs.writeFileSync(file, JSON.stringify(out, null, 1));
+            LAST_REPORT = { ...out, json: file };
             console.log(`[${test} w${WORLD}] ${k}/${trials.length} trials passed${CONTROL ? ' (CONTROL ' + CONTROL + ')' : ''}`);
             return k;
         },
@@ -167,6 +170,20 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
             process.once('exit', () => { try { feed.stop(); } catch (_) { /* exiting */ } });
         } catch (e) { console.log(`[t26] no brain feed: ${e.message}`); }
     }
+    // a server-side replay of every bot (ServerReplay on the test worlds, scripts/t26/replay.js; REPLAY=0: none): started now, stopped and saved before the bots leave, then named and kept
+    // or deleted by this run's verdict (the reporter's last write) when the service stops
+    try {
+        const rec = require('./replay').start(S, names, { world: WORLD, run: RUN, script: process.argv[1] });
+        if (rec) {
+            const stopR = svc.stop.bind(svc);
+            svc.stop = async (...a) => {
+                await rec.end().catch((e) => console.log(`[replay] stop: ${e.message}`));          // while the bots are still on the server
+                const r = await stopR(...a);
+                await rec.finish(LAST_REPORT).catch((e) => console.log(`[replay] not kept: ${e.message}`));
+                return r;
+            };
+        }
+    } catch (e) { console.log(`[replay] off: ${e.message}`); }
     // the two-per-bot measure of the work registry, once a second of wall time (TASK-20261125-075; Temps.sample), printed when the service stops
     if (svc.temps && typeof svc.temps.sample === 'function') {
         const iv = setInterval(() => { try { svc.temps.sample(1); } catch (_) { /* a measure only */ } }, 1000); iv.unref();

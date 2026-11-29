@@ -40,6 +40,7 @@ services:
       RCON_PASSWORD: ${RCON_PASSWORD:?run up.sh}
       MOTD: "forgeaip test world ${TW_N} (${TW_PROFILE}, random seed)"
       REMOVE_OLD_MODS: "true"                # /mods is the only source: a jar left from another profile must not load
+      MODS: ${TW_REPLAY_JARS:-}              # the profile's replayMods (ServerReplay, TASK-20261130-086), container paths under /replay-mods set by up.sh; empty with REPLAY=0. Copied after the old-mods removal
       SKIP_SERVER_PROPERTIES: "false"
     healthcheck:
       test: ["CMD", "mc-health"]
@@ -50,6 +51,8 @@ services:
     volumes:
       - data:/data
       - ${TW_MODS:?}:/mods:ro
+      - ${TW_REPLAY_MODS:?}:/replay-mods:ro
+      - ${TW_REPLAY_RAW:?}:/replays            # ServerReplay writes the recordings here (docker/tw/server-replay.json); the harness names, keeps or deletes them (scripts/t26/replay.js)
       - ${TW_REPO:?}/docker/tw/dev.sc:/dev-app/dev.sc:ro       # the in-game /dev command (scarpet, carpet mod); up.sh copies it into world/scripts (a mount there makes world/ root-owned)
     ports:
       - "100.77.246.23:${TW_PORT:?}:25565"

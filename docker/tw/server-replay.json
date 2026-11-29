@@ -1,0 +1,15 @@
+{
+ "_note": "The keys scripts/t26/up.sh sets in a test world's config/ServerReplay/config.json (ServerReplay 1.2.10; every other key stays the mod's own default, written on its first start), then '/replay reload'. 'enabled' is the mod's automatic recording by player_predicate: off, the harness starts and stops each recording itself (scripts/t26/replay.js). TASK-20261130-086.",
+ "enabled": false,
+ "player_recording_path": "/replays/players",
+ "chunk_recording_path": "/replays/chunks",
+ "player_recording_name": "{username}",
+ "world_name": "forgeaip test world",
+ "server_name": "forgeaip",
+ "max_file_size": "4GB",
+ "recover_unsaved_replays": true,
+ "include_compressed_in_status": false,
+ "notify_admins_of_status": false,
+ "ignore_light_packets": true,
+ "allow_downloading_replays": false
+}
