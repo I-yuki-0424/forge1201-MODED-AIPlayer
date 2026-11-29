@@ -28,7 +28,8 @@ const REVIVE_MS = 90000;
 const REVIVE_MAX = 3;               // revivals of one cell while its stage lasts; after them it waits for the end rounds (_finish), so the stage can end           // parked cells come back while the build runs (not only in the end rounds) once they have waited this long and the crew has nothing ready
 const PIT_ROUNDS = 3;               // pit jobs over the site's terrain (job.planPit): the first, and up to two more over what a pit left
 const FEW_LEFT = 150, FEW_MS = 300000;   // the place stage's tail: under this many place tasks for this long, the machine rule goes (job._fewLeft)
-const STALL_MS = 40000;            // nothing ready for anybody this long while work is left: the ordering rules are relaxed (a dependency that cannot be met)
+const STALL_MS = 40000;
+const NOPROGRESS_MS = Number(process.env.BUILD_NOPROGRESS_S || 180) * 1000;          // nothing done by anybody this long while tasks are left and none is claimed: the box is surveyed again (b081ae5: 98 min idle on 4 scaffold tasks no claim could see)            // nothing ready for anybody this long while work is left: the ordering rules are relaxed (a dependency that cannot be met)
 const STAGE_OF = { seal: 'prepare', fill: 'prepare', clear: 'prepare', place: 'place', fix: 'place', scaffold: 'place', pour: 'late', ignite: 'late', contents: 'late', untemp: 'cleanup' };
 // a task's stage: its kind's, or the one it was given (a block of the build dug out of a cell to stay empty is part of placing, not the site's clearing)
 const stageOf = (tk) => tk.stageAs || STAGE_OF[tk.kind];
@@ -91,6 +92,7 @@ class BuildJob {
         this.surveying = (async () => {
             const sv = await survey(this.t, bot, { lit: new Set() });
             this.stats.surveys++;
+            this.surveyAt = Date.now();
             if (sv.unknown) { this.log(`survey: ${sv.unknown} cells not loaded for ${bot.username}`); }
             const tasks = new Map();
             // fluids the blueprint has are poured at the end, when their basin stands: while blocks are still to be placed or cleared, a fluid in the box (even one where the blueprint
@@ -610,6 +612,7 @@ class BuildJob {
         for (const [sk, fk] of this.scaffoldFor || []) {
             if (fk !== k) continue;
             this.scaffoldFor.delete(sk);
+            { const st = this.tasks.get(sk); if (st && st.kind === 'scaffold' && !this.claims.has(sk)) this.tasks.delete(sk); }          // not placed yet: nothing to place now
             // a cycle's scaffold stands in a build cell: that cell's own block is work again now (its place task digs the scaffold out first)
             { const [x, y, z] = sk.split(',').map(Number); if (this.t.inside(x, y, z) && !this.t.isAir(this.t.idx(x, y, z)) && !this.tasks.has(sk)) { const nt = { k: sk, i: this.t.idx(x, y, z), x, y, z, kind: 'place' }; this.tasks.set(sk, nt); const bk = `${Math.floor(x / 8)},${Math.floor(y / 8)},${Math.floor(z / 8)}`; (this.buckets.get(bk) || this.buckets.set(bk, []).get(bk)).push(nt); this.log(`support cycle: ${sk} gets its own block now (${why})`); } }
             const [x, y, z] = sk.split(',').map(Number), e = this.ledger.get({ x, y, z });
@@ -637,7 +640,9 @@ class BuildJob {
      */
     _offerable(e) {
         if (!this.ledger.due(e) || e.how === 'fill') return false;
-        if (this.t.inside(e.x, e.y, e.z) && !this.t.isAir(this.t.idx(e.x, e.y, e.z))) return false;
+        // (a piston head's or a moving block's cell is not one the crew places: the piston makes it, so a block of ours there is only ever ours to take: b081ae5's pit pillar
+        // in front of a sticky piston at 40,77,31 was never offered and stood to the end, in the machine's way)
+        if (this.t.inside(e.x, e.y, e.z) && !this.t.isAir(this.t.idx(e.x, e.y, e.z)) && !/^(piston_head|moving_piston)$/.test(S.bare(this.t.at(e.x, e.y, e.z).name))) return false;
         return true;
     }
 
@@ -653,6 +658,22 @@ class BuildJob {
             const tk = { k: e.k, kind: 'untemp', i: -1, x: e.x, y: e.y, z: e.z };
             this.tasks.set(e.k, tk); this.untemps.add(tk);
         }
+    }
+
+    /**
+     * A bot broke the block in cell c (any of its digs: an escape, an unwedge, a way out through the build). When that block was the blueprint's own for the cell, the cell is a place
+     * task again at once (b081ae5: nine slabs, trapdoors and a smooth stone dug by unwedge and the way-out mover stayed air to the end: no survey came to put them back).
+     */
+    reopen(c, name) {
+        if (!this.t.inside(c.x, c.y, c.z)) return false;
+        const i = this.t.idx(c.x, c.y, c.z); if (this.t.isAir(i)) return false;
+        const k = key(c.x, c.y, c.z); if (this.tasks.has(k) || S.bare(this.t.stateOf(i).name) !== S.bare(name)) return false;
+        this.parked.delete(k);
+        const tk = { k, i, x: c.x, y: c.y, z: c.z, kind: 'place' }; this.tasks.set(k, tk);
+        const bk = `${Math.floor(c.x / 8)},${Math.floor(c.y / 8)},${Math.floor(c.z / 8)}`; (this.buckets.get(bk) || this.buckets.set(bk, []).get(bk)).push(tk);
+        this._lowered(tk); this.stats.reopened = (this.stats.reopened || 0) + 1;
+        this.log(`a built ${S.bare(name)} at ${k} was dug: a place task again`);
+        return true;
     }
 
     /** Park the place tasks that need items the supply is out of (tried again next round). */
@@ -1192,6 +1213,9 @@ class BuildJob {
     report(name, results, now = Date.now()) {
         const rec = this.record(name);
         for (const { ok, why } of results) { if (ok) rec.ok.push(now); else if (why !== 'skipped') rec.bad.push(now); }
+        if (results.some((r) => r.ok)) { this.okAt = now; this._quietLogged = false; }
+        // a place that holds serves its scaffold whoever placed it (b081ae5: a scaffold under a slab another claim placed stood 3.7 h, its task of placing it stayed for ever)
+        for (const { tk, ok } of results) if (ok && tk.kind === 'place') this._scaffoldServed(tk.k, 'its block stands');
         for (const { tk, ok, why } of results) {
             this.claims.delete(tk.k);
             if (ok && tk.after) { const o = this.tasks.get(tk.k); if (o) { o.kind = tk.after; delete o.after; this.cool.set(tk.k, now + 500); } this.stats.cleared++; continue; }
@@ -1302,8 +1326,18 @@ class BuildJob {
     exhausted() {
         if (this.stage === 'survey') return true;
         if (this.stage === 'settle') return Date.now() >= this.settleAt;
-        for (const tk of this.tasks.values()) if (stageOf(tk) === this.stage && !this.parked.has(tk.k)) return false;
-        return this.claims.size === 0;
+        if (this.claims.size) return false;
+        // a scaffold task whose block is no longer to be placed holds no stage; and with nothing done by anybody for NOPROGRESS_MS the survey decides again from the world
+        // (b081ae5, 1.21.1: four scaffold tasks for blocks already standing kept the place stage open from minute 162 to the time limit, claims scanned none, no survey ran, the
+        // nine cells the escapes had dug never came back and the end rounds, which take the temporary blocks away, never came)
+        const now = Date.now(), quiet = now - Math.max(this.okAt || 0, this.surveyAt || 0, this.started) > NOPROGRESS_MS;
+        for (const tk of this.tasks.values()) {
+            if (stageOf(tk) !== this.stage || this.parked.has(tk.k)) continue;
+            if (tk.kind === 'scaffold' && tk.for && !this.tasks.has(tk.for)) continue;
+            if (quiet) { if (!this._quietLogged) { this._quietLogged = true; this.log(`no progress for ${Math.round(NOPROGRESS_MS / 1000)} s with ${this.tasks.size} tasks left in ${this.stage} and none claimed: surveyed again`); } return true; }
+            return false;
+        }
+        return true;
     }
 
     /** For the page and the logs. */

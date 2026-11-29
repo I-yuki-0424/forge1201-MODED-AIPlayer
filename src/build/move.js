@@ -3,7 +3,7 @@
 // gap on one, break what is in the way, dig down), and their execution with the bot's own physics and inputs (look, forward, jump, sneak, a click, a dig). Every move is
 // checked against where the server puts the bot; a move that does not end where planned ends the run, the caller plans again.
 // The world: the bot's view, with `rules`: canDig(x, y, z, block) (never a built cell of the box, a container, next to a fluid ...), temp() (the item for temporary blocks
-// or null), onTemp(cell, how, item) (a temporary block is about to be placed there: registered before the click, the caller's ledger confirms it), onUntemp(cell) (this mover dug
+// or null), onTemp(cell, how, item) (a temporary block is about to be placed there: registered before the click, the caller's ledger confirms it), onDug(cell, name) (this mover broke a block there), onUntemp(cell) (this mover dug
 // one), onTempFail(cell, why) (a removal that did not work), ownTemp(x, y, z) (the bot's own by the ledger). The mover digs its own pillar as it leaves it and a bridge block
 // behind it as it goes; nothing is kept for a later step (owner list 5 Large 1).
 const { Vec3 } = require('vec3');
@@ -697,7 +697,9 @@ class Mover {
         else if (!tool && b.heldItem && /(_sword|_pickaxe|_axe|_shovel|_hoe)$/.test(b.heldItem.name) === false) { /* any item: breaking by hand is the same */ }
         try { await b.dig(block, true); } catch (e) { return false; }
         const after = b.blockAt(new Vec3(c.x, c.y, c.z), false);
-        return !after || /^(air|cave_air|void_air|water|lava|bubble_column)$/.test(after.name) || (after.boundingBox === 'empty' && after.name !== block.name);
+        const gone = !after || /^(air|cave_air|void_air|water|lava|bubble_column)$/.test(after.name) || (after.boundingBox === 'empty' && after.name !== block.name);
+        if (gone && this.rules.onDug) this.rules.onDug(c, block.name);          // whatever dug it (an escape, an unwedge, a way out): the caller puts a built cell back on its list
+        return gone;
     }
 
     /** Under water with little air: to the nearest cell (six around) where the head is in the air, by the shortest plan; a last resort before drowning. */

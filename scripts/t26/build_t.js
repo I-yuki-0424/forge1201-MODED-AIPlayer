@@ -380,6 +380,17 @@ async function judge(srv, target) {
         const st = target.stateOf(p.i);
         if (!(await is(p.at, `minecraft:${st.name}[facing=${st.props.facing},extended=${!p.extended}]`))) continue;
         const cells = P.otherPhase(target, p); if (!cells) continue;
+        // the other phase's cells only when the world holds them so, all of them (pistons.inOtherPhase); else the blueprint's own: a piston built retracted under a block its
+        // snapshot shows pushed out, never yet powered, rests with the block where the blueprint has it and its head's cell empty (b081ae5: 10 smooth stones over sticky pistons
+        // and a redstone block judged wrong against a pull that had never happened). Per piston, never per cell: a block in both cells must not pass both ways
+        let held = true;
+        for (const c of cells) {
+            if (!target.inside(c.x, c.y, c.z)) continue;
+            const n = c.state ? S.bare(c.state.name) : 'air';
+            const ok = n === 'air' ? (await is(c, 'minecraft:air')) || (await is(c, 'minecraft:moving_piston')) : n === 'piston_head' ? (await is(c, 'minecraft:piston_head')) || (await is(c, 'minecraft:moving_piston')) : await is(c, S.str(n, S.decidedProps(n, c.state.props)));
+            if (!ok) { held = false; break; }
+        }
+        if (!held) continue;
         for (const c of cells) if (target.inside(c.x, c.y, c.z)) over.set(target.idx(c.x, c.y, c.z), c.state || { name: 'air', props: {} });
     }
     const jobs = [];

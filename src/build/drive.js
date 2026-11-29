@@ -76,6 +76,7 @@ function rules(job, bot) {
         // a flicker of the wire beside it twice, TASK-077's packet count); beside a cell where the blueprint still wants a wire or a pane: the cost (it may be gone before that is built)
         tempCost: (x, y, z, view) => (touchesShape((a, b, c) => { const q = view.raw(a, b, c); return q && q.name; }, x, y, z) ? Infinity : touchesShape(planned(job), x, y, z) ? SHAPE_COST : 0),
         onUntemp: (c) => { job.dropTemp(c); job.stats.untemp++; },
+        onDug: (c, n) => { job.reopen(c, n); },
         onTempFail: (c, why) => { job.ledger.fail(c, why); },
     };
 }
@@ -691,7 +692,7 @@ function outMover(job, name, bot, mv, strict) {
     const recoverable = (x, y, z, blk) => { const it = itemOf(x, y, z); return !it || RC.getBack(bot, blk.name, it).ok || job.spareOf(it) >= 1; };
     const looseOf = (strict) => ({ canDig: (x, y, z, blk, view = null) => !UNBREAKABLE.test(blk.name) && !CONTAINER.test(blk.name) && !holdsFluid(bot, x, y, z, view) && (!strict || !built(x, y, z, blk) || recoverable(x, y, z, blk)), temp: mv.rules.temp, onTemp: mv.rules.onTemp });
     {
-        const m = new Mover(bot, { ...looseOf(strict), onUntemp: mv.rules.onUntemp }); m.mine = mv.mine;
+        const m = new Mover(bot, { ...looseOf(strict), onUntemp: mv.rules.onUntemp, onDug: mv.rules.onDug }); m.mine = mv.mine;
         const dig0 = m.dig.bind(m);
         m.dig = async (c, o) => {
             const blk = bot.blockAt(new Vec3(c.x, c.y, c.z), false), isBuilt = !!blk && built(c.x, c.y, c.z, blk), it = isBuilt ? itemOf(c.x, c.y, c.z) : null;
