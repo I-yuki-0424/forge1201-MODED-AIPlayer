@@ -25,4 +25,4 @@ if [ "$HEAD" != "$LAST_SHA" ]; then
 elif [ "$H" = 21 ] && { [ -z "$LAST_START" ] || [ $((NOW - LAST_START)) -ge 72000 ]; }; then why=nightly
 else say "nothing to do (main ${HEAD:0:8} tested)"; exit 0; fi
 say "starting a CI run ($why) of ${HEAD:0:8}"
-exec "$HERE/scripts/ci/regress.sh"
+WHY=$why exec "$HERE/scripts/ci/regress.sh"

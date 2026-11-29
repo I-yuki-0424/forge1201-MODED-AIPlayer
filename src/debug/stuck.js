@@ -9,11 +9,11 @@
 //
 // Cost: `observe` (WorkService.note, one line there) only matches a few patterns; a 10 s timer (unref'd) reads the pause records and the builds; the capture runs on the next
 // turn of the event loop, the server's truth (RCON, sequential), the drawing (one picture per turn) and the PNG compression (thread pool) after it, one event at a time, never
-// on a bot's tick. Each kind has its own limit (one per bot or build per interval, a cap per run); at most `queue` waiting. A byte budget for the whole folder (default 2 GB):
-// the oldest events go first. Pictures are indexed PNGs (256 colours).
+// on a bot's tick. Each kind has its own limit (one per bot or build per interval, a cap per run); at most `queue` waiting. A byte budget for the whole folder (default 20 GB since 2026-11-29, when the data disk had room: an event is 12-37 KB, so the
+// 2 GB of before was never the limit, the per-run caps were; those are doubled too): the oldest events go first. Pictures are indexed PNGs (256 colours).
 //
 // Environment: STUCK_SNAPSHOTS=1 / 0 turns it on / off (default: on in a harness container, i.e. where /out exists), STUCK_DIR (default /out/stuck, else <data>/stuck), RUN (the run's name),
-// STUCK_BUDGET_MB (default 2048), STUCK_MAX (scales every kind's cap, default 1), STUCK_PROGRESS_MIN (default 10), STUCK_ASSETS (the texture cache root; default WORK_ASSETS,
+// STUCK_BUDGET_MB (default 20480), STUCK_MAX (scales every kind's cap, default 2), RUN_TITLE / RUN_SHA / RUN_SUBJECT (what the run is called in the console: meta.json), STUCK_PROGRESS_MIN (default 10), STUCK_ASSETS (the texture cache root; default WORK_ASSETS,
 // /mc-assets, /out/mc-assets, /mnt/data/forgeaip/mc-assets).
 const fs = require('fs');
 const path = require('path');
@@ -21,6 +21,7 @@ const S = require('./scene');
 const { picture, progressPicture } = require('./render');
 const { encodeIndexedAsync } = require('./png');
 const { Textures } = require('./textures');
+const { harnessTitle } = require('./names');
 
 const CAUSES = [
     ['guard', /\(repeated guard holds\)/],
@@ -44,6 +45,7 @@ const SAFE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;            // a run's folder na
 const VIEWS = ['top', 'along', 'across'];
 const GUARD_TICKS = 100;          // fall-guard stops (ticks held back) between two polls that count as a guard event: five seconds of a body held at an edge
 const POLL_MS = 10000;
+const DEFAULT_BUDGET_MB = 20480, DEFAULT_SCALE = 2;       // 2026-11-29 (owner: the SSD has room): 20 GB for the folder, every kind's per-run cap doubled
 
 /** The kind of a log line, or null. */
 function classify(msg) { for (const [c, re] of CAUSES) if (re.test(msg)) return c; return null; }
@@ -128,7 +130,7 @@ class StuckWatch {
      * @param o { root, run, budget (bytes), scale (of every kind's cap), progressMs, afterMs, queue, truthMs, assets (texture cache root), pauses (build/pauses.js or null), now }
      */
     constructor(o = {}) {
-        this.o = { afterMs: 5000, queue: 3, truthMs: 20000, budget: 2048 * 1024 * 1024, scale: 1, progressMs: 600000, ...o };
+        this.o = { afterMs: 5000, queue: 3, truthMs: 20000, budget: DEFAULT_BUDGET_MB * 1024 * 1024, scale: DEFAULT_SCALE, progressMs: 600000, ...o };
         { const r = String(this.o.run || '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64); this.run = SAFE.test(r) ? r : dayRun(); }
         const limits = { ...LIMITS, progress: { ...LIMITS.progress, every: this.o.progressMs } };
         this.limit = new Limiter({ limits, scale: this.o.scale, now: this.o.now || Date.now });
@@ -257,7 +259,18 @@ class StuckWatch {
         if (typeof service.note === 'function') service.note('debug', `[stuck] ${who} ${ev.cause}: snapshot ${this.run}/${id} (${Math.round(out.bytes / 1024)} KB; folder ${(this.bytes / 1048576).toFixed(1)} of ${Math.round(this.o.budget / 1048576)} MB)`);
         return out;
     }
+    /** meta.json of the run, once: what it is called in the console (the title), the script and commit it ran, the world, when it began. Kept if it is there (a restart of the same run). Never throws. */
+    _meta() {
+        try {
+            const f = path.join(this.dir, 'meta.json'); if (fs.existsSync(f)) return;
+            const env = process.env, script = (process.argv[1] || '').replace(/^.*\//, '');
+            const m = { run: this.run, title: harnessTitle({ run: this.run, script, sha: env.RUN_SHA, subject: env.RUN_SUBJECT, title: env.RUN_TITLE }), script, sha: env.RUN_SHA || null, subject: String(env.RUN_SUBJECT || '').slice(0, 200) || null,
+                world: env.T26_WORLD || null, mc: env.MC_VERSION || null, speed: env.GAME_SPEED || null, started: new Date().toISOString() };
+            fs.writeFileSync(f + '.tmp', JSON.stringify(m)); fs.renameSync(f + '.tmp', f);
+        } catch (_) { /* a name only */ }
+    }
     _index() {
+        this._meta();
         const f = path.join(this.dir, 'index.json');
         fs.writeFileSync(f + '.tmp', JSON.stringify({ run: this.run, updated: new Date().toISOString(), events: this.events, byKind: byKind(this.events), refused: this.limit.refused, dropped: this.dropped })); fs.renameSync(f + '.tmp', f);
     }
@@ -289,7 +302,7 @@ function observe(service, e) {
             const env = process.env;
             w = enabled(env) ? new StuckWatch({
                 root: env.STUCK_DIR || (fs.existsSync('/out') ? '/out/stuck' : path.join((service.o && service.o.dataDir) || '.', 'stuck')), run: env.RUN,
-                budget: (Number(env.STUCK_BUDGET_MB) || 2048) * 1024 * 1024, scale: Number(env.STUCK_MAX) || 1, progressMs: (Number(env.STUCK_PROGRESS_MIN) || 10) * 60000,
+                budget: (Number(env.STUCK_BUDGET_MB) || DEFAULT_BUDGET_MB) * 1024 * 1024, scale: Number(env.STUCK_MAX) || DEFAULT_SCALE, progressMs: (Number(env.STUCK_PROGRESS_MIN) || 10) * 60000,
             }) : null;
             watches.set(service, w);
         }

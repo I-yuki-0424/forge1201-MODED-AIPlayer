@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/ci/regress.sh [REF=origin/main] [TESTS="move_a tags ..."] [LABEL=word] [RANDOM_TEST=name|none]   the live regression suite (TASK-20261125-080, docs/implemented/CI-v1.md).
+# scripts/ci/regress.sh [REF=origin/main] [TESTS="move_a tags ..."] [LABEL=word] [NAME="a name for this run"] [WHY=commit|nightly|manual] [RANDOM_TEST=name|none]   the live regression suite (TASK-20261125-080, docs/implemented/CI-v1.md).
 # One run at a time (flock), on test world 9 ONLY, of a clean checkout of REF (its own clone, /mnt/data/forgeaip-play/ci/repo, never the main checkout): every test of
 # scripts/ci/plan.txt on a NEW world of its fixed seed at the profile's speed for that test, then one of them again on a random seed; graded by the tests themselves (server-side),
 # recorded by history.js (one JSON per run, history.jsonl, the change against the previous run of the same test and seed, both ways). Never in 03:00-06:00 JST: a test that cannot end
@@ -15,6 +15,8 @@ mins_to_3() { local h m; h=$(TZ=Asia/Tokyo date +%-H); m=$(TZ=Asia/Tokyo date +%
 h=$(hour); if [ "$h" -ge 3 ] && [ "$h" -lt 6 ]; then echo "03:00-06:00 JST: no CI run" >&2; exit 3; fi
 [[ $REF =~ ^[A-Za-z0-9._/-]{1,80}$ ]] || { echo "bad REF" >&2; exit 2; }
 [[ $LABEL =~ ^[a-z0-9-]{0,24}$ ]] || { echo "bad LABEL" >&2; exit 2; }
+NAME=${NAME:-}; [[ $NAME =~ ^[A-Za-z0-9\ ._:/,+\'-]{0,60}$ ]] || { echo "bad NAME (60 characters of letters, digits and . _ : / , + ' -)" >&2; exit 2; }
+WHY=${WHY:-manual}; [[ $WHY =~ ^(commit|nightly|manual)$ ]] || { echo "bad WHY" >&2; exit 2; }
 
 # the clone of the commit under test (GitHub, public: no credentials; LFS archives are not needed by any test)
 export GIT_LFS_SKIP_SMUDGE=1
@@ -27,7 +29,7 @@ ID=$(TZ=Asia/Tokyo date +%m%d-%H%M)-$SHORT${LABEL:+-$LABEL}; OUT=/mnt/data/forge
 . "$SRC/scripts/t26/profile.sh"
 PLAN=$SRC/scripts/ci/plan.txt; [ -f "$PLAN" ] || PLAN=$HERE/scripts/ci/plan.txt              # an old commit without the plan is run with this one's
 START=$(date +%s)
-{ echo "id=$ID"; echo "sha=$SHA"; echo "ref=$REF"; echo "label=$LABEL"; echo "profile=$TW_PROFILE"; echo "started=$START"; git -C "$SRC" log -1 --format='subject=%s%ncommitted=%ct' HEAD; } > "$OUT/run.env"
+{ echo "id=$ID"; echo "sha=$SHA"; echo "ref=$REF"; echo "label=$LABEL"; echo "name=$NAME"; echo "why=$WHY"; echo "profile=$TW_PROFILE"; echo "started=$START"; git -C "$SRC" log -1 --format='subject=%s%ncommitted=%ct' HEAD; } > "$OUT/run.env"
 echo "CI run $ID: $REF = $SHORT ($(git -C "$SRC" log -1 --format=%s HEAD | cut -c1-100))"
 
 kill_runs() { for c in $(docker ps --format '{{.Names}}' | grep "^live-$TW_TAG-$SLOT-"); do docker kill "$c" >/dev/null 2>&1; done; }

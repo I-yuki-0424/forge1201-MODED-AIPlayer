@@ -5,6 +5,7 @@
 // The baseline of a run is the newest earlier run WITHOUT a label (main's own runs); a labelled run (a negative control, a branch) is compared with it but never becomes one.
 // Every number comes from the tests' own server-graded JSON (/out/ci-<id>-<fixed|random>/<test>-w9.json); nothing here grades.
 const fs = require('fs'), path = require('path');
+const { runName } = require('../../src/debug/names');
 
 const TIME_WORSE = 1.25, TIME_MIN_SEC = 30;                 // a time counts as changed beyond 25 % and 30 s (the tests' own run-to-run spread on one seed is about 10 %)
 
@@ -46,7 +47,7 @@ function record(runDir, root) {
         tests.push(t);
     }
     const pass = tests.filter((t) => t.verdict === 'pass').length, ran = tests.filter((t) => t.status === 'ran' || t.status === 'no_result' || t.status === 'no_world').length;
-    return { id, sha: e.sha, ref: e.ref, label: e.label || '', subject: e.subject || '', committed: Number(e.committed) || null, profile: e.profile, started: Number(e.started) || null, ended: Number(e.ended) || null, pass, ran, tests };
+    return { id, name: runName({ name: e.name, subject: e.subject, sha: e.sha, id }), why: e.why || '', sha: e.sha, ref: e.ref, label: e.label || '', subject: e.subject || '', committed: Number(e.committed) || null, profile: e.profile, started: Number(e.started) || null, ended: Number(e.ended) || null, pass, ran, tests };
 }
 
 /** The change of one test against the baseline's same test: { rate: worse|better|same, time: worse|better|same, ... }, or null without a comparable one. */
@@ -81,11 +82,11 @@ function main() {
     rec.better = rec.tests.filter((t) => t.change && (t.change.rate === 'better' || t.change.time === 'better')).map((t) => `${t.name}/${t.kind}`);
     fs.mkdirSync(path.join(ciDir, 'runs'), { recursive: true });
     fs.writeFileSync(path.join(ciDir, 'runs', `${rec.id}.json`), JSON.stringify(rec, null, 1));
-    const line = { id: rec.id, sha: rec.sha, label: rec.label, subject: rec.subject.slice(0, 160), started: rec.started, ended: rec.ended, pass: rec.pass, ran: rec.ran, worse: rec.worse, better: rec.better,
+    const line = { id: rec.id, name: rec.name, why: rec.why, sha: rec.sha, label: rec.label, subject: rec.subject.slice(0, 160), started: rec.started, ended: rec.ended, pass: rec.pass, ran: rec.ran, worse: rec.worse, better: rec.better,
         tests: rec.tests.map((t) => ({ name: t.name, kind: t.kind, verdict: t.verdict, k: t.k ?? null, n: t.n ?? null, sec: t.sec ?? null, wrong: t.wrong ?? null })) };
     fs.appendFileSync(histF, JSON.stringify(line) + '\n');
     // the report
-    const out = [`CI run ${rec.id}${rec.label ? ` [${rec.label}]` : ''}: ${rec.sha.slice(0, 8)} "${rec.subject.slice(0, 90)}" on ${rec.profile}, test world 9: ${rec.pass}/${rec.ran} tests passed${rec.baseline ? `; against ${rec.baseline}` : '; first run (no baseline)'}`];
+    const out = [`CI run "${rec.name}" (${rec.id})${rec.label ? ` [${rec.label}]` : ''}${rec.why ? ` ${rec.why}` : ''}: ${rec.sha.slice(0, 8)} "${rec.subject.slice(0, 90)}" on ${rec.profile}, test world 9: ${rec.pass}/${rec.ran} tests passed${rec.baseline ? `; against ${rec.baseline}` : '; first run (no baseline)'}`];
     for (const t of rec.tests) {
         const c = t.change, ch = c ? ` | rate ${c.rate}${c.rate !== 'same' ? ` (was ${c.was.k ?? '-'}/${c.was.n ?? '-'} ${c.was.verdict})` : ''}, time ${c.time}${c.was.sec && t.sec ? ` (${c.was.sec} -> ${t.sec} s)` : ''}${c.sameSeed ? '' : ' [other seed]'}` : '';
         out.push(`  ${t.verdict.toUpperCase().padEnd(9)} ${t.name.padEnd(12)} ${t.kind.padEnd(6)} seed ${t.seed}${t.speed ? ` x${t.speed}` : ''}: ${t.n !== undefined ? `${t.k}/${t.n}` : '-'}${t.sec ? ` in ${t.sec} s` : ''}${t.wrong != null ? `, ${t.wrong} wrong cells${c && c.was.wrong != null ? ` (was ${c.was.wrong})` : ''}` : ''}${ch}`);
