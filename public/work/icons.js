@@ -95,7 +95,7 @@
     function want(id) { if (specs.has(id)) return; specs.set(id, null); waiting.add(id); if (!timer) timer = setTimeout(flush, 30); }
     function image(tex) {
         let im = images.get(tex);
-        if (!im) { im = new Image(); im.onload = () => listeners.forEach((f) => f()); im.src = `/api/assets/tex/${tex}.png`; images.set(tex, im); }
+        if (!im) { im = new Image(); im.onload = () => listeners.forEach((f) => f()); im.src = wurl(`/api/assets/tex/${tex}.png`); images.set(tex, im); }
         return im.complete && im.naturalWidth ? im : null;
     }
     /** A 16 x 16 frame of a texture (the first frame of an animated one), tinted and shaded, as a canvas; null until the image has loaded. */

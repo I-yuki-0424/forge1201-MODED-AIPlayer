@@ -1,7 +1,7 @@
 # The owner's survival standing server of the current test-world profile and its work console (owner 2026-11-27, schedule sch_ZBtRD9GIw9NsH6X4): the 1.21.1 successor of
 # 26.1.2's survival-hard (/mnt/data/fabric26-worlds, removed). Same seed (1359280) and server mods as the creative one (docker/tw/creative.yaml); survival, Hard, difficulty locked
 # (DifficultyLocked in level.dat, and nobody holds the permission level 2 that /difficulty needs); no cheats: the only operator is Seia_Y at level 1 (spawn-protection bypass only).
-# Started by scripts/t26/survival.sh up. Tailnet address only: game 100.77.246.23:25630, console 100.77.246.23:3035 (docker publishes past ufw: check `ss -ltn` after a change).
+# Started by scripts/t26/survival.sh up. Tailnet address only: game 100.77.246.23:25630, console: through the one console, 100.77.246.23:3034 (this world's own console is not published) (docker publishes past ufw: check `ss -ltn` after a change).
 # RCON stays on the compose network. restart: unless-stopped, so both come back after a reboot of the host.
 name: fabric121-survival
 
@@ -89,7 +89,7 @@ services:
       - /mnt/data/forgeaip/mc-assets:/mc-assets:ro
       - /mnt/data/forgeaip-play/t26/out/stuck:/stuck:ro
       - /mnt/data/forgeaip-play/t26/out/ci:/ci:ro
-    ports: [ "100.77.246.23:3035:3020" ]
+    # no published port since 2026-11-29: the one console (docker/tw/console.yaml, scripts/t26/console.sh) is the only door, on 100.77.246.23:3034, and reaches this one over the compose network
 
 volumes:
   survival_data:

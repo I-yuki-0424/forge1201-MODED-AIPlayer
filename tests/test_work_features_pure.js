@@ -15,7 +15,7 @@ const inv = require('../src/work/operator/inventory');
 const { readRegion } = require('../src/work/world/mca');
 const { Access } = require('../src/work/web/access');
 const { WorkService } = require('../src/work/service');
-const { createConsole, loadToken } = require('../src/work/console');
+const { createConsole } = require('../src/work/console');
 const { catalog } = require('../src/work/operator/catalog');
 
 setTimeout(() => { console.error('test watchdog: still running after 60 s'); process.exit(2); }, 60000).unref();
@@ -205,13 +205,12 @@ function fakeServer() {
         assert.strictEqual(svc.mapIndex('nether').regions.length, 0);
     });
 
-    await test('routes: gzip, commands, inventory, map, Access gate on the public host, session without a token for a valid Access user', async () => {
+    await test('routes: gzip, commands, inventory, map, Access gate on the public host, session for a valid Access user, and on the local host with no token at all', async () => {
         const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
         const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1' };
         const access = new Access({ team: 't.cloudflareaccess.com', aud: 'A1', emails: ['owner@example.com'] }, { getKeys: async () => ({ keys: [jwk] }) });
         const jwt = (email) => { const e = (o) => Buffer.from(JSON.stringify(o)).toString('base64url'), h = e({ alg: 'RS256', kid: 'k1' }), b = e({ iss: 'https://t.cloudflareaccess.com', aud: ['A1'], email, exp: Date.now() / 1000 + 600 }); return `${h}.${b}.${crypto.sign('RSA-SHA256', Buffer.from(`${h}.${b}`), privateKey).toString('base64url')}`; };
-        const token = loadToken(path.join(dir, 'tok'));
-        const { server } = createConsole({ service: svc, token, access, publicHost: 'bots.example.com' });
+        const { server } = createConsole({ service: svc, access, publicHost: 'bots.example.com' });
         await new Promise((r) => server.listen(0, '127.0.0.1', r)); const port = server.address().port;
         const call = (method, url, { body, headers = {}, cookie, csrf } = {}) => new Promise((resolve, reject) => {
             const data = body !== undefined ? JSON.stringify(body) : null;
@@ -229,9 +228,8 @@ function fakeServer() {
         const cookie = s.headers['set-cookie'][0].split(';')[0], csrf = s.json.csrf, H = { headers: pub, cookie, csrf };
         const withJwt = { ...H, headers: { ...pub, 'Cf-Access-Jwt-Assertion': jwt('owner@example.com') } };
         assert.strictEqual((await call('GET', '/api/state', withJwt)).status, 200);
-        assert.strictEqual((await call('GET', '/api/session', { headers: { Host: `127.0.0.1:${port}` } })).status, 401, 'local host: still needs the token');
-        // everything below over the local host with a token session
-        const login = await call('POST', '/api/login', { body: { token } }); const L = { cookie: login.headers['set-cookie'][0].split(';')[0], csrf: login.json.csrf };
+        // everything below over the local host: the network is the key, the session needs nothing else
+        const login = await call('GET', '/api/session', { headers: { Host: `127.0.0.1:${port}` } }); assert.strictEqual(login.status, 200); assert.strictEqual(login.json.via, 'network'); const L = { cookie: login.headers['set-cookie'][0].split(';')[0], csrf: login.json.csrf };
         const cat = await call('GET', '/api/commands/catalog', L); assert.ok(cat.json.length >= 19);
         const run = await call('POST', '/api/commands', { body: { bots: ['Bot1'], command: 'stop' }, ...L }); assert.strictEqual(run.status, 200);
         assert.strictEqual((await call('POST', '/api/commands', { body: { bots: ['Bot1'], command: 'nope' }, ...L })).status, 400);

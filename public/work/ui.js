@@ -54,16 +54,19 @@ function icon(name, size = 16) {
 }
 
 // ---- API
-const session = { csrf: null };
+// One console for every world (src/work/hub): a request goes to the selected world's console as /w/<world>/api/...; CI, Snapshots and the world list belong to no world.
+// There is no login and no cookie: the network or Cloudflare Access let the page in, and every write carries X-Work (a page of another site cannot add that header).
+const session = { ready: false };
+let WORLD = null;
+const NO_WORLD = /^\/api\/(worlds|ci|stuck)(\/|$)/;
+const wurl = (url) => (WORLD && url.startsWith('/api/') && !NO_WORLD.test(url) ? `/w/${WORLD}${url}` : url);
 async function api(method, url, body, raw) {
-    const headers = {};
-    if (session.csrf) headers['X-CSRF'] = session.csrf;
+    const headers = { 'X-Work': '1' };
     let payload;
     if (raw !== undefined) { headers['Content-Type'] = 'application/octet-stream'; payload = raw; }
     else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
-    const r = await fetch(url, { method, headers, body: payload, credentials: 'same-origin' });
+    const r = await fetch(wurl(url), { method, headers, body: payload, credentials: 'same-origin' });
     const data = await r.json().catch(() => ({}));
-    if (r.status === 401 && url !== '/api/login' && url !== '/api/session') { window.dispatchEvent(new Event('work-login-required')); throw new Error('login required'); }
     if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
     return data;
 }

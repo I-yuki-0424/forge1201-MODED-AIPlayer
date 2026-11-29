@@ -1,7 +1,5 @@
 'use strict';
-// HTTP helpers of the console: response writer (security headers, gzip), bounded body readers, token file, Host check.
-const fs = require('fs');
-const path = require('path');
+// HTTP helpers of the console: response writer (security headers, gzip), bounded body readers, Host check.
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { Problem } = require('../service');
@@ -11,15 +9,6 @@ const SESSION_MS = 12 * 3600 * 1000;
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
-
-/** Read the token file, creating it (random, mode 0600) if it does not exist. */
-function loadToken(file) {
-    try { const t = fs.readFileSync(file, 'utf8').trim(); if (t.length >= 24) return t; } catch (_) { /* create */ }
-    const t = crypto.randomBytes(24).toString('hex');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, t + '\n', { mode: 0o600 });
-    return t;
-}
 
 function hostAllowed(host, extra) {
     if (!host) return false;
@@ -55,4 +44,4 @@ async function json(req) {
 /** A reply that is not JSON 200 (a file download): returned by a route handler instead of a plain value. */
 class Raw { constructor(body, type, extra = {}, status = 200) { Object.assign(this, { body, type, extra, status }); } }
 
-module.exports = { MAX_JSON, MAX_UPLOAD, SESSION_MS, CSP, safeEq, loadToken, hostAllowed, send, fail, readBody, json, Raw };
+module.exports = { MAX_JSON, MAX_UPLOAD, SESSION_MS, CSP, safeEq, hostAllowed, send, fail, readBody, json, Raw };

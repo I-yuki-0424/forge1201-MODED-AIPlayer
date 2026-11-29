@@ -7,17 +7,14 @@
 <link rel="stylesheet" href="/work.css">
 </head>
 <body>
-<section id="login" class="center hidden">
-  <form id="loginForm" class="panel narrow">
+<section id="bootfail" class="center hidden">
+  <div class="panel narrow">
     <div class="panel-head"><span class="panel-title">Work console</span></div>
     <div class="panel-body stack">
-      <p id="notice" class="notice hidden"></p>
-      <p class="muted">Access token: the file <code>console.token</code> in the console's data folder.</p>
-      <input id="token" type="password" autocomplete="off" placeholder="token" required>
-      <button type="submit" class="btn primary">Sign in</button>
-      <p id="loginError" class="error"></p>
+      <p id="bootError" class="error"></p>
+      <button id="bootRetry" class="btn primary">Try again</button>
     </div>
-  </form>
+  </div>
 </section>
 
 <div id="app" class="hidden">
@@ -29,9 +26,9 @@
   <div id="main">
     <header id="top">
       <h1 id="pagetitle"></h1>
+      <label class="world-pick" title="the world this console controls: every page except CI and Snapshots follows it"><span class="muted small">World</span><select id="world" class="sel" aria-label="world"></select></label>
       <div id="chips" class="chips-bar"></div>
       <span class="grow"></span>
-      <button id="logout" class="btn small ghost">Sign out</button>
     </header>
     <div id="page"></div>
   </div>

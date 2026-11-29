@@ -20,7 +20,7 @@ const bots = [
 const state = { now: Date.now(), uptime: 1000, server: { host: 'h', port: 1 }, settings: { autoKit: false, retireWorn: true, discardWorn: true, scripts: true, display: { on: true, paths: true, lanes: true, tags: true } }, rcon: true, kit: {}, maxBots: 24, map: false, bots, log: [],
     jobs: [{ id: 'j1', kind: 'pit', name: 'cut', state: 'running', spec: { method: 'sweep', road: false, box: {} }, progress: { total: 10, done: 4, stuck: 0, leased: 1, pending: 5, regions: 2, regionsDone: 0 }, bots: ['Work1'], stuck: 0, workers: 1, lanes: 2, box: { x0: 0, z0: 0, x1: 9, z1: 9, y0: 1, y1: 3 }, blocked: null, diff: null }] };
 const answers = {
-    'GET /api/session': { ok: true, csrf: 'c' }, 'GET /api/state': state, 'GET /api/players': [{ name: 'Owner', bot: false, pos: { x: 3, y: 64, z: 4 } }],
+    'GET /api/worlds': { default: 'creative', worlds: [{ id: 'creative', label: 'Creative', up: true, bots: 2, online: 2, running: 1 }, { id: 'test', label: 'Test world', up: false, error: 'x' }] }, 'GET /api/state': state, 'GET /api/players': [{ name: 'Owner', bot: false, pos: { x: 3, y: 64, z: 4 } }],
     'GET /api/sites': { tags: { tools: 'x', ore: 'x', trash: 'x', food: 'x', blocks: 'x', any: 'x', free: 'x', furnace: 'x', other: 'x' }, purposes: { tools: 'x', ore: 'x', trash: 'x', food: 'x', blocks: 'x', any: 'x', free: 'x', furnace: 'x', other: 'x' }, colours: ['white', 'orange', 'blue', 'red'], migrated: [],
         sites: [{ name: 'main', x: 1, y: 64, z: 2, purpose: 'ore', tags: ['ore'], block: 'minecraft:chest' }, { name: 'furnace', x: 1, y: 64, z: 3, purpose: 'furnace', tags: ['furnace'], label: 'auto furnace', via: 'main', block: 'minecraft:furnace', end: { x: 1, y: 64, z: 2, path: ['furnace', 'main'] } },
             { name: 'tools-e', x: 4, y: 64, z: 2, purpose: 'tools', tags: ['tools'], ender: { left: 'blue', middle: 'white', right: 'white' }, block: 'enderstorage:ender_chest' }] },
@@ -30,7 +30,7 @@ const answers = {
     'POST /api/inventory': { kind: 'player', size: 36, slots: [{ slot: 0, id: 'minecraft:iron_pickaxe', count: 1, damage: 200, max: 250, left: 50, label: null, enchanted: false }, { slot: 1, id: 'minecraft:cobblestone', count: 64, damage: null }] },
 };
 w.fetch = async (url, o = {}) => {
-    const m = (o.method || 'GET').toUpperCase(), u = String(url).split('?')[0]; sent.push([m, u, o.body ? JSON.parse(o.body) : null, String(url)]);
+    const m = (o.method || 'GET').toUpperCase(), u = String(url).split('?')[0].replace(/^\/w\/[a-z0-9_-]+(?=\/api\/)/, ''); sent.push([m, u, o.body ? JSON.parse(o.body) : null, String(url)]);
     let body = answers[`${m} ${u}`];
     if (body === undefined && m === 'POST' && u === '/api/scripts') body = { name: 'mine', steps: [] };
     if (body === undefined && m === 'POST') body = { ok: true, ended: 'ok', steps: 1, log: ['x'], how: 'pillar' };
@@ -41,13 +41,19 @@ w.fetch = async (url, o = {}) => {
 const errors = []; w.addEventListener('error', (e) => errors.push(e.message));
 // classic scripts in one context, as a browser runs them (top-level const/function are shared between the files)
 const vm = require('vm'), ctx = dom.getInternalVMContext();
-for (const f of ['blockcolor.js', 'ui.js', 'kiosk.js', 'map.js', 'widgets.js', 'cmd.js', 'inv.js', 'page_overview.js', 'page_map.js', 'page_bots.js', 'page_pits.js', 'page_place.js', 'page_structures.js', 'page_jobs.js', 'page_inventory.js', 'page_tags.js', 'page_auto.js', 'page_log.js', 'work.js']) new vm.Script(fs.readFileSync(path.join(dir, f), 'utf8'), { filename: f }).runInContext(ctx);
+for (const f of ['blockcolor.js', 'ui.js', 'kiosk.js', 'map.js', 'widgets.js', 'cmd.js', 'icons.js', 'inv.js', 'page_overview.js', 'page_map.js', 'page_bots.js', 'page_pits.js', 'page_place.js', 'page_structures.js', 'page_litematic.js', 'page_jobs.js', 'page_inventory.js', 'page_tags.js', 'page_auto.js', 'page_stuck.js', 'page_ci.js', 'page_log.js', 'work.js']) new vm.Script(fs.readFileSync(path.join(dir, f), 'utf8'), { filename: f }).runInContext(ctx);
 const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const click = (el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 (async () => {
     await tick(300);
     const nav = [...w.document.querySelectorAll('#nav button')].map((b) => b.textContent);
     ok(nav.includes('Automation'), `nav has Automation: ${nav}`);
+    // ---- one console for every world (2026-11-29): the picker, the /w/<world>/ prefix, no sign-in at all
+    { const sel = w.document.querySelector('#world'); ok(sel && [...sel.options].map((o) => o.value).join() === 'creative,test' && sel.value === 'creative', 'the world picker lists the worlds and selects the first');
+      ok([...sel.options].some((o) => /Test world · offline/.test(o.textContent)) && /Creative · 2\/2 bots, 1 running/.test(sel.options[0].textContent), 'the picker says which world is up and what it is doing');
+      ok(sent.some((s) => s[3].startsWith('/w/creative/api/state')), 'a world request goes under /w/<world>/');
+      ok(!sent.some((s) => /login|logout|session|notice/.test(s[1])), 'the page never signs in'); ok(!w.document.querySelector('#token, #loginForm'), 'there is no sign-in form');
+      ok(sent.every((s) => !/^\/api\/(ci|stuck|worlds)/.test(s[1]) || s[3] === s[1] || s[3].startsWith('/api/')), 'CI, Snapshots and the world list are not prefixed'); }
     // ---- Automation page
     click(w.document.querySelector('#nav button[data-page="auto"]')); await tick(300);
     const page = w.document.querySelector('#page .page:not(.hidden)');

@@ -276,15 +276,14 @@ function fakeWorld(ground = 0, unloaded = () => false) {
         svc.setSettings({ directPickup: false, glow: false, defend: false });
         await new Promise((r) => setTimeout(r, 20));
         assert.ok(cmds.includes('tag Work1 remove aip_direct')); assert.deepStrictEqual([svc.settings.directPickup, svc.settings.glow, svc.settings.defend], [false, false, false]);
-        // the notice on the sign-in screen: readable before login, plain text, bounded
-        fs.writeFileSync(path.join(dir, 'notice.txt'), 'Demo ready\n100.77.246.23:25570\u0007');
-        const http = require('http'), { server: srv } = createConsole({ service: svc, token: 'x'.repeat(24) });
+        // there is no sign-in screen any more (owner 2026-11-29), so no notice for it either: the route is gone, the problem list still needs the session
+        fs.writeFileSync(path.join(dir, 'notice.txt'), 'Demo ready');
+        const http = require('http'), { server: srv } = createConsole({ service: svc });
         await new Promise((r) => srv.listen(0, '127.0.0.1', r));
         const get = (p) => new Promise((res, rej) => http.get({ host: '127.0.0.1', port: srv.address().port, path: p, headers: { host: 'localhost' } }, (m) => { let d = ''; m.on('data', (x) => (d += x)); m.on('end', () => res([m.statusCode, d])); }).on('error', rej));
-        const [st, body] = await get('/api/notice');
-        assert.strictEqual(st, 200); assert.strictEqual(JSON.parse(body).text, 'Demo ready\n100.77.246.23:25570');
-        assert.strictEqual((await get('/api/problems'))[0], 401, 'the problem list needs the login');
-        fs.rmSync(path.join(dir, 'notice.txt')); assert.strictEqual(JSON.parse((await get('/api/notice'))[1]).text, '');
+        assert.strictEqual((await get('/api/notice'))[0], 401, 'no notice route: only the session answers');
+        assert.strictEqual((await get('/api/problems'))[0], 401, 'the problem list needs the session');
+        assert.strictEqual((await get('/api/session'))[0], 200, 'the session needs nothing else');
         srv.close(); await svc.stop();
     });
     await test('escalation: the request is built in the closed form the router validates; decisions for other requests are refused', () => {

@@ -34,9 +34,8 @@ def note(name, ok, detail=''):
 
 class Console:
     def __init__(self):
-        token = open(f'{DEMO}/console-data/console.token').read().strip()
         self.cookie, self.csrf = None, None
-        r = self.call('POST', '/api/login', {'token': token}, raw=True)
+        r = self.call('GET', '/api/session', raw=True)            # no token any more (2026-11-29): the network is the key
         self.cookie = r[1].split(';')[0]
         self.csrf = r[0]['csrf']
 

@@ -98,3 +98,5 @@ tests/test_ci_history_pure.js
 tests/test_ci_route_pure.js
 tests/test_t26_fixtures_kept_pure.js
 tests/test_pit_stairdown_pure.js
+tests/test_work_hub_pure.js
+tests/test_run_names_pure.js

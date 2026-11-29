@@ -3,7 +3,7 @@
 function jobsPage() {
     const box = h('div'); let open = Keep.get('jobs.open'), detail = null; const jobRange = {};          // the job whose details were open is opened again
     async function loadDetail() { if (!open) return; try { detail = await api('GET', `/api/jobs/${open}`); } catch (_) { detail = null; } }
-    setInterval(async () => { if (session.csrf && open && currentPage === 'jobs') { await loadDetail(); render(); } }, 4000);
+    setInterval(async () => { if (session.ready && open && currentPage === 'jobs') { await loadDetail(); render(); } }, 4000);
     function render() {
         if (!S) return;
         if (document.activeElement && box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;      // typing in a bot-number box: do not redraw under the cursor

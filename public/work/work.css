@@ -138,3 +138,11 @@ body.kiosk .btn, body.kiosk .tab { min-height:40px; } body.kiosk input:not([type
 .snap-thumb { width: 96px; height: auto; image-rendering: pixelated; cursor: zoom-in; border: 1px solid var(--border, #ccc); }
 .snap-full { max-width: 100%; height: auto; image-rendering: pixelated; }
 .scroll-x { overflow-x:auto; }                                    /* the CI page (TASK-20261125-080): a wide history table scrolls inside its panel */
+
+/* one console for every world (2026-11-29): the world picker in the top bar; the CI and Snapshots pages' names and strips */
+.world-pick { display:inline-flex; align-items:center; gap:6px; } .world-pick select { max-width:300px; }
+.pill.error { background:var(--bad); color:#fff; } .pill.ok { background:var(--ok); color:#fff; } .pill.warn { background:var(--warn); color:#fff; }
+.run-name { font-weight:600; max-width:46ch; overflow-wrap:anywhere; }
+.tbl th.clickable { cursor:pointer; } .tbl th.clickable:hover { color:var(--accent); }
+.strip { display:inline-block; width:12px; height:22px; border-radius:2px; background:var(--chip); } .strip.ok { background:var(--ok); } .strip.error { background:var(--bad); }
+.snap-run { display:flex; flex-direction:column; gap:4px; } .snap-more { align-self:flex-start; }

@@ -7,7 +7,7 @@ const path = require('path');
 const http = require('http');
 const { EventEmitter } = require('events');
 const { WorkService } = require('../src/work/service');
-const { createConsole, loadToken, hostAllowed } = require('../src/work/console');
+const { createConsole, hostAllowed } = require('../src/work/console');
 const bp = require('../src/work/jobs/blueprint');
 
 setTimeout(() => { console.error('test watchdog: still running after 60 s'); process.exit(2); }, 60000).unref();
@@ -17,10 +17,7 @@ function test(name, fn) { console.log(`--- test: ${name} ---`); return Promise.r
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wcon-'));
     const factory = (name) => { const b = new EventEmitter(); Object.assign(b, { entity: { position: { x: 1, y: 70, z: 2 } }, inventory: { items: () => [], emptySlotCount: () => 30 } }); b.quit = () => {}; setTimeout(() => b.emit('spawn'), 5); return b; };
     const service = new WorkService({ dataDir: dir, factory, envFactory: () => ({}) });
-    const tokFile = path.join(dir, 'console.token');
-    const token = loadToken(tokFile);
-    const mode = fs.statSync(tokFile).mode & 0o777;
-    const { server } = createConsole({ service, token });
+    const { server } = createConsole({ service });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const port = server.address().port;
 
@@ -38,8 +35,7 @@ function test(name, fn) { console.log(`--- test: ${name} ---`); return Promise.r
     }
     let cookie, csrf;
 
-    await test('token file is private; the page is public, every API route needs the session', async () => {
-        assert.strictEqual(mode, 0o600); assert.ok(token.length >= 48);
+    await test('the page is public, every API route needs the session (there is no token and no login: owner 2026-11-29)', async () => {
         const page = await call('GET', '/'); assert.strictEqual(page.status, 200);
         assert.match(page.headers['content-security-policy'], /default-src 'none'.*script-src 'self'/); assert.strictEqual(page.headers['x-content-type-options'], 'nosniff');
         for (const [m, u] of [['GET', '/api/state'], ['GET', '/api/players'], ['POST', '/api/bots'], ['GET', '/api/structures'], ['DELETE', '/api/bots/Abc'], ['GET', '/api/surface?x=1&z=1']]) {
@@ -50,21 +46,18 @@ function test(name, fn) { console.log(`--- test: ${name} ---`); return Promise.r
         assert.strictEqual((await call('GET', '/work.js')).status, 200);
     });
 
-    await test('login: wrong token refused (and throttled), right token gives a strict cookie and a CSRF value', async () => {
-        const bad = await call('POST', '/api/login', { body: { token: 'x'.repeat(48) } }); assert.strictEqual(bad.status, 401);
-        assert.strictEqual((await call('POST', '/api/login', { body: { token: 5 } })).status, 401);
-        const ok = await call('POST', '/api/login', { body: { token } });
-        assert.strictEqual(ok.status, 200);
-        const sc = ok.headers['set-cookie'][0]; assert.match(sc, /HttpOnly/); assert.match(sc, /SameSite=Strict/); assert.ok(!sc.includes(token));
+    await test('the session comes from the network alone: a strict cookie and a CSRF value, no login route and no token file', async () => {
+        for (const u of ['/api/login', '/api/logout', '/api/notice']) assert.ok([401, 404].includes((await call('POST', u, { body: { token: 'x' } })).status), `${u} is gone`);
+        const ok = await call('GET', '/api/session');
+        assert.strictEqual(ok.status, 200); assert.strictEqual(ok.json.via, 'network');
+        const sc = ok.headers['set-cookie'][0]; assert.match(sc, /HttpOnly/); assert.match(sc, /SameSite=Strict/);
         cookie = sc.split(';')[0]; csrf = ok.json.csrf;
         assert.strictEqual((await call('GET', '/api/state', { cookie })).status, 200);
-        for (let i = 0; i < 9; i++) await call('POST', '/api/login', { body: { token: 'nope' + i } });
-        assert.strictEqual((await call('POST', '/api/login', { body: { token } })).status, 429, 'locked out after repeated failures');
-        // the lockout is per address and time bound; the test restarts the console to continue
+        assert.ok(!fs.existsSync(path.join(dir, 'console.token')), 'no token file is written');
     });
 
-    server.close();                                                            // a second console (fresh throttle table), same service
-    const c2 = createConsole({ service, token }); const s2 = c2.server; await new Promise((r) => s2.listen(0, '127.0.0.1', r)); const p2 = s2.address().port;
+    server.close();                                                            // a second console, same service
+    const c2 = createConsole({ service }); const s2 = c2.server; await new Promise((r) => s2.listen(0, '127.0.0.1', r)); const p2 = s2.address().port;
     const call2 = (m, u, o = {}) => new Promise((resolve, reject) => {
         const data = o.body !== undefined ? JSON.stringify(o.body) : o.raw !== undefined ? o.raw : null;
         const h = { Host: o.host || `127.0.0.1:${p2}`, ...(data !== null ? { 'Content-Type': o.type || (o.raw !== undefined ? 'application/octet-stream' : 'application/json'), 'Content-Length': Buffer.byteLength(data) } : {}), ...(o.headers || {}) };
@@ -72,7 +65,7 @@ function test(name, fn) { console.log(`--- test: ${name} ---`); return Promise.r
         const req = http.request({ host: '127.0.0.1', port: p2, path: u, method: m, headers: h }, (res) => { const ch = []; res.on('data', (c) => ch.push(c)); res.on('end', () => { const buf = Buffer.concat(ch); let j = null; try { j = JSON.parse(buf.toString()); } catch (_) { /* binary */ } resolve({ status: res.statusCode, json: j, buf, headers: res.headers }); }); });
         req.on('error', reject); if (data !== null) req.write(data); req.end();
     });
-    const login = await call2('POST', '/api/login', { body: { token } }); cookie = login.headers['set-cookie'][0].split(';')[0]; csrf = login.json.csrf;
+    const login = await call2('GET', '/api/session'); cookie = login.headers['set-cookie'][0].split(';')[0]; csrf = login.json.csrf;
     const A = { cookie, csrf };
 
     await test('writes need the CSRF header, the same Origin, JSON; Host must be local; bodies are bounded', async () => {
@@ -186,12 +179,7 @@ function test(name, fn) { console.log(`--- test: ${name} ---`); return Promise.r
         assert.strictEqual((await call2('DELETE', '/api/structures/cube', A)).status, 200);
     });
 
-    await test('logout ends the session', async () => {
-        assert.strictEqual((await call2('POST', '/api/logout', A)).status, 200);
-        assert.strictEqual((await call2('GET', '/api/state', A)).status, 401);
-    });
-
-    // No token (the default since 2026-11-10): loopback / tailnet get a session from GET /api/session; anything that came through a proxy needs Access.
+    // Never a token: loopback / tailnet get a session from GET /api/session; anything that came through a proxy needs Access.
     const c3 = createConsole({ service }); const s3 = c3.server; await new Promise((r) => s3.listen(0, '127.0.0.1', r)); const p3 = s3.address().port;
     const call3 = (m, u, o = {}) => new Promise((resolve, reject) => {
         const data = o.body !== undefined ? JSON.stringify(o.body) : null;
@@ -202,7 +190,7 @@ function test(name, fn) { console.log(`--- test: ${name} ---`); return Promise.r
     });
     await test('no token: the network is the key, a proxied request is refused without Access', async () => {
         assert.strictEqual((await call3('GET', '/api/state')).status, 401, 'no session yet');
-        assert.strictEqual((await call3('POST', '/api/login', { body: { token: 'x' } })).status, 401, 'no login route without a token');
+        assert.strictEqual((await call3('POST', '/api/login', { body: { token: 'x' } })).status, 401, 'no login route: nothing to sign in to');
         const ses = await call3('GET', '/api/session'); assert.strictEqual(ses.status, 200); assert.strictEqual(ses.json.via, 'network');
         const ck = ses.headers['set-cookie'][0].split(';')[0]; assert.match(ses.headers['set-cookie'][0], /HttpOnly; SameSite=Strict/);
         assert.strictEqual((await call3('GET', '/api/state', { cookie: ck })).status, 200);

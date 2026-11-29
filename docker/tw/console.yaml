@@ -1,0 +1,35 @@
+# The ONE work console (owner 2026-11-29): a thin hub (src/work/hub) in front of the per-world consoles, so one browser tab switches between the creative world, the survival world and a test world.
+# The page, the CI history and the stuck snapshots are served here; every other request goes to the chosen world's console (its own process: game speed, temporary block and watchdog are per process) over the compose
+# networks. The world consoles publish no port any more; this is the only door: the tailnet address (docker publishes past ufw: check `ss -ltn` after a change), no token, no login (the network decides).
+# Started by scripts/t26/console.sh up. The test world's console is optional (scripts/t26/console.sh test N): while it is not running the world list shows it as offline.
+name: fabric121-console
+
+services:
+  hub:
+    image: ${NODE_IMG:?use scripts/t26/console.sh}
+    container_name: fabric121-console
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+    working_dir: /app
+    mem_limit: 256m
+    cpus: 0.5
+    entrypoint: ["node", "src/work/hub.js"]
+    environment:
+      HUB_WORLDS: >-
+        [{"id":"creative","label":"Creative","url":"http://fabric121-console-creative:3020"},
+         {"id":"survival","label":"Survival (Hard)","url":"http://fabric121-console-survival-hard:3020"},
+         {"id":"test","label":"Test world","url":"http://fabric121-console-test:3020"}]
+      WORK_BIND: 0.0.0.0           # inside the container; published on the tailnet address only
+      WORK_PORT: "3020"
+      WORK_STUCK_DIR: /stuck
+      WORK_CI_DIR: /ci
+    volumes:
+      - ${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}:/app:ro
+      - /mnt/data/forgeaip-play/t26/out/stuck:/stuck:ro
+      - /mnt/data/forgeaip-play/t26/out/ci:/ci:ro
+    networks: [creative, survival]
+    ports: [ "100.77.246.23:3034:3020" ]
+
+networks:
+  creative: { name: fabric121-worlds_default, external: true }
+  survival: { name: fabric121-survival_default, external: true }
