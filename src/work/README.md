@@ -72,6 +72,8 @@ escalation.js  request to the DPOD router (not wired into any job)
 | a new HTTP route | `web/routes/*.js` (one file per area) and its test in `tests/test_work_console_pure.js` |
 | authentication (none: network / Cloudflare Access), sessions, security headers of a world's console | `web/server.js`, `web/http.js`, `web/access.js` |
 | the ONE console: the world picker, the proxy to each world's console, CI and Snapshots from the shared folders | `hub/server.js` (+ `hub/main.js`, `hub.js`), `public/work/work.js` (picker), `docker/tw/console.yaml`, `scripts/t26/console.sh` ([WORK-CONSOLE-v1](../../docs/implemented/WORK-CONSOLE-v1.md) v25) |
+| what the router chose, what each expert returned, what the policies cost (the Brain page) | `src/debug/brain.js` (trace), hooks in `src/stack/router.js`, `bot/env.js` (`travel`, `nav`, `useExpert`), `jobs/pit_expert.js`, the three `experts/*/policy.js`; `web/routes/brain.js`, `public/work/page_brain.js` |
+| which worlds exist, their ports and load for other systems | the registry `scripts/t26/worlds.sh` (docs/implemented/WORLDS-REGISTRY-v1.md), `docker/tw/ports.json`, `hub/server.js` (`/api/worlds`, `/metrics`) |
 | the names of CI runs and snapshot runs | `src/debug/names.js` (wording), `scripts/ci/history.js` (CI), `meta.json` in `src/debug/stuck.js` (snapshots), `web/routes/ci.js`, `web/routes/stuck.js` |
 | the page | `public/work/page_<name>.js` (one per page), shared pieces in `ui.js` and `widgets.js` |
 
