@@ -111,7 +111,7 @@ passed/total, the result JSON, per file name, size, sha256, date):
 | CI (`RUN` = `ci-...`, docs/implemented/CI-v1.md) | the two newest **passing** runs of the pit tests (`mine_a`, `mine_b`) and of the movement tests (`move_a`, `move_b`); every other CI replay is deleted. CI runs never replace a non-CI best (their tests are shortened) |
 | a negative control (`CONTROL=...`), a script without a report | never |
 
-Disk cap 20 GB for the folder: unindexed files go first (oldest first), then the oldest kept runs.
+Disk cap 20 GB for the folder: unindexed files go first (oldest first), then a CI group's older replays. A test's best and a CI group's newest replay are never removed by the cap, so the folder can stay over 20 GB for a while rather than end with no replay (owner, 2026-11-30). Size: a file is zip-compressed packets (`.mcpr`), not video. Most of a short file is the bot's view distance of chunks sent at the start: in the 30 s `move_a` file (2.5 MB, 18 MB unpacked) 92 % is chunk-data packets (`0x27`) in the first 5 s. After that it is about 2 KB/s for a bot that stands still and 80-120 KB/s for one that walks into new chunks. Each bot has its own file, so a crew of 8 stores the site's chunks 8 times.
 
 **Viewing on the PC.** Copy a file (`scp` through `ssh-vps.i-yuki.com`, or the tailnet) into the client's `replay_recordings` folder of a Minecraft **1.21.1** instance with ReplayMod
 (Fabric) or Flashback, then open it from the ReplayMod menu; one file is one bot, the camera can leave the bot. The video's best runs: `jq '.entries[] | {kind, test, run, verdict, files: [.files[].name]}' /mnt/data/forgeaip-play/t26/replays/index.json`.

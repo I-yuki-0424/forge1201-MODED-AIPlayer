@@ -75,7 +75,13 @@ assert.ok(d.remove.includes('ancient.mcpr'), 'a stray older than 6 h goes');
 assert.ok(d.remove.includes('lost.mcpr') && d.remove.includes('raw/w1/players/A/x.mcpr'), 'the cap removes strays first');
 assert.ok(d.kept && !d.remove.some((n) => /-(old|mid)-/.test(n)), `18 GB of kept files fit under 20 GB: none removed (${d.remove})`);
 d = K.decide(big, run({ run: 'new', test: 'move_b', size: 6 * GB }), [], clock);
-assert.ok(d.remove.includes(K.fileName('place_b', 'old', 1, 'Bot')) && !d.remove.includes(K.fileName('mine_a', 'mid', 1, 'Bot')), 'over the cap: the oldest kept entry goes, the next one stays');
+// over the cap with nothing but each test's best: nothing of them goes, the folder stays over the cap (owner 2026-11-30: never no replay left); the old rule removed place_b's best
+assert.ok(d.kept && !d.remove.some((n) => /-(old|mid|new)-/.test(n)), `a test's best is never removed by the cap (${d.remove})`);
+assert.ok(d.over && d.totalBytes > K.DEFAULTS.capBytes, 'over the cap, and said so');
+// older CI replays of a group do go (oldest first) while the group's newest stays
+const cis = { v: 1, entries: [1, 2, 3].map((k) => ({ ...run({ run: `ci-1130-010${k}-abcdef12-fixed`, test: 'mine_b', size: 8 * GB, date: k }), kind: 'ci', group: 'pit' })) };
+d = K.decide(cis, run({ run: 'x', test: 'place_b', size: 1 * GB }), [], clock);
+assert.ok(d.remove.some((n) => /ci-1130-0101/.test(n)) && !d.remove.some((n) => /ci-1130-0103/.test(n)), `the oldest CI replay goes, the newest stays (${d.remove})`);
 assert.ok(d.totalBytes <= K.DEFAULTS.capBytes);
 
 // --- names are file-name safe

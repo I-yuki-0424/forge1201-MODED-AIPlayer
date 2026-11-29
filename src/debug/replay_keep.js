@@ -6,7 +6,7 @@
 //   - a CI run (RUN starts with "ci-") never competes with those (its tests are shortened); a PASSING CI run of a pit test (mine_a, mine_b) or a movement test (move_a, move_b) is kept,
 //     the two newest per group; every other CI replay is deleted
 //   - a negative control (CONTROL=noop ...) or a run without a report is never kept
-//   - a disk cap over everything under the replay folder: files of no index entry (left by a harness that was killed) go first, oldest first, then the oldest kept entries
+//   - a disk cap over everything under the replay folder: files of no index entry (left by a harness that was killed) go first, oldest first, then older CI replays of a group; never a test's best or a group's newest (over the cap the folder stays over)
 //   - files of no index entry older than `strayMs` go in any case
 
 const REQUIRED = { move_a: 1, move_b: 0.8, mine_a: 0.9, mine_b: 1, place_a: 1, place_b: 1, place_c: 0.5, build_t: 1 };     // the rates each test needs (TEST-WORLDS-T26, place_c: its own 50 %)
@@ -88,9 +88,17 @@ function decide(index, cand, strays = [], now = Date.now(), opts = {}) {
     left = left.filter((s) => now - (s.date || 0) <= o.strayMs).sort((a, b) => (a.date || 0) - (b.date || 0));
     let total = entries.reduce((s, e) => s + sizeOf(e), 0) + left.reduce((s, x) => s + (x.size || 0), 0);
     while (total > o.capBytes && left.length) { const s = left.shift(); remove.push(s.name); total -= s.size || 0; }
+    // then the older CI replays of a group (oldest first), never the newest of a group and never a test's best: over the cap the folder stays over it (the owner, 2026-11-30:
+    // a short excess is fine, a cap that leaves no replay is not)
     entries.sort((a, b) => (a.date || 0) - (b.date || 0));
-    while (total > o.capBytes && entries.length) { const e = entries.shift(); drop(e); total -= sizeOf(e); if (e.run === c.run && e.world === c.world) { kept = false; why += '; removed again by the disk cap'; } }
-    return { index: { v: 1, entries }, remove: [...new Set(remove)], kept, why, totalBytes: total };
+    const last = (e) => e.kind !== 'ci' || !entries.some((q) => q !== e && q.kind === 'ci' && q.group === e.group && (q.date || 0) > (e.date || 0));
+    for (const e of [...entries]) {
+        if (total <= o.capBytes) break;
+        if (last(e)) continue;
+        drop(e); entries = entries.filter((q) => q !== e); total -= sizeOf(e);
+        if (e.run === c.run && e.world === c.world) { kept = false; why += '; removed again by the disk cap'; }
+    }
+    return { index: { v: 1, entries }, remove: [...new Set(remove)], kept, why, totalBytes: total, over: total > o.capBytes };
 }
 
 /** The file names in a zip (its central directory); null when the buffer's tail holds no valid end record. `tail` = the last bytes of the file, `size` its full length. */
