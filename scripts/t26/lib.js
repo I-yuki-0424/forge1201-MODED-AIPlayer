@@ -157,6 +157,16 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
     CURRENT_DIFFICULTY = diff; console.log(`[t26] difficulty ${diff}, profile ${PROFILE}, temporary block ${TEMP_BLOCK}`);
     // FALL_GUARD=0: the work service's fall guard off for one run (an A/B of the guard; never evidence of a pass)
     const svc = await L.openService(shared, names, { teleport: 'off', tempBlock: TEMP_BLOCK, ...(process.env.FALL_GUARD === '0' ? { fallGuard: false } : process.env.FALL_GUARD === '1' ? { fallGuard: true } : {}), ...settings });
+    // the console of this test world lists these bots as harness bots and shows their brain events (src/debug/harness_feed.js): a roster and an events file under /out/brain/w<N>/,
+    // which scripts/t26/console.sh test N mounts read-only. BRAIN_OUT=<dir> writes elsewhere, BRAIN_OUT=0 not at all; without /out (not run by run.sh) nothing is written.
+    const feedBase = process.env.BRAIN_OUT === '0' ? null : process.env.BRAIN_OUT || (WORLD && fs.existsSync('/out') ? `/out/brain/w${WORLD}` : null);
+    if (feedBase) {
+        try {
+            const feed = require('../../src/debug/harness_feed').startFeed(svc, { base: feedBase, run: RUN, script: require('path').basename(process.argv[1] || 'harness'), world: WORLD });
+            const stopF = svc.stop.bind(svc); svc.stop = async (...a) => { feed.stop(); return stopF(...a); };
+            process.once('exit', () => { try { feed.stop(); } catch (_) { /* exiting */ } });
+        } catch (e) { console.log(`[t26] no brain feed: ${e.message}`); }
+    }
     // the two-per-bot measure of the work registry, once a second of wall time (TASK-20261125-075; Temps.sample), printed when the service stops
     if (svc.temps && typeof svc.temps.sample === 'function') {
         const iv = setInterval(() => { try { svc.temps.sample(1); } catch (_) { /* a measure only */ } }, 1000); iv.unref();

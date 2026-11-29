@@ -103,3 +103,4 @@ tests/test_run_names_pure.js
 tests/test_brain_pure.js
 tests/test_ports_pure.js
 tests/test_build_stall_pure.js
+tests/test_work_harness_feed_pure.js

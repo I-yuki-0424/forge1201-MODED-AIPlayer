@@ -29,12 +29,16 @@ class ViewsPart {
     }
     jobDetail(id) { return this._jobView(this._job(id), true); }
 
+    /** The bots a test harness runs on this world (src/debug/harness_feed.js): read-only, while its heartbeat is fresh; a name this console has itself is its own. */
+    harnessBots() { return this.harness ? this.harness.bots(Date.now(), new Set(this.bots.keys())) : []; }
+
     status() {
         return {
             now: Date.now(), uptime: Date.now() - this.started, server: { host: this.o.host, port: this.o.port }, settings: this.settings,
             rcon: !!this.o.rcon, temps: this.temps.counts(), kit: this.o.kit, maxBots: this.o.maxBots, map: this.maps.available, problems: this.problems.list.length,
             bots: [...this.bots.values()].filter((b) => !b.removed).map((b) => this._botView(b)),
             jobs: [...this.jobs.values()].map((j) => this._jobView(j)),
+            harness: this.harnessBots(),
             log: this.log.filter((e) => e.level !== 'debug').slice(-60),
         };
     }

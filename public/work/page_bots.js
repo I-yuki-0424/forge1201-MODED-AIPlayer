@@ -4,6 +4,7 @@ function botsPage() {
     // the ticked bots, the bot in the detail pane, its tab and the filters are kept for the next visit (ui.js Keep)
     const selection = new KeptSet('bots.selection'); let focus = Keep.get('bots.focus'), tab = Keep.get('bots.tab', 'commands'), filterText = '', stateFilter = '';
     const remember = () => { Keep.set('bots.focus', focus); Keep.set('bots.tab', tab); };
+    const harnessBox = h('div', {});
     const tableBox = h('div', { class: 'table-wrap' }), bulk = h('span', { class: 'row tight' }), detail = h('div', { class: 'detail-pane' });
     const filter = h('input', { class: 'search', placeholder: 'Filter bots', oninput: (e) => { filterText = e.target.value.toLowerCase(); render(); } });
     const stateSel = h('select', { class: 'sel', onchange: (e) => { stateFilter = e.target.value; render(); } }, [['', 'All states'], ['online', 'online'], ['offline', 'offline'], ['connecting', 'connecting']].map(([v, t]) => h('option', { value: v, text: t })));
@@ -47,8 +48,17 @@ function botsPage() {
         const box = h('div'); api('GET', `/api/bots/${b.name}`).then((d) => box.replaceChildren(h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['When', 'Command', 'Result', 'Time'].map((x) => h('th', { text: x })))), h('tbody', {}, (d.history.length ? d.history : []).map((x) => h('tr', {}, h('td', { text: ago(x.at) + ' ago' }), h('td', { class: 'mono small', text: `${x.name} ${JSON.stringify(x.args)}` }), h('td', { text: `${x.status}${x.reason ? ' (' + x.reason + ')' : ''}` }), h('td', { text: `${(x.ms / 1000).toFixed(1)} s` })))), d.history.length ? null : h('p', { class: 'muted', text: 'No commands sent yet.' })))).catch((e) => box.append(h('p', { class: 'err-line', text: e.message })));
         return box;
     }
+    // the bots a test harness runs on this world (another process: src/debug/harness_feed.js): read-only, no action reaches them; their decisions are on the Brain page
+    function renderHarness() {
+        const hb = (S && S.harness) || [];
+        harnessBox.replaceChildren(hb.length ? panel(`Harness bots (${hb.length}, read-only: started by a test run)`, h('div', { class: 'scroll-x' }, h('table', { class: 'tbl' },
+            h('thead', {}, h('tr', {}, ['Bot', 'State', 'Job', 'Command', 'Run', 'Script', 'Started', 'Heartbeat'].map((x) => h('th', { text: x })))),
+            h('tbody', {}, hb.map((b) => h('tr', {}, h('td', { text: b.name }), h('td', {}, [stateDot(b.state), ` ${b.state}`]), h('td', { text: b.job || '-' }), h('td', { text: b.cmd ? `${b.cmd} · ${b.cmdStatus || ''}` : '-' }),
+                h('td', { class: 'mono small', text: b.run }), h('td', { class: 'mono small', text: b.script || '' }), h('td', { class: 'small', text: `${ago(b.started)} ago` }), h('td', { class: 'small', text: `${ago(b.at)} ago` }))))))) : null);
+    }
     function render() {
         if (!S) return;
+        renderHarness();
         tableBox.replaceChildren(botTable(S.bots, { selection, filter: (b) => (!filterText || b.name.toLowerCase().includes(filterText)) && (!stateFilter || b.state === stateFilter), onRow: (n) => { if (n) { focus = n; if (tab === 'commands') tab = 'summary'; remember(); } renderTabs(); render(); } }));
         const sel = [...selection].filter((n) => S.bots.some((b) => b.name === n));
         bulk.replaceChildren(h('span', { class: 'muted small', text: sel.length ? `${sel.length} selected` : 'Select bots to act on several at once' }),
@@ -58,6 +68,7 @@ function botsPage() {
     const el = h('div', { class: 'grid-12' },
         h('div', { class: 'span-12' }, h('div', { class: 'toolbar' }, filter, stateSel, h('span', { class: 'grow' }), bulk, h('button', { class: 'btn primary', onclick: addBots }, icon('plus', 14), ' Add bots'))),
         h('div', { class: 'span-12' }, panel('Bots', tableBox)),
+        h('div', { class: 'span-12' }, harnessBox),
         h('div', { class: 'span-12' }, panel('Details', [tabs, tabBody], { cls: 'detail' })));
     let lastKey = '';
     return {

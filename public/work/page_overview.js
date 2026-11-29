@@ -15,7 +15,7 @@ function overviewPage() {
             const on = s.bots.filter((b) => b.state === 'online').length, jobs = s.jobs.filter((j) => ACTIVE.includes(j.state)), done = jobs.reduce((n, j) => n + j.progress.done, 0), total = jobs.reduce((n, j) => n + j.progress.total, 0);
             const rate = HIST.t.length > 3 ? Math.max(0, (HIST.done[HIST.done.length - 1] - HIST.done[0]) / ((HIST.t[HIST.t.length - 1] - HIST.t[0]) / 60000)) : 0;
             tiles.replaceChildren(
-                tile('Bots online', `${on} / ${s.bots.length}`, `${s.bots.filter((b) => b.working).length} on jobs`, spark(HIST.online, { color: '#73bf69' })),
+                tile('Bots online', `${on} / ${s.bots.length}`, `${s.bots.filter((b) => b.working).length} on jobs${s.harness && s.harness.length ? ` · ${s.harness.length} harness bots` : ''}`, spark(HIST.online, { color: '#73bf69' })),
                 tile('Players', String(players.filter((p) => !p.bot).length), players.filter((p) => !p.bot).map((p) => p.name).join(', ') || (s.rcon ? 'nobody online' : 'RCON off')),
                 tile('Jobs running', String(s.jobs.filter((j) => j.state === 'running').length), `${jobs.length} open · ${s.jobs.length} total`),
                 tile('Rows done', total ? `${Math.round(100 * done / total)} %` : '-', total ? `${fmt(done)} of ${fmt(total)}` : 'no open job', spark(HIST.done, { color: '#ff9830' })),

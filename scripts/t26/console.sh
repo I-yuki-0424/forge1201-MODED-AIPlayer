@@ -35,11 +35,12 @@ test)
   . "$TW_HOME/.env"
   NM=(); [ "$TW_REPO" = "$SELF" ] || NM=(-v "$SELF/node_modules":/app/node_modules:ro)            # a clone of the commit under test has no modules of its own (as scripts/t26/run.sh)
   docker rm -f "$CN" >/dev/null 2>&1 || true
+  HD="$TW_HOME/out/brain/w$N"; mkdir -p "$HD"             # the harness's bots on this world (src/debug/harness_feed.js: scripts/t26/run.sh writes /out/brain/wN), read-only here
   docker run -d --name "$CN" --restart no --network "$TW_NET" --memory 1g --cpus 1 --entrypoint node -w /app --tmpfs /work:rw,size=128m \
     --label ai.forgeaip.world="test$N" --label ai.forgeaip.role=console --label ai.forgeaip.kind=test --label ai.forgeaip.slot="$N" --label ai.forgeaip.game-port="$TW_PORT" \
-    -v "$TW_REPO":/app:ro "${NM[@]}" -v "$TW_VOL":/world:ro -v /mnt/data/forgeaip/mc-assets:/mc-assets:ro \
+    -v "$TW_REPO":/app:ro "${NM[@]}" -v "$TW_VOL":/world:ro -v /mnt/data/forgeaip/mc-assets:/mc-assets:ro -v "$HD":/harness:ro \
     -e MC_HOST=mc -e MC_PORT=25565 -e "MC_VERSION=$TW_BOT" -e BOT_REGISTRY=vanilla -e BOT_MOD_TABLE=/work/none.json -e RCON_HOST=mc -e RCON_PORT=25575 -e "RCON_PASSWORD=$RCON_PASSWORD" \
-    -e NODE_OPTIONS=--max-old-space-size=768 -e WORK_DATA=/work -e WORK_BIND=0.0.0.0 -e WORK_PORT=3020 -e WORK_MAX_BOTS=24 -e WORK_WORLD=/world/world -e WORK_ASSETS=/mc-assets -e "WORK_MC_VERSION=$TW_MC" \
+    -e NODE_OPTIONS=--max-old-space-size=768 -e WORK_DATA=/work -e WORK_BIND=0.0.0.0 -e WORK_PORT=3020 -e WORK_MAX_BOTS=24 -e WORK_WORLD=/world/world -e WORK_ASSETS=/mc-assets -e "WORK_MC_VERSION=$TW_MC" -e WORK_HARNESS_DIR=/harness \
     -e TEMP_BLOCK=pumpkin -e "GAME_SPEED=$("$TW_REPO/scripts/t26/speed.sh" "$N" 2>/dev/null || echo 1)" "$NODE_IMG" src/work/console.js >/dev/null
   docker network connect "$TW_NET" fabric121-console 2>/dev/null || true       # the hub reaches the console by its name on the test world's network
   SEED=$("$TW_REPO/scripts/t26/rcon.sh" "$N" seed 2>/dev/null | grep -o -- '-\?[0-9]\{4,\}' | head -1 || true)

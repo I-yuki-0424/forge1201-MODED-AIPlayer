@@ -57,6 +57,7 @@ class WorkService extends EventEmitter {
         });
         // ^ the blocks the bots placed that are not part of a build (seals, pillars, bridges ...), shared by every bot and kept across restarts (bot/temps.js); a bot takes away only its own
         this.bots = new Map();            // name -> record
+        this.harness = this.o.harness || null;   // a HarnessFeed (src/debug/harness_feed.js): the bots another process (a test harness) runs on this world, read-only
         this.jobs = new Map();            // id -> job
         this.log = [];
         this.settings = { autoKit: false, retireWorn: true, scripts: true, resumeJobs: true, defend: true, glow: true, directPickup: true, discardWorn: true, reflex: true, forceFall: false, forceKill: false, autoRepair: true, endDump: true, bedrockExploit: false, rawCommands: false, stackJobs: true, endDumpEnder: { left: 'white', middle: 'white', right: 'white' }, teleport: 'off', tempBlock: '', unpackBoxes: false, reachChunks: 50, experts: true, router: true, move3: true, pitExpert: true, toolPolicy: { wooden: 'use_up', stone: 'use_up', iron: 'use_up', golden: 'use_up', diamond: 'keep', netherite: 'keep' }, display: { on: true, paths: true, lanes: true, tags: true } };      // retireWorn: a nearly broken tool counts as no tool; scripts: recovery scripts (missing tool) on
