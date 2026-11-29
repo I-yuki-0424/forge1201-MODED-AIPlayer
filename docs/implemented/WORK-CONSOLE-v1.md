@@ -768,3 +768,15 @@ Tests: `tests/test_work_hub_pure.js` (10), `tests/test_run_names_pure.js`, the c
 **Test worlds, discovery, ports.** The hub reads the worlds registry (docs/implemented/WORLDS-REGISTRY-v1.md): creative, survival and test worlds 1-9 each with their own console (`up.sh N` starts it), listed in slot order with their load; `/metrics` for the dashboard; the Minecraft game range 25620-25639 and the console range 3030-3039 are reserved (`docker/tw/ports.json`, `scripts/t26/ports.sh check`).
 **Brain page.** The router's decisions, the walkers' and experts' results and the learned policies' inference load, live (WORLDS-REGISTRY-v1 section 5). **Icons.** Every page has its own: Place `brick`, Litematica `blueprint`, Jobs `clipboard`, CI `pulse`, Brain `cpu` (CI and Jobs shared `list`, Place and Structures `box`, Pits and Litematica `layers`).
 
+
+## v27 (2026-11-30, `TASK:20261129-085`): the test harness's bots are bots, not players
+
+Owner's report: on a test world the bots of a test run (`scripts/t26/run.sh N <test>.js`, its own WorkService in its own process) were listed as players and their decisions were not on the Brain page.
+**Hand-off by file, not by network** (`src/debug/harness_feed.js`): the harness writes, the console reads; the harness opens no listener and the console no route into it. `scripts/t26/lib.js` `open()` starts the
+writer under `/out/brain/w<N>/<run>-<pid>/` (`BRAIN_OUT=<dir>` elsewhere, `BRAIN_OUT=0` off; nothing without `/out`): `roster.json` (bots, state, job, command, script, pid, start, a heartbeat every 5 s, `ended` at
+stop; tmp + rename) and `events.jsonl` (every brain event of the process, flushed every second; past 1 MB renamed to `events.jsonl.1`, so at most about 2 MB per run; run folders without a heartbeat for an hour are pruned).
+`scripts/t26/console.sh test N` mounts `/mnt/data/forgeaip-play/t26/out/brain/wN` read-only as `/harness` (`WORK_HARNESS_DIR`). The console polls only when a page asks (`/api/state`, `/api/players`, `/api/brain`), at most
+every 2 s: one `lstat` per file, then only the bytes added, never more than the last 256 KB, at most 500 events per poll (the newest kept); symbolic links are not followed.
+Every roster field and event line is matched by a closed pattern; what does not match is dropped. **Shown:** a fresh run's bots (heartbeat < 30 s, not ended) count as bots in `/api/players` (`harness: <run>`) and the
+overview, have their own read-only table on the Bots page, and their events are merged into the Brain trace marked "(harness)" (`src: h:<run>-<pid>`; a walk's layers are asked by `cid` and `src`, since cids are per process).
+**Read-only:** they are not in the console's roster, so no control route reaches them; a name the console runs itself is its own. Tests: `tests/test_work_harness_feed_pure.js`.

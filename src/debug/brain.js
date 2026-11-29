@@ -10,7 +10,7 @@ const { monitorEventLoopDelay } = require('perf_hooks');
 
 const RING = 2000, SAMPLES = 256, WINDOW_MS = 60000, DETAIL_MAX = 700;
 let seq = 0, on = process.env.BRAIN_TRACE !== '0';
-const ring = [], per = new Map(), inf = new Map(), lastByBot = new Map();
+const ring = [], per = new Map(), inf = new Map(), lastByBot = new Map(), taps = new Set();
 const started = Date.now();
 const LOOP_RES = 20;              // the histogram's timer resolution: every reading carries it (an idle loop reads about 20 ms), so it is taken off
 let loop = null; try { loop = monitorEventLoopDelay({ resolution: LOOP_RES }); loop.enable(); } catch (_) { loop = null; }
@@ -28,17 +28,19 @@ const r1 = (x) => Math.round(x * 10) / 10;
 
 /**
  * One event. e: { kind: 'router' | 'expert', name, bot?, ok, reason?, ms?, cid?, detail? }. `skip: true` is a refusal (the expert declined the case: not a failure).
+ * o.src / o.t: an event of another process (a test harness, src/debug/harness_feed.js) with its own time; it is tagged `src` and not passed to the taps.
  */
-function record(e) {
+function record(e, o = {}) {
     try {
-        const ms = Number.isFinite(e.ms) ? e.ms : 0, key = `${e.kind}/${e.name}`, t = Date.now();
+        const ms = Number.isFinite(e.ms) ? e.ms : 0, key = `${e.kind}/${e.name}`, t = Number.isFinite(o.t) ? o.t : Date.now();
         let s = per.get(key); if (!s) per.set(key, s = { kind: e.kind, name: e.name, n: 0, ok: 0, skip: 0, fail: {}, ms: 0, max: 0, samples: [], first: t, last: t });
         s.n++; s.last = t; s.ms += ms; s.max = Math.max(s.max, ms); s.samples.push(ms); if (s.samples.length > SAMPLES) s.samples.shift();
         if (e.skip) s.skip++; else if (e.ok) s.ok++; else { const k = e.reason || 'unknown'; s.fail[k] = (s.fail[k] || 0) + 1; }
         if (!on) return;
-        const ev = { seq: ++seq, t, kind: e.kind, name: e.name, bot: e.bot || null, ok: !!e.ok, skip: !!e.skip, reason: e.reason || null, ms: r1(ms), cid: e.cid || null, detail: clip(e.detail) };
+        const ev = { seq: ++seq, t, kind: e.kind, name: e.name, bot: e.bot || null, ok: !!e.ok, skip: !!e.skip, reason: e.reason || null, ms: r1(ms), cid: e.cid || null, detail: clip(e.detail), src: o.src || null };
         ring.push(ev); if (ring.length > RING) ring.shift();
-        if (ev.bot) lastByBot.set(ev.bot, ev);
+        if (ev.bot && !(lastByBot.has(ev.bot) && lastByBot.get(ev.bot).t > t)) lastByBot.set(ev.bot, ev);
+        if (!o.src) for (const f of taps) { try { f(ev); } catch (_) { /* a listener must not stop a bot */ } }
     } catch (_) { /* a trace must not stop a bot */ }
 }
 
@@ -60,14 +62,14 @@ function wrap(model, fn) {
     };
 }
 
-/** Events after `since` (a seq), newest last, filtered: { bot, kind, name, bad (only failures), cid }, at most `limit`. */
-function events({ since = 0, bot = null, kind = null, name = null, bad = false, cid = null, limit = 300 } = {}) {
+/** Events after `since` (a seq), newest last, filtered: { bot, kind, name, bad (only failures), cid, src (null: this process's own when a cid is asked, a cid is only unique per process) }, at most `limit`. */
+function events({ since = 0, bot = null, kind = null, name = null, bad = false, cid = null, src = null, limit = 300 } = {}) {
     const out = [];
     for (let i = ring.length - 1; i >= 0 && out.length < limit; i--) {
         const e = ring[i];
         if (e.seq <= since) break;
         if (bot && e.bot !== bot) continue; if (kind && e.kind !== kind) continue; if (name && e.name !== name && !String(e.name).startsWith(`${name}:`)) continue;
-        if (bad && (e.ok || e.skip)) continue; if (cid && e.cid !== cid) continue;
+        if (bad && (e.ok || e.skip)) continue; if (cid && (e.cid !== cid || e.src !== src)) continue; if (src && e.src !== src) continue;
         out.push(e);
     }
     return out.reverse();
@@ -95,8 +97,13 @@ function stats() {
 /** The last decision of each bot (what it was last seen doing in the stack). */
 function lastDecisions() { return [...lastByBot.values()].sort((a, b) => b.t - a.t); }
 
-const reset = () => { ring.length = 0; per.clear(); inf.clear(); lastByBot.clear(); seq = 0; };
+/** An event of another process (validated by the caller), tagged `src`, at its own time. */
+const ingest = (e, src) => record(e, { t: e.t, src });
+/** `fn(ev)` for every event of this process (the harness writes them to its feed); returns the function that removes it. */
+const tap = (fn) => { taps.add(fn); return () => taps.delete(fn); };
+
+const reset = () => { ring.length = 0; per.clear(); inf.clear(); lastByBot.clear(); taps.clear(); seq = 0; };
 const setOn = (v) => { on = !!v; };
 const head = () => seq;
 
-module.exports = { record, infer, wrap, events, stats, lastDecisions, reset, setOn, head, RING };
+module.exports = { record, ingest, tap, infer, wrap, events, stats, lastDecisions, reset, setOn, head, RING };

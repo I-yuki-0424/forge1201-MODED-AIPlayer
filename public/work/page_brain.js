@@ -3,6 +3,7 @@
 //   Load        the console process (CPU, memory, event-loop delay), the game server's tick time, and the learned policies' INFERENCE load (move3, route, pit: calls, ms, share of wall time)
 //   Router      what the rule router chose: for each set of unmet conditions the first step it wrote, how often and how it ended
 //   Experts     every walker and expert (walk, nav, voidnav, move3, route, legs, escape, pit.station): calls, ok, skipped (a refusal is not a failure), failures by reason, mean / p95 / max ms
+//   Harness     the events of a test harness's bots on this world (another process, src/debug/harness_feed.js) are merged in, marked "(harness)"; the figures then count them too
 //   Live        the events as they happen, filtered by bot / kind / name / failures; a click opens one with its detail and, for a walk, the layers it went through (same cid)
 // Everything from the trace is shown with textContent. Polls every 2 s while the page is open.
 function brainPage() {
@@ -16,6 +17,7 @@ function brainPage() {
     const ms = (x) => (x === null || x === undefined ? '' : `${x} ms`);
     const pct = (a, n) => (n ? `${Math.round(100 * a / n)} %` : '');
     const tile = (label, value, sub, cls = '') => h('div', { class: `tile ${cls}` }, h('div', { class: 'tile-label muted small', text: label }), h('div', { class: 'tile-value', text: value }), sub ? h('div', { class: 'muted small', text: sub }) : null);
+    const who = (e) => `${e.bot || ''}${e.src ? ' (harness)' : ''}`;           // an event of a test harness's bot (another process, src/debug/harness_feed.js)
     const fails = (o) => Object.entries(o || {}).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${k} ${n}`).join(', ');
     const table = (head, rows) => h('div', { class: 'scroll-x' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, head.map((x) => h('th', { text: x })))), h('tbody', {}, rows)));
 
@@ -47,13 +49,13 @@ function brainPage() {
         routerBox.replaceChildren(panel('Router: what it chose (the events below)', by.size || rt.length ? h('div', { class: 'stack' },
             by.size ? table(['unmet conditions → steps written', 'times', 'refused', 'mean ms'], [...by.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 14).map(([k, x]) => h('tr', {}, h('td', { class: 'mono small', text: k }), h('td', { text: String(x.n) }), h('td', { class: x.bad ? 'error' : '', text: String(x.bad) }), h('td', { text: String(Math.round(10 * x.ms / x.n) / 10) })))) : null,
             table(['router event', 'calls', 'ok', 'failed', 'main failures', 'mean', 'p95', 'max'], rt.map((e) => h('tr', { class: 'clickable', onclick: () => { nameQ.value = e.name; render(); } }, h('td', { class: 'mono', text: e.name }), h('td', { text: String(e.calls) }), h('td', { text: String(e.ok) }), h('td', { class: e.failed ? 'error' : '', text: String(e.failed) }), h('td', { class: 'small', text: fails(e.fail) }), h('td', { text: ms(e.meanMs) }), h('td', { text: ms(e.p95Ms) }), h('td', { text: ms(e.maxMs) }))))) : h('p', { class: 'muted', text: 'The router has not run yet (it takes the operator\'s commands, gather and, with the setting stackJobs, the jobs).' })));
-        lastBox.replaceChildren(last.length ? panel('Last decision of each bot', table(['bot', 'when', 'what', 'result', 'ms'], last.map((e) => h('tr', { class: 'clickable', onclick: () => { botSel.value = e.bot; buf = []; seq = 0; poll(); } }, h('td', { text: e.bot }), h('td', { class: 'small', text: `${Math.round((Date.now() - e.t) / 1000)} s ago` }), h('td', { class: 'mono', text: `${e.kind}/${e.name}` }), h('td', { class: e.ok ? 'ok' : 'error', text: e.ok ? 'ok' : e.reason || 'failed' }), h('td', { text: String(e.ms) }))))) : null);
+        lastBox.replaceChildren(last.length ? panel('Last decision of each bot', table(['bot', 'when', 'what', 'result', 'ms'], last.map((e) => h('tr', { class: 'clickable', onclick: () => { botSel.value = e.bot; buf = []; seq = 0; poll(); } }, h('td', { text: who(e) }), h('td', { class: 'small', text: `${Math.round((Date.now() - e.t) / 1000)} s ago` }), h('td', { class: 'mono', text: `${e.kind}/${e.name}` }), h('td', { class: e.ok ? 'ok' : 'error', text: e.ok ? 'ok' : e.reason || 'failed' }), h('td', { text: String(e.ms) }))))) : null);
         const nm = nameQ.value.trim(), list = buf.filter((e) => (!kindSel.value || e.kind === kindSel.value) && (!nm || e.name === nm || e.name.startsWith(`${nm}:`) || e.name.includes(nm)) && (!bad.checked || !(e.ok || e.skip))).slice(-250).reverse();
         liveBox.replaceChildren(panel(`Live events (${list.length} shown of ${buf.length} kept)`, list.length ? table(['time', 'bot', 'event', 'result', 'ms', 'detail'], list.map((e) => h('tr', { class: 'clickable', onclick: () => openEvent(e) },
-            h('td', { class: 'small mono', text: new Date(e.t).toLocaleTimeString() }), h('td', { text: e.bot || '' }), h('td', { class: 'mono', text: `${e.kind}/${e.name}` }), h('td', { class: e.ok ? 'ok' : e.skip ? 'muted' : 'error', text: e.ok ? 'ok' : e.skip ? 'skipped' : e.reason || 'failed' }), h('td', { text: String(e.ms) }), h('td', { class: 'small mono', text: e.detail ? JSON.stringify(e.detail).slice(0, 140) : '' })))) : h('p', { class: 'muted', text: 'No event matches.' })));
+            h('td', { class: 'small mono', text: new Date(e.t).toLocaleTimeString() }), h('td', { text: who(e) }), h('td', { class: 'mono', text: `${e.kind}/${e.name}` }), h('td', { class: e.ok ? 'ok' : e.skip ? 'muted' : 'error', text: e.ok ? 'ok' : e.skip ? 'skipped' : e.reason || 'failed' }), h('td', { text: String(e.ms) }), h('td', { class: 'small mono', text: e.detail ? JSON.stringify(e.detail).slice(0, 140) : '' })))) : h('p', { class: 'muted', text: 'No event matches.' })));
     }
     async function openEvent(e) {
-        let rel = [e]; if (e.cid) { try { rel = (await api('GET', `/api/brain?cid=${encodeURIComponent(e.cid)}&limit=100`)).events; } catch (_) { rel = [e]; } }
+        let rel = [e]; if (e.cid) { try { rel = (await api('GET', `/api/brain?cid=${encodeURIComponent(e.cid)}${e.src ? `&src=${encodeURIComponent(e.src)}` : ''}&limit=100`)).events; } catch (_) { rel = [e]; } }
         modal(`${e.kind}/${e.name}${e.bot ? ` · ${e.bot}` : ''}`, h('div', { class: 'stack' },
             h('div', { class: 'small', text: `${new Date(e.t).toLocaleString()} · ${e.ok ? 'ok' : e.skip ? 'skipped' : `failed: ${e.reason}`} · ${e.ms} ms${e.cid ? ` · walk ${e.cid}` : ''}` }),
             h('pre', { class: 'logbox', text: JSON.stringify(e.detail, null, 1) || '(no detail)' }),

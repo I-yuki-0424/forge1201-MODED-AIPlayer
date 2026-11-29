@@ -27,9 +27,10 @@ class OperatorPart {
         const list = await this.rcon('list');
         const m = /:\s*(.*)$/.exec(String(list).replace(/\x1b\[[0-9;]*m/g, '').trim());
         const names = (m && m[1] ? m[1].split(',').map((s) => s.trim()).filter((s) => PLAYER_NAME.test(s)) : []);
-        const out = [];
+        const out = [], harness = new Map(this.harnessBots().map((b) => [b.name, b.run]));
         for (const name of names) {
-            const p = { name, bot: this.bots.has(name), pos: null, dimension: null };
+            const p = { name, bot: this.bots.has(name) || harness.has(name), pos: null, dimension: null };
+            if (harness.has(name) && !this.bots.has(name)) p.harness = harness.get(name);          // a test harness's bot: a bot, not a player
             try {
                 const pos = /\[(-?[\d.]+)d, (-?[\d.]+)d, (-?[\d.]+)d\]/.exec(await this.rcon(`data get entity ${name} Pos`));
                 if (pos) p.pos = { x: Math.floor(Number(pos[1])), y: Math.floor(Number(pos[2])), z: Math.floor(Number(pos[3])) };

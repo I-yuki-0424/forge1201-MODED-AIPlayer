@@ -1,13 +1,13 @@
 'use strict';
 // Routes: the behaviour trace of the bots (src/debug/brain.js, owner 2026-11-29) and the process / world figures the hub and other systems read. Read-only, behind the session.
-//   GET /api/brain?since=<seq>&bot=&kind=router|expert&name=&bad=1&cid=&limit=&stats=1   the events after `since` (newest last), the last decision of each bot, with stats=1 the aggregates:
+//   GET /api/brain?since=<seq>&bot=&kind=router|expert&name=&bad=1&cid=&src=h:<run>&limit=&stats=1   the events after `since` (newest last), the last decision of each bot, with stats=1 the aggregates:
 //                                                                                          router and expert calls (ok, failures by reason, mean / p95 / max ms), the policies' inference load, the process
 //   GET /api/metrics                                                                       one small JSON for the hub's /metrics and the dashboard: bots, jobs, process load, inference load, the game server's tick time
 // Every filter is matched by a closed pattern before it is used.
 const brain = require('../../../debug/brain');
 const { Problem } = require('../../service');
 
-const BOT = /^[A-Za-z0-9_]{3,16}$/, NAME = /^[a-z0-9_.:-]{1,32}$/, CID = /^w\d{1,9}$/;
+const BOT = /^[A-Za-z0-9_]{3,16}$/, NAME = /^[a-z0-9_.:-]{1,32}$/, CID = /^w\d{1,9}$/, SRC = /^h:[A-Za-z0-9_.-]{1,64}$/;
 const arg = (url, k, re) => { const v = url.searchParams.get(k); if (v === null || v === '') return null; if (!re.test(v)) throw new Problem(`bad ${k}`, 400); return v; };
 
 module.exports = (service) => {
@@ -26,12 +26,13 @@ module.exports = (service) => {
     return async (req, url, m, p) => {
         if (m !== 'GET') return undefined;
         if (p === '/api/brain') {
+            const harness = service.harnessBots();                 // also merges the harness's new events into the trace (at most every 2 s)
             const kind = arg(url, 'kind', /^(router|expert)$/), since = Math.max(0, Number(url.searchParams.get('since')) || 0);
             const out = {
                 seq: brain.head(), now: Date.now(),
-                events: brain.events({ since, bot: arg(url, 'bot', BOT), kind, name: arg(url, 'name', NAME), bad: url.searchParams.get('bad') === '1', cid: arg(url, 'cid', CID), limit: Math.max(1, Math.min(500, Number(url.searchParams.get('limit')) || 300)) }),
-                last: brain.lastDecisions().slice(0, 40).map((e) => ({ bot: e.bot, t: e.t, kind: e.kind, name: e.name, ok: e.ok, reason: e.reason, ms: e.ms })),
-                bots: [...service.bots.keys()],
+                events: brain.events({ since, bot: arg(url, 'bot', BOT), kind, name: arg(url, 'name', NAME), bad: url.searchParams.get('bad') === '1', cid: arg(url, 'cid', CID), src: arg(url, 'src', SRC), limit: Math.max(1, Math.min(500, Number(url.searchParams.get('limit')) || 300)) }),
+                last: brain.lastDecisions().slice(0, 40).map((e) => ({ bot: e.bot, t: e.t, kind: e.kind, name: e.name, ok: e.ok, reason: e.reason, ms: e.ms, src: e.src })),
+                bots: [...service.bots.keys(), ...harness.map((b) => b.name)], harness: harness.map((b) => ({ name: b.name, run: b.run, src: b.src })),
             };
             if (url.searchParams.get('stats') === '1') out.stats = brain.stats();
             return out;

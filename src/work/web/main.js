@@ -6,6 +6,7 @@ const { WorkService } = require('../service');
 const { Access } = require('./access');
 const { createConsole } = require('./server');
 const watchdog = require('../service/watchdog');
+const { HarnessFeed } = require('../../debug/harness_feed');
 
 /** Table of the bots' registry -> (name) -> bool, from BOT_MOD_TABLE (the same file the handshake uses). */
 function knownFromTable(file) {
@@ -25,6 +26,8 @@ async function main() {
         rcon: env.RCON_PASSWORD ? { host: env.RCON_HOST || env.MC_HOST || 'localhost', port: Number(env.RCON_PORT) || 25575, password: env.RCON_PASSWORD } : null,
     });
     await service.restore();
+    // the bots of a test harness on this world (another process): listed read-only, their brain events merged (src/debug/harness_feed.js; console.sh test N mounts the folder read-only)
+    if (env.WORK_HARNESS_DIR) service.harness = new HarnessFeed({ dir: path.resolve(env.WORK_HARNESS_DIR) });
     const access = env.CF_ACCESS_TEAM && env.CF_ACCESS_AUD ? new Access({ team: env.CF_ACCESS_TEAM, aud: env.CF_ACCESS_AUD, emails: (env.WORK_ALLOWED_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean) }) : null;
     if (env.WORK_PUBLIC_HOST && !access) { console.error('WORK_PUBLIC_HOST needs CF_ACCESS_TEAM and CF_ACCESS_AUD: refusing to serve the public name without Access'); process.exit(1); }
     // the game's pictures for the inventory: the client jar of the server's version (WORK_MC_VERSION, else the version the bots connected with), cached in WORK_ASSETS
