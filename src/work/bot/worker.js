@@ -125,6 +125,9 @@ async function runWorker(job, id, env, { cancel = { cancelled: false }, policy =
                 if (L.finished()) { act('end'); await endPass(); return { ended: 'finished', units, failed }; }          // ('end': its time is the end pass's, not the sweep's)          // nav's sweep: none of this bot's movement blocks outlives the job
                 // The next layer waits for units other bots are still running; if nobody is running anything, nothing will change.
                 if (L.progress().leased === 0 && !L.checkBusy(now()) && ++idle > 20) { L.leave(id, now()); return { ended: 'stalled', units, failed }; }
+                // standing on a block another bot's unit must dig (it waits here on its pillar while the units left are around it: b081af7, eight bots on each other's pillars
+                // in the last region, 13 min with no unit done): it steps aside, and that unit is claimable again in a few seconds
+                { const w = L.takeInWay ? L.takeInWay(id, now()) : null; if (w && env.stepAside) { act('yield'); let r = null; try { r = await env.stepAside(); } catch (_) { /* waiting where it is */ } onEvent('yield', { id, for: w.by, cell: w.cell, ok: !!(r && r.ok) }); continue; } }
                 act('idle');                                    // nothing claimable: the next layer waits for other bots' units, or the units left are on hold after a failure
                 if (job.idle) { try { await job.idle(env, id, now()); } catch (_) { /* waiting is not a task that can fail */ } }          // a build: fetch the materials of the bot's area while it waits
                 await sleep(pollMs);

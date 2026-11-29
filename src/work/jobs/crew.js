@@ -24,7 +24,9 @@ const BOT_FAULT = new Set(['died', 'disconnected', 'cancelled', 'wrong_dimension
 // A failure that says something about where the bot IS, not about the unit: a bot that respawned far away sees "chunk not loaded".
 // Likewise what the bot lacks: another bot with a pickaxe or blocks can run the unit (live run p3: three iron pickaxes wore out at
 // ~250 blocks each and every unit they were on was charged as an attempt).
-const isBotSide = (reason, detail) => BOT_FAULT.has(reason) || reason === 'missing_tool' || reason === 'missing_item'
+// (another player standing on the block is nobody's failure of the unit: the stander is asked to step aside, the unit waits a moment, nothing is counted)
+const playerOn = (detail) => (detail && Array.isArray(detail.unmet) ? detail.unmet.find((u) => u && u.need === 'no_player_on_it') : null) || null;
+const isBotSide = (reason, detail) => BOT_FAULT.has(reason) || reason === 'missing_tool' || reason === 'missing_item' || !!playerOn(detail)
     || (reason === 'unreachable' && !!detail && (detail.why === 'target chunk not loaded' || detail.botSide === true));
 
 /** What a failure looked like: its reason, the stage it happened in, the cell and the words. Two failures with the same signature are the same try failing the same way. Null: not enough to compare. */
@@ -307,9 +309,12 @@ class Ledger {
     fail(botId, regionId, u, reason, now, detail = null) {
         if (isBotSide(reason, detail)) reason = 'cancelled';           // the bot's own trouble (see isBotSide): release the unit, count nothing
         const r = this.regions.get(regionId), b = this.bot(botId);
+        const on = playerOn(detail);
+        if (on && on.player && on.player !== botId) (this.inWay || (this.inWay = new Map())).set(on.player, { at: now, by: botId, cell: on.cell || null });
         if (r.state[u] === DONE || r.state[u] === STUCK) return;
         if (r.state[u] === LEASED && r.owner[u] !== b.idx) return;      // a late report about a lease another bot now holds
         if (r.state[u] === LEASED) this._release(r, u, now);
+        if (on && r.state[u] === PENDING) r.hold[u] = Math.max(r.hold[u] || 0, now + 5000);          // a moment for the stander to move
         if (BOT_FAULT.has(reason)) { b.faults++; return; }
         b.failed++;
         r.attempts[u]++; r.avoid[u] = b.idx;
@@ -324,6 +329,13 @@ class Ledger {
             return { parked: true, same: r.same[u], why: r.same[u] >= this.sameLimit ? 'same_failure' : 'attempts' };
         }
         return { parked: false, same: r.same[u], held: this.holdMs > 0 };
+    }
+
+    /** Was bot `botId` in another bot's way (it stands on a block that bot's unit digs) in the last minute? Returns that note once ({ at, by, cell }), else null. */
+    takeInWay(botId, now) {
+        const w = this.inWay && this.inWay.get(botId); if (!w) return null;
+        this.inWay.delete(botId);
+        return now - w.at <= 60000 ? w : null;
     }
 
     /** The bot is gone (disconnect, death handled elsewhere): its units are free at once, nothing is counted against them. */

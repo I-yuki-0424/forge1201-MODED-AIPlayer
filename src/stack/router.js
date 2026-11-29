@@ -102,6 +102,9 @@ async function decide(deps, goal, unmet, st) {
     for (const u of unmet) if ((u.need === 'tool_held' || u.need === 'item_held') && !steps.some((s) => s.do === 'equip' && s.item === u.item)) steps.push({ do: 'equip', item: u.item });
     // an item that is not in the pack at all comes first (it may take the bot elsewhere); the position and the hand are then read again
     for (const u of unmet) if (u.need === 'item_in_pack') steps.unshift({ do: 'obtain', item: u.item, count: u.count || 1 });
+    // another player stands on the block: nothing of this bot's to fix, and no remedy of the router's: the precondition failure itself goes back to the caller, which waits or asks
+    // that player to step aside (crew.inWay); as 'invalid_args' the pit parked the unit for good (b081af7, 1.21.1: eight bots on each other's pillars in the last region, 13 min)
+    if (!steps.length && needs.has('no_player_on_it')) return { fail: { reason: 'precondition_failed', detail: { why: 'another player stands on it' } } };
     if (!steps.length) return { fail: { reason: 'invalid_args', detail: { why: `no rule for ${[...needs].join(', ')}` } } };
     return { steps };
 }
