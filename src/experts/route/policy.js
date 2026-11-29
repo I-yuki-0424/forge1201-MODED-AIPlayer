@@ -64,4 +64,4 @@ function scores(m, feat, ctx, K) {
 /** Index of the best score (first on ties), -1 for no candidates. */
 function argmax(s) { let b = -1; for (let k = 0; k < s.length; k++) if (b < 0 || s[k] > s[b]) b = k; return b; }
 
-module.exports = { heuristicVector, fromVector, toVector, load, toDoc, scores, argmax, NPARAM, HIDDEN, DIN };
+module.exports = { heuristicVector, fromVector, toVector, load, toDoc, scores: require('../../debug/brain').wrap('route', scores), argmax, NPARAM, HIDDEN, DIN };          // the time of one scoring is the policy's load (page Brain)

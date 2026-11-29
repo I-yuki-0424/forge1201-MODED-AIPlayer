@@ -45,6 +45,12 @@ const ICONS = {                       // 24x24 stroke icons (shapes after the Fe
     pause: [['rect', { x: 6, y: 4, width: 4, height: 16 }], ['rect', { x: 14, y: 4, width: 4, height: 16 }]],
     tag: [['path', { d: 'M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z' }], ['line', { x1: 7, y1: 7, x2: 7.01, y2: 7 }]],
     eye: [['path', { d: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z' }], ['circle', { cx: 12, cy: 12, r: 3 }]],
+    // one icon per navigation entry (2026-11-29: CI and Jobs shared `list`, Place and Structures `box`, Pits and Litematica `layers`)
+    pulse: [['polyline', { points: '22 12 18 12 15 21 9 3 6 12 2 12' }]],
+    clipboard: [['path', { d: 'M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2' }], ['rect', { x: 8, y: 2, width: 8, height: 4, rx: 1 }], ['polyline', { points: '9 14 11 16 15 12' }]],
+    brick: [['rect', { x: 3, y: 3, width: 18, height: 18, rx: 1 }], ['line', { x1: 3, y1: 9, x2: 21, y2: 9 }], ['line', { x1: 3, y1: 15, x2: 21, y2: 15 }], ['line', { x1: 12, y1: 3, x2: 12, y2: 9 }], ['line', { x1: 8, y1: 9, x2: 8, y2: 15 }], ['line', { x1: 16, y1: 9, x2: 16, y2: 15 }], ['line', { x1: 12, y1: 15, x2: 12, y2: 21 }]],
+    blueprint: [['rect', { x: 9, y: 9, width: 13, height: 13, rx: 2 }], ['path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }]],
+    cpu: [['rect', { x: 4, y: 4, width: 16, height: 16, rx: 2 }], ['rect', { x: 9, y: 9, width: 6, height: 6 }], ['line', { x1: 9, y1: 1, x2: 9, y2: 4 }], ['line', { x1: 15, y1: 1, x2: 15, y2: 4 }], ['line', { x1: 9, y1: 20, x2: 9, y2: 23 }], ['line', { x1: 15, y1: 20, x2: 15, y2: 23 }], ['line', { x1: 20, y1: 9, x2: 23, y2: 9 }], ['line', { x1: 20, y1: 14, x2: 23, y2: 14 }], ['line', { x1: 1, y1: 9, x2: 4, y2: 9 }], ['line', { x1: 1, y1: 14, x2: 4, y2: 14 }]],
     target: [['circle', { cx: 12, cy: 12, r: 10 }], ['circle', { cx: 12, cy: 12, r: 6 }], ['circle', { cx: 12, cy: 12, r: 2 }]],
 };
 function icon(name, size = 16) {

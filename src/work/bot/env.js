@@ -4,6 +4,8 @@
 // the loop that claims units and retries is worker.js.
 const janitor = require('./janitor');
 const dimensions = require('../world/dimensions');
+const brain = require('../../debug/brain');          // the behaviour trace (page Brain): the walkers' and experts' calls and results
+let walkSeq = 0;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -167,6 +169,7 @@ function botEnv(bot, { cancel = { cancelled: false }, rcon = null, avoid = null,
         const out = { ok: !!r.ok, reason: r.ok ? undefined : r.reason, detail: { expert: name, steps: r.steps, from, to: feetCell(bot.entity.position), target, remaining: r.dist !== undefined ? Math.round(r.dist * 10) / 10 : undefined, ms: Date.now() - t0, why: o.why } };
         if (!out.ok && ['timeout', 'stuck'].includes(out.reason)) { const t = Date.now(); EXPERT_FAILS.push(t); while (EXPERT_FAILS.length && t - EXPERT_FAILS[0] > 300000) EXPERT_FAILS.shift(); if (EXPERT_FAILS.length >= 2) { expertOffUntil = t + 180000; EXPERT_FAILS.length = 0; } }
         else if (out.ok && out.detail.steps) EXPERT_FAILS.length = 0;
+        brain.record({ kind: 'expert', name: `escape:${name}`, bot: bot.username, ok: !!out.ok, reason: out.reason, ms: Date.now() - t0, detail: { steps: r.steps, from: [from.x, from.y, from.z], to: out.detail.to && [out.detail.to.x, out.detail.to.y, out.detail.to.z], remaining: out.detail.remaining, why: o.why || null } });
         if (expertLog) { try { expertLog({ expert: name, ok: out.ok, reason: out.reason, steps: r.steps, from, to: out.detail.to, target, ms: out.detail.ms, why: o.why || '' }); } catch (_) { /* reporting must not break the move */ } }
         return out;
     };
@@ -276,7 +279,12 @@ function botEnv(bot, { cancel = { cancelled: false }, rcon = null, avoid = null,
         // The chunk-exit router comes first (src/experts/route, docs/implemented/ROUTE-v1.md: the policy picks where to leave each chunk, the path calculator walks between the exits, waypoints
         // in the destination chunk); the old legs and then the movement expert are the fallback when it fails. Setting `router` (default on) turns it off.
         // NAV (src/nav, docs/implemented/NAV-v1.md, setting `navigator`, default 'nav'): ONE planner for every walk; the old chain below (voidnav, learned walk, chunk router, legs, movement expert) only with navigator = 'legacy'.
-        nav: (t, o = {}) => { const e = Object.create(envObj); e.cancel = unitCancel; e.spots = () => (others ? others() : []); return require('../../nav/go').go(e, t, o); },
+        nav: async (t, o = {}) => {
+            const e = Object.create(envObj); e.cancel = unitCancel; e.spots = () => (others ? others() : []);
+            const t0 = Date.now(), r = await require('../../nav/go').go(e, t, o);
+            brain.record({ kind: 'expert', name: 'nav', bot: bot.username, cid: o.cid, ok: !!r.ok, reason: r.reason, ms: Date.now() - t0, detail: { to: t && [t.x, t.y, t.z], why: r.detail && r.detail.why, steps: r.steps, mode: r.mode } });
+            return r;
+        },
         // The same walker for a bot that is drowning or being rescued: its cancel is the operator's only (unitCancel also fires on `drowning()`, which is exactly when the water rescue runs).
         navFree: (t, o = {}) => { const e = Object.create(envObj); e.cancel = cancel; e.spots = () => (others ? others() : []); return require('../../nav/go').go(e, t, o); },
         navOn: () => !navigator || navigator() !== 'legacy',
@@ -288,7 +296,13 @@ function botEnv(bot, { cancel = { cancelled: false }, rcon = null, avoid = null,
             const e = Object.create(envObj); e.cancel = unitCancel;
             return SH.shelter(e, require('../../nav/go').digCostFor(bot), { cancel: unitCancel });
         },
+        /** A walk to `t`: which walker took it and how it ended is one event of the behaviour trace (page Brain); the layers below report their own, with the same `cid`. */
         travel: async (t, o) => {
+            const cid = `w${++walkSeq}`, t0 = Date.now(), r = await envObj._travel(t, { ...(o || {}), cid });
+            brain.record({ kind: 'expert', name: 'walk', bot: bot.username, cid, ok: !!r.ok, reason: r.reason, ms: Date.now() - t0, detail: { to: [t.x, t.y, t.z], from: [feetCell(bot.entity.position).x, feetCell(bot.entity.position).y, feetCell(bot.entity.position).z], legs: r.legs, decisions: r.decisions, why: r.detail && (r.detail.why || r.detail.stage) } });
+            return r;
+        },
+        _travel: async (t, o) => {
             if (envObj.navOn()) return envObj.nav(t, o || {});
             const rt = require('../../experts/route/router'), st = require('../../experts/route/stats'), tr = require('./travel'), ms = () => Date.now();
             const cancelled = (r) => ['died', 'disconnected', 'cancelled', 'wrong_dimension'].includes(r.reason);
@@ -298,8 +312,9 @@ function botEnv(bot, { cancel = { cancelled: false }, rcon = null, avoid = null,
             if (!(voidnav && voidnav() === false) && Number.isInteger(t.y) && envObj.profile && envObj.profile().voidBelow) {
                 const here0 = feetCell(bot.entity.position);
                 if (Math.hypot(t.x - here0.x, t.z - here0.z) <= 48 && Math.abs(t.y - here0.y) <= 30) {
-                    const ev = Object.create(envObj); ev.cancel = unitCancel;
+                    const ev = Object.create(envObj); ev.cancel = unitCancel; const tV = Date.now();
                     let qv; try { qv = await require('./voidnav').walk(ev, { x: t.x, y: t.y, z: t.z }); } catch (e) { qv = { ok: false, reason: 'internal', detail: { message: String((e && e.message) || e).slice(0, 120) } }; }
+                    brain.record({ kind: 'expert', name: 'voidnav', bot: bot.username, cid: o && o.cid, ok: !!qv.ok, reason: qv.reason, ms: Date.now() - tV, detail: { to: [t.x, t.y, t.z], why: qv.detail && qv.detail.why } });
                     if (qv.ok) { require('../../experts/route/stats').final(qv); return qv; }
                     if (cancelled(qv)) { require('../../experts/route/stats').final(qv); return qv; }
                     r = qv;
@@ -313,6 +328,7 @@ function botEnv(bot, { cancel = { cancelled: false }, rcon = null, avoid = null,
                 try { q3 = await m3.walk3(e3, t, { near: Math.min(3, (o && o.near) === undefined ? 2 : o.near), nearY: (o && o.nearY) === undefined ? undefined : Math.min(4, o.nearY) }); }
                 catch (e) { q3 = { ok: false, reason: 'internal', detail: { message: String((e && e.message) || e).slice(0, 120) } }; }
                 m3s.record(q3, ms() - t0);
+                { const m = q3.move3 || {}; brain.record({ kind: 'expert', name: 'move3', bot: bot.username, cid: o && o.cid, ok: !!q3.ok, skip: q3.reason === 'refused', reason: q3.reason, ms: ms() - t0, detail: { to: [t.x, t.y, t.z], decisions: m.decisions, actionFails: m.fails, planMs: m.ms, toolMs: m.tool, model: m.model, why: q3.detail && (q3.detail.why || q3.detail.action) } }); }
                 if (q3.ok) { require('../../experts/route/stats').final(q3); return q3; }
                 if (cancelled(q3)) { require('../../experts/route/stats').final(q3); return q3; }
                 if (q3.reason !== 'refused') m3failed = true;
@@ -333,11 +349,13 @@ function botEnv(bot, { cancel = { cancelled: false }, rcon = null, avoid = null,
                 try { q = await rt.route({ exec: envObj.exec, here: envObj.here, w, cancel: unitCancel, wrongDim: envObj.wrongDim }, t, o); }
                 catch (e) { q = { ok: false, reason: 'internal', detail: { message: String((e && e.message) || e).slice(0, 120) } }; }
                 st.record('router', q, ms() - t0);
+                { const rr = q.route || {}; brain.record({ kind: 'expert', name: 'route', bot: bot.username, cid: o && o.cid, ok: !!q.ok, reason: q.reason, ms: ms() - t0, detail: { to: [t.x, t.z], legs: q.legs, decisions: rr.decisions, moveFails: rr.fails, thinkMs: rr.thinkMs, prepMs: rr.prepMs, execMs: rr.execMs, why: q.detail && q.detail.why } }); }
                 if (q.ok || cancelled(q)) { st.final(q); return q; }
                 r = q;
             }
             const t1 = ms(), run = () => tr.travel({ exec: envObj.exec, here: envObj.here, w, cancel: unitCancel, wrongDim: envObj.wrongDim, trace: process.env.TRAVEL_TRACE ? (m) => console.log(`[travel] ${bot.username} ${m}`) : null }, t, o);
             r = await run(); st.record('legacy', r, ms() - t1);
+            brain.record({ kind: 'expert', name: 'legs', bot: bot.username, cid: o && o.cid, ok: !!r.ok, reason: r.reason, ms: ms() - t1, detail: { to: [t.x, t.z], legs: r.legs, why: r.detail && r.detail.why } });
             // The old legs know no levels: a walk that came within `near` across of a block target is no arrival when the bot is still far above or below it (live check 2026-11-10: it said ok under a tower).
             if (r.ok && Number.isInteger(t.level) && Math.abs(feetCell(bot.entity.position).y - t.level) > ((o && o.nearY) === undefined ? 8 : o.nearY)) r = { ok: false, reason: 'unreachable', detail: { legs: r.legs, why: 'across within reach but not at the level of the target', level: t.level, at: feetCell(bot.entity.position) } };
             if (r.ok || !expertsOn() || !['unreachable', 'stuck', 'timeout', 'not_visible'].includes(r.reason)) { st.final(r); return r; }

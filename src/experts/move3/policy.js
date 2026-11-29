@@ -52,4 +52,5 @@ function defaultModel() {
     return cached;
 }
 
-module.exports = { load, logits, act, defaultModel, MODEL_FILE };
+const brain = require('../../debug/brain');
+module.exports = { load, logits, act: brain.wrap('move3', act), defaultModel, MODEL_FILE };          // act = one decision: the network and the choice; its time is the policy's load (page Brain)

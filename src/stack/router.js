@@ -12,6 +12,7 @@ const { standable } = require('../skills/world');
 const { reachGoal, AIM_REACH, centre, hdist } = require('../skills/motion');
 const { ENTITY_REACH } = require('../skills/geometry');
 const { supports } = require('../skills/commands/block');
+const brain = require('../debug/brain');           // the behaviour trace (events of the page "Brain"): decisions, steps, the run's end
 
 const ROUTED = new Set(['mine', 'place', 'activate', 'attack', 'pickup', 'tunnel', 'set_contents']);
 const MAX_STEPS = 8;              // instruction attempts, at most
@@ -129,7 +130,11 @@ function pre(deps, goal) {
 async function run(deps, goal) {
     const chain = [], seen = new Map(), st = { travelled: 0, escaped: 0 };
     let last = null;
-    const done = (r) => (chain.length ? { ...r, detail: { ...(r.detail || {}), router: chain } } : r);
+    const who = (deps.bot && deps.bot.username) || null, T0 = Date.now(), brief = (s) => `${s.do}${s.to ? `@${s.to.x},${s.to.y},${s.to.z}` : ''}${s.item ? `:${s.item}` : ''}`;
+    const done = (r) => {
+        brain.record({ kind: 'router', name: `run:${goal.name}`, bot: who, ok: !!r.ok, reason: r.reason, ms: Date.now() - T0, detail: { steps: chain.length, chain: chain.map((c) => `${c.do}${c.ok === false ? ' (failed)' : ''}`), why: r.detail && r.detail.why } });
+        return chain.length ? { ...r, detail: { ...(r.detail || {}), router: chain } } : r;
+    };
     // the state before anything else: night under the open sky -> dig in first (nav/shelter.js; a no-op by day or under a roof)
     if (deps.night) { const n = await deps.night(); if (n && n.waited) chain.push({ do: 'shelter', waited: n.waited, ok: !!n.ok }); }
     const clock = deps.now || Date.now, late = () => deps.deadline && clock() > deps.deadline;          // the caller's deadline (TASK-075: the pit's bound per cell); deps.now: a clock for tests
@@ -148,11 +153,14 @@ async function run(deps, goal) {
         const key = JSON.stringify([unmet.map((u) => `${u.need}:${u.item || ''}`), here.x, here.y, here.z]);
         seen.set(key, (seen.get(key) || 0) + 1);
         if (seen.get(key) > 2) return done({ ok: false, reason: last && last.reason && !FATAL.has(last.reason) ? last.reason : 'stuck', detail: { why: 'the same unmet precondition at the same place after two attempts to fix it', unmet, last: last && last.detail } });
-        const d = await decide(deps, goal, unmet, st);
+        const td = Date.now(), d = await decide(deps, goal, unmet, st);
+        brain.record({ kind: 'router', name: 'decide', bot: who, ok: !d.fail, reason: d.fail && d.fail.reason, ms: Date.now() - td,
+            detail: { goal: goal.name, unmet: unmet.map((u) => `${u.need}${u.item ? `:${u.item}` : ''}`), steps: d.steps ? d.steps.map(brief) : null, why: d.fail && d.fail.detail && d.fail.detail.why, at: [here.x, here.y, here.z] } });
         if (d.fail) return done({ ok: false, reason: d.fail.reason, detail: { ...d.fail.detail, unmet } });
         for (const s of d.steps) {
             if (late()) return done({ ok: false, reason: 'timeout', detail: { why: 'the caller\'s deadline passed', unmet } });
-            const sr = await perform(deps, s);
+            const tp = Date.now(), sr = await perform(deps, s);
+            brain.record({ kind: 'router', name: `step:${s.do}`, bot: who, ok: !!sr.ok, reason: sr.reason, ms: Date.now() - tp, detail: { step: brief(s), why: s.why || (sr.detail && sr.detail.why) } });
             if (s.do === 'travel') st.travelled++;
             if (s.do === 'obtain') chain.push({ do: 'obtain', item: s.item, count: s.count, ok: !!sr.ok, ...(sr.ok ? {} : { reason: sr.reason }), steps: sr.detail && sr.detail.steps });
             if (s.do === 'unstick') st.escaped++;

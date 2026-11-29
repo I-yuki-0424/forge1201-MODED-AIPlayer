@@ -132,12 +132,15 @@ async function runExpert(c) {
         const floored = (q) => { const k = env.w.kindAt(ox + q.x, yb + feet[q.x][q.z] - 1, oz + q.z); return k === 'solid' || k === 'partial'; };
         obs.cand.forEach((q, k) => { if (failedCols.has(`${q.x},${q.z}`) || !floored(q)) ban.add(k); });
         let k = P.choose(model, obs, ban), q = k < 0 ? null : obs.cand[k];
+        const pickedBy = q ? (model ? 'network' : 'greedy') : null;
         // No station the model can WALK to (its walk steps up one block at most, so a second island across a gap of void is unreachable for it): hop to the best station with a real floor,
         // far ones at a soft cost; goToStation bridges the gap (bot/bridge.js). Only after the walkable ones are used up, and never to a column that already failed.
         if (!q) { q = hopStation(m, bot, (c) => failedCols.has(`${c.x},${c.z}`) || !floored(c)); if (q) stats.hops = (stats.hops || 0) + 1; }
         // Nothing with a floor reaches what is left: a footing laid beside it (see footingStation)
         if (!q) { q = footingStation(m, env.w, ox, oz, yb, (c) => failedCols.has(`${c.x},${c.z}`)); if (q) stats.footings = (stats.footings || 0) + 1; }
         stats.planMs += Date.now() - t0;
+        require('../../debug/brain').record({ kind: 'expert', name: 'pit.station', bot: env.bot && env.bot.username, ok: !!q, reason: q ? undefined : 'no_station', ms: Date.now() - t0,
+            detail: { candidates: Array.from(obs.mask).filter(Boolean).length, banned: ban.size, by: pickedBy || (q ? (q.hop ? 'hop' : 'footing') : null), at: q ? [ox + q.x, yb, oz + q.z] : null, from: [here.x, here.y, here.z] } });
         if (!q) {
             const left = M.bandLeft(m);
             // Over a void the last block of an island is the one the bot stood on (its own support: digging it drops the bot into the void). pit.js already leaves such a block on purpose

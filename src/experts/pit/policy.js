@@ -46,4 +46,4 @@ function choose(m, obs, ban = null) {
 let cached;
 function defaultModel() { if (cached !== undefined) return cached; try { cached = load(JSON.parse(fs.readFileSync(MODEL_FILE, 'utf8'))); } catch (_) { cached = null; } return cached; }
 
-module.exports = { load, scores, choose, defaultModel, MODEL_FILE };
+module.exports = { load, scores, choose: require('../../debug/brain').wrap('pit', choose), defaultModel, MODEL_FILE };          // choose = the scoring network and the pick: its time is the policy's load (page Brain)

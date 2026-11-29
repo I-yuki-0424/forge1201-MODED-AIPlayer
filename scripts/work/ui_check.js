@@ -20,6 +20,11 @@ const bots = [
 const state = { now: Date.now(), uptime: 1000, server: { host: 'h', port: 1 }, settings: { autoKit: false, retireWorn: true, discardWorn: true, scripts: true, display: { on: true, paths: true, lanes: true, tags: true } }, rcon: true, kit: {}, maxBots: 24, map: false, bots, log: [],
     jobs: [{ id: 'j1', kind: 'pit', name: 'cut', state: 'running', spec: { method: 'sweep', road: false, box: {} }, progress: { total: 10, done: 4, stuck: 0, leased: 1, pending: 5, regions: 2, regionsDone: 0 }, bots: ['Work1'], stuck: 0, workers: 1, lanes: 2, box: { x0: 0, z0: 0, x1: 9, z1: 9, y0: 1, y1: 3 }, blocked: null, diff: null }] };
 const answers = {
+    'GET /api/brain': { seq: 3, now: Date.now(), bots: ['Work1'], last: [{ bot: 'Work1', t: Date.now() - 4000, kind: 'expert', name: 'move3', ok: true, reason: null, ms: 12 }],
+        events: [{ seq: 1, t: Date.now() - 5000, kind: 'router', name: 'decide', bot: 'Work1', ok: true, skip: false, reason: null, ms: 3, cid: null, detail: { goal: 'mine', unmet: ['in_reach'], steps: ['move@1,2,3'] } },
+            { seq: 2, t: Date.now() - 4000, kind: 'expert', name: 'move3', bot: 'Work1', ok: false, skip: false, reason: 'stuck', ms: 40, cid: 'w1', detail: { decisions: 30 } }],
+        stats: { process: { uptimeS: 600, cpuPct: 4.2, rssMB: 180, heapMB: 90, loopMeanMs: 1, loopP99Ms: 8, loopMaxMs: 20 }, inference: [{ model: 'move3', calls: 500, totalMs: 400, meanMs: 0.8, maxMs: 3, lastMin: { calls: 120, ms: 96, p95Ms: 1.2, shareOfWallPct: 0.2 } }],
+            experts: [{ kind: 'expert', name: 'move3', calls: 5, ok: 3, skipped: 1, failed: 1, fail: { stuck: 1 }, meanMs: 17, p95Ms: 40, maxMs: 40, totalMs: 85, perMin: 0.5, lastAgoS: 4 }, { kind: 'router', name: 'decide', calls: 2, ok: 2, skipped: 0, failed: 0, fail: {}, meanMs: 3, p95Ms: 3, maxMs: 3, totalMs: 6, perMin: 0.2, lastAgoS: 5 }] } },
     'GET /api/worlds': { default: 'creative', worlds: [{ id: 'creative', label: 'Creative', up: true, bots: 2, online: 2, running: 1 }, { id: 'test', label: 'Test world', up: false, error: 'x' }] }, 'GET /api/state': state, 'GET /api/players': [{ name: 'Owner', bot: false, pos: { x: 3, y: 64, z: 4 } }],
     'GET /api/sites': { tags: { tools: 'x', ore: 'x', trash: 'x', food: 'x', blocks: 'x', any: 'x', free: 'x', furnace: 'x', other: 'x' }, purposes: { tools: 'x', ore: 'x', trash: 'x', food: 'x', blocks: 'x', any: 'x', free: 'x', furnace: 'x', other: 'x' }, colours: ['white', 'orange', 'blue', 'red'], migrated: [],
         sites: [{ name: 'main', x: 1, y: 64, z: 2, purpose: 'ore', tags: ['ore'], block: 'minecraft:chest' }, { name: 'furnace', x: 1, y: 64, z: 3, purpose: 'furnace', tags: ['furnace'], label: 'auto furnace', via: 'main', block: 'minecraft:furnace', end: { x: 1, y: 64, z: 2, path: ['furnace', 'main'] } },
@@ -38,10 +43,10 @@ w.fetch = async (url, o = {}) => {
     if (body === undefined && m === 'GET' && /^\/api\/bots\/Work1$/.test(u)) body = { history: [] };
     return { ok: body !== undefined, status: body !== undefined ? 200 : 404, json: async () => body || { error: 'no canned answer for ' + u } };
 };
-const errors = []; w.addEventListener('error', (e) => errors.push(e.message));
+const errors = []; w.addEventListener('error', (e) => errors.push(e.message)); process.on('unhandledRejection', (e) => { console.error('FAIL unhandled rejection in the page:', String((e && e.stack) || e).split('\n').slice(0, 3).join(' | ')); process.exitCode = 1; });
 // classic scripts in one context, as a browser runs them (top-level const/function are shared between the files)
 const vm = require('vm'), ctx = dom.getInternalVMContext();
-for (const f of ['blockcolor.js', 'ui.js', 'kiosk.js', 'map.js', 'widgets.js', 'cmd.js', 'icons.js', 'inv.js', 'page_overview.js', 'page_map.js', 'page_bots.js', 'page_pits.js', 'page_place.js', 'page_structures.js', 'page_litematic.js', 'page_jobs.js', 'page_inventory.js', 'page_tags.js', 'page_auto.js', 'page_stuck.js', 'page_ci.js', 'page_log.js', 'work.js']) new vm.Script(fs.readFileSync(path.join(dir, f), 'utf8'), { filename: f }).runInContext(ctx);
+for (const f of ['blockcolor.js', 'ui.js', 'kiosk.js', 'map.js', 'widgets.js', 'cmd.js', 'icons.js', 'inv.js', 'page_overview.js', 'page_map.js', 'page_bots.js', 'page_pits.js', 'page_place.js', 'page_structures.js', 'page_litematic.js', 'page_jobs.js', 'page_inventory.js', 'page_tags.js', 'page_auto.js', 'page_stuck.js', 'page_brain.js', 'page_ci.js', 'page_log.js', 'work.js']) new vm.Script(fs.readFileSync(path.join(dir, f), 'utf8'), { filename: f }).runInContext(ctx);
 const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const click = (el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
 (async () => {
@@ -54,6 +59,11 @@ const click = (el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true
       ok(sent.some((s) => s[3].startsWith('/w/creative/api/state')), 'a world request goes under /w/<world>/');
       ok(!sent.some((s) => /login|logout|session|notice/.test(s[1])), 'the page never signs in'); ok(!w.document.querySelector('#token, #loginForm'), 'there is no sign-in form');
       ok(sent.every((s) => !/^\/api\/(ci|stuck|worlds)/.test(s[1]) || s[3] === s[1] || s[3].startsWith('/api/')), 'CI, Snapshots and the world list are not prefixed'); }
+    { const icons = [...w.document.querySelectorAll('#nav button svg')].map((x) => x.innerHTML); ok(icons.length === nav.length && new Set(icons).size === icons.length, `every navigation entry has its own icon (${new Set(icons).size} of ${icons.length})`); ok(nav.includes('Brain'), 'the Brain page is in the navigation'); }
+    click(w.document.querySelector('#nav button[data-page="brain"]')); await tick(400);
+    { const pg = w.document.querySelector('#page .page:not(.hidden)'), t = pg.textContent;
+      ok(/move3 inference/.test(t) && /0\.2 %/.test(t) && /Walkers and experts/.test(t) && /in_reach → move/.test(t) && /stuck 1/.test(t) && /Last decision of each bot/.test(t), 'the Brain page shows the inference load, the experts\' results and the router\'s choices');
+      ok(sent.some((s) => /^\/w\/creative\/api\/brain\?/.test(s[3])), 'the trace is asked from the selected world'); }
     // ---- Automation page
     click(w.document.querySelector('#nav button[data-page="auto"]')); await tick(300);
     const page = w.document.querySelector('#page .page:not(.hidden)');

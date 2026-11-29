@@ -20,7 +20,7 @@ const { SESSION_MS, safeEq, hostAllowed, send, fail, json, Raw } = require('./ht
 const PUBLIC = path.join(__dirname, '..', '..', '..', 'public', 'work');
 const TYPES = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const STATIC_NAME = /^\/([a-z0-9_]{1,24})\.(js|css)$/;               // a file of public/work/, nothing else (no directories, no dots)
-const ROUTES = ['state', 'bots', 'jobs', 'structures', 'inventory', 'assets', 'stuck', 'ci'];
+const ROUTES = ['state', 'bots', 'jobs', 'structures', 'inventory', 'assets', 'stuck', 'ci', 'brain'];
 
 const PROXY_HEADERS = ['cf-ray', 'cf-connecting-ip', 'x-forwarded-for', 'x-forwarded-host', 'forwarded', 'cf-access-jwt-assertion'];
 
