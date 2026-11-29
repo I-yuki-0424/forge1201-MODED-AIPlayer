@@ -12,7 +12,9 @@ const RING = 2000, SAMPLES = 256, WINDOW_MS = 60000, DETAIL_MAX = 700;
 let seq = 0, on = process.env.BRAIN_TRACE !== '0';
 const ring = [], per = new Map(), inf = new Map(), lastByBot = new Map();
 const started = Date.now();
-let loop = null; try { loop = monitorEventLoopDelay({ resolution: 20 }); loop.enable(); } catch (_) { loop = null; }
+const LOOP_RES = 20;              // the histogram's timer resolution: every reading carries it (an idle loop reads about 20 ms), so it is taken off
+let loop = null; try { loop = monitorEventLoopDelay({ resolution: LOOP_RES }); loop.enable(); } catch (_) { loop = null; }
+const lag = (ns) => Math.max(0, r1(ns / 1e6 - LOOP_RES));
 let cpuLast = { at: Date.now(), cpu: process.cpuUsage() };
 
 /** A detail object as a short, JSON-safe copy (the page shows it as text). */
@@ -85,7 +87,7 @@ function stats() {
     const cpu = process.cpuUsage(), dt = Math.max(1, t - cpuLast.at), used = (cpu.user - cpuLast.cpu.user + cpu.system - cpuLast.cpu.system) / 1000;
     const cpuPct = dt >= 500 ? r1(100 * used / dt) : null; if (dt >= 500) cpuLast = { at: t, cpu };
     const m = process.memoryUsage();
-    const proc = { uptimeS: Math.round(up / 1000), cpuPct, rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), loopMeanMs: loop ? r1(loop.mean / 1e6) : null, loopP99Ms: loop ? r1(loop.percentile(99) / 1e6) : null, loopMaxMs: loop ? r1(loop.max / 1e6) : null };
+    const proc = { uptimeS: Math.round(up / 1000), cpuPct, rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), loopMeanMs: loop ? lag(loop.mean) : null, loopP99Ms: loop ? lag(loop.percentile(99)) : null, loopMaxMs: loop ? lag(loop.max) : null };
     if (loop) loop.reset();
     return { process: proc, experts, inference };
 }
