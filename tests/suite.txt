@@ -100,3 +100,5 @@ tests/test_t26_fixtures_kept_pure.js
 tests/test_pit_stairdown_pure.js
 tests/test_work_hub_pure.js
 tests/test_run_names_pure.js
+tests/test_brain_pure.js
+tests/test_ports_pure.js

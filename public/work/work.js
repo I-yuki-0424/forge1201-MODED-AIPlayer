@@ -23,7 +23,8 @@ let offline = false, worlds = [];
 function worldText(w) { return `${w.label}${w.up ? ` · ${w.online}/${w.bots} bots${w.running ? `, ${w.running} running` : ''}` : ' · offline'}`; }
 function renderWorlds() {
     const sel = $('#world'); if (!sel) return;
-    sel.replaceChildren(...worlds.map((w) => h('option', { value: w.id, text: worldText(w) })));
+    sel.replaceChildren(...worlds.map((w) => h('option', { value: w.id, text: worldText(w), title: [w.kind, w.game && w.game.port ? `game port ${w.game.port}` : '', w.mc, w.seed ? `seed ${w.seed}` : ''].filter(Boolean).join(' · ') })));
+    if (!worlds.some((w) => w.id === WORLD)) sel.append(h('option', { value: WORLD, text: `${WORLD} · stopped` }));          // the world this page shows went (a test world was taken down)
     sel.value = WORLD;
 }
 async function loadWorlds() { try { const r = await api('GET', '/api/worlds'); worlds = r.worlds || []; renderWorlds(); return r; } catch (_) { return null; } }
@@ -39,6 +40,7 @@ async function boot() {
     worlds = r.worlds || [];
     const want = FRAG_WORLD || Keep.get('world');
     WORLD = worlds.some((w) => w.id === want) ? want : r.default;
+    if (!WORLD) return bootFail('No world is registered yet (scripts/t26/creative.sh, survival.sh or up.sh N start one).');
     Keep.set('world', WORLD); document.title = `Work console · ${(worlds.find((w) => w.id === WORLD) || {}).label || WORLD}`;
     renderWorlds(); session.ready = true;
     $('#bootfail').classList.add('hidden'); $('#app').classList.remove('hidden');
@@ -46,7 +48,7 @@ async function boot() {
     await refreshAll(); show(PREFILL && PREFILL.page in pages ? PREFILL.page : location.hash.slice(1) in pages ? location.hash.slice(1) : 'overview');
 }
 
-const NAV = [['overview', 'Overview', 'grid'], ['map', 'Map', 'map'], ['bots', 'Bots', 'bot'], ['pits', 'Pits', 'layers'], ['place', 'Place', 'box'], ['structures', 'Structures', 'box'], ['litematic', 'Litematica', 'layers'], ['jobs', 'Jobs', 'list'], ['inventory', 'Inventory', 'pack'], ['tags', 'Tags', 'tag'], ['auto', 'Automation', 'target'], ['stuck', 'Snapshots', 'eye'], ['ci', 'CI', 'list'], ['log', 'Log', 'log']];
+const NAV = [['overview', 'Overview', 'grid'], ['map', 'Map', 'map'], ['bots', 'Bots', 'bot'], ['pits', 'Pits', 'layers'], ['place', 'Place', 'brick'], ['structures', 'Structures', 'box'], ['litematic', 'Litematica', 'blueprint'], ['jobs', 'Jobs', 'clipboard'], ['inventory', 'Inventory', 'pack'], ['tags', 'Tags', 'tag'], ['auto', 'Automation', 'target'], ['stuck', 'Snapshots', 'eye'], ['brain', 'Brain', 'cpu'], ['ci', 'CI', 'pulse'], ['log', 'Log', 'log']];
 const blocked = (name) => !S && !GLOBAL_PAGES.includes(name);        // a world page with nothing from its world yet (the world is down): a notice instead
 function show(name) {
     currentPage = name; history.replaceState(null, '', `#${name}`);
@@ -90,7 +92,7 @@ function buildPages() {
     const host = $('#page');
     host.append(h('div', { id: 'offline', class: 'hidden' }, panel('This world is not reachable', h('p', { class: 'muted', text: 'Its console does not answer (the server or the console is stopped, or restarting). The page continues by itself when it comes back. CI and Snapshots do not depend on it; the world list above shows which worlds are up.' }))));
     const add = (name, p) => { pages[name] = p; p.el.classList.add('page', 'hidden'); host.append(p.el); };
-    add('overview', overviewPage()); add('map', mapPage()); add('bots', botsPage()); add('pits', pitsPage()); add('place', placePage()); add('structures', structuresPage()); add('litematic', litematicPage()); add('jobs', jobsPage()); add('inventory', inventoryPage()); add('tags', tagsPage()); add('auto', automationPage()); add('stuck', stuckPage()); add('ci', ciPage()); add('log', logPage());
+    add('overview', overviewPage()); add('map', mapPage()); add('bots', botsPage()); add('pits', pitsPage()); add('place', placePage()); add('structures', structuresPage()); add('litematic', litematicPage()); add('jobs', jobsPage()); add('inventory', inventoryPage()); add('tags', tagsPage()); add('auto', automationPage()); add('stuck', stuckPage()); add('brain', brainPage()); add('ci', ciPage()); add('log', logPage());
 }
 
 boot();

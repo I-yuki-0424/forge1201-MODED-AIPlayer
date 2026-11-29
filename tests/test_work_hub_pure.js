@@ -118,8 +118,35 @@ const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(sr
 
     await test('configuration: bad world lists are refused', () => {
         const bad = (worlds) => assert.throws(() => createHub({ worlds }), /hub:/);
-        bad([]); bad([{ id: 'A b', url: 'http://x:1' }]); bad([{ id: 'a', url: 'http://x:1' }, { id: 'a', url: 'http://y:1' }]); bad([{ id: 'a', url: 'https://x:1' }]); bad([{ id: 'a', url: 'nope' }]);
+        bad([]); assert.deepStrictEqual(worldsOf({}), [], 'no list is fine when there is a registry'); bad([{ id: 'A b', url: 'http://x:1' }]); bad([{ id: 'a', url: 'http://x:1' }, { id: 'a', url: 'http://y:1' }]); bad([{ id: 'a', url: 'https://x:1' }]); bad([{ id: 'a', url: 'nope' }]);
         assert.strictEqual(worldsOf({ HUB_WORLDS: '[{"id":"a","url":"http://x:1"}]' })[0].id, 'a'); assert.throws(() => worldsOf({ HUB_WORLDS: '{' }), /JSON array/);
+    });
+
+    await test('registry: worlds appear and go with their file, nine at once in slot order, bad entries dropped, new ones usable at once, /metrics for a dashboard', async () => {
+        const reg = tmp('hubreg-'), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const ent = (id, kind, slot, p) => ({ v: 1, id, label: `${kind} ${slot}`, kind, slot, mc: '1.21.1', profile: 'fabric-1.21.1', game: { host: '100.77.246.23', port: 25620 + slot }, containers: { server: `srv-${id}`, console: `con-${id}` }, console: { url: `http://127.0.0.1:${p}` }, started: 1795000000, seed: '-7421' });
+        const wr = (file, o) => fs.writeFileSync(path.join(reg, `${file}.json`), typeof o === 'string' ? o : JSON.stringify(o));
+        for (let n = 8; n >= 1; n--) wr(`test${n}`, ent(`test${n}`, 'test', n, pA));                   // eight test worlds, written in reverse order
+        wr('survival', ent('survival', 'survival', 10, pB)); wr('creative', ent('creative', 'creative', 0, pA));      // survival points at the console that was stopped above
+        wr('torn', '{not json'); wr('mismatch', ent('other1', 'test', 9, pA)); wr('evil', { id: 'evil', console: { url: 'https://example.com:443' } }); wr('evil2', { id: 'evil2', console: { url: 'ftp://127.0.0.1:21' } });
+        wr('huge', JSON.stringify({ id: 'huge', pad: 'x'.repeat(20000) })); fs.writeFileSync(path.join(reg, 'notes.txt'), 'x');
+        const h = createHub({ registryDir: reg, ciDir, stuckDir }), hp = await listen(h.server);
+        const get = (u, hd = {}) => new Promise((resolve, reject) => { http.get({ host: '127.0.0.1', port: hp, path: u, headers: { host: `127.0.0.1:${hp}`, ...hd } }, (res) => { const b = []; res.on('data', (c) => b.push(c)); res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(b).toString(), headers: res.headers })); }).on('error', reject); });
+        let w = JSON.parse((await get('/api/worlds')).text);
+        assert.deepStrictEqual(w.worlds.map((x) => x.id), ['creative', 'survival', 'test1', 'test2', 'test3', 'test4', 'test5', 'test6', 'test7', 'test8'], 'standing worlds first, then the tests by slot; torn, mismatched, foreign and oversized files dropped');
+        assert.strictEqual(w.default, 'creative');
+        assert.deepStrictEqual(w.worlds.map((x) => x.up), [true, false, true, true, true, true, true, true, true, true], 'the stopped console is a world that is down');
+        const t3 = w.worlds.find((x) => x.id === 'test3'); assert.deepStrictEqual([t3.kind, t3.slot, t3.game.port, t3.containers.server, t3.seed, t3.mc], ['test', 3, 25623, 'srv-test3', '-7421', '1.21.1']);
+        assert.ok(t3.process && t3.process.rssMB > 10 && Array.isArray(t3.inference), 'the console\'s process and inference load are in the list');
+        assert.strictEqual((await get('/w/test3/api/state')).status, 200, 'each registered world is reachable under its name'); assert.strictEqual((await get('/w/evil/api/state')).status, 404);
+        const prom = (await get('/metrics')); assert.strictEqual(prom.status, 200); assert.match(prom.headers['content-type'], /text\/plain/);
+        assert.match(prom.text, /forgeaip_world_up\{world="test3",kind="test",slot="3"\} 1\n/); assert.match(prom.text, /forgeaip_world_up\{world="survival",kind="survival",slot="10"\} 0\n/);
+        assert.match(prom.text, /forgeaip_world_game_port\{world="test8",kind="test",slot="8"\} 25628\n/); assert.match(prom.text, /forgeaip_console_rss_bytes\{world="creative"/); assert.match(prom.text, /# TYPE forgeaip_world_bots gauge/); assert.ok(!/evil|\bNaN\b/.test(prom.text));
+        assert.strictEqual((await get('/metrics', { 'x-forwarded-for': '1.2.3.4' })).status, 403, 'metrics are behind the same gates');
+        fs.unlinkSync(path.join(reg, 'test5.json')); wr('test9', ent('test9', 'test', 9, pA)); await sleep(2100);
+        w = JSON.parse((await get('/api/worlds')).text); assert.deepStrictEqual(w.worlds.map((x) => x.id).filter((x) => /^test/.test(x)), ['test1', 'test2', 'test3', 'test4', 'test6', 'test7', 'test8', 'test9'], 'a file that went takes its world with it, a new one comes in order');
+        wr('later', ent('later', 'test', 11, pA)); assert.strictEqual((await get('/w/later/api/state')).status, 200, 'a world registered a moment ago is usable at once (the registry is read again for an unknown name)');
+        h.server.close();
     });
 
     hub.server.close(); cA.server.close(); await svcA.stop(); await svcB.stop();

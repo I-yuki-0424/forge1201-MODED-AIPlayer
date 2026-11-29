@@ -1,6 +1,6 @@
-# The ONE work console (owner 2026-11-29): a thin hub (src/work/hub) in front of the per-world consoles, so one browser tab switches between the creative world, the survival world and a test world.
+# The ONE work console (owner 2026-11-29; public name bots.i-yuki.com behind Cloudflare Access since the same day): a thin hub (src/work/hub) in front of the per-world consoles, so one browser tab switches between the creative world, the survival world and a test world.
 # The page, the CI history and the stuck snapshots are served here; every other request goes to the chosen world's console (its own process: game speed, temporary block and watchdog are per process) over the compose
-# networks. The world consoles publish no port any more; this is the only door: the tailnet address (docker publishes past ufw: check `ss -ltn` after a change), no token, no login (the network decides).
+# networks. The world consoles publish no port; this is the only door: the tailnet address (docker publishes past ufw: check `ss -ltn` after a change), no token, no login (the network decides).
 # Started by scripts/t26/console.sh up. The test world's console is optional (scripts/t26/console.sh test N): while it is not running the world list shows it as offline.
 name: fabric121-console
 
@@ -14,21 +14,23 @@ services:
     mem_limit: 256m
     cpus: 0.5
     entrypoint: ["node", "src/work/hub.js"]
+    labels: { ai.forgeaip.world: hub, ai.forgeaip.role: hub }
+    env_file: [ /mnt/data/forgeaip-play/console/hub.env ]      # the public name's Access settings (WORK_PUBLIC_HOST, CF_ACCESS_TEAM, CF_ACCESS_AUD, WORK_ALLOWED_EMAILS): written by scripts/t26/console.sh, not in the repo
     environment:
-      HUB_WORLDS: >-
-        [{"id":"creative","label":"Creative","url":"http://fabric121-console-creative:3020"},
-         {"id":"survival","label":"Survival (Hard)","url":"http://fabric121-console-survival-hard:3020"},
-         {"id":"test","label":"Test world","url":"http://fabric121-console-test:3020"}]
+      HUB_REGISTRY: /worlds        # the worlds registry: one JSON per world that exists (scripts/t26/worlds.sh; WORLDS-REGISTRY-v1)
       WORK_BIND: 0.0.0.0           # inside the container; published on the tailnet address only
       WORK_PORT: "3020"
       WORK_STUCK_DIR: /stuck
       WORK_CI_DIR: /ci
     volumes:
       - ${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}:/app:ro
+      - /mnt/data/forgeaip-play/worlds:/worlds:ro
       - /mnt/data/forgeaip-play/t26/out/stuck:/stuck:ro
       - /mnt/data/forgeaip-play/t26/out/ci:/ci:ro
     networks: [creative, survival]
-    ports: [ "100.77.246.23:3034:3020" ]
+    ports:
+      - "100.77.246.23:3034:3020"  # the owner's browser on the tailnet
+      - "127.0.0.1:3020:3020"      # the origin of the Cloudflare tunnel route bots.i-yuki.com (tunnel vps -> http://localhost:3020): through Access, the hub checks the assertion itself
 
 networks:
   creative: { name: fabric121-worlds_default, external: true }

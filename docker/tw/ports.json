@@ -1,0 +1,23 @@
+{
+  "note": "The ports the Minecraft worlds and their consoles use on this VPS (owner 2026-11-29: reserve the range the servers use, so the VPS dashboard and other systems can find the worlds and follow their load by a fixed address plan). Checked by scripts/t26/ports.sh check and tests/test_ports_pure.js. Nothing else may listen in a reserved range. The ephemeral range of the kernel is 32768-60999, so no outgoing connection can take one of these. Discovery: the registry (docs/implemented/WORLDS-REGISTRY-v1.md) and the hub's /api/worlds and /metrics.",
+  "bind": "100.77.246.23",
+  "game": {
+    "range": [25620, 25639],
+    "assigned": [
+      { "port": 25620, "world": "creative", "kind": "creative", "slot": 0 },
+      { "ports": [25621, 25629], "world": "test worlds 1-9 (profile portBase + N)", "kind": "test" },
+      { "port": 25630, "world": "survival", "kind": "survival", "slot": 10 }
+    ],
+    "spare": [25631, 25639],
+    "legacy": { "range": [25590, 25599], "what": "the frozen fabric-26.1.2 profile's test worlds (portBase 25590 + N); not running" }
+  },
+  "console": {
+    "range": [3030, 3039],
+    "assigned": [
+      { "port": 3034, "what": "the one work console (hub), tailnet address", "bind": "100.77.246.23" },
+      { "port": 3020, "what": "the hub again on loopback: the origin of the Cloudflare tunnel route bots.i-yuki.com", "bind": "127.0.0.1" }
+    ],
+    "unpublished": "the per-world consoles (creative, survival, test worlds 1-9) publish no port: only the hub reaches them on the compose networks, port 3020 inside the container",
+    "legacy": "3031-3033 were the 26.x consoles, 3035 the survival console before the hub"
+  }
+}

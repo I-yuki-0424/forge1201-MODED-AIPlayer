@@ -10,6 +10,7 @@ services:
     image: ${TW_IMAGE:?}
     container_name: ${TW_SERVER:?}
     restart: "no"
+    labels: { ai.forgeaip.world: "test${TW_N}", ai.forgeaip.role: server, ai.forgeaip.kind: test, ai.forgeaip.slot: "${TW_N}", ai.forgeaip.game-port: "${TW_PORT}" }       # found by the dashboard (docker/tw/ports.json, WORLDS-REGISTRY-v1)
     stop_grace_period: 60s
     mem_limit: ${MEM_LIMIT:-4g}          # several crews on one world (scripts/t26/multi.sh): more
     cpus: ${CPUS:-2}

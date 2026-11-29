@@ -10,6 +10,7 @@ services:
     image: ${TW_IMAGE:?use scripts/t26/creative.sh}
     container_name: fabric121-creative
     restart: unless-stopped
+    labels: { ai.forgeaip.world: "creative", ai.forgeaip.role: server, ai.forgeaip.kind: creative, ai.forgeaip.slot: "0", ai.forgeaip.game-port: "25620" }
     stop_grace_period: 60s
     logging: { driver: json-file, options: { max-size: "50m", max-file: "3" } }
     mem_limit: 4g
@@ -54,6 +55,7 @@ services:
     image: ${NODE_IMG:?}
     container_name: fabric121-console-creative
     restart: unless-stopped
+    labels: { ai.forgeaip.world: "creative", ai.forgeaip.role: console, ai.forgeaip.kind: creative, ai.forgeaip.slot: "0" }
     logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
     working_dir: /app
     mem_limit: 2g

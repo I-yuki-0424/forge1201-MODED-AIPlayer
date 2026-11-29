@@ -146,3 +146,4 @@ body.kiosk .btn, body.kiosk .tab { min-height:40px; } body.kiosk input:not([type
 .tbl th.clickable { cursor:pointer; } .tbl th.clickable:hover { color:var(--accent); }
 .strip { display:inline-block; width:12px; height:22px; border-radius:2px; background:var(--chip); } .strip.ok { background:var(--ok); } .strip.error { background:var(--bad); }
 .snap-run { display:flex; flex-direction:column; gap:4px; } .snap-more { align-self:flex-start; }
+.tile { display:inline-flex; flex-direction:column; gap:2px; min-width:150px; padding:8px 12px; border:1px solid var(--line); border-radius:6px; background:var(--panel); } .tile-value { font-size:20px; font-weight:600; } .tile.warn { border-color:var(--warn); }

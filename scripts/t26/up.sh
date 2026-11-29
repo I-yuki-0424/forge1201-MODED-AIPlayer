@@ -7,12 +7,20 @@ set -euo pipefail
 N=${1:?number 1..9}; shift; tw_names "$N"
 NEW=0; SEED=""; while [ $# -gt 0 ]; do case $1 in --new) NEW=1;; --seed) SEED=$2; shift;; *) echo "unknown $1" >&2; exit 2;; esac; shift; done
 export SEED
+# the port plan (docker/tw/ports.json): a test world's game port must lie in the reserved Minecraft range
+[ "$TW_PORT" -ge 25620 ] && [ "$TW_PORT" -le 25639 ] || { [ "${PORT_PLAN:-1}" = 0 ] && echo "warning: world $N game port $TW_PORT is outside the reserved range 25620-25639 (docker/tw/ports.json)" >&2 || { echo "world $N: game port $TW_PORT is outside the reserved range 25620-25639 (docker/tw/ports.json; the frozen 26.x profile: PORT_PLAN=0)" >&2; exit 2; }; }
+# up to nine worlds run at once (owner 2026-11-29: eight is usual): a server takes up to 4 GB, a console 1 GB; refuse to start one the host has no room for rather than let the kernel pick a victim
+if ! docker ps --format '{{.Names}}' | grep -qx "$TW_SERVER"; then
+  need=$(( 4096 + 1536 )); avail=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+  [ "$avail" -ge "$need" ] || { echo "world $N: not enough memory: ${avail} MB available, ${need} MB needed (a 4 GB server and its console); stop a test world first (scripts/t26/down.sh N --purge)" >&2; exit 1; }
+fi
 "$TW_REPO/scripts/t26/mods.sh" >/dev/null
 [ -f "$TW_HOME/.env" ] || { umask 077; echo "RCON_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 24)" > "$TW_HOME/.env"; }
 . "$TW_HOME/.env"; export RCON_PASSWORD
 C=(docker compose -f "$TW_REPO/docker/tw/compose.yaml" --project-directory "$TW_REPO/docker/tw")
 if [ $NEW = 1 ]; then
   if docker ps --format '{{.Names}}' | grep -q "^live-$TW_TAG-$N-"; then echo "world $N: a test is running on it (live-$TW_TAG-$N-*): not thrown away" >&2; exit 1; fi
+  [ -x "$TW_REPO/scripts/t26/console.sh" ] && "$TW_REPO/scripts/t26/console.sh" test-down "$N" >/dev/null 2>&1 || true      # its console and the hub's place on the world's network go first (else the network stays)
   "$TW_REPO/scripts/t26/dev.sh" "$N" stop >/dev/null 2>&1 || true          # the watcher mounts the world volume: while it runs the volume cannot be removed (the "new" world kept its seed)
   "${C[@]}" down -v >/dev/null 2>&1 || true
   docker volume rm "$TW_VOL" >/dev/null 2>&1 || true
@@ -34,4 +42,6 @@ docker exec "$TW_SERVER" sh -c 'mkdir -p /data/world/scripts && cp /dev-app/dev.
 R script load dev global >/dev/null
 "$TW_REPO/scripts/t26/speed.sh" "$N" "${SPEED:-$TW_SPEED}" >/dev/null     # the game speed (docs/implemented/SPEED-v1.md): the profile's `speed`, SPEED=k for one start; the bots follow the server
 "$TW_REPO/scripts/t26/dev.sh" "$N" start >/dev/null
+# the world's own console (a process of 1 GB, idle most of the time) and its place in the registry: the one console lists it, the dashboard finds it (TW_CONSOLE=0: none)
+if [ "${TW_CONSOLE:-1}" = 1 ] && [ -x "$TW_REPO/scripts/t26/console.sh" ]; then "$TW_REPO/scripts/t26/console.sh" test "$N" --quiet >/dev/null 2>&1 || echo "(the console of world $N did not start: scripts/t26/console.sh test $N)" >&2; fi
 echo "test world $N up ($TW_PROFILE, speed x$("$TW_REPO/scripts/t26/speed.sh" "$N")): $(R seed) | join 100.77.246.23:$TW_PORT (tailnet) | container $TW_SERVER"
