@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/t26/survival.sh up|down|status|restart-console|rcon CMD...   the owner's survival standing server of the current profile (Fabric 1.21.1: fabric121-survival-hard on
-# 100.77.246.23:25630, Hard and locked, seed 1359280, no cheats) and its work console (fabric121-console-survival-hard, 100.77.246.23:3035), docker/tw/survival.yaml.
+# 100.77.246.23:25630, Hard and locked, seed 1359280, no cheats) and its work console (fabric121-console-survival-hard, not published since 2026-11-29: scripts/t26/console.sh, the one console on 100.77.246.23:3034), docker/tw/survival.yaml.
 # Data: volume fabric121-worlds_survival_hard_data, /mnt/data/forgeaip-play/survival121 (.env with the RCON password, mode 600; console-data/survival). `down` keeps the world.
 # The first `up` writes ops.json (Seia_Y, level 1 only), lets the server create the world, then stops it once to set DifficultyLocked in level.dat (scripts/t26/lock-difficulty.js).
 set -euo pipefail

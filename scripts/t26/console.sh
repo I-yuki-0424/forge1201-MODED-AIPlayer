@@ -5,7 +5,7 @@
 #   deploy      the committed code live: every module loads (rootless docker, no network), then the world consoles and the hub restart (check their state.json for a running job first), then the hub answers
 #   test N      a console for test world N (1..9; its server must be up: scripts/t26/up.sh N) as the "Test world" of the picker: container fabric121-console-test (nice to the host: 2 GB, 2 CPUs), data in
 #               /mnt/data/forgeaip-play/test121/console-data/N, the game speed and the pumpkin temporary block of the test worlds; the hub joins the world's network
-#   test-down   stop that console (the world stays)
+#   test-down   stop that console and let the hub leave the test networks (the world stays)
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
 C=(docker compose -f "$TW_REPO/docker/tw/console.yaml" --project-directory "$TW_REPO/docker/tw")
@@ -31,6 +31,9 @@ test)
     -e TEMP_BLOCK=pumpkin -e "GAME_SPEED=$("$TW_REPO/scripts/t26/speed.sh" "$N")" "$NODE_IMG" src/work/console.js >/dev/null
   docker network connect "$TW_NET" fabric121-console 2>/dev/null || true       # the hub reaches the test console by its name on the test world's network
   echo "test console for world $N up; pick \"Test world\" in the page"; sleep 8; check;;
-test-down) docker rm -f fabric121-console-test >/dev/null 2>&1 || true; echo "test console stopped";;
+test-down)
+  docker rm -f fabric121-console-test >/dev/null 2>&1 || true
+  for n in $(docker network ls --format '{{.Name}}' | grep -E "^forgeaip-${TW_TAG}-[1-9]_net$" || true); do docker network disconnect "$n" fabric121-console 2>/dev/null || true; done     # else the world's network cannot be removed
+  echo "test console stopped";;
 *) echo "up|down|status|deploy|test N|test-down" >&2; exit 2;;
 esac

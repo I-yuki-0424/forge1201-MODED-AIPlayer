@@ -66,6 +66,8 @@ test with seed, speed, failures and its change against the baseline), `report-la
 **Change both ways.** For each test the baseline is the same test of main's previous run: the rate is `worse` / `better` / `same`, the time is compared when both passed (changed
 beyond 25 % and 30 s); a test with no result counts below every rate. A run lists what got worse AND what got better.
 
+**Names (2026-11-29).** Each run has a `name` (`src/debug/names.js`: the commit's task number, kind and first clause) and `why` (commit / nightly / manual; `regress.sh NAME="..." WHY=...`), kept in `history.jsonl` and `run.env`; older runs get a name made on read. The console shows the name first and the hash as small print (WORK-CONSOLE-v1 v25).
+
 **Console page "CI"** (`public/work/page_ci.js`, `src/work/web/routes/ci.js`): the runs newest first, one column per test (red = worse than the run before, green = better); a click
 shows the run's tests, seeds, failures and the values before. Read-only: `GET /api/ci/runs`, `GET /api/ci/run/<id>`, from `WORK_CI_DIR` only, behind the console's session, Host,
 proxy-header and Access checks (no new listener, nothing new reachable from outside); run ids match a closed pattern; symlinks out of the folder are refused

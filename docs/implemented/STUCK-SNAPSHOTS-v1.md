@@ -33,7 +33,7 @@ A `progress.png` shows the build box from above and from the side: done / left /
 
 `<STUCK_DIR>/<RUN>/<NNN-kind-bot>/` (pictures + event.json), `<RUN>/index.json` (events by kind, refused and dropped counts), `<STUCK_DIR>/status.json`
 (bytes used, budget, pruned). In harness runs `STUCK_DIR` defaults to `/out/stuck` = **`/mnt/data/forgeaip-play/t26/out/stuck`** on the host. The
-budget (`STUCK_BUDGET_MB`, default 2048) counts the whole folder across runs; over it the oldest events go until 90 % remain. Pictures are indexed
+budget (`STUCK_BUDGET_MB`, default 20480 since 2026-11-29, was 2048; `STUCK_MAX` default 2, was 1; each run also has `meta.json` with its title: WORK-CONSOLE-v1 v25) counts the whole folder across runs; over it the oldest events go until 90 % remain. Pictures are indexed
 PNGs (256 colours). The folder is gitignored (`stuck/`, `data/work/stuck/`).
 
 - **Work console**: page "Snapshots" (`public/work/page_stuck.js`), routes `/api/stuck/runs|run/<r>|event/<r>/<id>|img/<r>/<id>/<view>.png`

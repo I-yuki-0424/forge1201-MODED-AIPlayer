@@ -70,7 +70,9 @@ escalation.js  request to the DPOD router (not wired into any job)
 | the inventory's pictures, names and durability bar / where the textures come from | `public/work/icons.js`, `public/work/inv.js` / `web/assets/store.js` (client jar, cache `WORK_ASSETS`), `web/assets/models.js`, `web/routes/assets.js` |
 | what a page remembers for the next visit | `Keep`, `KeptSet` in `public/work/ui.js`; map views `makeMap({keep})` / `showMap` in `public/work/widgets.js` |
 | a new HTTP route | `web/routes/*.js` (one file per area) and its test in `tests/test_work_console_pure.js` |
-| authentication, sessions, security headers | `web/server.js`, `web/http.js`, `web/access.js` |
+| authentication (none: network / Cloudflare Access), sessions, security headers of a world's console | `web/server.js`, `web/http.js`, `web/access.js` |
+| the ONE console: the world picker, the proxy to each world's console, CI and Snapshots from the shared folders | `hub/server.js` (+ `hub/main.js`, `hub.js`), `public/work/work.js` (picker), `docker/tw/console.yaml`, `scripts/t26/console.sh` ([WORK-CONSOLE-v1](../../docs/implemented/WORK-CONSOLE-v1.md) v25) |
+| the names of CI runs and snapshot runs | `src/debug/names.js` (wording), `scripts/ci/history.js` (CI), `meta.json` in `src/debug/stuck.js` (snapshots), `web/routes/ci.js`, `web/routes/stuck.js` |
 | the page | `public/work/page_<name>.js` (one per page), shared pieces in `ui.js` and `widgets.js` |
 
 ## Rules of the layout

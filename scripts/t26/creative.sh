@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/t26/creative.sh up|down|status|restart-console|rcon CMD...   the owner's creative standing server of the current profile (Fabric 1.21.1: fabric121-creative on
-# 100.77.246.23:25620) and its work console (fabric121-console-creative, 100.77.246.23:3034), docker/tw/creative.yaml. Data: volume fabric121-worlds_creative_data,
+# 100.77.246.23:25620) and its work console (fabric121-console-creative, not published since 2026-11-29: scripts/t26/console.sh, the one console on 100.77.246.23:3034), docker/tw/creative.yaml. Data: volume fabric121-worlds_creative_data,
 # /mnt/data/forgeaip-play/creative121 (.env with the RCON password, mode 600; console-data/creative). `down` stops both and keeps the world.
 # The console mounts the main checkout read-only: `restart-console` deploys the committed code (check console-data/creative/state.json for a running job first).
 set -euo pipefail

@@ -111,8 +111,8 @@ scripts/moe/pc.sh run NAME assemble --into TAG --sources p1,p2 ; run NAME router
 
 Pure bots (docs/proposed/WORKERS-v1.md; `src/work/`, map in src/work/README.md, not part of the RL action space): live pit check on a disposable server. The owner's Forge play world
 (`forgeaip-play`, its console on 3020/3021, its restic backups and the systemd unit) was **deleted on 2026-11-27** (owner, schedule `sch_ZBtRD9GIw9NsH6X4`); the scripts below stay in
-`/mnt/data/forgeaip-play/` as history. The standing servers now are Fabric 1.21.1 only: creative `scripts/t26/creative.sh` (25620, console 3034) and survival Hard locked
-`scripts/t26/survival.sh` (25630, console 3035), docs/implemented/MIGRATION-1.21.1.md:
+`/mnt/data/forgeaip-play/` as history. The standing servers now are Fabric 1.21.1 only: creative `scripts/t26/creative.sh` (25620) and survival Hard locked
+`scripts/t26/survival.sh` (25630), both behind the one console on 3034 (`scripts/t26/console.sh`), docs/implemented/MIGRATION-1.21.1.md:
 
 ```bash
 scripts/world/test-up.sh latest ; (cd docker/world-server && docker compose --profile bench run --rm -T -e MC_HOST=world-test -e RCON_HOST=world-test --entrypoint node bench scripts/work/pit_live.js --run-id p1 --bots 4 --kill 1) ; scripts/world/test-down.sh
@@ -121,8 +121,8 @@ scripts/world/test-up.sh latest ; (cd docker/world-server && docker compose --pr
 /mnt/data/forgeaip-play/console-up.sh | console-down.sh             # the work console (web UI for pure bots: bots, pits, structure editor, builds), 127.0.0.1:3020, tailnet 3021
 ```
 
-The work console (`src/work/web/`, `src/work/service/`, `public/work/`, docs/implemented/WORK-CONSOLE-v1.md; file map `src/work/README.md`) has no access token since 2026-11-10 (the network, i.e. loopback and the tailnet, or Cloudflare Access decides; a request with proxy headers and no valid Access assertion is refused; `WORK_REQUIRE_TOKEN=1` brings the token back),
-reaches RCON, and is NOT the old WebUI: keep its session, CSRF, Host/Origin checks, the proxy-header refusal and closed validation when changing it. Bots there use the
+The work console (`src/work/web/`, `src/work/service/`, `public/work/`, docs/implemented/WORK-CONSOLE-v1.md; file map `src/work/README.md`) is ONE page for every world since 2026-11-29: `scripts/t26/console.sh up|deploy|test N` (hub `src/work/hub`, tailnet `100.77.246.23:3034`, a world picker; the creative and survival consoles publish no port, the test world's console is `console.sh test N`). It has no token and no login (owner 2026-11-29; the network, i.e. loopback and the tailnet, or Cloudflare Access decides; a request with proxy headers and no valid Access assertion is refused),
+reaches RCON, and is NOT the old WebUI: keep the hub's `X-Work` header and Origin check, the world consoles' session/CSRF (only the hub holds them), Host checks, the proxy-header refusal and closed validation when changing it. Bots there use the
 play world's own table (`BOT_MOD_TABLE`). `aux_console/` (mod `aipconsole`: F12 web view of the console, Tag Tool item; build command in its README) is
 installed on the owner's PC (the play server it was on is gone); `aux_mod/` is an older, unused project.
 
