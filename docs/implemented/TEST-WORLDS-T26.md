@@ -21,6 +21,7 @@ Slots on the 1.21.1 worlds (docs/proposed/OWNER-LIST-5.md): 1-3 migration then 0
 **1.21.1 server mods** (Modrinth, sha512 in `docker/tw/fabric-1.21.1.json`; `scripts/t26/mods.sh` syncs them to `/mnt/data/forgeaip-play/tw/w121/mods`): fabric-api 0.116.18, carpet 1.4.147, lithium 0.15.4,
 ferritecore 7.0.3, krypton 0.2.8, ksyxis 1.4.6, scalablelux 0.1.0.1, servux 0.3.17, syncmatica 0.3.14-sakura.5 (accepts the bots' Syncmatica client 0.3.20), appleskin 3.0.6, jade 15.10.6,
 shulkerfix 1.5.1 (the 1.7.x builds list 1.21.1 but their minecart mixin fails to apply there and the server does not start), simple-autopickup 1.4.20. No ViaVersion: the owner's client is 1.21.1.
+Test worlds only: ServerReplay 1.2.10 + fabric-language-kotlin 1.14.2 (`replayMods`, section "Replays" below).
 
 **Test-server settings (owner list 5 Small 4 and 5).** Every temporary block is a **pumpkin**: `run.sh`/`dev.sh` set `TEMP_BLOCK=pumpkin` (the kit's blocks and the bots' first choice, `src/work/bot/tempblocks.js`);
 `TEMP_BLOCK=cobblestone` overrides for one run. A broken block's drops go **into the breaker's pack**: the simple-autopickup mod (server defaults in `config/AutoPickup/global_config.json`: blocks on,
@@ -84,6 +85,40 @@ TW_PROFILE=fabric-26.1.2 /home/coder/projects/forge1201-MODED-AIPlayer/scripts/t
 `scripts/t26/rcon.sh N -- ...` passes negative coordinates (the `--` is built in since 2026-11-16: `rcon-cli` took `-15` for a flag).
 `NAV_TRACE=1` prints every plan segment and step of the walker. Containers (tag `w121` on 1.21.1, `t26` on 26.x): `forgeaip-<tag>-N` (server, 4 GB cap), `forgeaip-<tag>-dev-N` (watcher), `live-<tag>-N-<pid>` (a test run).
 `REPO=/path/to/worktree` runs a script's harness and watcher from another checkout (the worktree needs a `node_modules` directory as a mount point; the main checkout's modules are mounted).
+
+## Replays: every run recorded on the server, the best kept (2026-11-30, TASK-20261130-086)
+
+Owner 2026-11-30: record each test run with ServerReplay, keep the replay of each test's best result (for the introduction video), and about two passing pit and movement runs from CI.
+
+**The mod.** ServerReplay 1.2.10+mc1.21.1 by senseiwells (MIT; Modrinth `server-replay`) with its runtime fabric-language-kotlin 1.14.2+kotlin.2.4.21 (Apache-2.0), pinned by sha512 as the profile's
+`replayMods` (`docker/tw/fabric-1.21.1.json`). `scripts/t26/mods.sh` syncs them to `/mnt/data/forgeaip-play/tw/w121/replay-mods`, a directory of their own: the creative and survival servers do not get them,
+and a world started from a checkout without them keeps its own mod set. The image copies them in through its `MODS` list (`docker/tw/compose.yaml`); `REPLAY=0 scripts/t26/up.sh N` starts a world without.
+`up.sh` writes `docker/tw/server-replay.json` over the mod's own config (`/data/config/ServerReplay/config.json`: recordings into `/replays` = `/mnt/data/forgeaip-play/t26/replays/raw/wN`,
+directory per bot name, no admin chat, automatic recording off) and runs `/replay reload`. A world needs a restart (`up.sh N`, or `up.sh N --new`) to load the mod.
+
+**Recording.** `lib.js open()` starts a player recording of every bot of the test (`/replay start players <bot>` over RCON, one by one; again every 20 s, so a bot that reconnected is recorded
+again); the replay follows the bot at the server's view distance (10 chunks), so ReplayMod's free camera can fly anywhere near it. When the test calls `svc.stop()` (after its report),
+`/replay stop players <bot>` saves the files while the bots are still on, and `scripts/t26/replay.js` waits until they are complete, checks each is a zip with `metaData.json` and
+`recording.tmcpr`, and moves it to `/mnt/data/forgeaip-play/t26/replays/<test>-<RUN>-w<N>-<bot>.mcpr` (one file per bot). `REPLAY=0` on `run.sh` records nothing; a run that is killed before
+`svc.stop()` leaves its files in `raw/` (saved by the server when the bots leave), removed after 6 hours. Never committed: the folder is outside the repository.
+
+**What is kept** (`src/debug/replay_keep.js`, `tests/test_replay_keep_pure.js`; decided under a lock once the run's verdict is known, recorded in `replays/index.json`: test, run, world, seed, verdict,
+passed/total, the result JSON, per file name, size, sha256, date):
+
+| Run | Kept |
+| :-- | :-- |
+| any run outside CI | per test name, the best run: a pass (the test's required rate) beats a fail, then the higher pass rate, then fewer wrong cells, then the higher score, then the newer run. The rest are deleted |
+| CI (`RUN` = `ci-...`, docs/implemented/CI-v1.md) | the two newest **passing** runs of the pit tests (`mine_a`, `mine_b`) and of the movement tests (`move_a`, `move_b`); every other CI replay is deleted. CI runs never replace a non-CI best (their tests are shortened) |
+| a negative control (`CONTROL=...`), a script without a report | never |
+
+Disk cap 20 GB for the folder: unindexed files go first (oldest first), then the oldest kept runs.
+
+**Viewing on the PC.** Copy a file (`scp` through `ssh-vps.i-yuki.com`, or the tailnet) into the client's `replay_recordings` folder of a Minecraft **1.21.1** instance with ReplayMod
+(Fabric) or Flashback, then open it from the ReplayMod menu; one file is one bot, the camera can leave the bot. The video's best runs: `jq '.entries[] | {kind, test, run, verdict, files: [.files[].name]}' /mnt/data/forgeaip-play/t26/replays/index.json`.
+
+**Measured on world 8** (seed -4480862323080921419, `move_a DIST=40`, 4 bots, x1, 2026-11-30): with recording the mean tick time was 8.4 ms (P95 16.7 ms, one 64 ms tick at the save) against 7.4 ms
+(P95 14.2 ms) without, on the same already-generated terrain: about +1 ms per tick for four recorded bots, far under the 50 ms budget. Files: 2.3-2.6 MB per bot for 25-36 s (mostly the first
+chunk snapshot). A passing run was kept, a later equal run replaced it, a failing run (`LIMIT_MIN=0.05`, 0/4) was deleted.
 
 ## The owner's three standing Fabric servers (2026-11-16; removed 2026-11-27, history)
 
