@@ -82,10 +82,12 @@ pub struct Sim {
     /// The server puts drops straight into the pack (the 1.21.1 test worlds' auto-pickup mod): collecting a drop costs no walk.
     pub autopickup: bool,
     reach: Option<Reach>, pub scan_on: bool, pub way: Option<[i32; 3]>, pub scan_res: Option<(Vec<f64>, Vec<Option<[i32; 3]>>)>, pub recent: Vec<[i32; 3]>,
+    /// Fluids over time, buckets and item entities (fluid.rs, the server's world rules); off = the old instant flood of a dug cell (RL `run`).
+    pub fluids: bool, pub fl: crate::fluid::Fluids,
 }
 pub const PASSIVE: [(&str, f64); 4] = [("cow", 10.0), ("pig", 10.0), ("sheep", 8.0), ("chicken", 4.0)];
 
-fn stack_max(name: &str) -> u32 {
+pub(crate) fn stack_max(name: &str) -> u32 {
     if name.ends_with("_pickaxe") || name.ends_with("_axe") || name.ends_with("_shovel") || name.ends_with("_hoe") || name.ends_with("_sword") || name.ends_with("_helmet")
         || name.ends_with("_chestplate") || name.ends_with("_leggings") || name.ends_with("_boots") || name.ends_with("_bed") || name == "bow" || name == "bucket" || name == "shield" { 1 }
     else if matches!(name, "egg" | "ender_pearl" | "snowball") || name.ends_with("_sign") { 16 } else { 64 }
@@ -140,7 +142,8 @@ pub fn tool_rank(n: &str) -> i32 { ["wooden", "golden", "stone", "iron", "diamon
 impl Sim {
     pub fn new(d: Rc<Data>, tile: Rc<Tile>, seed: u64) -> Sim {
         Sim { d, tile, edits: HashMap::new(), pos: [0; 3], yaw: 0.0, hp: 20.0, food: 20.0, sat: 5.0, exh: 0.0, inv: vec![None; 36], tick: 0, mobs: vec![], next_id: 1, rng: Rng(seed | 1),
-            site: [0; 3], fuel: 0.0, hostile_scale: 1.0, craft_slots: None, dead: false, mobf: None, ph: vec![], view: [0; 3], track: [0; 3], air: 300.0, hits: 0, dmg: vec![], day_seen: 0, regen_t: 0.0, kills: HashMap::new(), audit: HashMap::new(), journal: None, exact: None, ground: true, eff: HashMap::new(), vine: HashMap::new(), astar: false, atomic: false, hand: None, plan_nodes: PLAN_NODES, max_drop: 3, no_vines: false, avoid: std::collections::HashSet::new(), floor_by_other: false, own_floor: false, bodies: vec![], falling: vec![], lifting: vec![], dig_t: 0, phys: None, autopickup: false, reach: None, scan_on: false, way: None, scan_res: None, recent: vec![] }
+            site: [0; 3], fuel: 0.0, hostile_scale: 1.0, craft_slots: None, dead: false, mobf: None, ph: vec![], view: [0; 3], track: [0; 3], air: 300.0, hits: 0, dmg: vec![], day_seen: 0, regen_t: 0.0, kills: HashMap::new(), audit: HashMap::new(), journal: None, exact: None, ground: true, eff: HashMap::new(), vine: HashMap::new(), astar: false, atomic: false, hand: None, plan_nodes: PLAN_NODES, max_drop: 3, no_vines: false, avoid: std::collections::HashSet::new(), floor_by_other: false, own_floor: false, bodies: vec![], falling: vec![], lifting: vec![], dig_t: 0, phys: None, autopickup: false, reach: None, scan_on: false, way: None, scan_res: None, recent: vec![],
+            fluids: false, fl: Default::default() }
     }
     // ---- world access ----
     #[inline] pub fn blk(&self, x: i32, y: i32, z: i32) -> Option<u16> { if let Some(&b) = self.edits.get(&(x, y, z)) { Some(b) } else { self.tile.get(x, y, z) } }
@@ -157,6 +160,7 @@ impl Sim {
     pub fn set(&mut self, x: i32, y: i32, z: i32, b: u16) {
         if self.journal.is_some() { let old = self.blk(x, y, z).unwrap_or(self.d.air); if let Some(j) = self.journal.as_mut() { j.push(((x, y, z), old)); } }
         self.edits.insert((x, y, z), b); self.reach = None;
+        if self.fluids { self.fl.touched.push([x, y, z]); }
     }
     pub fn center(&self) -> [f64; 3] { [self.pos[0] as f64 + 0.5, self.pos[1] as f64, self.pos[2] as f64 + 0.5] }
     pub fn is_night(&self) -> bool { let t = self.tick % DAY; (12542..23460).contains(&t) }
@@ -586,9 +590,11 @@ impl Sim {
         // into an aquifer floods and a bot in it drowns, as in the game. Lava is left as one cell (it creeps three cells in the overworld).
         self.set(x, y, z, self.d.air);
         let mut water = None;
+        if !self.fluids {
         for (a, b, c) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)] { if self.name(x + a, y + b, z + c) == "water" { water = self.blk(x + a, y + b, z + c); break; } }
         if let Some(w) = water { self.flow(w, [x, y, z]); }
         else { for (a, b, c) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 0, -1)] { if self.kind(x + a, y + b, z + c) == Kind::Liquid { if let Some(l) = self.blk(x + a, y + b, z + c) { self.set(x, y, z, l); } break; } } }
+        }
         // gravity blocks above fall into the gap: the column becomes falling entities now and lands later (FallingBlock: scheduled 2 ticks after
         // the update, then 0.04 blocks/tick^2 with 0.98 drag), stacked from the first solid block under the hole up
         let mut yy = y + 1;
@@ -694,6 +700,7 @@ impl Sim {
             self.falling = keep;
             for (_, c, b) in land { if self.is_air(c[0], c[1], c[2]) { self.set(c[0], c[1], c[2], b); } }
         }
+        if self.fluids { crate::fluid::run(self, ticks); }
         let mut left = ticks;
         while left > 0 && !self.dead {
             // Quarter-second steps while a hostile is within 8 blocks (attacks, knockback and chasing happen on the cooldown's clock, not at
