@@ -131,6 +131,11 @@ const rowsOf = (bot) => require('./record').botState(bot).inv;
             if (invKey(rowsOf(bot)) !== invKey(b.inv)) { count.forceFailed++; console.log(`[play] ${name} #${cmd.id}: pack not restored: ${invKey(rowsOf(bot))} vs ${invKey(b.inv)}`); }
         }
         if (Number.isInteger(b.slot) && bot.quickBarSlot !== b.slot) bot.setQuickBarSlot(b.slot);
+        // health and food as recorded (the Rust server's `simstate`; a real server has no such command and answers unknown): `eat` is refused on a full bar
+        if (Number.isFinite(b.food) && (bot.food !== b.food || Math.abs((bot.health || 0) - b.hp) > 0.01)) {
+            await S.cmd(`simstate ${name} ${b.hp} ${b.food} ${b.sat}`);
+            for (let i = 0; i < 20 && bot.food !== b.food; i++) await T.sleep(50);
+        }
         // the bot state the recorder keeps beside the pack (record.js env): the planner's settings and what the job holds back from temporary blocks
         const env = cmd.env || {};
         try { if (env.planNodes) require('../../src/skills/options').configure(bot, { planNodes: env.planNodes }); } catch (_) { /* older options */ }

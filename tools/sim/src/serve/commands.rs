@@ -205,6 +205,16 @@ impl Server {
                 for &t in &ts { self.players[t].spawn = Some((c, ang, true)); }
                 format!("Set spawn point to {}, {}, {} [{}] in minecraft:overworld for {}", c[0], c[1], c[2], jd(ang), self.players[ts[0]].name)
             }
+            // simulator only (no vanilla command sets them): `simstate <player> <health> <food> <saturation> [exhaustion]`, so a re-play (scripts/sim/play.js) starts each
+            // command with the recorded body; a real server answers "Unknown or incomplete command" and the re-play goes on without it
+            "simstate" => {
+                let ts = self.targets(a(1), ctx);
+                if ts.is_empty() { return none(a(1)); }
+                let (hp, food, sat) = (a(2).parse::<f64>().ok(), a(3).parse::<f64>().ok(), a(4).parse::<f64>().ok());
+                let (Some(hp), Some(food), Some(sat)) = (hp, food, sat) else { return "Expected a number".into() };
+                for &t in &ts { let p = &mut self.players[t]; p.hp = hp.clamp(0.0, 20.0); p.food = food.clamp(0.0, 20.0) as i32; p.sat = sat.clamp(0.0, 20.0); p.exh = a(5).parse::<f64>().unwrap_or(0.0).clamp(0.0, 40.0); }
+                format!("Set the state of {}", self.players[ts[0]].name)
+            }
             "setworldspawn" => { let c = self.cell(w, 1, ctx).unwrap_or([0, 64, 0]); self.spawn = [c[0] as f64, c[1] as f64, c[2] as f64]; format!("Set the world spawn point to {}, {}, {} [0.0]", c[0], c[1], c[2]) }
             "kill" => {
                 let sel = if a(1).is_empty() { "@s" } else { a(1) };
