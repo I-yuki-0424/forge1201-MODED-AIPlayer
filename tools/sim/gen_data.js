@@ -40,7 +40,7 @@ for (let id = 0; id <= Math.max(...mc.blocksArray.map((b) => b.id)); id++) {
     blocks.push({ n: b.name, h: b.hardness === null ? -1 : b.hardness, d: !!b.diggable, k: kindOf(b), c: CATEGORIES.indexOf(catOf(b)),
         ht: b.harvestTools ? Object.keys(b.harvestTools).map((i) => itemName(Number(i))).filter(Boolean) : null,
         dr: (b.drops || []).map((d) => itemName(typeof d === 'object' ? d.drop : d)).filter(Boolean),
-        tm: Object.fromEntries(Object.entries(mat).map(([i, m]) => [itemName(Number(i)), m]).filter(([n]) => n)) });
+        tm: Object.fromEntries(Object.entries(mat).map(([i, m]) => [itemName(Number(i)), m]).filter(([n]) => n)), ...(RL ? {} : { fl: b.filterLight || 0 }) });
 }
 const recipes = [];
 for (const [rid, list] of Object.entries(mc.recipes)) {
@@ -81,7 +81,9 @@ if (!RL) {
         }
     }
 }
-const out = { version: VERSION, items: voc.items, entities: voc.entities, cmds: CMDS, blocks, recipes, foods, categories: CATEGORIES, ...(states ? { states, shapes } : {}) };
+// Per item (versions other than the RL one, `serve`): [max stack size, max damage] in the order of `items` (Item.Properties stacksTo / durability).
+const istack = RL ? null : voc.items.map((n) => { const it = mc.itemsByName[n]; return it ? [it.stackSize || 64, it.maxDurability || 0] : [64, 0]; });
+const out = { version: VERSION, items: voc.items, entities: voc.entities, cmds: CMDS, blocks, recipes, foods, categories: CATEGORIES, ...(states ? { states, shapes } : {}), ...(istack ? { istack } : {}) };
 const file = RL ? 'tools/sim/data/data.json' : `tools/sim/data/data-${VERSION}.json`;
 fs.writeFileSync(file, JSON.stringify(out));
 console.log(VERSION, 'items', voc.items.length, 'entities', voc.entities.length, 'blocks', blocks.length, 'recipes', recipes.length, 'bytes', fs.statSync(file).size);
