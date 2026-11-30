@@ -16,8 +16,8 @@ use std::rc::Rc;
 /// Commands the simulator models (the others are counted as `unsupported`: a coverage gap, not a divergence).
 pub const MODELLED: [&str; 11] = ["move_to", "mine", "tunnel", "place", "craft", "smelt", "eat", "equip", "move:pillar", "move:descend", "move:bridge"];
 /// Divergence categories (the task's list plus the ones the comparison needs); `unsupported` and `data` are reported apart.
-pub const CATEGORIES: [&str; 18] = ["movement_reach", "collision", "walk_time", "dig_time", "dig_rules", "placement_rules", "place_time", "fluids", "drops",
-    "gravity_blocks", "hunger", "light", "recipes", "inventory_other", "blocks_other", "other_time", "world_clock", "random_drops"];
+pub const CATEGORIES: [&str; 19] = ["movement_reach", "collision", "walk_time", "dig_time", "dig_rules", "placement_rules", "place_time", "fluids", "drops",
+    "gravity_blocks", "hunger", "light", "recipes", "inventory_other", "blocks_other", "other_time", "world_clock", "random_drops", "slot_timing"];
 
 /// A change no command makes but the server's clocks do (random and scheduled ticks): leaves without a log nearby decay, grass and mycelium under
 /// an opaque block turn to dirt, dirt next to grass turns to grass, farmland dries, snow and ice melt, fire burns out, vines spread into air
@@ -456,7 +456,36 @@ pub fn compare(a: &Trace, b: &Trace, d: Rc<Data>, near: i32, others_a: &[Win], o
         let cats = categorize(&c.name, &ra, &rb, &ag);
         rows.push(Row { bot: a.bot.clone(), id: c.id, name: c.name.clone(), supported: true, real: ra, sim: rb, agree: ag, cats });
     }
+    slot_timing(&mut rows);
     (rows, n)
+}
+
+/// `slot_timing`: the recorder reads the pack when a command resolves, and a server sends a used or gained item's slot only with its next
+/// tick (ServerPlayer.tick -> containerMenu.broadcastChanges), while the block updates of a placement go out from the packet's handler at once.
+/// When that tick's packets reach the client after the command's end (a wall-clock race of the server's tick against the client's: r085
+/// place_b, 5 of 70 placements at 60 tps), the command shows one item too few used and the next one the rest (0 then -2 for two placements).
+/// Two consecutive commands whose pack differences cancel out exactly, everything else of both agreeing, are named so instead of by their
+/// own rules; they still count as not agreeing.
+fn slot_timing(rows: &mut [Row]) {
+    let diff = |r: &Row| -> BTreeMap<String, i64> {
+        let mut d = r.real.inv.clone();
+        for (k, v) in &r.sim.inv { *d.entry(k.clone()).or_insert(0) -= v; }
+        d.retain(|_, v| *v != 0);
+        d
+    };
+    let rest = |r: &Row| r.supported && r.agree.outcome && r.agree.cell && r.agree.blocks && !r.agree.inv;
+    for k in 1..rows.len() {
+        let (a, b) = (&rows[k - 1], &rows[k]);
+        if b.id != a.id + 1 || !rest(a) || !rest(b) { continue; }
+        let (da, db) = (diff(a), diff(b));
+        if da.is_empty() || da.len() != db.len() || da.iter().any(|(i, v)| db.get(i) != Some(&-v)) { continue; }
+        for j in [k - 1, k] {
+            let r = &rows[j];
+            let mut c = categorize(&r.name, &r.real, &r.sim, &Agree { inv: true, ..r.agree });
+            c.push("slot_timing"); c.sort(); c.dedup();
+            rows[j].cats = c;
+        }
+    }
 }
 
 /// The categories of one diverging command (empty when everything agrees). Rules in docs/implemented/SIM-PARITY-v1.md section 4.
@@ -693,6 +722,25 @@ mod tests {
         assert_eq!(s.name(8, 40, 8), "stone");
         assert_eq!(s.name(8, 70, 8), "air");
         assert!(w.events.windows(2).all(|p| p[0].0 <= p[1].0));
+    }
+    /// Two placements whose used items the real client saw late (0 then -2, the simulator -1 and -1) are `slot_timing`, still not agreeing; a
+    /// lone difference keeps its own category.
+    #[test]
+    fn a_late_slot_update_is_named_slot_timing() {
+        let row = |id: u64, real: i64, sim: i64| {
+            let inv = |n: i64| if n == 0 { BTreeMap::new() } else { BTreeMap::from([("cobblestone".to_string(), n)]) };
+            let ag = Agree { outcome: true, cell: true, blocks: true, inv: real == sim, ticks: true, food: true, clock: true, random: true };
+            let (r, s) = (Outcome { ok: true, inv: inv(real), ..Default::default() }, Outcome { ok: true, inv: inv(sim), ..Default::default() });
+            let cats = categorize("place", &r, &s, &ag);
+            Row { bot: "b".into(), id, name: "place".into(), supported: true, real: r, sim: s, agree: ag, cats }
+        };
+        let mut rows = vec![row(4, -1, -1), row(5, 0, -1), row(6, -2, -1), row(8, 0, -1), row(10, -2, -1)];
+        slot_timing(&mut rows);
+        assert_eq!(rows[1].cats, ["slot_timing"]);
+        assert_eq!(rows[2].cats, ["slot_timing"]);
+        assert!(!rows[1].agree.all());
+        assert_eq!(rows[3].cats, ["placement_rules"]);
+        assert_eq!(rows[4].cats, ["placement_rules"]);
     }
     /// The fixture's commands: a mine, a place, a place into short grass (block.js REPLACEABLE lists it under its 1.20.3+ name since this task;
     /// before, the simulator said `invalid_target` here), all reproduced; an `activate` it does not model. A changed real outcome is a divergence

@@ -17,11 +17,23 @@ class FakeClient extends EventEmitter {
     chat() {}
     end(reason) { if (this.ended) return; this.ended = true; this.server.leave(this); setImmediate(() => this.emit('end', reason || 'quit')); }
     /** An event the protocol library's own plugins would emit (not a packet). */
-    signal(name, data) { setImmediate(() => { if (!this.ended) this.emit(name, data); }); }
+    signal(name, data) { this.queue(() => this.emit(name, data)); }
     send(name, params, state = 'play') {
         stats.packetsOut++;
         const meta = { name, state };
-        setImmediate(() => { if (this.ended) return; this.emit(name, params, meta); this.emit('packet', params, meta, Buffer.alloc(0), Buffer.alloc(0)); });
+        this.queue(() => { this.emit(name, params, meta); this.emit('packet', params, meta, Buffer.alloc(0), Buffer.alloc(0)); });
+    }
+    /**
+     * Packets reach the client as from a socket: everything sent before the client's next turn is emitted in one go, in order, with no promise
+     * continuation in between (a real client parses one TCP read's packets in a loop: a tick's block change and its slots, flushed together by
+     * the server, are both applied before any code that waits on the first one runs).
+     */
+    queue(fn) {
+        if (!this.pending) {
+            this.pending = [];
+            setImmediate(() => { const q = this.pending; this.pending = null; for (const f of q) { if (this.ended) return; try { f(); } catch (e) { console.error('[front] client', e && e.stack); } } });
+        }
+        this.pending.push(fn);
     }
 }
 

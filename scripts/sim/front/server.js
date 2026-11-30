@@ -79,7 +79,8 @@ class Server {
     deliver(j) {
         for (const [x, y, z, s] of j.changes || []) {
             const c = this.cols.get(key(x >> 4, z >> 4)); if (c) c.setBlockStateId(new Vec3(((x % 16) + 16) % 16, y, ((z % 16) + 16) % 16), s);
-            for (const q of this.players.values()) if (q.sent.has(key(x >> 4, z >> 4))) q.client.send('block_change', { location: { x, y, z }, type: s });
+            // in order with the player's other packets (one connection: a tick's block changes and its slots reach the client together)
+            for (const q of this.players.values()) if (q.sent.has(key(x >> 4, z >> 4))) q.chain = q.chain.then(() => q.client.send('block_change', { location: { x, y, z }, type: s }));
         }
         for (const [to, name, params] of j.out || []) {
             const p = this.players.get(to); if (!p) continue;

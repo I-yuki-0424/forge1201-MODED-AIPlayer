@@ -34,8 +34,10 @@ of the world's own clocks (`world_clock`: leaf decay, grass under a block, a fal
 saplings, sticks, apples, flint, cocoa beans). `cancelled` (the caller stopping a command) is not a server answer and is not compared.
 
 Categories of a divergence: `movement_reach`, `collision`, `walk_time`, `dig_time`, `dig_rules`, `placement_rules`, `place_time`, `fluids`,
-`drops`, `gravity_blocks`, `hunger`, `light`, `recipes`, `inventory_other`, `blocks_other`, `other_time`, `world_clock`, `random_drops`
-(rules in `categorize`, replay.rs).
+`drops`, `gravity_blocks`, `hunger`, `light`, `recipes`, `inventory_other`, `blocks_other`, `other_time`, `world_clock`, `random_drops`,
+`slot_timing` (rules in `categorize` and `slot_timing`, replay.rs). `slot_timing` names two consecutive commands whose pack differences
+cancel out, everything else agreeing: the real client read the pack before the server's next tick brought the slot (section 7); they still
+count as not agreeing.
 
 ## 3. The parity level, and the noise floor that bounds it
 
@@ -182,6 +184,17 @@ doors, beds with their head); the harness's world commands (`setblock`, `fill`, 
 stepped, not scaled: every 50 / `SIM_SPEED` ms of wall time it advances one tick and runs each bot's physics poll once (scaling the wall
 clock let mineflayer catch up several physics steps inside one counted tick: walks came out 5 ticks short), and serve's world clock runs on
 it (one request per 5 ticks).
+
+**Packets in vanilla's order (2026-12-01).** A packet's handler answers only with what vanilla sends at once (`handleUseItemOn`: the clicked
+cell and the cell in front of the face; a refused dig: its cell; a click: its slots). Everything else waits for the next tick and goes out in
+`tickChildren`'s order: the chunk's block changes (`ChunkHolder.broadcastChanges`: the placed block, the dug air, a setblock), the menu's
+slots with the next state ids (`ServerPlayer.tick -> broadcastChanges`: the used item, the drops), the block-change acknowledgement
+(`ServerGamePacketListenerImpl.tick`). The front end ticks serve after the bot code has acted on the step's physics tick (a real server
+handles the client's packets between its ticks), and its fake client emits everything that arrived before its next turn in one go, as a socket
+read would. The real server's own race stays: at 60 tps a placement's slot reaches the client only with the next tick, and in 5 of 70
+place_b r085 placements that came after the command's end (ServerReplay: the chunk's block change 1-32 ms after the click's two block
+updates); the recorder read 0, the next placement -2. Neither the tick phase nor the flush time is recorded, so no server can reproduce it:
+`forgeaip-sim compare` names those pairs `slot_timing`.
 
 **Measured** (recorded runs re-played by `play.js`, every command from its recorded state; the share with the recorded outcome and reason
 counts every re-played command, the pairs only those whose surroundings were the same at the start):

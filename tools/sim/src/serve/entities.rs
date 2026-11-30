@@ -284,6 +284,9 @@ mod tests {
         q(&mut s, r#"{"op":"move","p":"A","x":0.5,"y":64,"z":0.5,"yaw":0,"pitch":45,"ground":true}"#);
         let a = q(&mut s, r#"{"op":"use","p":"A","hand":0,"seq":7}"#);
         assert_eq!(s.name_at([0, 64, 2]), "water");
+        // the source goes to the clients with the next tick's block changes (ChunkHolder.broadcastChanges), not from the packet's handler
+        assert!(a.get("changes").arr().is_empty());
+        let a = q(&mut s, r#"{"op":"tick"}"#);
         assert!(a.get("changes").arr().iter().any(|c| c.at(0).i() == 0 && c.at(1).i() == 64 && c.at(2).i() == 2));
         assert_eq!(s.players[0].inv[36].as_ref().map(|i| i.id.as_str()), Some("bucket"));
         let mut changed = 0;
