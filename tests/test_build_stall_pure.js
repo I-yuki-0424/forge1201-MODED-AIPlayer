@@ -11,7 +11,7 @@ const queue = [];
 const test = (name, fn) => queue.push([name, fn]);
 
 function spec(extra = []) {
-    const palette = [{ name: 'minecraft:air', props: {} }, { name: 'minecraft:stone', props: {} }, { name: 'minecraft:piston_head', props: { facing: 'up', type: 'sticky', short: 'false' } }, { name: 'minecraft:spruce_trapdoor', props: { facing: 'east', half: 'top', open: 'true' } }];
+    const palette = [{ name: 'minecraft:air', props: {} }, { name: 'minecraft:stone', props: {} }, { name: 'minecraft:piston_head', props: { facing: 'up', type: 'sticky', short: 'false' } }, { name: 'minecraft:spruce_trapdoor', props: { facing: 'east', half: 'top', open: 'true' } }, { name: 'minecraft:nether_portal', props: { axis: 'x' } }];
     const blocks = []; for (let x = 0; x < 3; x++) for (let z = 0; z < 3; z++) { blocks.push({ x, y: 0, z, s: 1 }); blocks.push({ x, y: 1, z, s: 0 }); blocks.push({ x, y: 2, z, s: 0 }); }
     for (const b of extra) { const i = blocks.findIndex((q) => q.x === b.x && q.y === b.y && q.z === b.z); blocks[i] = b; }
     return { size: [3, 3, 3], palette, blocks };
@@ -72,6 +72,11 @@ test('a temporary block in a piston head\'s cell is offered (negative control: a
     job._offerTemps(Date.now(), true);
     assert(job.tasks.has('11,65,11') && job.tasks.get('11,65,11').kind === 'untemp', 'the head\'s cell: untemp');
     assert(!job.tasks.has('11,64,11'), 'negative control: a stone cell is not an untemp task (its place task digs it)');
+    // a portal's cell (lit by fire, never placed): b081ag6 left three portals unlit for a pumpkin inside each frame
+    const t2 = new Target(spec([{ x: 2, y: 1, z: 2, s: 4 }]), O), job2 = new BuildJob(t2, {}); job2.stage = 'place';
+    job2.addTemp({ x: 12, y: 65, z: 12 }, 'pillar', 'pit', 'pumpkin'); job2.ledger.observe({ x: 12, y: 65, z: 12 }, 'pumpkin'); job2.ledger.orphan('pit', 'left by the pit');
+    job2._offerTemps(Date.now(), true);
+    assert(job2.tasks.has('12,65,12') && job2.tasks.get('12,65,12').kind === 'untemp', 'the portal cell: untemp');
 });
 
 test('the quiet tail: cells waiting on parked cells bring the end round now, then the stage ends (negative controls: a big stage is no tail; progress keeps it)', () => {

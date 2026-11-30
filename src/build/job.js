@@ -642,8 +642,9 @@ class BuildJob {
     _offerable(e) {
         if (!this.ledger.due(e) || e.how === 'fill') return false;
         // (a piston head's or a moving block's cell is not one the crew places: the piston makes it, so a block of ours there is only ever ours to take: b081ae5's pit pillar
-        // in front of a sticky piston at 40,77,31 was never offered and stood to the end, in the machine's way)
-        if (this.t.inside(e.x, e.y, e.z) && !this.t.isAir(this.t.idx(e.x, e.y, e.z)) && !/^(piston_head|moving_piston)$/.test(S.bare(this.t.at(e.x, e.y, e.z).name))) return false;
+        // in front of a sticky piston at 40,77,31 was never offered and stood to the end, in the machine's way; nor a portal's cell, lit by fire, never placed: b081ag6, three
+        // portals unlit for a pumpkin inside each frame, owner's visual check 2026-11-30)
+        if (this.t.inside(e.x, e.y, e.z) && !this.t.isAir(this.t.idx(e.x, e.y, e.z)) && !/^(piston_head|moving_piston|nether_portal|end_portal|end_gateway)$/.test(S.bare(this.t.at(e.x, e.y, e.z).name))) return false;
         return true;
     }
 

@@ -229,6 +229,13 @@ test('pistons: the other phase of a retracted piston pushes the row, of an exten
     const w3 = new Map([['2,64,0', { name: 'sticky_piston', props: { facing: 'up', extended: 'false' } }], ['2,65,0', { name: 'moving_piston', props: {} }]]);
     const sv3 = await survey(t, fakeBot(w3));
     assert(!sv3.tasks.some((q) => q.k === '2,66,0' || q.k === '2,65,0'), 'in motion: no task in front of the piston');
+    // the blueprint's own phase with the row one cell on (moved by the machine and left there: a hopper timer's redstone block): no second block (owner 2026-11-30)
+    const w4 = new Map([['0,64,0', { name: 'sticky_piston', props: { facing: 'up', extended: 'false' } }], ['0,66,0', { name: 'smooth_stone', props: {} }]]);
+    const sv4 = await survey(t, fakeBot(w4));
+    assert(!sv4.tasks.some((q) => q.k === '0,65,0' && q.kind === 'place'), `no second stone under the moved one (${sv4.tasks.map((q) => q.kind + ' ' + q.k)})`);
+    const w5 = new Map([['0,64,0', { name: 'sticky_piston', props: { facing: 'up', extended: 'false' } }]]);
+    const sv5 = await survey(t, fakeBot(w5));
+    assert(sv5.tasks.some((q) => q.k === '0,65,0' && q.kind === 'place'), 'negative control: a stone not there at all is placed');
 });
 test('the owner\'s blueprints: every cell has a recipe or is the world\'s (air, heads, flows, bed heads, portal cells)', () => {
     for (const f of ['iron-farm-34', 'iron-farm-34-nether-side-main']) {
