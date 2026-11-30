@@ -70,8 +70,9 @@ impl Server {
         if p.dead || p.gm == 3 || p.tp_wait.is_some() { return; }
         let slot = if hand == 1 { 45 } else { 36 + p.held };
         let Some(it) = p.inv[slot].clone() else { return };
-        if !matches!(it.id.as_str(), "bucket" | "water_bucket" | "lava_bucket" | "powder_snow_bucket") { return; }
         let (eye, yaw, pitch, creative) = (p.eye(), p.yaw, p.pitch, p.creative());
+        if self.start_eating(pi, slot, &it) { return; }
+        if !matches!(it.id.as_str(), "bucket" | "water_bucket" | "lava_bucket" | "powder_snow_bucket") { return; }
         let Some(u) = crate::fluid::use_bucket(&mut self.s, eye, yaw, pitch, &it.id) else { return };
         if creative {
             if it.id == "bucket" && !self.players[pi].inv.iter().any(|s| s.as_ref().map_or(false, |x| x.id == u.item)) { let d = self.d.clone(); if let Some(l) = self.players[pi].add(Item::new(u.item, 1), &d) { self.throw(pi, l); } }

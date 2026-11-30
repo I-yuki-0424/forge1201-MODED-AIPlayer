@@ -64,10 +64,58 @@ const check = (name, ok, detail) => { results.push([name, !!ok]); console.log(`[
     await sleep(300);
     check('right clicks toggle', /Test passed/.test(await cmd(`execute if block ${X} ${Y} ${Z - 2} minecraft:repeater[delay=2]`)) && /Test passed/.test(await cmd(`execute if block ${X + 1} ${Y} ${Z - 2} minecraft:oak_trapdoor[open=true]`)));
 
+    // the world rules over time, on a second pad 10 blocks east: a toss caught by a second bot, water from a bucket, a lever and a piston, crafting
+    const E = X + 10;
+    await cmd(`fill ${E - 4} ${Y - 1} ${Z - 5} ${E + 6} ${Y} ${Z + 9} minecraft:stone`);                 // a basin: water spreads evenly, no hole within reach
+    await cmd(`fill ${E - 3} ${Y} ${Z - 4} ${E + 5} ${Y + 4} ${Z + 8} minecraft:air`);
+    await cmd(`tp Chk ${E + 0.5} ${Y} ${Z + 0.5}`);
+    const bot2 = mineflayer.createBot({ username: 'Chk2', version: '1.21.1' });
+    await once(bot2, 'spawn');
+    await cmd(`tp Chk2 ${E + 0.5} ${Y} ${Z + 4.1}`);
+    await sleep(1000);
+    await cmd('clear Chk'); await cmd('give Chk minecraft:cobblestone 5');
+    await sleep(300);
+    let collected = null; bot2.on('playerCollect', (who, what) => { if (who === bot2.entity) collected = what && what.id; });
+    await bot.look(Math.PI, 0, true);                                                          // facing +z (south), at Chk2
+    await sleep(200);                                                                        // the look reaches the server with the next move packet
+    await bot.toss(bot.registry.itemsByName.cobblestone.id, null, 5);
+    await sleep(1500);                                                                       // 30 ticks: still on the ground (pickup delay 40)
+    const early = await cmd('clear Chk2 minecraft:cobblestone 0'), seenEnt = Object.values(bot2.entities).some((e) => e.name === 'item');
+    await sleep(1500);
+    const late = await cmd('clear Chk2 minecraft:cobblestone 0');
+    check('a toss is picked up by another bot after 40 ticks', /No items/.test(early) && seenEnt && /Found 5/.test(late) && collected !== null, { early, seenEnt, late, collected });
+    bot2.quit();
+
+    await cmd(`setblock ${E + 3} ${Y} ${Z - 2} minecraft:piston[facing=up]`); await cmd(`setblock ${E + 2} ${Y} ${Z - 2} minecraft:lever[face=floor,facing=east]`);
+    await sleep(300);
+    await bot.activateBlock(bot.blockAt(new Vec3(E + 2, Y, Z - 2)));
+    await sleep(500);
+    check('a lever powers a piston that extends', /Test passed/.test(await cmd(`execute if block ${E + 3} ${Y} ${Z - 2} minecraft:piston[extended=true]`)) && bot.blockAt(new Vec3(E + 3, Y + 1, Z - 2)).name === 'piston_head',
+        { head: bot.blockAt(new Vec3(E + 3, Y + 1, Z - 2)).name });
+
+    await cmd('give Chk minecraft:water_bucket');
+    await sleep(300);
+    await bot.equip(bot.registry.itemsByName.water_bucket.id, 'hand');
+    await bot.lookAt(new Vec3(E + 0.5, Y, Z + 2.5), true);
+    bot.activateItem(); bot.deactivateItem();
+    await sleep(2000);                                                                       // 40 ticks: the source and 7 rings of flow at 5 ticks each
+    check('water from a bucket spreads', /Test passed/.test(await cmd(`execute if block ${E} ${Y} ${Z + 2} minecraft:water[level=0]`)) && /Test passed/.test(await cmd(`execute if block ${E} ${Y} ${Z + 6} minecraft:water`)) && bot.heldItem && bot.heldItem.name === 'bucket',
+        { held: bot.heldItem && bot.heldItem.name, src: await cmd(`execute if block ${E} ${Y} ${Z + 2} minecraft:water[level=0]`), row: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => bot.blockAt(new Vec3(E, Y, Z + k)).name + (bot.blockAt(new Vec3(E, Y, Z + k)).getProperties().level ?? '')).join() });
+
+    await cmd('clear Chk'); await cmd('give Chk minecraft:oak_log 1');
+    await sleep(300);
+    const planks = bot.registry.itemsByName.oak_planks.id, recipe = bot.recipesFor(planks, null, 1, null)[0];
+    let crafted = null;
+    try { await bot.craft(recipe, 1, null); crafted = true; } catch (e) { crafted = e.message; }
+    await sleep(300);
+    check('a crafted plank', crafted === true && /Found 4/.test(await cmd('clear Chk minecraft:oak_planks 0')) && /No items/.test(await cmd('clear Chk minecraft:oak_log 0')), { crafted, recipe: !!recipe });
+    await cmd(`tp Chk ${X + 0.5} ${Y} ${Z + 0.5}`);
+    await sleep(500);
+
     // a fall of 10 blocks costs about 7 hearts' worth; death by /kill, the respawn at the bed
     await cmd(`tp Chk ${X + 0.5} ${Y + 10} ${Z + 0.5}`);
     await sleep(2500);
-    check('fall damage', bot.health <= 14 && bot.health >= 12, { health: bot.health });
+    check('fall damage', bot.health <= 15 && bot.health >= 12, { health: bot.health });                   // 6 damage, then saturated regeneration (FoodData: up to 5/6 a 10 ticks)
     const died = once(bot, 'death');
     await cmd('kill Chk');
     await died;

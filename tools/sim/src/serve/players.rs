@@ -15,6 +15,8 @@ pub struct Player {
     /// Entity.fallDistance, from the client's moves (Entity.checkFallDamage).
     pub fall: f64,
     pub hp: f64, pub food: i32, pub sat: f64, pub dead: bool, pub sent_health: (f64, i32, f64),
+    /// FoodData.exhaustionLevel and tickTimer; sprinting (ServerboundPlayerCommandPacket); the item being used: slot and ticks left.
+    pub exh: f64, pub food_timer: i32, pub sprint: bool, pub using: Option<(usize, i64)>,
     pub inv: Vec<Slot>, pub carried: Slot, pub held: usize,
     /// The inventory menu's state id and the client's copy of its slots.
     pub inv_state: i32, pub inv_remote: Vec<Slot>, pub inv_rcarried: Slot, pub inv_qc: (u8, u8, Vec<usize>),
@@ -32,7 +34,7 @@ pub const EYE: f64 = 1.62; pub const EYE_SNEAK: f64 = 1.27;
 
 impl Player {
     pub fn new(name: &str, eid: i32) -> Player {
-        Player { name: name.into(), eid, pos: [0.5, 100.0, 0.5], yaw: 0.0, pitch: 0.0, ground: false, sneak: false, fall: 0.0, hp: 20.0, food: 20, sat: 5.0, dead: false, sent_health: (-1.0, -1, -1.0),
+        Player { name: name.into(), eid, pos: [0.5, 100.0, 0.5], yaw: 0.0, pitch: 0.0, ground: false, sneak: false, fall: 0.0, hp: 20.0, food: 20, sat: 5.0, dead: false, sent_health: (-1.0, -1, -1.0), exh: 0.0, food_timer: 0, sprint: false, using: None,
             inv: vec![None; 46], carried: None, held: 0, inv_state: 0, inv_remote: vec![None; 46], inv_rcarried: None, inv_qc: (0, 0, vec![]), open: None, counter: 0, spawn: None, gm: 0,
             tp_wait: None, next_tp: 1, dig: None, delayed: None }
     }

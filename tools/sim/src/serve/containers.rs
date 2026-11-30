@@ -450,8 +450,12 @@ impl Server {
         let p = &mut self.players[pi];
         let kind = p.open.as_ref().map_or(Kind::Inventory, |o| o.kind);
         let qc = match &mut p.open { Some(o) => std::mem::take(&mut o.qc), None => std::mem::take(&mut p.inv_qc) };
+        let before = items.clone();
         let mut m = Menu { kind, items, carried, offhand: if kind == Kind::Inventory { None } else { p.inv[45].clone() }, selected: p.held, creative: p.creative(), drops: vec![], qc, d: &d };
         m.click(slot, q.get("button").i() as i32, q.get("mode").i() as i32);
+        // CraftingMenu.slotChangedCraftingGrid sends the result slot whenever the grid changed, whether or not the result did (the client waits for it)
+        let grid = match kind { Kind::Inventory => Some(1..5), Kind::Crafting => Some(1..10), _ => None };
+        let regrid = grid.map_or(false, |g| m.items[g.clone()] != before[g]);
         let Menu { items, carried, offhand, drops, qc, .. } = m;
         match &mut p.open { Some(o) => o.qc = qc, None => p.inv_qc = qc }
         if kind != Kind::Inventory { p.inv[45] = offhand; }
@@ -461,6 +465,14 @@ impl Server {
         let (remote, rc) = match &mut p.open { Some(o) => (&mut o.remote, &mut o.rcarried), None => (&mut p.inv_remote, &mut p.inv_rcarried) };
         for c in q.get("changed").arr() { let k = c.at(0).i(); if k >= 0 && (k as usize) < remote.len() { remote[k as usize] = Item::from_json(c.at(1)); } }
         *rc = Item::from_json(q.get("carried"));
+        if regrid {
+            let (items, _) = self.menu_items(pi);
+            let p = &mut self.players[pi];
+            let (id, state, remote) = match &mut p.open { Some(o) => (o.id as i32, &mut o.state, &mut o.remote), None => (0, &mut p.inv_state, &mut p.inv_remote) };
+            *state += 1; let st = *state;
+            if let Some(r) = remote.get_mut(0) { *r = items[0].clone(); }
+            self.send(pi, "set_slot", J::o(vec![("windowId", J::n(id)), ("stateId", J::n(st)), ("slot", J::n(0)), ("item", slot_json(&items[0]))]));
+        }
         if stale { self.full_state(pi); } else { self.sync(pi); }
     }
 }

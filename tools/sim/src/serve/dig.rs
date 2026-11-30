@@ -59,7 +59,9 @@ impl Server {
                     self.throw(pi, thrown);
                 }
             }
-            6 => { let p = &mut self.players[pi]; p.inv.swap(36 + p.held, 45); }
+            // 5: RELEASE_USE_ITEM (releaseUsingItem: eating stops), 6: swap hands
+            5 => self.players[pi].using = None,
+            6 => { let p = &mut self.players[pi]; p.inv.swap(36 + p.held, 45); p.using = None; }
             _ => {}
         }
     }
@@ -102,6 +104,8 @@ impl Server {
             drops.retain(|d| !is_shulker(&d.id));
             if !creative || !filled.is_empty() { let mut b = Item::new(&name, 1); b.c.container = filled; drops.push(b); }
         } else { drops.extend(filled.into_iter().map(|e| e.1)); }
+        // Block.playerDestroy: Player.causeFoodExhaustion(0.005)
+        self.exhaust(pi, super::food::EXH_MINE);
         if !creative { self.wear(pi, if tool.ends_with("_sword") { 2 } else if tool == "shears" || (hard > 0.0 && is_tool(&tool)) { 1 } else { 0 }); }
         let d = self.d.clone();
         for it in drops { if let Some(left) = self.players[pi].add(it, &d) { self.pop(c, left); } }

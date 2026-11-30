@@ -8,6 +8,13 @@ const { registry, Chunk, Vec3, stats, key } = require('./common');
 const { Serve } = require('./serve');
 const { toNotch, fromNotch } = require('./items');
 const { MENUS } = require('../../../src/native/inventory/windows');
+const { SyncmaticaServer } = require('./syncmatica');
+const { CHANNEL } = require('../../../src/transport/syncmatica');
+
+// item entities: the entity type and the metadata index of the stack (EntityType.ITEM, ItemEntity.DATA_ITEM)
+const ITEM_TYPE = (registry.entitiesByName.item || {}).internalId ?? (registry.entitiesByName.item || {}).id;
+const ITEM_META = registry.supportFeature('metadataIxOfItem');
+const entityUuid = (id) => `00000000-0000-4000-8000-${(id >>> 0).toString(16).padStart(12, '0')}`;
 
 // the translation key of each menu's title (what the vanilla server sends as the window title)
 const TITLES = { generic_9x3: 'container.chest', generic_9x6: 'container.chestDouble', shulker_box: 'container.shulkerBox', hopper: 'container.hopper', generic_3x3: 'container.dispenser',
@@ -19,6 +26,8 @@ class Server {
     constructor() {
         this.players = new Map(); this.capture = null; this.cols = new Map(); this.loading = new Map();
         this.spawn = process.env.SIM_SPAWN ? process.env.SIM_SPAWN.split(',').map(Number) : null;
+        // the Syncmatica server (place_c shares and downloads blueprints): its payloads go straight to the player's client
+        this.sync = new SyncmaticaServer((to, data) => { const p = this.players.get(to); if (p) p.chain = p.chain.then(() => p.client.send('custom_payload', { channel: CHANNEL, data })); });
     }
     start() {
         const args = process.env.REGIONS ? ['--regions', process.env.REGIONS, '--cx', String(Math.floor((this.spawn ? this.spawn[0] : 0)) >> 4), '--cz', String(Math.floor((this.spawn ? this.spawn[2] : 0)) >> 4), '--r', process.env.SIM_R || '16']
@@ -83,6 +92,8 @@ class Server {
             case 'open_window': return { windowId: a.windowId, inventoryType: MENUS.indexOf(a.inventoryType), windowTitle: text(TITLES[a.inventoryType] || 'container.chest') };
             case 'system_chat': return { content: text(a.translate), isActionBar: !!a.isActionBar };
             case 'respawn': return { worldState: { ...this.capture.login.worldState, gamemode: GAMEMODES[a.gamemode] || 'survival', death: undefined }, copyMetadata: 0 };
+            case 'spawn_entity': return { ...a, objectUUID: entityUuid(a.entityId), type: ITEM_TYPE, pitch: 0, yaw: 0, headPitch: 0, objectData: 0 };
+            case 'entity_metadata': return { entityId: a.entityId, metadata: [{ key: ITEM_META, type: 'item_stack', value: toNotch(a.item) }] };
             default: return a;
         }
     }
@@ -98,8 +109,9 @@ class Server {
         const j = await this.serve.ask({ op: 'join', p: p.name });
         client.send('login', { ...this.capture.login, entityId: j.eid });
         loggedIn();
+        p.chain = p.chain.then(() => this.sync.join(p.name));
     }
-    leave(client) { if (client.player) { this.players.delete(client.player.name); this.serve.post({ op: 'leave', p: client.player.name }); } }
+    leave(client) { if (client.player) { this.players.delete(client.player.name); this.sync.leave(client.player.name); this.serve.post({ op: 'leave', p: client.player.name }); } }
     async sendChunks(p) {
         const cx = Math.floor(p.pos.x) >> 4, cz = Math.floor(p.pos.z) >> 4, R = Number(process.env.SIM_VIEW || 4);
         for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
@@ -131,11 +143,12 @@ class Server {
             case 'entity_action': return post({ op: 'action', a: a.actionId });
             case 'block_dig': stats.digs++; return post({ op: 'dig', status: a.status, ...loc(a.location), face: a.face, seq: a.sequence });
             case 'block_place': stats.places++; return post({ op: 'use_on', hand: a.hand, ...loc(a.location), face: a.direction, cx: a.cursorX, cy: a.cursorY, cz: a.cursorZ, seq: a.sequence });
-            case 'use_item': return post({ op: 'use', hand: a.hand, seq: a.sequence });
+            case 'use_item': return post({ op: 'use', hand: a.hand, seq: a.sequence, ...(a.rotation ? { yaw: a.rotation.x, pitch: a.rotation.y } : {}) });
             case 'window_click': return post({ op: 'click', win: a.windowId, state: a.stateId, slot: a.slot, button: a.mouseButton, mode: a.mode, changed: (a.changedSlots || []).map((c) => [c.location, fromNotch(c.item)]), carried: fromNotch(a.cursorItem) });
             case 'close_window': return post({ op: 'close', win: a.windowId });
             case 'client_command': if ((a.payload ?? a.actionId) === 0) post({ op: 'respawn' }); return undefined;
             case 'set_creative_slot': return post({ op: 'creative', slot: a.slot, item: fromNotch(a.item) });
+            case 'custom_payload': if (a.channel === CHANNEL) this.sync.receive(p.name, Buffer.from(a.data)); return undefined;
             default: return undefined;                                                      // settings, keep_alive, arm_animation, chat, ...
         }
     }

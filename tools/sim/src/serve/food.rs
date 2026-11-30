@@ -1,0 +1,137 @@
+//! Hunger and eating as vanilla 1.21.1 runs them: FoodData (exhaustion, saturation, food level, natural regeneration, starvation), the
+//! exhaustion a player causes (Player.causeFoodExhaustion with the FoodConstants values) and eating (Item.use of an item with a food component
+//! -> LivingEntity.startUsingItem, completeUsingItem after the eat duration -> FoodData.eat). Nothing for players who cannot get hungry
+//! (Abilities.invulnerable: creative and spectator).
+use super::items::Item;
+use super::Server;
+use crate::json::J;
+
+// FoodConstants
+pub const EXH_JUMP: f64 = 0.05; pub const EXH_SPRINT_JUMP: f64 = 0.2; pub const EXH_MINE: f64 = 0.005;
+pub const EXH_SPRINT: f64 = 0.1; pub const EXH_SWIM: f64 = 0.01; pub const EXH_HEAL: f64 = 6.0;
+
+/// FoodProperties.eatDurationTicks (1.6 s, dried kelp 0.8 s; a honey bottle is drunk in 40 ticks) and canAlwaysEat.
+fn eat_ticks(id: &str) -> i64 { match id { "dried_kelp" => 16, "honey_bottle" => 40, _ => 32 } }
+fn always(id: &str) -> bool { matches!(id, "golden_apple" | "enchanted_golden_apple" | "chorus_fruit" | "suspicious_stew") }
+/// FoodProperties.usingConvertsTo: what is left in the hand.
+fn leaves(id: &str) -> Option<&'static str> { match id { "mushroom_stew" | "rabbit_stew" | "beetroot_soup" | "suspicious_stew" => Some("bowl"), "honey_bottle" => Some("glass_bottle"), _ => None } }
+
+impl Server {
+    /// Player.causeFoodExhaustion: FoodData.addExhaustion (capped at 40), not for creative or spectator players.
+    pub fn exhaust(&mut self, pi: usize, x: f64) {
+        let p = &mut self.players[pi];
+        if p.gm == 1 || p.gm == 3 { return; }
+        p.exh = (p.exh + x).min(40.0);
+    }
+    /// Player.checkMovementStatistics for one move (distances in whole centimetres, as the stats count them): swimming or under water 0.01
+    /// per metre of the 3D move, in water 0.01 per metre horizontally, sprinting on the ground 0.1 per metre; walking and sneaking cost nothing.
+    /// A jump (handleMovePlayer: on the ground before, off it now, moving up -> jumpFromGround) costs 0.05, 0.2 sprinting.
+    pub fn move_exhaustion(&mut self, pi: usize, from: [f64; 3], was_ground: bool) {
+        let p = &self.players[pi];
+        let (to, ground, sprint) = (p.pos, p.ground, p.sprint);
+        let (dx, dy, dz) = (to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+        let eye = p.eye();
+        let water = |c: [f64; 3]| self.name_at([c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32]) == "water";
+        let cm = |d: f64| (d * 100.0).round();
+        let x = if water(eye) { cm((dx * dx + dy * dy + dz * dz).sqrt()) * 0.01 * EXH_SWIM }
+            else if water(to) { cm((dx * dx + dz * dz).sqrt()) * 0.01 * EXH_SWIM }
+            else if ground && sprint { cm((dx * dx + dz * dz).sqrt()) * 0.01 * EXH_SPRINT } else { 0.0 };
+        if x > 0.0 { self.exhaust(pi, x); }
+        if was_ground && !ground && dy > 0.0 { self.exhaust(pi, if sprint { EXH_SPRINT_JUMP } else { EXH_JUMP }); }
+    }
+    /// FoodData.tick: 4 exhaustion take a saturation point, else a food point (not on Peaceful); with naturalRegeneration a hurt player heals
+    /// min(saturation, 6) / 6 every 10 ticks while food is 20 and saturation lasts (that much exhaustion), else 1 every 80 ticks at food >= 18
+    /// (6 exhaustion); at food 0 starvation hurts 1 every 80 ticks down to 10 health (Easy), 1 (Normal) or 0 (Hard).
+    pub fn food_tick(&mut self, pi: usize) {
+        let regen = self.rules.get("naturalRegeneration").map_or(true, |v| v == "true");
+        let diff = self.difficulty;
+        let p = &mut self.players[pi];
+        if p.exh > 4.0 {
+            p.exh -= 4.0;
+            if p.sat > 0.0 { p.sat = (p.sat - 1.0).max(0.0); } else if diff != 0 { p.food = (p.food - 1).max(0); }
+        }
+        let hurt = p.hp > 0.0 && p.hp < 20.0;
+        if regen && p.sat > 0.0 && hurt && p.food >= 20 {
+            p.food_timer += 1;
+            if p.food_timer >= 10 { let f = p.sat.min(6.0); p.hp = (p.hp + f / 6.0).min(20.0); p.food_timer = 0; self.exhaust(pi, f); }
+        } else if regen && p.food >= 18 && hurt {
+            p.food_timer += 1;
+            if p.food_timer >= 80 { p.hp = (p.hp + 1.0).min(20.0); p.food_timer = 0; self.exhaust(pi, EXH_HEAL); }
+        } else if p.food <= 0 {
+            p.food_timer += 1;
+            if p.food_timer >= 80 {
+                p.food_timer = 0;
+                if p.hp > 10.0 || diff == 3 || (p.hp > 1.0 && diff == 2) { self.hurt(pi, 1.0, "starve"); }
+            }
+        } else { p.food_timer = 0; }
+    }
+    /// Item.use of a food item (in survival only when food < 20, unless canAlwaysEat): LivingEntity.startUsingItem. True when eating began.
+    pub fn start_eating(&mut self, pi: usize, slot: usize, it: &Item) -> bool {
+        if !self.d.foods.contains_key(it.id.as_str()) { return false; }
+        let p = &mut self.players[pi];
+        if !(p.creative() || p.food < 20 || always(&it.id)) { return false; }
+        p.using = Some((slot, eat_ticks(&it.id)));
+        true
+    }
+    /// LivingEntity.updatingUsingItem: the use ends after its duration (the hand's item unchanged) with ServerPlayer.completeUsingItem: entity
+    /// event 9 to the player, FoodData.eat (food + nutrition up to 20, saturation + its value up to the food level), one item used (creative
+    /// keeps it), a bowl or bottle left.
+    pub fn eat_tick(&mut self, pi: usize) {
+        let Some((slot, left)) = self.players[pi].using else { return };
+        let Some(it) = self.players[pi].inv[slot].clone() else { self.players[pi].using = None; return };
+        if left > 1 { self.players[pi].using = Some((slot, left - 1)); return; }
+        self.players[pi].using = None;
+        let eid = self.players[pi].eid;
+        self.send(pi, "entity_status", J::o(vec![("entityId", J::n(eid)), ("entityStatus", J::n(9))]));
+        let (n, sat) = self.d.foods.get(it.id.as_str()).copied().unwrap_or((0.0, 0.0));
+        let p = &mut self.players[pi];
+        p.food = (p.food + n as i32).clamp(0, 20);
+        p.sat = (p.sat + sat).clamp(0.0, p.food as f64);
+        if p.creative() { return; }
+        let rest = it.n - 1;
+        p.inv[slot] = if rest > 0 { Some(it.with(rest)) } else { leaves(&it.id).map(|l| Item::new(l, 1)) };
+        if rest > 0 { if let Some(l) = leaves(&it.id) { let d = self.d.clone(); if let Some(x) = self.players[pi].add(Item::new(l, 1), &d) { self.throw(pi, x); } } }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{cmd, q, world};
+    /// Bread eaten in 32 ticks: event 9, food 14 -> 19, saturation + 6 (up to the food level), one loaf used; full players cannot start.
+    #[test]
+    fn eating_bread_takes_32_ticks_and_feeds() {
+        let mut s = world();
+        cmd(&mut s, "give A minecraft:bread 2");
+        q(&mut s, r#"{"op":"use","p":"A","hand":0,"seq":1}"#);
+        assert!(s.players[0].using.is_none(), "food 20: no eating");
+        s.players[0].food = 14; s.players[0].sat = 0.0;
+        q(&mut s, r#"{"op":"use","p":"A","hand":0,"seq":2}"#);
+        let mut at = None;
+        for t in 1..=40 { let a = q(&mut s, r#"{"op":"tick"}"#); if a.get("out").arr().iter().any(|p| p.at(1).s() == "entity_status") { at = Some(t); break; } }
+        assert_eq!(at, Some(32));
+        assert_eq!((s.players[0].food, s.players[0].sat), (19, 6.0));
+        assert_eq!(s.players[0].inv[36].as_ref().map(|i| i.n), Some(1));
+    }
+    /// 4.0 exhaustion takes saturation first, then food; at food 18 a hurt player heals 1 every 80 ticks; sprinting costs 0.1 a metre, a jump 0.05.
+    #[test]
+    fn exhaustion_saturation_food_and_regeneration() {
+        let mut s = world();
+        s.players[0].sat = 1.0; s.players[0].exh = 4.5;
+        q(&mut s, r#"{"op":"tick"}"#);
+        assert_eq!((s.players[0].sat, s.players[0].food), (0.0, 20));
+        s.players[0].exh = 4.5;
+        q(&mut s, r#"{"op":"tick"}"#);
+        assert_eq!(s.players[0].food, 19);
+        s.players[0].hp = 15.0; s.players[0].food = 18; s.players[0].exh = 0.0; s.players[0].food_timer = 0;
+        for _ in 0..80 { q(&mut s, r#"{"op":"tick"}"#); }
+        assert_eq!(s.players[0].hp, 16.0);
+        assert!((s.players[0].exh - 6.0).abs() < 1e-9);
+        s.players[0].exh = 0.0;
+        q(&mut s, r#"{"op":"action","p":"A","a":3}"#);
+        q(&mut s, r#"{"op":"move","p":"A","x":10.5,"y":64,"z":0.5,"ground":true}"#);
+        assert!((s.players[0].exh - 1.0).abs() < 1e-9, "{}", s.players[0].exh);
+        q(&mut s, r#"{"op":"action","p":"A","a":4}"#);
+        q(&mut s, r#"{"op":"move","p":"A","x":10.5,"y":64.42,"z":0.5,"ground":false}"#);
+        assert!((s.players[0].exh - 1.05).abs() < 1e-9, "{}", s.players[0].exh);
+    }
+}
