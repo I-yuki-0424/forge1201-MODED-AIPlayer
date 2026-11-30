@@ -50,7 +50,8 @@ function itemString(row) {
     if (box) { let k = 0; const st = (n) => (registry.itemsByName[n] || {}).stackSize || 64; const parts = []; for (const [n, c0] of Object.entries(box)) for (let c = c0; c > 0; c -= st(n)) parts.push(`{slot:${k++},item:{id:"minecraft:${n}",count:${Math.min(c, st(n))}}}`); comps.push(`container=[${parts.join(',')}]`); }
     return `minecraft:${name}${comps.length ? `[${comps.join(',')}]` : ''}`;
 }
-const invKey = (inv) => JSON.stringify((inv || []).map((r) => [r[0], r[1], r[2], r[4] || null]).sort((a, b) => a[0] - b[0]));
+// slots 0-4 are the 2x2 crafting grid and its result: not part of the pack, and `item replace` cannot set them
+const invKey = (inv) => JSON.stringify((inv || []).filter((r) => r[0] > 4).map((r) => [r[0], r[1], r[2], r[4] || null]).sort((a, b) => a[0] - b[0]));
 const rowsOf = (bot) => require('./record').botState(bot).inv;
 
 (async () => {
