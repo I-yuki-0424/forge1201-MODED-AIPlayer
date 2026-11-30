@@ -25,6 +25,10 @@ pub struct Data {
     pub props_of: HashMap<String, (u16, Vec<(String, Vec<String>)>)>,
     /// Minecraft version of the tables ("" = the built-in 1.20.1 set).
     pub version: String,
+    /// Per state id: how much sky light the block takes away (minecraft-data filterLight; 0 = the sky shows through). Tables with `fl` only.
+    pub light: Vec<u8>,
+    /// Per item name: (max stack size, max damage) (Item.Properties stacksTo / durability). Tables with `istack` only.
+    pub istack: HashMap<String, (u32, u32)>,
 }
 const RAW: &str = include_str!("../data/data.json");
 
@@ -79,7 +83,10 @@ impl Data {
             need: r.get("n").obj().iter().map(|(k, v)| (k.clone(), v.i() as u32)).collect(), table: r.get("t").b() }).collect();
         let foods = j.get("foods").obj().iter().map(|(k, v)| (k.clone(), (v.at(0).f(), v.at(1).f()))).collect();
         let air = *block_ix.get("air").unwrap_or(&0);
-        Ok(Data { items, entities, item_ix, ent_ix, blocks, block_ix, recipes, foods, unknown, air, cmds: strs("cmds"), categories: strs("categories"), version: j.get("version").s().to_string(), states: has_states, shapes, props_of })
+        let fl: HashMap<String, u8> = j.get("blocks").arr().iter().filter(|b| !b.get("fl").is_null()).map(|b| (b.get("n").s().to_string(), b.get("fl").i() as u8)).collect();
+        let light = blocks.iter().map(|b| *fl.get(&b.name).unwrap_or(&15)).collect();
+        let istack = items.iter().zip(j.get("istack").arr()).map(|(n, v)| (n.clone(), (v.at(0).i() as u32, v.at(1).i() as u32))).collect();
+        Ok(Data { light, istack, items, entities, item_ix, ent_ix, blocks, block_ix, recipes, foods, unknown, air, cmds: strs("cmds"), categories: strs("categories"), version: j.get("version").s().to_string(), states: has_states, shapes, props_of })
     }
     pub fn item(&self, n: &str) -> u16 { *self.item_ix.get(n).unwrap_or(&0) }
     pub fn ent(&self, n: &str) -> u16 { *self.ent_ix.get(n).unwrap_or(&0) }
@@ -104,7 +111,13 @@ impl Data {
         for (k, vals) in sp.iter().rev() { let n = vals.len().max(1); out.push((k.clone(), vals.get(rest % n).cloned().unwrap_or_default())); rest /= n; }
         out.reverse(); out
     }
+    /// Any property of a state (from its id; `prop` holds only the ones the movement reads).
+    pub fn prop_any(&self, id: u16, k: &str) -> Option<String> { self.props_of_state(id).into_iter().find(|p| p.0 == k).map(|p| p.1) }
     pub fn prop(&self, id: u16, k: &str) -> Option<&str> { self.block(id).props.iter().find(|p| p.0 == k).map(|p| p.1.as_str()) }
+    /// Max stack size of an item (64 when the tables do not say).
+    pub fn stack_size(&self, item: &str) -> u32 { self.istack.get(item).map_or(64, |v| v.0.max(1)) }
+    /// Max damage of an item (0: it takes no damage).
+    pub fn max_damage(&self, item: &str) -> u32 { self.istack.get(item).map_or(0, |v| v.1) }
     pub fn bid(&self, n: &str) -> u16 { *self.block_ix.get(n).unwrap_or(&self.unknown) }
     /// The aim boxes of a block (state) in cell coordinates: the state's own shapes with per-state tables, else a full cube for anything solid.
     pub fn aim_boxes(&self, id: u16) -> &[[f64; 6]] {
