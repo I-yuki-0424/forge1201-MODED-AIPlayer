@@ -31,6 +31,8 @@ pub struct Player {
     pub tp_wait: Option<i32>, pub next_tp: i32,
     /// ServerPlayerGameMode: the block being dug and the tick it started; a delayed destroy (stopped before 70 %) and its start.
     pub dig: Option<([i32; 3], i64)>, pub delayed: Option<([i32; 3], i64)>,
+    /// ServerGamePacketListenerImpl.ackBlockChangesUpTo: the highest block-change sequence handled since the last connection tick (-1: none).
+    pub ack: i64,
 }
 
 pub const EYE: f64 = 1.62; pub const EYE_SNEAK: f64 = 1.27;
@@ -39,7 +41,7 @@ impl Player {
     pub fn new(name: &str, eid: i32) -> Player {
         Player { name: name.into(), eid, pos: [0.5, 100.0, 0.5], yaw: 0.0, pitch: 0.0, ground: false, sneak: false, fall: 0.0, hp: 20.0, food: 20, sat: 5.0, dead: false, sent_health: (-1.0, -1, -1.0), exh: 0.0, food_timer: 0, sprint: false, using: None, tracking: Default::default(), sent: None, track_ticks: 0,
             inv: vec![None; 46], carried: None, held: 0, inv_state: 0, inv_remote: vec![None; 46], inv_rcarried: None, inv_qc: (0, 0, vec![]), open: None, counter: 0, spawn: None, gm: 0,
-            tp_wait: None, next_tp: 1, dig: None, delayed: None }
+            tp_wait: None, next_tp: 1, dig: None, delayed: None, ack: -1 }
     }
     pub fn eye(&self) -> [f64; 3] { [self.pos[0], self.pos[1] + if self.sneak { EYE_SNEAK } else { EYE }, self.pos[2]] }
     pub fn held_item(&self) -> &Slot { &self.inv[36 + self.held.min(8)] }

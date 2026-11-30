@@ -385,16 +385,29 @@ impl Server {
         self.refresh_signals();
         self.effects();
         self.flush_items();
-        // ServerPlayer.doTick -> containerMenu.broadcastChanges: the slots that differ from the client's copy go out once per tick, after the
-        // level tick's block changes (this answer's `changes` are delivered first), not when a packet or a command changed them (a placement's
-        // used item, a dig's drops, give and clear reach the client on the next tick); a click answers at once (handleContainerClick)
-        if q.get("op").s() == "tick" { for p in 0..self.players.len() { self.sync(p); } }
-        let mut v = vec![("changes", self.changes()), ("out", J::Arr(std::mem::take(&mut self.out)))];
+        // The vanilla order of a tick (MinecraftServer.tickChildren, every packet held by suspendFlushing until the tick's end):
+        //   ServerLevel.tick -> ServerChunkCache.tick -> ChunkHolder.broadcastChanges: every block changed since the last tick, to every client of
+        //     the chunk (this answer's `changes`, which the front end delivers before `out`): a placement's cell, a dig's air, a setblock;
+        //   ServerPlayer.tick -> containerMenu.broadcastChanges: the slots that differ from the client's copy (a placement's used item, a dig's
+        //     drops, give and clear), each with the next state id;
+        //   ServerGamePacketListenerImpl.tick: the block-change acknowledgement.
+        // A packet's handler sends only what vanilla sends at once: handleUseItemOn's two block updates, a refused dig's block update, a click's
+        // answer (handleContainerClick); its block changes wait in the journal for the next tick.
+        let tick = q.get("op").s() == "tick";
+        if tick { for p in 0..self.players.len() { self.sync(p); self.acks(p); } }
+        let changes = if tick { self.changes() } else { J::Arr(vec![]) };
+        let mut v = vec![("changes", changes), ("out", J::Arr(std::mem::take(&mut self.out)))];
         v.extend(extra);
         J::o(v)
     }
-    /// The block-change sequence the client waits for (ServerPlayerConnection.ackBlockChangesUpTo).
-    pub fn ack(&mut self, pi: usize, q: &J) { if !q.get("seq").is_null() { self.send(pi, "acknowledge_player_digging", J::o(vec![("sequenceId", J::n(q.get("seq").f()))])); } }
+    /// The block-change sequence the client waits for: ServerGamePacketListenerImpl.ackBlockChangesUpTo keeps the highest one handled, and the
+    /// connection's tick sends it (ClientboundBlockChangedAckPacket), after the level tick's block changes and the menu's slots (`acks`).
+    pub fn ack(&mut self, pi: usize, q: &J) { if !q.get("seq").is_null() { let p = &mut self.players[pi]; p.ack = p.ack.max(q.get("seq").i()); } }
+    /// ServerGamePacketListenerImpl.tick: the acknowledgement of every block change handled since the last tick.
+    fn acks(&mut self, pi: usize) {
+        let seq = std::mem::replace(&mut self.players[pi].ack, -1);
+        if seq > -1 { self.send(pi, "acknowledge_player_digging", J::o(vec![("sequenceId", J::n(seq as f64))])); }
+    }
     /// A block update for one cell to one player (the server's answer to a refused change).
     pub fn block_update(&mut self, pi: usize, c: [i32; 3]) {
         if let Some(b) = self.s.blk(c[0], c[1], c[2]) { self.send(pi, "block_change", J::o(vec![("location", J::o(vec![("x", J::n(c[0])), ("y", J::n(c[1])), ("z", J::n(c[2]))])), ("type", J::n(b))])); }
@@ -561,6 +574,28 @@ pub(crate) mod tests {
         assert_eq!(s.players[0].inv[36].as_ref().unwrap().c.damage, 1);
     }
     /// Right clicks toggle properties; a bed sets the respawn point with the message the bot code waits for.
+    /// A placement in vanilla's order: the handler answers only with the two block updates (handleUseItemOn); the next tick brings the
+    /// chunk's block change, then the used item's slot with the next state id (broadcastChanges), then the sequence's acknowledgement.
+    #[test]
+    fn placement_packets_in_vanilla_order() {
+        let mut s = world();
+        cmd(&mut s, "give A minecraft:cobblestone 5");
+        q(&mut s, r#"{"op":"tick"}"#);
+        let st0 = s.players[0].inv_state;
+        let a = q(&mut s, r#"{"op":"use_on","p":"A","hand":0,"x":2,"y":63,"z":0,"face":1,"cx":0.5,"cy":1,"cz":0.5,"seq":4}"#);
+        assert_eq!(s.name_at([2, 64, 0]), "cobblestone");
+        let names: Vec<&str> = a.get("out").arr().iter().map(|p| p.at(1).s()).collect();
+        assert_eq!(names, ["block_change", "block_change"]);
+        assert!(a.get("changes").arr().is_empty());
+        let t = q(&mut s, r#"{"op":"tick"}"#);
+        assert!(t.get("changes").arr().iter().any(|c| c.at(0).i() == 2 && c.at(1).i() == 64 && c.at(2).i() == 0));
+        let names: Vec<&str> = t.get("out").arr().iter().map(|p| p.at(1).s()).filter(|n| *n == "set_slot" || *n == "acknowledge_player_digging").collect();
+        assert_eq!(names, ["set_slot", "acknowledge_player_digging"]);
+        let sl = packets(&t, "set_slot");
+        assert_eq!((sl[0].get("slot").i(), sl[0].get("item").get("n").i(), sl[0].get("stateId").i()), (36, 4, st0 as i64 + 1));
+        assert_eq!(packets(&t, "acknowledge_player_digging")[0].get("sequenceId").i(), 4);
+        assert!(packets(&q(&mut s, r#"{"op":"tick"}"#), "acknowledge_player_digging").is_empty());
+    }
     #[test]
     fn toggles_and_beds() {
         let mut s = world();

@@ -95,8 +95,14 @@ function install(SPEED, onTick) {
     driver = real.setInterval(() => {
         game += 50; stepAt = real.now(); ticks++;
         for (const fn of [...polls.values()]) { try { fn(); } catch (e) { console.error('[front] physics poll', e && e.message); } }
-        onTick(ticks);
         fire();
+        // the server's tick comes after what the clients did on this step: their physics packets (sent in the poll) and what the bot code
+        // sends when it wakes on the poll's physicsTick (promise continuations: a click, a dig, a hotbar key). On a real server the client's
+        // packets are handled between ticks and the next tick (ChunkHolder.broadcastChanges, broadcastChanges of the menu, the acknowledgement)
+        // follows within the tick period, before the client's next poll (r085 place_b: the chunk's block change 1-13 ms after the click's
+        // two block updates in 20 of 22 placements, ServerReplay timestamps at 60 tps); ticking before those continuations put every answer a tick late.
+        const n = ticks;
+        setImmediate(() => onTick(n));
     }, Math.max(1, 50 / SPEED));
     keepAlive();
     return { get ticks() { return ticks; }, vnow, real };
