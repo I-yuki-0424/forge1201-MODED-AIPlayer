@@ -50,7 +50,8 @@ function itemString(row) {
     if (box) { let k = 0; const st = (n) => (registry.itemsByName[n] || {}).stackSize || 64; const parts = []; for (const [n, c0] of Object.entries(box)) for (let c = c0; c > 0; c -= st(n)) parts.push(`{slot:${k++},item:{id:"minecraft:${n}",count:${Math.min(c, st(n))}}}`); comps.push(`container=[${parts.join(',')}]`); }
     return `minecraft:${name}${comps.length ? `[${comps.join(',')}]` : ''}`;
 }
-const invKey = (inv) => JSON.stringify((inv || []).map((r) => [r[0], r[1], r[2], r[4] || null]).sort((a, b) => a[0] - b[0]));
+// slots 0-4 are the 2x2 crafting grid and its result: not part of the pack, and `item replace` cannot set them
+const invKey = (inv) => JSON.stringify((inv || []).filter((r) => r[0] > 4).map((r) => [r[0], r[1], r[2], r[4] || null]).sort((a, b) => a[0] - b[0]));
 const rowsOf = (bot) => require('./record').botState(bot).inv;
 
 (async () => {
@@ -96,6 +97,11 @@ const rowsOf = (bot) => require('./record').botState(bot).inv;
     const all = [];
     for (const r of recs) for (const c of r.cmds) all.push({ bot: r.hello.bot, ...c });
     all.sort((a, b) => a.cmd.ms - b.cmd.ms);
+    // where every bot was over time (the states before and after each of its commands): a re-played command meets the other bots where they really stood
+    // (a body in the way of a chest is the real server's `entity_in_the_way`, place_c r085: 66 take/withdraw)
+    const track = new Map();
+    for (const r of recs) { const t = []; for (const c of r.cmds) { t.push([c.cmd.ms, c.cmd.before.pos]); if (c.res.after) t.push([c.res.ms, c.res.after.pos]); } t.sort((a, b) => a[0] - b[0]); track.set(r.hello.bot, t); }
+    const posAt = (name, ms) => { let p = null; for (const [t, q] of track.get(name) || []) { if (t > ms) break; p = q; } return p; };
     const count = { played: 0, runLayer: 0, cancelled: 0, forceFailed: 0, same: 0 };
     for (const { bot: name, cmd, res, wins } of all) {
         if (count.played >= MAX) break;
@@ -109,6 +115,11 @@ const rowsOf = (bot) => require('./record').botState(bot).inv;
             const yaw = 180 - (b.yaw * 180) / Math.PI, pitch = -(b.pitch * 180) / Math.PI;
             await S.must(`tp ${name} ${x} ${y} ${z} ${yaw.toFixed(2)} ${pitch.toFixed(2)}`);
             for (let i = 0; i < 40 && bot.entity.position.distanceTo(new Vec3(x, y, z)) > 0.05; i++) await T.sleep(50);
+        }
+        for (const [other, ob] of bots) {
+            if (other === name) continue;
+            const q = posAt(other, cmd.ms), o = ob.entity && ob.entity.position;
+            if (q && o && Math.hypot(o.x - q[0], o.y - q[1], o.z - q[2]) > 0.3) await S.cmd(`tp ${other} ${q[0]} ${q[1]} ${q[2]}`);
         }
         // the pack
         if (invKey(rowsOf(bot)) !== invKey(b.inv)) {
