@@ -81,6 +81,8 @@ pub struct Sim {
     pub phys: Option<Rc<crate::physics::Phys>>,
     /// The server puts drops straight into the pack (the 1.21.1 test worlds' auto-pickup mod): collecting a drop costs no walk.
     pub autopickup: bool,
+    /// Redstone and pistons as vanilla 1.21.1 runs them (redstone.rs; the test server turns it on, the RL `run` mode leaves it off).
+    pub redstone: bool, pub rs: crate::redstone::Rs,
     reach: Option<Reach>, pub scan_on: bool, pub way: Option<[i32; 3]>, pub scan_res: Option<(Vec<f64>, Vec<Option<[i32; 3]>>)>, pub recent: Vec<[i32; 3]>,
 }
 pub const PASSIVE: [(&str, f64); 4] = [("cow", 10.0), ("pig", 10.0), ("sheep", 8.0), ("chicken", 4.0)];
@@ -140,7 +142,7 @@ pub fn tool_rank(n: &str) -> i32 { ["wooden", "golden", "stone", "iron", "diamon
 impl Sim {
     pub fn new(d: Rc<Data>, tile: Rc<Tile>, seed: u64) -> Sim {
         Sim { d, tile, edits: HashMap::new(), pos: [0; 3], yaw: 0.0, hp: 20.0, food: 20.0, sat: 5.0, exh: 0.0, inv: vec![None; 36], tick: 0, mobs: vec![], next_id: 1, rng: Rng(seed | 1),
-            site: [0; 3], fuel: 0.0, hostile_scale: 1.0, craft_slots: None, dead: false, mobf: None, ph: vec![], view: [0; 3], track: [0; 3], air: 300.0, hits: 0, dmg: vec![], day_seen: 0, regen_t: 0.0, kills: HashMap::new(), audit: HashMap::new(), journal: None, exact: None, ground: true, eff: HashMap::new(), vine: HashMap::new(), astar: false, atomic: false, hand: None, plan_nodes: PLAN_NODES, max_drop: 3, no_vines: false, avoid: std::collections::HashSet::new(), floor_by_other: false, own_floor: false, bodies: vec![], falling: vec![], lifting: vec![], dig_t: 0, phys: None, autopickup: false, reach: None, scan_on: false, way: None, scan_res: None, recent: vec![] }
+            site: [0; 3], fuel: 0.0, hostile_scale: 1.0, craft_slots: None, dead: false, mobf: None, ph: vec![], view: [0; 3], track: [0; 3], air: 300.0, hits: 0, dmg: vec![], day_seen: 0, regen_t: 0.0, kills: HashMap::new(), audit: HashMap::new(), journal: None, exact: None, ground: true, eff: HashMap::new(), vine: HashMap::new(), astar: false, atomic: false, hand: None, plan_nodes: PLAN_NODES, max_drop: 3, no_vines: false, avoid: std::collections::HashSet::new(), floor_by_other: false, own_floor: false, bodies: vec![], falling: vec![], lifting: vec![], dig_t: 0, phys: None, autopickup: false, redstone: false, rs: Default::default(), reach: None, scan_on: false, way: None, scan_res: None, recent: vec![] }
     }
     // ---- world access ----
     #[inline] pub fn blk(&self, x: i32, y: i32, z: i32) -> Option<u16> { if let Some(&b) = self.edits.get(&(x, y, z)) { Some(b) } else { self.tile.get(x, y, z) } }
@@ -155,8 +157,10 @@ impl Sim {
         match self.kind(x, y - 1, z) { Kind::Solid => !self.lava(x, y - 1, z), _ => f == Kind::Climb || f == Kind::Liquid }
     }
     pub fn set(&mut self, x: i32, y: i32, z: i32, b: u16) {
-        if self.journal.is_some() { let old = self.blk(x, y, z).unwrap_or(self.d.air); if let Some(j) = self.journal.as_mut() { j.push(((x, y, z), old)); } }
+        let old = if self.journal.is_some() || self.redstone { self.blk(x, y, z).unwrap_or(self.d.air) } else { 0 };
+        if let Some(j) = self.journal.as_mut() { j.push(((x, y, z), old)); }
         self.edits.insert((x, y, z), b); self.reach = None;
+        if self.redstone { crate::redstone::on_set(self, [x, y, z], old, b); }
     }
     pub fn center(&self) -> [f64; 3] { [self.pos[0] as f64 + 0.5, self.pos[1] as f64, self.pos[2] as f64 + 0.5] }
     pub fn is_night(&self) -> bool { let t = self.tick % DAY; (12542..23460).contains(&t) }
@@ -681,6 +685,7 @@ impl Sim {
     // ---- world clocks ----
     /// Advance `ticks`; mobs act, hunger and health follow. Stops early on death (the Out carries `died`).
     pub fn advance(&mut self, ticks: i64, ev: &mut Vec<Ev>) {
+        if self.redstone { crate::redstone::run(self, ticks); }
         // gravity blocks that leave their cells within this stretch, then the falling blocks that land within it
         if !self.lifting.is_empty() {
             let until = self.tick + ticks;
