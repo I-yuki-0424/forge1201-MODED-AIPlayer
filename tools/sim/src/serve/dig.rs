@@ -21,7 +21,7 @@ impl Server {
     /// handlePlayerAction: digging (0 start, 1 abort, 2 stop), dropping from the selected slot (3 all, 4 one), swapping hands (6).
     pub fn dig_action(&mut self, pi: usize, q: &J) {
         let c = [q.get("x").i() as i32, q.get("y").i() as i32, q.get("z").i() as i32];
-        let now = self.s.tick;
+        let now = self.now;
         match q.get("status").i() {
             s @ 0..=2 => {
                 if !self.players[pi].can_reach(c, 1.0) { self.block_update(pi, c); }
@@ -69,7 +69,7 @@ impl Server {
         let Some((c, start)) = self.players[pi].delayed else { return };
         let Some(bid) = self.s.blk(c[0], c[1], c[2]).filter(|&b| !self.d.block(b).name.ends_with("air")) else { self.players[pi].delayed = None; return };
         let per = self.progress(pi, bid).map_or(0.0, |v| v.0);
-        if per * (self.s.tick - start + 1) as f64 >= 1.0 { self.players[pi].delayed = None; self.destroy(pi, c); }
+        if per * (self.now - start + 1) as f64 >= 1.0 { self.players[pi].delayed = None; self.destroy(pi, c); }
     }
     /// ServerPlayerGameMode.destroyBlock: the block goes with the simulator's rules (supports, vines, water flowing in, falling blocks); in
     /// survival the tool harvests the drop (into the pack: the test worlds' auto-pickup) and takes damage (Item.mineBlock); a shulker box drops

@@ -70,7 +70,9 @@ class Server {
         for (const [to, name, params] of j.out || []) {
             const p = this.players.get(to); if (!p) continue;
             // the chunks around a teleport's target go first (a real server sends them before the client may move there)
-            p.chain = p.chain.then(async () => { if (name === 'position') { p.pos = new Vec3(params.x, params.y, params.z); await this.sendChunks(p); } const pk = this.shape(name, params); if (pk) p.client.send(name, pk); });
+            p.chain = p.chain.then(async () => { if (name === 'position') { p.pos = new Vec3(params.x, params.y, params.z); await this.sendChunks(p); } const pk = this.shape(name, params); if (!pk) return; p.client.send(name, pk);
+                // minecraft-protocol's chat plugin turns system_chat into `systemChat` (mineflayer's 'message' / 'actionBar' come from that)
+                if (name === 'system_chat') p.client.signal('systemChat', { positionId: params.isActionBar ? 2 : 1, formattedMessage: JSON.stringify({ translate: params.translate }) }); });
         }
     }
     /** serve's packet params -> the protocol's shapes (items with components, menu ids, text components). */

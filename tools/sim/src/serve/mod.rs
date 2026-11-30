@@ -82,7 +82,10 @@ pub struct Server {
     /// item entities are not modelled here yet, so they are only counted.
     pub dropped: Vec<([f64; 3], Item)>,
     pub rng: u64,
+    /// `tick freeze`: the level stops (no world clocks, no game time), the players keep ticking (TickRateManager).
     pub frozen: bool,
+    /// The server's tick count (MinecraftServer.tickCount): runs on while frozen; ServerPlayerGameMode counts digs on it.
+    pub now: i64,
 }
 
 impl Server {
@@ -91,7 +94,7 @@ impl Server {
             ("doTileDrops", "true"), ("doWeatherCycle", "true"), ("fallDamage", "true"), ("spawnRadius", "10"), ("randomTickSpeed", "3"), ("doImmediateRespawn", "false"), ("commandBlockOutput", "true"), ("mobGriefing", "true"), ("doFireTick", "true"), ("announceAdvancements", "true")]
             .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
-            item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(), dropped: vec![], rng: 0x9E3779B97F4A7C15, frozen: false }
+            item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(), dropped: vec![], rng: 0x9E3779B97F4A7C15, frozen: false, now: 0 }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -123,20 +126,22 @@ impl Server {
     // ---- the clock ----
     /// One game tick (MinecraftServer.tickServer -> ServerLevel.tick -> ServerPlayer.tick).
     fn tick(&mut self) {
-        if self.frozen { return; }
-        let mut ev = vec![];
-        self.s.advance(1, &mut ev);
-        if self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
+        self.now += 1;
+        if !self.frozen {
+            let mut ev = vec![];
+            self.s.advance(1, &mut ev);
+            if self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
+        }
         // every 20 ticks the time to every player (MinecraftServer.tickChildren -> synchronizeTime)
-        if self.s.tick % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
+        if self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
         for pi in 0..self.players.len() {
             if self.players[pi].dead { continue; }
             self.delayed_destroy(pi);
             // Player.aiStep on Peaceful: a heart every 20 ticks, a food point every 10 (naturalRegeneration)
             if self.difficulty == 0 && self.rules.get("naturalRegeneration").map_or(true, |v| v == "true") {
                 let p = &mut self.players[pi];
-                if p.hp < 20.0 && self.s.tick % 20 == 0 { p.hp = (p.hp + 1.0).min(20.0); }
-                if p.food < 20 && self.s.tick % 10 == 0 { p.food += 1; }
+                if p.hp < 20.0 && self.now % 20 == 0 { p.hp = (p.hp + 1.0).min(20.0); }
+                if p.food < 20 && self.now % 10 == 0 { p.food += 1; }
             }
             self.check_menu(pi);
             self.health(pi);

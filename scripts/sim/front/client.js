@@ -16,6 +16,8 @@ class FakeClient extends EventEmitter {
     registerChannel() {} unregisterChannel() {} writeChannel() {}
     chat() {}
     end(reason) { if (this.ended) return; this.ended = true; this.server.leave(this); setImmediate(() => this.emit('end', reason || 'quit')); }
+    /** An event the protocol library's own plugins would emit (not a packet). */
+    signal(name, data) { setImmediate(() => { if (!this.ended) this.emit(name, data); }); }
     send(name, params, state = 'play') {
         stats.packetsOut++;
         const meta = { name, state };
