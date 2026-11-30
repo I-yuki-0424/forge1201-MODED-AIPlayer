@@ -61,3 +61,50 @@ block reads 23 %): a faster server does not shorten it unless that CPU comes dow
   hunger (FoodData) and eating (`serve/craft.rs`, `serve/food.rs`, `serve/place.rs`).
 - Syncmatica's server side lives in the front end (`scripts/sim/front/syncmatica.js`); place_c shares and downloads on the simulator.
 - Not modelled: hoppers moving items, mobs, fire spread, item entities pushed by water.
+
+## 5. Measured (2026-11-30 / 12-01, Fabric 1.21.1)
+
+**Command parity.** Real runs recorded on test worlds 8 and 9 (`scripts/sim/record.js`, new worlds of the CI plan's seeds), every command re-played by
+the real bot code on the Rust server from its recorded state (`scripts/sim/parity.sh RUN`), pairs whose surroundings were the same at the start.
+"all" = outcome, cell, blocks and inventory; world clocks and random drops (leaf decay saplings and sticks) are counted apart.
+
+| Recording | Paired | Outcome | All | Ticks | What is left |
+| :-- | --: | --: | --: | --: | :-- |
+| r085-move_b | 370 | 100 % | **100 %** | 100 % | |
+| r085-mine_b (DEPTH=8) | 1,408 | 99.9 % | **99.8 %** | 99.9 % | 2 crafts (recipe book), 2 dig ticks |
+| ci085-move_a (500 blocks, Normal) | 244 | 99.2 % | 98.8 % | 92.1 % | hunger: the server's exhaustion is not visible to the client, so a re-play cannot restore it; walk ticks |
+| r085-place_b | 295 | 100 % | 96.3 % | 100 % | 7 placements: the real pack shows the decrement one command late (investigated below) |
+| r085-tags | 10 | 100 % | 90 % | 100 % | one walk picked up a drop on the server |
+| r085-place_c2 (3 bots) | 1,502 | 88.9 % | 88.0 % | 99.7 % | 201 take/withdraw: on the server another bot's body stood in front of the chest (`entity_in_the_way`); the re-play has the other bots only at their recorded command ends, not mid-walk |
+| r085-build_t | 2 | | | | the builder's own moves (`src/build/move.js`) are not recorded: build runs are compared by verdict |
+
+The noise floor of the real server against itself is 99.0 % (SIM-PARITY-v1 section 3): the three single-bot runs reach it; multi-bot runs are bounded
+by what an open-loop re-play can reproduce of the other bots.
+
+**Simulated CI** (`scripts/sim/ci.sh`, run `1201-0034-1e82651e-full`): all nine tests of the plan in **under 10 wall minutes** (three at a time on one core
+each), against about 60-100 minutes of one test world for the live suite. Verdicts: mine_b, tags, place_a, place_b, container_b, move_a PASS; place_c FAIL
+(timeout, as on the server); build_t one wrong cell (flaky on the server too: r085-build_t failed with one wrong chest); move_b FAIL. Runs are
+reproducible: move_b failed twice more with the same 275 game seconds.
+
+**Verdict differences and their cause.**
+- **Spawn offset.** A player joins at a random cell within `spawnRadius` of the world spawn (vanilla PlayerList / ServerPlayer.adjustSpawnLocation): the
+  real move_b started in the cave at (-47, -47, -67), the simulated one at (-11, -46, -23); move_b's verdict depends on the cave. Same on the real server
+  from run to run.
+- **Mobs** are not modelled: move_a and move_b on Normal lose bots to mobs on the server (CI-v1: 3/4, deaths), not in the simulator (4/4).
+
+**Speed.** Full iron farm (8 bots, `SITE_BOX=14,76,8`, LIMIT_MIN=60): 80.6 game minutes in 34.8 wall minutes (2.3x), about 3,500 of 9,350 blocks;
+the harness's CPU is the limit (95-127 % of a core, bot event-loop lag median 7.2 s max per minute). The simulated server is not the bottleneck of a build;
+the crew's planner is (SPEED-v1 section 6: 60 % of the busy CPU).
+
+**Test-world finding.** A freshly created test world (`up.sh --new`) times out the first bot login (about 37 s, the bot idle, server 'Timed out'); the bot
+reconnects, and tests that read the bot's position at once crash ('reading x of null'). A throwaway login first (`run.sh N login_probe.js`) avoids it.
+
+## 6. How to use
+
+```bash
+scripts/sim/regions.sh 9 <seed> [R]          # once per seed: the pristine region files from the real generator (needs a test world slot)
+scripts/sim/ci.sh [TESTS="..."] [JOBS=3]     # the CI plan on the Rust server; history in /mnt/data/forgeaip-play/t26/out/simci
+scripts/sim/parity.sh <recorded run>         # a real recording re-played on the Rust server, compared command by command
+# record a real run: scripts/t26/run.sh N <test>.js NODE_ARGS=--require=./scripts/sim/record.js SIMREC_DIR=/out/simrec/<run>
+# diagnose a divergence: SIM_FLUIDS=0 / SIM_REDSTONE=0 switch a world rule off
+```
