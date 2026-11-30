@@ -143,7 +143,7 @@ test('held(): an unloaded column counts as held', () => {
 
 // ---- the pool ----
 function crew(packs, posOf, tasks = []) {
-    const job = { tasks: new Map(tasks.map((t) => [t.k, t])), claims: new Map(), t: { items: new Map() }, log: () => {}, _itemOf: (tk) => tk.item, _addNeeds: (need, tk) => { if (tk.item) need[tk.item] = (need[tk.item] || 0) + 1; return need; } };
+    const job = { tasks: new Map(tasks.map((t) => [t.k, t])), claims: new Map(), t: { items: new Map() }, log: () => {}, _itemOf: (tk) => tk.item, _addNeeds: (need, tk) => { if (tk.item) need[tk.item] = (need[tk.item] || 0) + 1; return need; }, record: () => ({ ok: [Date.now()], bad: [], empty: [] }) };          // (every colleague placing: pool.keeps keeps near cells only then)
     const pool = new Pool(job);
     for (const [name, inv] of Object.entries(packs)) {
         const [x, y, z] = posOf[name];
