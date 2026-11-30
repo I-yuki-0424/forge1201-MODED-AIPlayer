@@ -100,7 +100,8 @@ pub struct Server {
 impl Server {
     pub fn new(d: Rc<Data>, mut s: Sim) -> Server {
         // the world rules over time (the RL `run` mode leaves both off)
-        s.fluids = true; s.redstone = true;
+        // the world rules over time (SIM_FLUIDS=0 / SIM_REDSTONE=0 switch one off, to find which rule a divergence comes from)
+        s.fluids = std::env::var("SIM_FLUIDS").map_or(true, |v| v != "0"); s.redstone = std::env::var("SIM_REDSTONE").map_or(true, |v| v != "0");
         let signals: Rc<RefCell<HashMap<[i32; 3], i32>>> = Rc::default();
         let read = signals.clone();
         s.rs.container_signal = Some(Box::new(move |p| read.borrow().get(&p).copied().unwrap_or(0)));
