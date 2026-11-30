@@ -133,6 +133,14 @@ async function main() {
     const pos = { x: M.x - placed0.origin.x, y: M.y - placed0.origin.y, z: M.z - placed0.origin.z };
     const target = new Target(lit.place(parsed, { pos, rotation: 'NONE', mirror: 'NONE' }, { keepAir: true }).bp, M);
     console.log(`[build_t] seed ${seed} ${NETHER ? 'nether' : 'overworld'} box ${M.x} ${M.y} ${M.z} size ${sx}x${sy}x${sz}; ${[...target.items.values()].reduce((a, b) => a + b, 0)} items, ${target.portals.length} portals`);
+    // JUDGE_ONLY=1 with SITE_BOX: the server's judge of what stands there now (a finished run's world, again), nothing built
+    if (process.env.JUDGE_ONLY === '1' && FIXED) {
+        const J = await judge(srv, target), by = {};
+        for (const w of J.wrong) { const k = `${w.want.split('[')[0].replace('minecraft:', '')}${w.phase ? ' (phase)' : ''}`; by[k] = (by[k] || 0) + 1; }
+        console.log(`[build_t] judge only: ${J.checked} cells, WRONG ${J.wrong.length} ${JSON.stringify(by)}, dynamic ${J.dynamic.length}, phase ${J.phase.length}`);
+        for (const w of J.wrong.slice(0, 80)) console.log(`  wrong ${w.at.map((v, i) => v + [M.x, M.y, M.z][i]).join(' ')} want ${w.want}${w.phase ? ' (phase)' : ''}`);
+        await svc.stop(); process.exit(0);
+    }
     // ---- the chest: on solid ground beside the box, its own cell and two cells over it free (a bot stands on it: a two-high gap wedged the crew's heads in the rock, live 2026-11-22 sF2 w5) ----
     let C = null;
     const noLava = (x, y, z) => { for (let dx = -2; dx <= 3; dx++) for (let dy = -2; dy <= 3; dy++) for (let dz = -2; dz <= 2; dz++) if (/lava/.test(at(x + dx, y + dy, z + dz) || '')) return false; return true; };
@@ -380,6 +388,13 @@ async function judgeContents(srv, target) {
 
 async function judge(srv, target) {
     const wrong = [], dynamic = [], phase = [];
+    // the box's chunks loaded for the whole judge: after a finished build the crew walks off, and cells of unloaded chunks failed every test ('That position is not loaded') while
+    // the readout from a bot's cache said air: b081ai1-3 (1.21.1), 20-43 'want air, has air' cells in rows at the box's edge, every one air when loaded again
+    const b = target.box, fl = `${b.x} ${b.z} ${b.x + b.sx - 1} ${b.z + b.sz - 1}`;
+    await srv.cmd(`forceload add ${fl}`); await sleep(8000);
+    try { return await judgeLoaded(srv, target, wrong, dynamic, phase); } finally { await srv.cmd(`forceload remove ${fl}`).catch(() => {}); }
+}
+async function judgeLoaded(srv, target, wrong, dynamic, phase) {
     const is = async (c, st) => /^Test passed/.test(strip(await srv.cmd(`execute if block ${c.x} ${c.y} ${c.z} ${st}`)));
     // pistons the world holds in the other phase than the blueprint's: the cells in front are judged as that phase leaves them (src/build/pistons.js), and counted apart
     const over = new Map();

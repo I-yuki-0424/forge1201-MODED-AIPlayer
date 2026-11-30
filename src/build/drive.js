@@ -1492,7 +1492,7 @@ async function drive0(job, name, bot, { cancel = { cancelled: false }, supplySit
                 else if (idle % 5 === 1 && !job.wrapping) await PZ.within('wait: step aside', () => mv.spread(crewAt(job, bot)));          // (not while wrapping up: a step aside laid blocks after the last was taken)
                 // wrapping up and standing on a temporary block (its own or another's): off it, onto ground or the build, so that it can go (bt075d w2: the last block left was
                 // "a crew member on it" when the wrap-up's time ran out)
-                else if (job.wrapping && idle % 5 === 1) { const f = feet(bot); if (job.ledger.has({ x: f.x, y: f.y - 1, z: f.z })) await mv.goto(f, { goal: (x, y, z) => !job.ledger.has({ x, y: y - 1, z }) && Math.hypot(x - f.x, z - f.z) <= 6, cancel, maxNodes: 2000, tries: 1 }); }
+                else if ((job.wrapping || job.endgame) && idle % 5 === 1) { const f = feet(bot); if (job.ledger.has({ x: f.x, y: f.y - 1, z: f.z })) await mv.goto(f, { goal: (x, y, z) => !job.ledger.has({ x, y: y - 1, z }) && Math.hypot(x - f.x, z - f.z) <= 6, cancel, maxNodes: 2000, tries: 1 }); }
                 await sleep(job.stage === 'settle' ? 1000 : 400, job.stage === 'settle' ? 'other: settle' : `wait: nothing to claim (${String(job.nothingWhy || '').replace(/-?\d+/g, '#').slice(0, 40)})`); job.time.idle += Date.now() - ti; continue;
             }
             idle = 0;

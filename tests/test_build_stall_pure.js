@@ -103,4 +103,30 @@ test('the quiet tail: cells waiting on parked cells bring the end round now, the
     assert.strictEqual(job3.exhausted(), true); assert.strictEqual(job3.rounds, 0, 'no round used in the prepare stage'); assert(job3.tasks.has('c1'), 'nothing parked');
 });
 
+test('the build is not finished while a temporary block stands: its parked untemp comes back, up to the temp rounds (negative control: none standing, finished at once)', () => {
+    const t = new Target(spec(), O), job = new BuildJob(t, {}); job.stage = 'settle'; job.buckets = new Map();
+    const c = { x: 12, y: 66, z: 12 }; job.addTemp(c, 'pillar', 'pit', 'pumpkin'); job.ledger.observe(c, 'pumpkin'); job.ledger.orphan('pit', 'left by the pit');
+    job._offerTemps(Date.now(), true); const tk = job.tasks.get('12,66,12'); job._park(tk, 'no stance (40 in range)'); job.tasks.delete(tk.k);
+    const sv = { right: 1, dynamic: 0 };
+    job._finish(sv);
+    assert(!job.done && job.tempRounds === 1 && job.tasks.has('12,66,12') && job.endgame, 'not done: the untemp is work again, stances may build up');
+    assert.strictEqual(job.stage, 'survey');
+    for (let i = 0; i < 8 && !job.done; i++) { job._park(job.tasks.get('12,66,12') || tk, 'no stance'); job.tasks.delete('12,66,12'); job._finish(sv); }
+    assert.strictEqual(job.tempRounds, 3);
+    assert(job.done, 'after the temp rounds the build ends (reporting what is left)');
+    const job2 = new BuildJob(t, {}); job2.stage = 'settle'; job2._finish(sv);
+    assert(job2.done && job2.result.ok, 'negative control: nothing standing, finished at once');
+});
+
+test('an idle holder does not keep items for the cells near it; a placing one does (b081ai2: 12 repeaters kept by idle bots, the asker found the store empty)', () => {
+    const t = new Target(spec(), O), job = new BuildJob(t, {}); job.stage = 'place';
+    job.tasks.set('11,64,11', { k: '11,64,11', kind: 'place', i: t.idx(11, 64, 11), x: 11, y: 64, z: 11 });
+    const { Pool } = require('../src/build/pool'), pool = new Pool(job);
+    const bot = { entity: { position: { x: 11.5, y: 65, z: 12.5, floored() { return { x: 11, y: 65, z: 12 }; } } } };
+    pool.join('h', bot);
+    assert.deepStrictEqual(pool.keeps('h'), {}, 'idle: nothing kept for cells near it');
+    job.record('h').ok.push(Date.now()); pool.cache.clear();
+    assert.deepStrictEqual(pool.keeps('h'), { stone: 1 }, 'negative control: placing, it keeps the items of the cells near it');
+});
+
 (async () => { for (const [name, fn] of queue) { await fn(); n++; console.log(`  ok ${name}`); } console.log(`test_build_stall_pure: ${n} passed`); })().catch((e) => { console.error(e); process.exit(1); });

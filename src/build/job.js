@@ -22,6 +22,7 @@ const WINDOW = 7;                  // (7: what one stance reaches, eye +-4.4, ow
 const MAX_FAILS = 8;               // tries of one cell before it is parked (reported, not tried again until the next round)
 const BATCH = 64;                  // tasks per claim (everything within reach of the stance: walking was the largest share of the time, live 2026-11-22)
 const ROUNDS = 3;                  // extra rounds for parked cells before the build ends with them reported
+const TEMP_ROUNDS = 3;             // rounds at the end for temporary blocks still standing (the build is not done while one stands)
 const PER_SECTOR = 2;              // bots working in one area at a time (its own bot and one helper; the rest wait out of the way: eight bots crowded a one-chunk Nether build, owner 2026-11-23 list 4 problem 7)
 const TILE = 4;                    // columns per side of a tile: the ground plan's unit for areas and for the local layer window
 const REVIVE_MS = 90000;
@@ -214,6 +215,16 @@ class BuildJob {
         // are tried again, as long as the run's wrap-up time lasts
         if (this.wrapping && this.ledger.list((e) => !e.keep).length) {
             this.parked.clear(); this.fails.clear(); this.cool.clear(); if (this.parkedTk) this.parkedTk.clear();
+            this._offerTemps(Date.now(), true); this.stage = 'survey';
+            return;
+        }
+        // temporary blocks still standing at the end: the build is not finished while one stands (b081ai1-3, 1.21.1: all three ended by themselves with 14 / 4 / 8 pumpkins,
+        // parked 'no stance' or orphaned as the crew left): their parked untemp tasks are tried again, with stances that build up to them (endgame), up to TEMP_ROUNDS times
+        if (this.ledger.list((e) => !e.keep && e.state !== 'pending').length && (this.tempRounds || 0) < TEMP_ROUNDS) {
+            this.tempRounds = (this.tempRounds || 0) + 1; this.endgame = true;
+            this.log(`temporary blocks round ${this.tempRounds}: ${this.ledger.size} still standing, their tasks tried again`);
+            for (const [k, { tk }] of [...(this.parkedTk || new Map())]) if (tk.kind === 'untemp') this._unpark(k, tk);
+            for (const e of this.ledger.list()) if (!e.released && !e.orphan) { e.released = { at: Date.now(), why: 'the build is done' }; this.ledger.n.released++; }
             this._offerTemps(Date.now(), true); this.stage = 'survey';
             return;
         }
@@ -974,7 +985,7 @@ class BuildJob {
                 // (but the bot's own block, and any block once the run is wrapping up, from a stance that needs blocks too: since a route leaves no column of its own standing
                 // out of reach (move.js leaveColumn) the pillar to such a stance is dug as the bot comes down, one step with the block it takes, so the count only goes down;
                 // on foot only, 13-17 released blocks in the air were never tried in ten minutes of wrap-up, build_t-w121-smoke w1-w3, "c: released, not tried yet")
-                const mayBuildUp = this.wrapping || (this.ledger.get(seed) || {}).by === name;
+                const mayBuildUp = this.wrapping || this.endgame || (this.ledger.get(seed) || {}).by === name;          // (and once nothing but temporary blocks is left: b081ai1-3, 1.21.1, floating stacks of another bot or the pit parked 'not tried yet' and left at the build's end)
                 if (seed.kind === 'untemp' && !mayBuildUp && (!standing || (fl && (fl.placed && fl.placed.get(key(f.x, f.y, f.z))) > 0))) { rej.unsupported++; continue; }
                 if (lonely && (standing || dug || wet || Math.abs(f.x - seed.x) + Math.abs(f.y - 1 - seed.y) + Math.abs(f.z - seed.z) !== 1)) { rej.nothingToClick++; continue; }
                 const eye = eyeOf({ x: f.x + 0.5, y: f.y, z: f.z + 0.5 });

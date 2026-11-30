@@ -29,11 +29,14 @@ class Pool {
         const bot = this.bots.get(name), job = this.job, need = {};
         if (bot && bot.entity) {
             const me = feet(bot);
+            // the cells near it only while it is placing (a success in the last minute): an idle holder kept 12 repeaters for cells it could not place while the colleague that
+            // asked for them found the store empty, and the cells were parked at the end (b081ai2, 1.21.1, seed -8020336877539039455)
+            const rec = job.record ? job.record(name) : null, active = !!rec && (rec.ok[rec.ok.length - 1] || 0) > now - 60000;
             for (const tk of job.tasks.values()) {
                 // (not for parked cells or cells that found no stance: items kept for an area's unreachable cells left 277 of 304 ready cells waiting, ha28 w1)
                 if (tk.kind !== 'place' || (job.parked && job.parked.has(tk.k)) || (job.noStance && now - (job.noStance.get(tk.k) ?? now) > 15000)) continue;
                 const mine = job.claims.get(tk.k) === name;
-                if (!mine && (Math.abs(tk.x - me.x) > NEAR.xz || Math.abs(tk.z - me.z) > NEAR.xz || Math.abs(tk.y - me.y) > NEAR.y)) continue;
+                if (!mine && (!active || Math.abs(tk.x - me.x) > NEAR.xz || Math.abs(tk.z - me.z) > NEAR.xz || Math.abs(tk.y - me.y) > NEAR.y)) continue;
                 job._addNeeds(need, tk);
             }
         }
