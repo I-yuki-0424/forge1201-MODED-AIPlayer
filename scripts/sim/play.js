@@ -27,9 +27,11 @@ function load(file) {
         else if (j.t === 'chunk' && !chunks.has(`${j.cx},${j.cz}`)) chunks.set(`${j.cx},${j.cz}`, j);
         else if (j.t === 'cmd') cmds.set(j.id, { cmd: j, res: null });
         else if (j.t === 'res' && cmds.has(j.id)) cmds.get(j.id).res = j;
+        else if (j.t === 'win' && cmds.has(j.id)) (cmds.get(j.id).wins = cmds.get(j.id).wins || []).push(j);
     }
     return { hello, st, chunks, cmds: [...cmds.values()].filter((c) => c.res) };
 }
+const registry = require('prismarine-registry')(process.env.MC_VERSION || '1.21.1');
 const stateString = (s) => { const p = Object.entries(s.p || {}); return `minecraft:${s.n}${p.length ? `[${p.map(([k, v]) => `${k}=${v}`).join(',')}]` : ''}`; };
 
 /** Mineflayer slot -> the server's slot name for `item replace entity`. */
@@ -40,11 +42,12 @@ function slotName(i) {
 }
 /** The item with its components, as `item replace` takes it (1.20.5+ component syntax). */
 function itemString(row) {
-    const [, name, , dmg, ench] = row, comps = [];
+    const [, name, , dmg, ench, box] = row, comps = [];
     const levels = (ench || []).filter(([n]) => n !== 'unbreakable');
     if (levels.length) comps.push(`enchantments={levels:{${levels.map(([n, l]) => `"minecraft:${n}":${l}`).join(',')}}}`);
     if ((ench || []).some(([n]) => n === 'unbreakable')) comps.push('unbreakable={}');
     if (dmg) comps.push(`damage=${dmg}`);
+    if (box) { let k = 0; const st = (n) => (registry.itemsByName[n] || {}).stackSize || 64; const parts = []; for (const [n, c0] of Object.entries(box)) for (let c = c0; c > 0; c -= st(n)) parts.push(`{slot:${k++},item:{id:"minecraft:${n}",count:${Math.min(c, st(n))}}}`); comps.push(`container=[${parts.join(',')}]`); }
     return `minecraft:${name}${comps.length ? `[${comps.join(',')}]` : ''}`;
 }
 const invKey = (inv) => JSON.stringify((inv || []).map((r) => [r[0], r[1], r[2], r[4] || null]).sort((a, b) => a[0] - b[0]));
@@ -94,7 +97,7 @@ const rowsOf = (bot) => require('./record').botState(bot).inv;
     for (const r of recs) for (const c of r.cmds) all.push({ bot: r.hello.bot, ...c });
     all.sort((a, b) => a.cmd.ms - b.cmd.ms);
     const count = { played: 0, runLayer: 0, cancelled: 0, forceFailed: 0, same: 0 };
-    for (const { bot: name, cmd, res } of all) {
+    for (const { bot: name, cmd, res, wins } of all) {
         if (count.played >= MAX) break;
         const move = cmd.layer === 'run' && cmd.name.startsWith('move:') ? cmd.name.slice(5) : null;
         if (cmd.layer !== 'execute' && !move) { count.runLayer++; continue; }
@@ -115,6 +118,17 @@ const rowsOf = (bot) => require('./record').botState(bot).inv;
             if (invKey(rowsOf(bot)) !== invKey(b.inv)) { count.forceFailed++; console.log(`[play] ${name} #${cmd.id}: pack not restored: ${invKey(rowsOf(bot))} vs ${invKey(b.inv)}`); }
         }
         if (Number.isInteger(b.slot) && bot.quickBarSlot !== b.slot) bot.setQuickBarSlot(b.slot);
+        // the bot state the recorder keeps beside the pack (record.js env): the planner's settings and what the job holds back from temporary blocks
+        const env = cmd.env || {};
+        try { if (env.planNodes) require('../../src/skills/options').configure(bot, { planNodes: env.planNodes }); } catch (_) { /* older options */ }
+        bot.__maxDrop = env.maxDrop || 0; bot.__noVines = !!env.noVines;
+        bot.__reserve = env.reserve ? new Map(Object.entries(env.reserve)) : null;
+        // the containers the command opened, with the contents they had (record.js `win`): emptied, then slot by slot
+        for (const w of wins || []) {
+            const per = w.blocks.length > 1 ? 27 : Infinity;
+            for (const [x, y, z] of w.blocks) await S.cmd(`data merge block ${x} ${y} ${z} {Items:[]}`);
+            for (const row of w.rows) { const k = Math.floor(row[0] / per) || 0, [x, y, z] = w.blocks[Math.min(k, w.blocks.length - 1)]; await S.cmd(`item replace block ${x} ${y} ${z} container.${per === Infinity ? row[0] : row[0] % per} with ${itemString(row)} ${row[2]}`); }
+        }
         await T.sleep(150);                                                             // the server's copy settles (slot packets, the teleport's ack)
         bot.__simrecRef = cmd.id;
         const opts = { atomic: !!cmd.atomic }; if (cmd.maxTicks) opts.maxTicks = cmd.maxTicks;

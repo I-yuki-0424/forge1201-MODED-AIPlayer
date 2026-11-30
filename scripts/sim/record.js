@@ -30,25 +30,28 @@ function enchantsOf(e, registry) {
 }
 
 /** The bot's state as the client holds it (the server's packets keep it current): what the replayer starts from and compares against. */
+/** One stack as [slot, name, count, damage?, enchantments?, contents?]: contents = {item: count} of a shulker box's `container` component. */
+function itemRow(it, i, registry) {
+    const row = [i, it.name, it.count];
+    let dmg = 0, ench = null, box = null;
+    try { if (typeof it.durabilityUsed === 'number') dmg = it.durabilityUsed; } catch (_) { /* no durability */ }
+    try { const e = enchantsOf(it.enchants, registry); if (e.length) ench = e; } catch (_) { /* unknown components */ }
+    try { if (it.componentMap && it.componentMap.has('unbreakable')) (ench = ench || []).push(['unbreakable', 1]); } catch (_) { /* pre-component versions */ }
+    try {
+        const c = (it.components || []).find((k) => k && k.type === 'container');
+        for (const s of (c && c.data && c.data.contents) || []) { const r = s && registry.items[s.itemId]; if (r) (box = box || {})[r.name] = (box[r.name] || 0) + (s.itemCount || 1); }
+    } catch (_) { /* no contents */ }
+    if (dmg > 0 || ench || box) row.push(dmg);
+    if (ench || box) row.push(ench);
+    if (box) row.push(box);
+    return row;
+}
+
 function botState(bot) {
     const e = bot.entity || {}, p = e.position || {}, v = e.velocity || {};
     const inv = [];
     const slots = (bot.inventory && bot.inventory.slots) || [];
-    for (let i = 0; i < slots.length; i++) {
-        const it = slots[i];
-        if (!it) continue;
-        // [slot, name, count, damage?, enchantments?]: what a replay must give back (the T26 kits carry Efficiency 255 and Unbreakable)
-        const row = [i, it.name, it.count];
-        let dmg = 0, ench = null;
-        try { if (typeof it.durabilityUsed === 'number') dmg = it.durabilityUsed; } catch (_) { /* no durability */ }
-        try { const e = enchantsOf(it.enchants, bot.registry); if (e.length) ench = e; } catch (_) { /* components this version's reader does not know */ }
-        let unb = false;
-        try { unb = !!(it.componentMap && it.componentMap.has('unbreakable')); } catch (_) { /* pre-component versions: NBT, not read here */ }
-        if (unb) (ench = ench || []).push(['unbreakable', 1]);           // a pseudo-enchantment: the component `unbreakable={}`
-        if (dmg > 0 || ench) row.push(dmg);
-        if (ench) row.push(ench);
-        inv.push(row);
-    }
+    for (let i = 0; i < slots.length; i++) if (slots[i]) inv.push(itemRow(slots[i], i, bot.registry));   // what a replay must give back (the T26 kits carry Efficiency 255 and Unbreakable)
     return {
         pos: [r3(p.x), r3(p.y), r3(p.z)], vel: [r3(v.x), r3(v.y), r3(v.z)], yaw: r3(e.yaw), pitch: r3(e.pitch), ground: !!e.onGround,
         hp: r3(bot.health), food: r3(bot.food), sat: r3(bot.foodSaturation), air: typeof bot.oxygenLevel === 'number' ? bot.oxygenLevel : null,
@@ -107,6 +110,25 @@ class BotRec {
         bot.on('blockUpdate', this._onBlock);
         bot.on('spawn', this._onSpawn);
         bot.on('death', this._onDeath);
+        // the contents of a container a command opens, as the server sent them (block entities are not in the chunk snapshots): the re-play puts them back first.
+        // The cell is the last block the bot clicked; a double chest is two blocks, the right half first (ChestBlock.getBlockType: RIGHT = FIRST).
+        const write = bot._client && bot._client.write;
+        if (write) bot._client.write = (name, params, ...rest) => { if (name === 'block_place' && params && params.location) this.lastUse = { ...params.location }; return write.call(bot._client, name, params, ...rest); };
+        this._onWindow = (win) => {
+            if (!this.cur || !this.lastUse || !win || win.id === 0) return;
+            const n = win.inventoryStart, rows = [];
+            for (let i = 0; i < n; i++) { const it = win.slots[i]; if (it) rows.push(itemRow(it, i, bot.registry)); }
+            const c = this.lastUse, b = bot.blockAt(new (require('vec3'))(c.x, c.y, c.z)), p = (b && b.getProperties && b.getProperties()) || {};
+            const blocks = [[c.x, c.y, c.z]];
+            if (n === 54 && /chest$/.test(b ? b.name : '') && p.type && p.type !== 'single') {
+                const cw = { north: [1, 0], east: [0, 1], south: [-1, 0], west: [0, -1] }[p.facing] || [0, 0];          // facing.getClockWise()
+                const o = p.type === 'left' ? cw : [-cw[0], -cw[1]];                                                     // ChestBlock.getConnectedDirection
+                const other = [c.x + o[0], c.y, c.z + o[1]];
+                if (p.type === 'right') blocks.push(other); else blocks.unshift(other);
+            }
+            this.line({ t: 'win', id: this.cur, ms: Date.now(), tick: this.tick, type: win.type, blocks, rows });
+        };
+        bot.on('windowOpen', this._onWindow);
         if (bot.world && bot.world.on) bot.world.on('chunkColumnLoad', this._onLoad);
     }
 
@@ -170,6 +192,8 @@ class BotRec {
         // 6,000 nodes and makes vines air, and the replay must plan with the same
         let env = null;
         try { const so = require(path.join(this.opts.root, 'src/skills/options.js')).get(this.bot); env = { planNodes: so.planNodes, maxDrop: this.bot.__maxDrop || 0, noVines: !!this.bot.__noVines }; } catch (_) { /* options unknown */ }
+        // what the job holds back from the temporary-block choice (bot.__reserve, src/work/builder/run.js: the blueprint's materials): a bridge takes pumpkins, not the blueprint's dirt
+        try { const R = this.bot.__reserve; if (env && R && R.size) env.reserve = Object.fromEntries(R); } catch (_) { /* no reservation */ }
         // floors the planner must not stand on (world.js avoidFloor: another bot's scaffolding; a function, so asked here for the solid cells around the bot)
         try {
             const af = this.bot.__avoidFloor, p = this.bot.entity.position;
@@ -194,12 +218,14 @@ class BotRec {
                 if (rec && rec.by === this.bot.username) env.floorOwn = rec.kind;                    // bridge.js takes its own `bridge` block away on the first step
             }
         } catch (_) { /* no registry */ }
+        this.cur = id;
         this.line({ t: 'cmd', id, ref, layer, name, args: args || {}, atomic: !!(opts && opts.atomic), maxTicks: (opts && opts.maxTicks) || null, env, ...(recMs ? { recMs } : {}),
             ms: Date.now(), tick: this.tick, before: botState(this.bot) });
         return id;
     }
 
     end(id, res, err) {
+        if (this.cur === id) this.cur = null;
         const o = { t: 'res', id, ms: Date.now(), tick: this.tick };
         if (err) Object.assign(o, { ok: false, reason: 'internal', detail: { error: String(err && err.message || err).slice(0, 300) } });
         else {
@@ -264,6 +290,6 @@ function install({ dir = process.env.SIMREC_DIR || path.join('/out/simrec', proc
     return { dir, recs, closeAll };
 }
 
-module.exports = { install, botState, columnCells, enchantsOf, BotRec, FORMAT };
+module.exports = { install, botState, itemRow, columnCells, enchantsOf, BotRec, FORMAT };
 // Loaded with --require (no parent module that is a test): install at once.
 if (require.main !== module && module.parent && module.parent.id === 'internal/preload') install();
