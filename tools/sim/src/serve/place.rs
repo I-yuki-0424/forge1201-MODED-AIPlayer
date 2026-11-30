@@ -298,7 +298,7 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         else if matches!(name, "piston" | "sticky_piston" | "dispenser" | "dropper" | "barrel") { "nearest" } else if name == "observer" { "observer" }
         else if matches!(name, "furnace" | "blast_furnace" | "smoker" | "loom" | "stonecutter" | "lectern" | "anvil" | "chipped_anvil" | "damaged_anvil" | "carved_pumpkin" | "jack_o_lantern" | "ender_chest") { "facing_opposite" }
         else if name.ends_with("_fence_gate") { "gate" } else if name.ends_with("_bed") { "bed" } else if name.ends_with("_door") { "door" }
-        else if matches!(name, "torch" | "soul_torch" | "redstone_torch") { "torch" } else if (name.ends_with("_sign") && !name.ends_with("hanging_sign")) || name.ends_with("_banner") { "sign" } else if name == "redstone_wire" { "wire" } else if name == "ladder" { "ladder" }
+        else if matches!(name, "torch" | "soul_torch" | "redstone_torch") { "torch" } else if (name.ends_with("_sign") && !name.ends_with("hanging_sign")) || name.ends_with("_banner") { "sign" } else if name == "shulker_box" || name.ends_with("_shulker_box") { "shulker" } else if name == "redstone_wire" { "wire" } else if name == "ladder" { "ladder" }
         else if name.ends_with("_log") || name.ends_with("_wood") || name.ends_with("_stem") || name.ends_with("_hyphae") || matches!(name, "basalt" | "polished_basalt" | "bone_block" | "hay_block" | "chain" | "purpur_pillar" | "quartz_pillar") { "pillar" }
         else { "plain" };
     Some(match fam {
@@ -311,6 +311,8 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         "chest" | "facing_opposite" => (n, p(&[("facing", opp(facing))])),
         "nearest" => (n, p(&[("facing", opp(look))])),
         "observer" => (n, p(&[("facing", look)])),
+        // ShulkerBoxBlock.getStateForPlacement: facing = the clicked face (the lid opens away from what it was put against)
+        "shulker" => (n, p(&[("facing", clicked)])),
         "gate" => (n, p(&[("facing", facing)])),
         "bed" => (n, p(&[("facing", facing), ("part", "foot")])),
         "door" => if clicked == "down" { return None } else { (n, p(&[("facing", facing)])) },
@@ -348,6 +350,7 @@ mod tests {
         let (n, p) = placement("oak_sign", "east", 0.5, 0.0, 0.0, &solid).unwrap();
         assert_eq!((n.as_str(), p), ("oak_wall_sign", vec![("facing".to_string(), "east".to_string())]));
         assert_eq!(placement("oak_sign", "up", 1.0, 0.0, 0.0, &solid).unwrap().1, vec![("rotation".to_string(), "8".to_string())]);
+        assert_eq!(placement("red_shulker_box", "east", 0.5, 0.0, 0.0, &solid).unwrap().1, vec![("facing".to_string(), "east".to_string())]);
         assert!(placement("repeater", "up", 0.5, 0.0, 0.0, &|_| false).is_none());
     }
 }
