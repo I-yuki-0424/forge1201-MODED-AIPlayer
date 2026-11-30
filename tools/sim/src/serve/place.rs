@@ -33,9 +33,56 @@ impl Server {
             if let Some(x) = s { x.n -= 1; if x.n == 0 { *s = None; } }
         }
     }
-    /// Items used on a block that are not placed (Item.useOn of buckets, flint and steel, bone meal ...): the fluid and redstone modules hook in
-    /// here; nothing is modelled yet, so the click falls through to placement (which refuses a non-block item).
-    fn item_use_on(&mut self, _pi: usize, _slot: usize, _c: [i32; 3], _face: usize, _cur: [f64; 3], _it: &Item) -> bool { false }
+    /// Items used on a block that are not placed (Item.useOn). FlintAndSteelItem.useOn: a campfire or candle is lit; else fire goes into the
+    /// cell in front of the face when BaseFireBlock.canBePlacedAt (empty, and fire survives on the block below or the cell is in an empty
+    /// obsidian frame), and BaseFireBlock.onPlace turns it into a portal when the frame is complete (PortalShape); the item takes 1 damage.
+    /// Buckets have no useOn (PASS): the client follows with use_item (`use_item`). Anything else falls through to placement.
+    fn item_use_on(&mut self, pi: usize, slot: usize, c: [i32; 3], face: usize, _cur: [f64; 3], it: &Item) -> bool {
+        if it.id != "flint_and_steel" { return false; }
+        let name = self.name_at(c);
+        let lit = |s: &Server| s.prop(c, "lit") == "false" && s.prop(c, "waterlogged") != "true";
+        if (name == "campfire" || name == "soul_campfire" || name.ends_with("candle") || name.ends_with("candle_cake")) && lit(self) {
+            self.set_props(c, &[("lit", "true".into())]);
+        } else {
+            let n = DIRS[face].1;
+            let t = [c[0] + n[0], c[1] + n[1], c[2] + n[2]];
+            if !self.name_at(t).ends_with("air") { return true; }
+            match portal_shape(self, t) {
+                Some(cells) => { let st = self.d.state_of("nether_portal", &[("axis".into(), cells.0.into())]).unwrap_or(self.d.air); for q in cells.1 { self.s.set(q[0], q[1], q[2], st); } }
+                None if self.solid(t[0], t[1] - 1, t[2]) => {
+                    // BaseFireBlock.getState: soul fire on soul sand / soul soil, else fire
+                    let below = self.name_at([t[0], t[1] - 1, t[2]]);
+                    let f = if below == "soul_sand" || below == "soul_soil" { "soul_fire" } else { "fire" };
+                    let st = self.d.bid(f); self.s.set(t[0], t[1], t[2], st);
+                }
+                None => return true,
+            }
+        }
+        if !self.players[pi].creative() { let held = self.players[pi].held; if slot == 36 + held { self.wear(pi, 1); } else if let Some(x) = self.players[pi].inv[slot].as_mut() { x.c.damage += 1; } }
+        true
+    }
+    /// handleUseItem -> ServerPlayerGameMode.useItem: a bucket (BucketItem.use: the player's eye and look, fluid.rs) fills from a source or
+    /// empties; the hand gets ItemUtils.createFilledResult (survival: the filled bucket replaces a single bucket, else one is used and the filled
+    /// one goes into the pack; creative: the hand stays, the filled bucket is added once) or BucketItem.getEmptySuccessItem (an empty bucket in
+    /// survival).
+    pub fn use_item(&mut self, pi: usize, hand: usize) {
+        let p = &self.players[pi];
+        if p.dead || p.gm == 3 || p.tp_wait.is_some() { return; }
+        let slot = if hand == 1 { 45 } else { 36 + p.held };
+        let Some(it) = p.inv[slot].clone() else { return };
+        let (eye, yaw, pitch, creative) = (p.eye(), p.yaw, p.pitch, p.creative());
+        if self.start_eating(pi, slot, &it) { return; }
+        if !matches!(it.id.as_str(), "bucket" | "water_bucket" | "lava_bucket" | "powder_snow_bucket") { return; }
+        let Some(u) = crate::fluid::use_bucket(&mut self.s, eye, yaw, pitch, &it.id) else { return };
+        if creative {
+            if it.id == "bucket" && !self.players[pi].inv.iter().any(|s| s.as_ref().map_or(false, |x| x.id == u.item)) { let d = self.d.clone(); if let Some(l) = self.players[pi].add(Item::new(u.item, 1), &d) { self.throw(pi, l); } }
+            return;
+        }
+        if it.n <= 1 { self.players[pi].inv[slot] = Some(Item::new(u.item, 1)); return; }
+        self.players[pi].inv[slot] = Some(it.with(it.n - 1));
+        let d = self.d.clone();
+        if let Some(l) = self.players[pi].add(Item::new(u.item, 1), &d) { self.throw(pi, l); }
+    }
     fn set_props(&mut self, c: [i32; 3], kv: &[(&str, String)]) {
         let Some(b) = self.s.blk(c[0], c[1], c[2]) else { return };
         let name = self.d.block(b).name.clone();
@@ -77,10 +124,10 @@ impl Server {
         let toggle = |s: &Server, k: &str| (s.prop(c, k) != "true").to_string();
         match name.as_str() {
             "crafting_table" => self.open_menu(pi, Menu::Crafting, vec![]),
-            // RepeaterBlock: delay 1 -> 4 -> 1; ComparatorBlock: compare <-> subtract; LeverBlock, DaylightDetectorBlock, NoteBlock (note + 1 of 25)
-            "repeater" => { let d = self.prop(c, "delay").parse::<i32>().unwrap_or(1) % 4 + 1; self.set_props(c, &[("delay", d.to_string())]); }
-            "comparator" => { let m = if self.prop(c, "mode") == "compare" { "subtract" } else { "compare" }; self.set_props(c, &[("mode", m.into())]); }
-            "lever" => { let v = toggle(self, "powered"); self.set_props(c, &[("powered", v)]); }
+            // RepeaterBlock (delay 1 -> 4 -> 1), ComparatorBlock (compare <-> subtract), LeverBlock.pull, ButtonBlock.press: redstone.rs's use_block,
+            // with their neighbour updates and scheduled ticks; DaylightDetectorBlock, NoteBlock (note + 1 of 25)
+            "repeater" | "comparator" | "lever" => { crate::redstone::use_block(&mut self.s, c); }
+            n if n.ends_with("_button") => { crate::redstone::use_block(&mut self.s, c); }
             "daylight_detector" => { let v = toggle(self, "inverted"); self.set_props(c, &[("inverted", v)]); }
             "note_block" => { let n = (self.prop(c, "note").parse::<i32>().unwrap_or(0) + 1) % 25; self.set_props(c, &[("note", n.to_string())]); }
             // TrapDoorBlock / DoorBlock: not iron (BlockSetType.canOpenByHand); a door's other half follows (DoorBlock.updateShape)
@@ -251,7 +298,7 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         else if matches!(name, "piston" | "sticky_piston" | "dispenser" | "dropper" | "barrel") { "nearest" } else if name == "observer" { "observer" }
         else if matches!(name, "furnace" | "blast_furnace" | "smoker" | "loom" | "stonecutter" | "lectern" | "anvil" | "chipped_anvil" | "damaged_anvil" | "carved_pumpkin" | "jack_o_lantern" | "ender_chest") { "facing_opposite" }
         else if name.ends_with("_fence_gate") { "gate" } else if name.ends_with("_bed") { "bed" } else if name.ends_with("_door") { "door" }
-        else if matches!(name, "torch" | "soul_torch" | "redstone_torch") { "torch" } else if name == "redstone_wire" { "wire" } else if name == "ladder" { "ladder" }
+        else if matches!(name, "torch" | "soul_torch" | "redstone_torch") { "torch" } else if (name.ends_with("_sign") && !name.ends_with("hanging_sign")) || name.ends_with("_banner") { "sign" } else if name == "shulker_box" || name.ends_with("_shulker_box") { "shulker" } else if name == "redstone_wire" { "wire" } else if name == "ladder" { "ladder" }
         else if name.ends_with("_log") || name.ends_with("_wood") || name.ends_with("_stem") || name.ends_with("_hyphae") || matches!(name, "basalt" | "polished_basalt" | "bone_block" | "hay_block" | "chain" | "purpur_pillar" | "quartz_pillar") { "pillar" }
         else { "plain" };
     Some(match fam {
@@ -264,6 +311,8 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         "chest" | "facing_opposite" => (n, p(&[("facing", opp(facing))])),
         "nearest" => (n, p(&[("facing", opp(look))])),
         "observer" => (n, p(&[("facing", look)])),
+        // ShulkerBoxBlock.getStateForPlacement: facing = the clicked face (the lid opens away from what it was put against)
+        "shulker" => (n, p(&[("facing", clicked)])),
         "gate" => (n, p(&[("facing", facing)])),
         "bed" => (n, p(&[("facing", facing), ("part", "foot")])),
         "door" => if clicked == "down" { return None } else { (n, p(&[("facing", facing)])) },
@@ -275,6 +324,13 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
             if clicked == "up" { if solid("down") { (n, vec![]) } else { return None } }
             else { let wall = if name == "torch" { "wall_torch".to_string() } else { name.replace("_torch", "_wall_torch") }; if solid(opp(clicked)) { (wall, p(&[("facing", clicked)])) } else { return None } }
         }
+        // StandingAndWallBlockItem (signs, banners): a side face takes the wall block facing out of it (on a sturdy block behind), the top the
+        // standing block turned to the player (SignBlock rotation: RotationSegment.convertToSegment(yaw + 180)), the bottom nothing
+        "sign" => match clicked {
+            "up" => { let r = ((((yaw + 180.0) * 16.0 / 360.0) + 0.5).floor() as i64).rem_euclid(16).to_string(); (n, vec![("rotation".to_string(), r)]) }
+            "down" => return None,
+            c => if solid(opp(c)) { (name.replacen("_sign", "_wall_sign", 1).replacen("_banner", "_wall_banner", 1), p(&[("facing", c)])) } else { return None },
+        },
         _ => (n, vec![]),
     })
 }
@@ -291,6 +347,44 @@ mod tests {
         assert_eq!(placement("oak_log", "east", 0.5, 0.0, 0.0, &solid).unwrap().1, vec![("axis".to_string(), "x".to_string())]);
         let (n, p) = placement("torch", "south", 0.5, 0.0, 0.0, &solid).unwrap();
         assert_eq!((n.as_str(), p), ("wall_torch", vec![("facing".to_string(), "south".to_string())]));
+        let (n, p) = placement("oak_sign", "east", 0.5, 0.0, 0.0, &solid).unwrap();
+        assert_eq!((n.as_str(), p), ("oak_wall_sign", vec![("facing".to_string(), "east".to_string())]));
+        assert_eq!(placement("oak_sign", "up", 1.0, 0.0, 0.0, &solid).unwrap().1, vec![("rotation".to_string(), "8".to_string())]);
+        assert_eq!(placement("red_shulker_box", "east", 0.5, 0.0, 0.0, &solid).unwrap().1, vec![("facing".to_string(), "east".to_string())]);
         assert!(placement("repeater", "up", 0.5, 0.0, 0.0, &|_| false).is_none());
     }
+}
+
+/// PortalShape.findEmptyPortalShape(level, pos, X) then Z: the cells of an empty obsidian frame around `p` (inside 2..21 wide, 3..21 high,
+/// filled with air or fire only), with the axis; None when there is none.
+pub fn portal_shape(s: &Server, p: [i32; 3]) -> Option<(&'static str, Vec<[i32; 3]>)> {
+    let empty = |c: [i32; 3]| { let n = s.name_at(c); n.ends_with("air") || n == "fire" || n == "soul_fire" || n == "nether_portal" };
+    let frame = |c: [i32; 3]| s.name_at(c) == "obsidian";
+    // rightDir: WEST for axis X, SOUTH for axis Z
+    for (axis, r) in [("x", [-1, 0, 0]), ("z", [0, 0, 1])] {
+        let at = |b: [i32; 3], k: i32, up: i32| [b[0] + r[0] * k, b[1] + up, b[2] + r[2] * k];
+        // getDistanceUntilEdgeAboveFrame: empty cells over frame blocks up to a frame block on the side
+        let edge = |b: [i32; 3], dir: i32| -> i32 {
+            for i in 0..=21 { let q = at(b, dir * i, 0); if !empty(q) { return if frame(q) { i } else { 0 }; } if !frame([q[0], q[1] - 1, q[2]]) { return 0; } }
+            0
+        };
+        // calculateBottomLeft: down to the floor, then to the left end
+        let mut b = p;
+        let lo = (p[1] - 21).max(crate::tile::MINY);
+        while b[1] > lo && empty([b[0], b[1] - 1, b[2]]) { b[1] -= 1; }
+        let j = edge(b, -1) - 1;
+        if j < 0 { continue; }
+        let bl = at(b, -j, 0);
+        let w = edge(bl, 1);
+        if !(2..=21).contains(&w) { continue; }
+        // getDistanceUntilTop: side frames and empty cells row by row; hasTopFrame
+        let mut h = 21; let mut portals = 0;
+        'rows: for i in 0..21 {
+            if !frame(at(bl, -1, i)) || !frame(at(bl, w, i)) { h = i; break; }
+            for k in 0..w { let q = at(bl, k, i); if !empty(q) { h = i; break 'rows; } if s.name_at(q) == "nether_portal" { portals += 1; } }
+        }
+        if !(3..=21).contains(&h) || !(0..w).all(|k| frame(at(bl, k, h))) || portals != 0 { continue; }
+        return Some((axis, (0..h).flat_map(|i| (0..w).map(move |k| (i, k))).map(|(i, k)| at(bl, k, i)).collect()));
+    }
+    None
 }

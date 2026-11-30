@@ -34,8 +34,9 @@ one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its 
   local w=$WORLDS/$seed t0; t0=$(date +%s)
   if [ ! -f "$w/meta.json" ]; then echo "noworld $name fixed $seed 0" >> "$OUT/tests.txt"; echo "$name: no cached world for $seed (scripts/sim/regions.sh)"; return; fi
   local spawn; spawn=$(python3 -c 'import json,sys; print(",".join(str(v) for v in json.load(open(sys.argv[1]))["spawn"]))' "$w/meta.json")
+  local rad; rad=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1])).get("r", 16)))' "$w/meta.json")   # the whole cached radius (move_a walks 500 blocks)
   local env=(-e MC_PLATFORM=fabric -e "MC_VERSION=$TW_BOT" -e BOT_REGISTRY=vanilla -e TEMP_BLOCK=pumpkin -e T26_WORLD=0 -e "TW_PROFILE=$TW_PROFILE" -e RCON_PASSWORD=sim
-             -e REGIONS=/world/region -e "SIM_SPAWN=$spawn" -e "SIM_SEED=$seed" -e "SIM_SPEED=$SPEED" -e SIM_BIN=/app/tools/sim/target/bookworm/release/forgeaip-sim
+             -e REGIONS=/world/region -e "SIM_SPAWN=$spawn" -e "SIM_SEED=$seed" -e "SIM_SPEED=$SPEED" -e "SIM_R=$rad" -e SIM_BIN=/app/tools/sim/target/bookworm/release/forgeaip-sim
              -e CAPTURE=/out/simrec/capture-1.21.1.jsonl -e "RUN=ci-$ID-fixed" -e REPLAY=0 -e "RUN_SHA=$SHA")
   local req="--require ./scripts/sim/front.js"; [ "${RECORD:-0}" = 1 ] && { req="--require ./scripts/sim/record.js $req"; env+=(-e "SIMREC_DIR=/out/simrec/simci-$ID-$name"); }
   local a; for a in "$@"; do env+=(-e "$a"); done

@@ -166,8 +166,56 @@ impl<'a> Menu<'a> {
     fn quick_replace(&self, i: usize, st: &Item) -> bool { match &self.items[i] { None => true, Some(h) => h.same(st) && h.n <= st.max(self.d) } }
     fn reset_qc(&mut self) { self.qc = (0, 0, vec![]); }
 
-    /// AbstractContainerMenu.doClick: one click on `slot` (-999 outside the window) with `button` in `mode`.
+    /// The crafting grid of the menu: first slot and width (InventoryMenu 2x2 at 1, CraftingMenu 3x3 at 1; the result is slot 0).
+    fn grid(&self) -> Option<(usize, usize)> { match self.kind { Kind::Inventory => Some((1, 2)), Kind::Crafting => Some((1, 3)), _ => None } }
+    /// CraftingMenu.slotChangedCraftingGrid: the result slot shows what the grid makes.
+    fn recompute(&mut self) {
+        if let Some((g, w)) = self.grid() { let r = super::craft::craft(self.d, &self.items[g..g + w * w], w); self.items[0] = r; }
+    }
+    /// ResultSlot.onTake -> CraftingRecipe.getRemainingItems: one of each ingredient used, a remainder (a bucket) stays in its cell, or goes
+    /// into the pack when the cell still holds more.
+    fn take_craft(&mut self) {
+        let Some((g, w)) = self.grid() else { return };
+        for i in g..g + w * w {
+            let Some(mut it) = self.items[i].take() else { continue };
+            let rem = super::craft::remainder(&it.id).map(|r| Item::new(r, 1));
+            it.n -= 1;
+            if it.n > 0 { self.items[i] = Some(it); if let Some(r) = rem { if let Some(x) = self.inv_add(r) { self.drops.push(x); } } } else { self.items[i] = rem; }
+        }
+    }
+    /// A click on the result slot: PICKUP takes the result onto the cursor (or onto a carried stack of the same item that has room), QUICK_MOVE
+    /// crafts into the inventory as long as the result stays the same item (CraftingMenu.quickMoveStack, the doClick loop), THROW throws one.
+    fn result_click(&mut self, mode: i32) {
+        let inv = if self.kind == Kind::Inventory { (9, 45) } else { (10, 46) };
+        match mode {
+            PICKUP => {
+                let Some(r) = self.items[0].clone() else { return };
+                match self.carried.clone() {
+                    None => self.carried = Some(r),
+                    Some(c) if c.same(&r) && c.n + r.n <= c.max(self.d) => self.carried = Some(c.with(c.n + r.n)),
+                    _ => return,
+                }
+                self.take_craft();
+            }
+            QUICK_MOVE => for _ in 0..64 {
+                let Some(r) = self.items[0].clone() else { break };
+                let mut st = r.clone();
+                if !self.move_to(&mut st, inv.0, inv.1, true) { break; }
+                self.take_craft();
+                self.recompute();
+                if st.n > 0 || self.items[0].as_ref().map_or(true, |x| x.id != r.id) { break; }
+            },
+            THROW if self.carried.is_none() => { if let Some(r) = self.items[0].clone() { self.drops.push(r.with(1)); self.take_craft(); } }
+            _ => {}
+        }
+    }
+    /// AbstractContainerMenu.doClick: one click on `slot` (-999 outside the window) with `button` in `mode`; a crafting grid's result follows.
     pub fn click(&mut self, slot: i32, button: i32, mode: i32) {
+        if slot == 0 && self.grid().is_some() && matches!(mode, PICKUP | QUICK_MOVE | THROW) && self.qc.0 == 0 { self.result_click(mode); }
+        else { self.click_slots(slot, button, mode); }
+        self.recompute();
+    }
+    fn click_slots(&mut self, slot: i32, button: i32, mode: i32) {
         let all = self.len() as i32;
         if mode == QUICK_CRAFT {
             let before = self.qc.0;
@@ -370,6 +418,7 @@ impl Server {
         p.open = Some(Open { id, kind, cells, grid: vec![None; if kind == Kind::Crafting { 10 } else { 0 }], state: 0, remote: vec![], rcarried: None, carried: None, qc: (0, 0, vec![]) });
         self.send(pi, "open_window", J::o(vec![("windowId", J::n(id)), ("inventoryType", J::st(kind.menu())), ("windowTitle", J::st(kind.title()))]));
         self.full_state(pi);
+        if let (Kind::Furnace(_), Some(c)) = (kind, self.players[pi].open.as_ref().and_then(|o| o.cells.first().copied())) { self.furnace_data(pi, c, id); }
     }
     /// ServerPlayer.closeContainer (with the packet) / doCloseContainer: AbstractContainerMenu.removed puts the carried stack back into the
     /// inventory (placeItemBackInInventory), CraftingMenu returns its grid; then the inventory menu again.
@@ -377,7 +426,8 @@ impl Server {
         let Some(o) = self.players[pi].open.take() else { return };
         if packet { self.send(pi, "close_window", J::o(vec![("windowId", J::n(o.id))])); }
         let d = self.d.clone();
-        for it in o.carried.into_iter().chain(o.grid.into_iter().flatten()) { if let Some(left) = self.players[pi].add(it, &d) { let pos = self.players[pi].pos; self.dropped.push((pos, left)); } }
+        // the grid without its result slot goes back (CraftingMenu.removed -> clearContainer)
+        for it in o.carried.into_iter().chain(o.grid.into_iter().skip(1).flatten()) { if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); } }
     }
     /// AbstractContainerMenu.stillValid each tick (Container.stillValidBlockEntity): the block still there, the player within reach + 4.
     pub fn check_menu(&mut self, pi: usize) {
@@ -400,18 +450,29 @@ impl Server {
         let p = &mut self.players[pi];
         let kind = p.open.as_ref().map_or(Kind::Inventory, |o| o.kind);
         let qc = match &mut p.open { Some(o) => std::mem::take(&mut o.qc), None => std::mem::take(&mut p.inv_qc) };
+        let before = items.clone();
         let mut m = Menu { kind, items, carried, offhand: if kind == Kind::Inventory { None } else { p.inv[45].clone() }, selected: p.held, creative: p.creative(), drops: vec![], qc, d: &d };
         m.click(slot, q.get("button").i() as i32, q.get("mode").i() as i32);
+        // CraftingMenu.slotChangedCraftingGrid sends the result slot whenever the grid changed, whether or not the result did (the client waits for it)
+        let grid = match kind { Kind::Inventory => Some(1..5), Kind::Crafting => Some(1..10), _ => None };
+        let regrid = grid.map_or(false, |g| m.items[g.clone()] != before[g]);
         let Menu { items, carried, offhand, drops, qc, .. } = m;
         match &mut p.open { Some(o) => o.qc = qc, None => p.inv_qc = qc }
         if kind != Kind::Inventory { p.inv[45] = offhand; }
-        let pos = p.pos;
         self.put_menu_items(pi, items, carried);
-        for it in drops { self.dropped.push((pos, it)); }
+        for it in drops { self.throw(pi, it); }
         let p = &mut self.players[pi];
         let (remote, rc) = match &mut p.open { Some(o) => (&mut o.remote, &mut o.rcarried), None => (&mut p.inv_remote, &mut p.inv_rcarried) };
         for c in q.get("changed").arr() { let k = c.at(0).i(); if k >= 0 && (k as usize) < remote.len() { remote[k as usize] = Item::from_json(c.at(1)); } }
         *rc = Item::from_json(q.get("carried"));
+        if regrid {
+            let (items, _) = self.menu_items(pi);
+            let p = &mut self.players[pi];
+            let (id, state, remote) = match &mut p.open { Some(o) => (o.id as i32, &mut o.state, &mut o.remote), None => (0, &mut p.inv_state, &mut p.inv_remote) };
+            *state += 1; let st = *state;
+            if let Some(r) = remote.get_mut(0) { *r = items[0].clone(); }
+            self.send(pi, "set_slot", J::o(vec![("windowId", J::n(id)), ("stateId", J::n(st)), ("slot", J::n(0)), ("item", slot_json(&items[0]))]));
+        }
         if stale { self.full_state(pi); } else { self.sync(pi); }
     }
 }

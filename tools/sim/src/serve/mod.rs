@@ -13,10 +13,15 @@
 //!   {"op":"click","p","win","state","slot","button","mode","changed":[[slot,item]],"carried"}  {"op":"close","p","win"}  {"op":"respawn","p"}
 //!   {"op":"creative","p","slot","item"}  {"op":"block","x","y","z"}
 //!
+//! The world rules over time are on: fluids and item entities (fluid.rs) and redstone with pistons (redstone.rs); every cell they change goes
+//! to the clients on the tick it changes.
+//!
 //! Files: mod.rs (the loop, players' lifecycle, health, the clock, the client's copy of the slots), world.rs (setblock, fill, clone, block tests,
 //! the sky), commands.rs (the other commands and `execute`), dig.rs (digging), place.rs (using an item on a block: menus, toggles, beds,
-//! placement), items.rs (items with components, SNBT), players.rs (the player), containers.rs (menus and clicks).
-mod commands; mod containers; mod dig; mod items; mod place; mod players; mod world;
+//! placement, buckets, flint and steel, portals), items.rs (items with components, SNBT), players.rs (the player), containers.rs (menus and
+//! clicks), craft.rs (crafting results, furnaces), entities.rs (item entities and their packets, redstone's effects, comparator readings),
+//! food.rs (FoodData, exhaustion, eating), tracking.rs (players seeing each other).
+mod commands; mod containers; mod craft; mod dig; mod entities; mod food; mod items; mod tracking; mod place; mod players; mod world;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -27,6 +32,7 @@ use crate::tile::{Chunk, Tile, HEIGHT, MINY};
 use containers::container_of;
 use items::{Item, Slot};
 use players::Player;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::rc::Rc;
@@ -78,9 +84,12 @@ pub struct Server {
     pub item_tags: HashMap<String, Vec<String>>, pub block_tags: HashMap<String, Vec<String>>,
     pub objectives: HashMap<String, String>, pub scores: HashMap<(String, String), i64>, pub entity_tags: HashSet<(String, String)>,
     pub forced: HashSet<(i32, i32)>,
-    /// Items that left a pack or a container into the world (player.drop, a spilled container that auto-pickup did not take, a death):
-    /// item entities are not modelled here yet, so they are only counted.
-    pub dropped: Vec<([f64; 3], Item)>,
+    /// The stack (with its components) of each item entity of fluid.rs, and the position and motion its clients were last sent.
+    pub ent_items: HashMap<u32, Item>, sent_ents: HashMap<u32, ([f64; 3], [f64; 3])>,
+    /// The comparator reading of every non-empty container (redstone.rs reads it through `Rs.container_signal`); `be_dirty`: Items changed.
+    signals: Rc<RefCell<HashMap<[i32; 3], i32>>>, be_dirty: bool,
+    /// Furnaces at work.
+    furn: HashMap<[i32; 3], craft::Furn>,
     pub rng: u64,
     /// `tick freeze`: the level stops (no world clocks, no game time), the players keep ticking (TickRateManager).
     pub frozen: bool,
@@ -89,12 +98,18 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(d: Rc<Data>, s: Sim) -> Server {
+    pub fn new(d: Rc<Data>, mut s: Sim) -> Server {
+        // the world rules over time (the RL `run` mode leaves both off)
+        s.fluids = true; s.redstone = true;
+        let signals: Rc<RefCell<HashMap<[i32; 3], i32>>> = Rc::default();
+        let read = signals.clone();
+        s.rs.container_signal = Some(Box::new(move |p| read.borrow().get(&p).copied().unwrap_or(0)));
         let rules = [("keepInventory", "false"), ("doDaylightCycle", "true"), ("doMobSpawning", "true"), ("naturalRegeneration", "true"), ("sendCommandFeedback", "true"), ("logAdminCommands", "true"),
             ("doTileDrops", "true"), ("doWeatherCycle", "true"), ("fallDamage", "true"), ("spawnRadius", "10"), ("randomTickSpeed", "3"), ("doImmediateRespawn", "false"), ("commandBlockOutput", "true"), ("mobGriefing", "true"), ("doFireTick", "true"), ("announceAdvancements", "true")]
             .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
-            item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(), dropped: vec![], rng: 0x9E3779B97F4A7C15, frozen: false, now: 0 }
+            item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
+            ent_items: HashMap::new(), sent_ents: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0 }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -116,12 +131,13 @@ impl Server {
     /// The Items of the container block at `c`, made empty when the block has none yet; None when the block keeps no Items.
     pub fn be(&mut self, c: [i32; 3]) -> Option<&mut Vec<Slot>> {
         let (_, n) = container_of(&self.name_at(c))?;
+        self.be_dirty = true;
         let v = self.bes.entry(c).or_insert_with(|| vec![None; n]);
         if v.len() != n { *v = vec![None; n]; }
         Some(v)
     }
     /// Clearable.tryClear / removeBlockEntity: the block at `c` is replaced.
-    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { self.bes.remove(&c).unwrap_or_default() }
+    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { self.be_dirty = true; self.furn.remove(&c); self.bes.remove(&c).unwrap_or_default() }
 
     // ---- the clock ----
     /// One game tick (MinecraftServer.tickServer -> ServerLevel.tick -> ServerPlayer.tick).
@@ -129,9 +145,14 @@ impl Server {
         self.now += 1;
         if !self.frozen {
             let mut ev = vec![];
+            // the simulator's own RL body has no part in serve: kept alive, or Sim::advance would stop the world clock on its death
+            self.s.dead = false; self.s.hp = 20.0; self.s.air = 300.0; self.s.food = 20.0;
             self.s.advance(1, &mut ev);
             if self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
+            self.tick_furnaces();
+            self.track_items();
         }
+        self.pick_up();
         // every 20 ticks the time to every player (MinecraftServer.tickChildren -> synchronizeTime)
         if self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
         for pi in 0..self.players.len() {
@@ -143,9 +164,14 @@ impl Server {
                 if p.hp < 20.0 && self.now % 20 == 0 { p.hp = (p.hp + 1.0).min(20.0); }
                 if p.food < 20 && self.now % 10 == 0 { p.food += 1; }
             }
+            // LivingEntity.tick -> updatingUsingItem, then Player.tick -> FoodData.tick
+            self.eat_tick(pi);
+            self.food_tick(pi);
+            if self.players[pi].dead { continue; }
             self.check_menu(pi);
             self.health(pi);
         }
+        self.track_players();
     }
     /// ServerPlayer.sendHealth: update_health when health, food or saturation changed.
     fn health(&mut self, pi: usize) {
@@ -165,8 +191,13 @@ impl Server {
         let sp = self.world_spawn();
         self.send(pi, "spawn_position", J::o(vec![("location", J::o(vec![("x", J::n(sp[0].floor())), ("y", J::n(sp[1].floor())), ("z", J::n(sp[2].floor()))])), ("angle", J::n(0))]));
         self.send(pi, "difficulty", J::o(vec![("difficulty", J::n(self.difficulty as f64)), ("difficultyLocked", J::Bool(false))]));
+        // PlayerList.placeNewPlayer: the selected hotbar slot (ClientboundSetCarriedItemPacket)
+        let held = self.players[pi].held;
+        self.send(pi, "held_item_slot", J::o(vec![("slot", J::n(held as f64))]));
+        self.info_join(pi);
         self.full_state(pi);
         self.teleport(pi, sp[0], sp[1], sp[2], Some(0.0), Some(0.0));
+        self.pair_items(pi);
         let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]);
         self.send(pi, "update_time", t);
         self.health(pi);
@@ -198,12 +229,14 @@ impl Server {
     fn moved(&mut self, pi: usize, q: &J) {
         if self.players[pi].tp_wait.is_some() || self.players[pi].dead { return; }
         let old_y = self.players[pi].pos[1];
+        let (from, was_ground) = (self.players[pi].pos, self.players[pi].ground);
         {
             let p = &mut self.players[pi];
             if !q.get("x").is_null() { p.pos = [q.get("x").f(), q.get("y").f(), q.get("z").f()]; }
             if !q.get("yaw").is_null() { p.yaw = q.get("yaw").f(); p.pitch = q.get("pitch").f(); }
             if !q.get("ground").is_null() { p.ground = q.get("ground").b(); }
         }
+        self.move_exhaustion(pi, from, was_ground);
         let p = &self.players[pi];
         let (pos, ground, gm) = (p.pos, p.ground, p.gm);
         if gm == 1 || gm == 3 { self.players[pi].fall = 0.0; return; }
@@ -243,13 +276,15 @@ impl Server {
         self.close_menu(pi, true);
         let keep = self.rules.get("keepInventory").map_or(false, |v| v == "true");
         let p = &mut self.players[pi];
-        p.dead = true; p.hp = 0.0; p.fall = 0.0; p.dig = None; p.delayed = None;
-        let pos = p.pos;
+        p.dead = true; p.hp = 0.0; p.fall = 0.0; p.dig = None; p.delayed = None; p.using = None;
         let mut lost = vec![];
+        // the 2x2 grid's result is no item (InventoryMenu's ResultContainer); the rest of the 46 slots and the cursor drop
+        p.inv[0] = None;
         if !keep { for s in p.inv.iter_mut() { if let Some(it) = s.take() { lost.push(it); } } }
         if let Some(c) = p.carried.take() { lost.push(c); }
         let name = p.name.clone();
-        for it in lost { self.dropped.push((pos, it)); }
+        self.drop_all(pi, lost);
+        self.untrack(pi);
         let objs: Vec<String> = self.objectives.iter().filter(|(_, c)| c.as_str() == "deathCount").map(|(o, _)| o.clone()).collect();
         for o in objs { *self.scores.entry((o, name.clone())).or_insert(0) += 1; }
         self.health(pi);
@@ -268,7 +303,7 @@ impl Server {
         }
         let [x, y, z] = at.unwrap_or_else(|| self.world_spawn());
         let p = &mut self.players[pi];
-        p.dead = false; p.hp = 20.0; p.food = 20; p.sat = 5.0; p.fall = 0.0; p.sneak = false; p.sent_health = (-1.0, -1, -1.0);
+        p.dead = false; p.hp = 20.0; p.food = 20; p.sat = 5.0; p.exh = 0.0; p.food_timer = 0; p.sprint = false; p.fall = 0.0; p.sneak = false; p.sent_health = (-1.0, -1, -1.0);
         p.inv_state = 0; p.inv_remote = vec![None; 46]; p.inv_rcarried = None; p.counter = 0;
         let gm = p.gm;
         self.send(pi, "respawn", J::o(vec![("gamemode", J::n(gm))]));
@@ -316,18 +351,23 @@ impl Server {
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
             "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
             "join" => { let p = self.join(q.get("p").s()); extra.push(("eid", J::n(self.players[p].eid))); }
-            "leave" => if let Some(p) = pi { self.close_menu(p, false); self.players.remove(p); },
+            "leave" => if let Some(p) = pi { self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
             op => {
                 let Some(p) = pi else { return J::o(vec![("error", J::st(&format!("{}: no player {}", op, q.get("p").s())))]) };
                 match op {
                     "move" => self.moved(p, q),
                     "confirm" => { if self.players[p].tp_wait == Some(i("tp")) { self.players[p].tp_wait = None; } }
-                    "held" => { let s = i("slot"); if (0..9).contains(&s) { self.players[p].held = s as usize; } }
-                    // ServerboundPlayerCommandPacket: 0 press shift, 1 release
-                    "action" => match i("a") { 0 => self.players[p].sneak = true, 1 => self.players[p].sneak = false, _ => {} },
+                    // handleSetCarriedItem: a new slot stops the item in use
+                    "held" => { let s = i("slot"); if (0..9).contains(&s) { if self.players[p].held != s as usize { self.players[p].using = None; } self.players[p].held = s as usize; } }
+                    // ServerboundPlayerCommandPacket: 0 press shift, 1 release, 3 start sprinting, 4 stop
+                    "action" => match i("a") { 0 => { self.players[p].sneak = true; self.sneak_meta(p); } 1 => { self.players[p].sneak = false; self.sneak_meta(p); } 3 => self.players[p].sprint = true, 4 => self.players[p].sprint = false, _ => {} },
                     "dig" => self.dig_action(p, q),
                     "use_on" => self.use_on(p, q),
-                    "use" => self.ack(p, q),
+                    // ServerboundUseItemPacket carries the look (handleUseItem: absRotateTo when it differs)
+                    "use" => {
+                        if !q.get("yaw").is_null() { self.players[p].yaw = q.get("yaw").f(); self.players[p].pitch = q.get("pitch").f(); }
+                        self.use_item(p, q.get("hand").i() as usize); self.ack(p, q);
+                    }
                     "click" => self.click(p, q),
                     "close" => { if self.players[p].open.as_ref().map_or(false, |o| o.id as i64 == q.get("win").i()) { self.close_menu(p, false); } }
                     "respawn" => self.respawn(p),
@@ -340,7 +380,15 @@ impl Server {
                 }
             }
         }
-        for p in 0..self.players.len() { self.sync(p); }
+        // what the request set off: redstone's drops and dispensers, the comparators' readings, the item entities' packets
+        self.effects();
+        self.refresh_signals();
+        self.effects();
+        self.flush_items();
+        // ServerPlayer.doTick -> containerMenu.broadcastChanges: the slots that differ from the client's copy go out once per tick, after the
+        // level tick's block changes (this answer's `changes` are delivered first), not when a packet or a command changed them (a placement's
+        // used item, a dig's drops, give and clear reach the client on the next tick); a click answers at once (handleContainerClick)
+        if q.get("op").s() == "tick" { for p in 0..self.players.len() { self.sync(p); } }
         let mut v = vec![("changes", self.changes()), ("out", J::Arr(std::mem::take(&mut self.out)))];
         v.extend(extra);
         J::o(v)

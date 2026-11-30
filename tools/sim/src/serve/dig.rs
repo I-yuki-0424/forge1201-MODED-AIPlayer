@@ -56,11 +56,12 @@ impl Server {
                 if let Some(mut it) = p.inv[slot].take() {
                     let thrown = if q.get("status").i() == 3 { it.split(it.n) } else { it.split(1) };
                     if it.n > 0 { p.inv[slot] = Some(it); }
-                    let pos = p.pos;
-                    self.dropped.push((pos, thrown));
+                    self.throw(pi, thrown);
                 }
             }
-            6 => { let p = &mut self.players[pi]; p.inv.swap(36 + p.held, 45); }
+            // 5: RELEASE_USE_ITEM (releaseUsingItem: eating stops), 6: swap hands
+            5 => self.players[pi].using = None,
+            6 => { let p = &mut self.players[pi]; p.inv.swap(36 + p.held, 45); p.using = None; }
             _ => {}
         }
     }
@@ -72,10 +73,12 @@ impl Server {
         if per * (self.now - start + 1) as f64 >= 1.0 { self.players[pi].delayed = None; self.destroy(pi, c); }
     }
     /// ServerPlayerGameMode.destroyBlock: the block goes with the simulator's rules (supports, vines, water flowing in, falling blocks); in
-    /// survival the tool harvests the drop (into the pack: the test worlds' auto-pickup) and takes damage (Item.mineBlock); a shulker box drops
-    /// itself with its contents (its loot table copies `container`; in creative only when not empty, ShulkerBoxBlock.playerWillDestroy); any
-    /// other container spills its Items (Containers.dropContents: item entities on the server; here into the breaker's pack, as auto-pickup would
-    /// take them, an approximation until item entities exist).
+    /// survival the tool harvests the drop and takes damage (Item.mineBlock); a shulker box drops itself with its contents (its loot table copies
+    /// `container`; in creative only when not empty, ShulkerBoxBlock.playerWillDestroy); any other container spills its Items
+    /// (Containers.dropContents). The test worlds run simple-autopickup 1.4.20: its ServerPlayerGameModeMixin opens a drop context around
+    /// ServerPlayerGameMode.destroyBlock and its ServerLevelMixin (addFreshEntity -> ItemSpawnHook.beforeSpawn) gives every item entity spawned
+    /// in that context without a thrower to the breaker: the block's drops AND a broken container's spilled Items go into the pack; what does
+    /// not fit spawns as item entities at the cell (Block.popResource).
     pub fn destroy(&mut self, pi: usize, c: [i32; 3]) -> bool {
         let Some(bid) = self.s.blk(c[0], c[1], c[2]) else { return false };
         let name = self.d.block(bid).name.clone();
@@ -101,9 +104,11 @@ impl Server {
             drops.retain(|d| !is_shulker(&d.id));
             if !creative || !filled.is_empty() { let mut b = Item::new(&name, 1); b.c.container = filled; drops.push(b); }
         } else { drops.extend(filled.into_iter().map(|e| e.1)); }
+        // Block.playerDestroy: Player.causeFoodExhaustion(0.005)
+        self.exhaust(pi, super::food::EXH_MINE);
         if !creative { self.wear(pi, if tool.ends_with("_sword") { 2 } else if tool == "shears" || (hard > 0.0 && is_tool(&tool)) { 1 } else { 0 }); }
         let d = self.d.clone();
-        for it in drops { if let Some(left) = self.players[pi].add(it, &d) { let pos = self.players[pi].pos; self.dropped.push((pos, left)); } }
+        for it in drops { if let Some(left) = self.players[pi].add(it, &d) { self.pop(c, left); } }
         true
     }
     /// ItemStack.hurtAndBreak on the held item: Unbreakable takes nothing, Unbreaking keeps each point with chance 1 / (level + 1); the item
