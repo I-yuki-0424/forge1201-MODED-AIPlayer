@@ -382,7 +382,10 @@ impl Server {
         self.refresh_signals();
         self.effects();
         self.flush_items();
-        for p in 0..self.players.len() { self.sync(p); }
+        // ServerPlayer.doTick -> containerMenu.broadcastChanges: the slots that differ from the client's copy go out once per tick, after the
+        // level tick's block changes (this answer's `changes` are delivered first), not when a packet or a command changed them (a placement's
+        // used item, a dig's drops, give and clear reach the client on the next tick); a click answers at once (handleContainerClick)
+        if q.get("op").s() == "tick" { for p in 0..self.players.len() { self.sync(p); } }
         let mut v = vec![("changes", self.changes()), ("out", J::Arr(std::mem::take(&mut self.out)))];
         v.extend(extra);
         J::o(v)
