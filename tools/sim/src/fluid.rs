@@ -11,7 +11,6 @@
 //! blocks (moveTowardsClosestSpace); fire, basalt from blue ice is kept, lava's random fire spread is not; drops broken by water are the block's
 //! first table drop (no loot-table chances); a bucket ray hits a fluid source as a box of the fluid's height; kelp / seagrass do not take
 //! the bucket's target as a container.
-#![allow(dead_code)] // the server API (serve) is wired by the packet side later
 use crate::data::{Data, Kind, NO_SHAPE};
 use crate::sim::{replaceable, stack_max, Sim, FACES};
 use std::cmp::Reverse;
@@ -35,6 +34,7 @@ impl FS {
 enum Hold { Free, Wall, Logger(bool) }
 /// Per block state: its fluid, BlockBehaviour.isSolid (legacy solid), blocksMotion, canHoldFluid, whether it is a LiquidBlock.
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 struct St { fs: Option<FS>, solid: bool, motion: bool, hold: Hold, liquid: bool }
 const WALL: St = St { fs: None, solid: true, motion: true, hold: Hold::Wall, liquid: false };
 
@@ -69,6 +69,7 @@ impl Fluids {
     /// getSlopeFindDistance: water 4, lava 2 (4 ultraWarm).
     fn slope(&self, f: Fl) -> i32 { if f == Fl::Lava && !self.nether { 2 } else { 4 } }
     /// Ticks scheduled and not yet run (tests, diagnostics).
+    #[allow(dead_code)]
     pub fn scheduled(&self) -> usize { self.q.len() }
     /// LevelTicks.schedule: a second tick for the same cell and type is ignored while one is pending.
     fn schedule(&mut self, p: [i32; 3], ty: u8, due: i64) {
@@ -324,6 +325,7 @@ pub fn run(s: &mut Sim, ticks: i64) {
     }
 }
 /// The fluid in a cell (None = empty), for the server and tests.
+#[allow(dead_code)]
 pub fn fluid_at(s: &mut Sim, p: [i32; 3]) -> Option<FS> { let r = R::of(s); r.fs(s, p) }
 
 // ---- buckets (BucketItem.use, SolidBucketItem) ----
@@ -557,14 +559,14 @@ fn merge_near(s: &mut Sim, i: usize, max: u32) {
     }
 }
 /// Player.aiStep touching items (ItemEntity.playerTouch): every item whose pickup delay is over and whose box meets a player's box inflated
-/// by (1, 0.5, 1). `players`: (id, feet, body height: 1.8 standing, 1.5 sneaking); `take(player, item, n)` = how many the pack takes
+/// by (1, 0.5, 1). `players`: (id, feet, body height: 1.8 standing, 1.5 sneaking); `take(entity, player, item, n)` = how many the pack takes
 /// (Inventory.add, the server's inventory). Call once per game tick after `Sim::advance`.
-pub fn pickups(s: &mut Sim, players: &[(u32, [f64; 3], f64)], take: &mut dyn FnMut(u32, &str, u32) -> u32) -> Vec<Pickup> {
+pub fn pickups(s: &mut Sim, players: &[(u32, [f64; 3], f64)], take: &mut dyn FnMut(u32, u32, &str, u32) -> u32) -> Vec<Pickup> {
     let mut out = vec![];
     for e in s.fl.items.iter_mut().filter(|e| e.n > 0 && e.delay == 0) {
         for &(pid, f, h) in players {
             if !meets(&[f[0] - 1.3, f[1] - 0.5, f[2] - 1.3, f[0] + 1.3, f[1] + h + 0.5, f[2] + 1.3], &bbox(e.pos)) { continue; }
-            let k = take(pid, &e.item, e.n).min(e.n);
+            let k = take(e.id, pid, &e.item, e.n).min(e.n);
             if k == 0 { continue; }
             e.n -= k;
             out.push(Pickup { entity: e.id, player: pid, item: e.item.clone(), n: k });
@@ -738,7 +740,7 @@ mod tests {
             let e = s.fl.items.iter().find(|e| e.id == id).cloned();
             let land = e.as_ref().map(|e| [e.pos[0], 64.0, e.pos[2]]);
             // a second player standing where the item comes down; the thrower is far enough away
-            let mut take = |_p: u32, _i: &str, n: u32| n;
+            let mut take = |_e: u32, _p: u32, _i: &str, n: u32| n;
             let p = pickups(&mut s, &[(9, land.unwrap_or(feet), 1.8)], &mut take);
             if !p.is_empty() { got.push((t, p)); break; }
         }
@@ -755,7 +757,7 @@ mod tests {
         let ahead = e.pos[2] - (c as f64 + 0.5);
         assert!(e.ground && (3.0..4.0).contains(&ahead) && (e.pos[0] - c as f64 - 0.5).abs() < 0.3, "landed {:.2} ahead, {:.2} aside, ground {}", ahead, e.pos[0] - c as f64 - 0.5, e.ground);
         assert!((e.pos[1] - 64.0).abs() < 1e-6);
-        let mut none = |_p: u32, _i: &str, _n: u32| 0;
+        let mut none = |_e: u32, _p: u32, _i: &str, _n: u32| 0;
         let mut stuck = s.fl.items.clone(); stuck.iter_mut().for_each(|e| e.delay = 0); s.fl.items = stuck;
         assert!(pickups(&mut s, &[(9, [c as f64 + 0.5, 64.0, c as f64 + 2.0], 1.8)], &mut none).is_empty(), "a full pack takes nothing");
         assert_eq!(s.fl.items.len(), 1);

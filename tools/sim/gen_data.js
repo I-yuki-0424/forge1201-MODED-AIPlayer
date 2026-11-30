@@ -52,7 +52,10 @@ for (const [rid, list] of Object.entries(mc.recipes)) {
         if (rec.inShape) { table = rec.inShape.length > 2 || rec.inShape.some((row) => row.length > 2); rec.inShape.flat().forEach(put); }
         else (rec.ingredients || []).forEach(put);
         if (!rec.inShape && (rec.ingredients || []).length > 4) table = true;
-        recipes.push({ r, c: rec.result.count || 1, n, t: table });
+        // versions other than the RL one also keep the grid (serve's crafting menus match it as vanilla's ShapedRecipe / ShapelessRecipe):
+        // `s` rows of item names ('' = empty), `i` the ingredients of a shapeless recipe
+        const shape = RL ? {} : rec.inShape ? { s: rec.inShape.map((row) => row.map((id) => (id === null || id === undefined || id < 0 ? '' : itemName(id) || ''))) } : { i: (rec.ingredients || []).map(itemName).filter(Boolean) };
+        recipes.push({ r, c: rec.result.count || 1, n, t: table, ...shape });
     }
 }
 const foods = Object.fromEntries(mc.foodsArray.map((f) => [f.name, [f.foodPoints, f.saturation]]));

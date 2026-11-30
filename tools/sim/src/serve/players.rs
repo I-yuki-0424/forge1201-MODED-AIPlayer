@@ -73,7 +73,7 @@ impl Player {
                 it.n -= k; n += k; if it.n == 0 { *s = None; }
             } }
         };
-        for s in self.inv.iter_mut() { take(s); }
+        for s in self.inv.iter_mut().skip(1) { take(s); }                       // slot 0: the 2x2 grid's result, no item
         take(&mut self.carried);
         if let Some(o) = self.open.as_mut() { take(&mut o.carried); }
         n

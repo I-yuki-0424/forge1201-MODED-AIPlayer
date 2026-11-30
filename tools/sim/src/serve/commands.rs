@@ -12,6 +12,18 @@ use crate::json::J;
 #[derive(Clone, Copy)]
 pub struct Ctx { pub pos: [f64; 3], pub who: Option<usize> }
 
+/// The centre and radius of an item selector `@e[type=item,x=..,y=..,z=..,distance=..R]` (None: no distance limit).
+pub fn item_sel(sel: &str, pos: [f64; 3]) -> ([f64; 3], Option<f64>) {
+    let mut at = pos; let mut r = None;
+    let inner = sel.split_once('[').map_or("", |x| x.1).trim_end_matches(']');
+    for kv in inner.split(',') {
+        let Some((k, v)) = kv.split_once('=') else { continue };
+        let v = v.trim();
+        match k.trim() { "x" => at[0] = v.parse().unwrap_or(at[0]), "y" => at[1] = v.parse().unwrap_or(at[1]), "z" => at[2] = v.parse().unwrap_or(at[2]),
+            "distance" => r = v.rsplit("..").next().and_then(|x| x.parse().ok()), _ => {} }
+    }
+    (at, r)
+}
 /// Arguments split on spaces outside brackets and quotes (an SNBT or a JSON text stays one argument).
 pub fn split(line: &str) -> Vec<String> {
     let (mut out, mut cur, mut depth, mut q) = (vec![], String::new(), 0i32, None::<char>);
@@ -159,7 +171,7 @@ impl Server {
                 let max = proto.max(&d);
                 for &t in &ts {
                     let mut left = count;
-                    while left > 0 { let k = left.min(max); left -= k; if let Some(rest) = self.players[t].add(proto.with(k), &d) { let pos = self.players[t].pos; self.dropped.push((pos, rest)); } }
+                    while left > 0 { let k = left.min(max); left -= k; if let Some(rest) = self.players[t].add(proto.with(k), &d) { self.give_rest(t, rest); } }
                 }
                 if ts.len() == 1 { format!("Gave {} [{}] to {}", count, display(&proto.id), self.players[ts[0]].name) } else { format!("Gave {} [{}] to {} players", count, display(&proto.id), ts.len()) }
             }
@@ -197,7 +209,9 @@ impl Server {
             "kill" => {
                 let sel = if a(1).is_empty() { "@s" } else { a(1) };
                 if sel.contains("type=item") || sel.contains("type=minecraft:item") {
-                    let n = self.dropped.len(); self.dropped.clear();
+                    // EntitySelector arguments x, y, z, distance=..r around the source (the rest of the selector is not read)
+                    let (at, r) = item_sel(sel, ctx.pos);
+                    let n = self.kill_items(at, r);
                     return if n == 0 { "No entity was found".into() } else { format!("Killed {} entities", n) };
                 }
                 let ts = self.targets(sel, ctx);
@@ -223,6 +237,12 @@ impl Server {
         }
     }
 
+    /// The item entities an `@e[type=item,...]` selector finds: x / y / z / distance, and nbt={Item:{id:"..."}}.
+    fn sel_items(&self, sel: &str, pos: [f64; 3]) -> Vec<Item> {
+        let (at, r) = item_sel(sel, pos);
+        let want = sel.split_once("Item:{id:\"").and_then(|x| x.1.split('"').next()).map(|x| bare(x).to_string());
+        self.items_near(at, r.unwrap_or(f64::INFINITY)).into_iter().filter(|it| want.as_ref().map_or(true, |w| *w == it.id)).collect()
+    }
     fn execute(&mut self, w: &[String], mut ctx: Ctx) -> String {
         let a = |i: usize| w.get(i).map(|s| s.as_str()).unwrap_or("");
         let mut i = 1;
@@ -246,6 +266,7 @@ impl Server {
                             (Some(p), Some(q), Some(t)) => { let r = self.same_blocks(p, q, t, a(i + 11) == "masked"); (r.is_some(), r, 11) }
                             _ => return "Expected integer".into(),
                         },
+                        "entity" if a(i + 2).contains("type=item") || a(i + 2).contains("type=minecraft:item") => { let n = self.sel_items(a(i + 2), ctx.pos).len(); (n > 0, Some(n), 2) }
                         "entity" => { let n = self.targets(a(i + 2), ctx).len(); (n > 0, Some(n), 2) }
                         "predicate" => (self.predicate(a(i + 2), ctx), None, 2),
                         "loaded" => match self.cell(w, i + 2, ctx) { Some(c) => (self.s.blk(c[0], c[1], c[2]).is_some(), None, 4), None => return "Expected integer".into() },
@@ -403,7 +424,7 @@ impl Server {
             }
             "give" => {
                 let d = self.d.clone();
-                for t in self.targets(a(2), ctx) { for it in &items { if let Some(rest) = self.players[t].add(it.clone(), &d) { let pos = self.players[t].pos; self.dropped.push((pos, rest)); } } }
+                for t in self.targets(a(2), ctx) { for it in &items { if let Some(rest) = self.players[t].add(it.clone(), &d) { self.give_rest(t, rest); } } }
             }
             "insert" => {
                 let Some(at) = self.cell(w, 2, ctx) else { return "Expected integer".into() };
@@ -458,6 +479,10 @@ impl Server {
                 let Some(c) = self.cell(w, 3, ctx) else { return "Expected integer".into() };
                 if container_of(&self.name_at(c)).is_none() { return "The target block is not a block entity".into(); }
                 match self.block_path(c, a(6)) { Some(v) => format!("{}, {}, {} has the following block data: {}", c[0], c[1], c[2], v), None => format!("Found no elements matching {}", a(6)) }
+            }
+            ("get", "entity") if a(3).contains("type=item") || a(3).contains("type=minecraft:item") => {
+                // an item entity's Item (ItemEntity.addAdditionalSaveData)
+                match self.sel_items(a(3), ctx.pos).first() { Some(it) if a(4) == "Item" => format!("Item has the following entity data: {}", it.snbt(None)), Some(_) => format!("Found no elements matching {}", a(4)), None => "No entity was found".into() }
             }
             ("get", "entity") => {
                 let Some(&t) = self.targets(a(3), ctx).first() else { return "No entity was found".into() };

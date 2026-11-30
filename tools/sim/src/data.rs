@@ -13,7 +13,9 @@ pub struct Block { pub name: String, pub hard: f64, pub diggable: bool, pub kind
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind { Air, Passable, Solid, Liquid, Climb, Partial, Danger }
 pub const NO_SHAPE: u16 = u16::MAX;
-pub struct Recipe { pub result: String, pub count: u32, pub need: Vec<(String, u32)>, pub table: bool }
+/// A crafting recipe: result, count, the ingredient counts, whether it needs the 3x3 table; for the 1.21.1 tables also the grid of a shaped
+/// recipe (`shape`, rows of item names, "" = empty) or the ingredients of a shapeless one (`ingr`).
+pub struct Recipe { pub result: String, pub count: u32, pub need: Vec<(String, u32)>, pub table: bool, pub shape: Vec<Vec<String>>, pub ingr: Vec<String> }
 pub struct Data {
     pub items: Vec<String>, pub entities: Vec<String>, pub item_ix: HashMap<String, u16>, pub ent_ix: HashMap<String, u16>,
     pub blocks: Vec<Block>, pub block_ix: HashMap<String, u16>, pub recipes: Vec<Recipe>, pub foods: HashMap<String, (f64, f64)>, pub unknown: u16, pub air: u16,
@@ -80,7 +82,8 @@ impl Data {
         let unknown = blocks.len() as u16;
         blocks.push(Block { name: "unknown".into(), hard: -1.0, diggable: false, kind: Kind::Solid, cat: 9, harvest: None, drops: vec![], mult: vec![], aim: NO_SHAPE, coll: NO_SHAPE, props: vec![] });
         let recipes = j.get("recipes").arr().iter().map(|r| Recipe { result: r.get("r").s().to_string(), count: r.get("c").i() as u32,
-            need: r.get("n").obj().iter().map(|(k, v)| (k.clone(), v.i() as u32)).collect(), table: r.get("t").b() }).collect();
+            need: r.get("n").obj().iter().map(|(k, v)| (k.clone(), v.i() as u32)).collect(), table: r.get("t").b(),
+            shape: r.get("s").arr().iter().map(|row| row.arr().iter().map(|x| x.s().to_string()).collect()).collect(), ingr: r.get("i").arr().iter().map(|x| x.s().to_string()).collect() }).collect();
         let foods = j.get("foods").obj().iter().map(|(k, v)| (k.clone(), (v.at(0).f(), v.at(1).f()))).collect();
         let air = *block_ix.get("air").unwrap_or(&0);
         let fl: HashMap<String, u8> = j.get("blocks").arr().iter().filter(|b| !b.get("fl").is_null()).map(|b| (b.get("n").s().to_string(), b.get("fl").i() as u8)).collect();
