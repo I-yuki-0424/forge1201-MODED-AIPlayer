@@ -15,6 +15,11 @@ const { CHANNEL } = require('../../../src/transport/syncmatica');
 const ITEM_TYPE = (registry.entitiesByName.item || {}).internalId ?? (registry.entitiesByName.item || {}).id;
 const ITEM_META = registry.supportFeature('metadataIxOfItem');
 const entityUuid = (id) => `00000000-0000-4000-8000-${(id >>> 0).toString(16).padStart(12, '0')}`;
+// players: the uuid each fake client has (front/client.js), the entity type
+const playerUuid = (name) => '00000000-0000-3000-8000-' + Buffer.from(name).toString('hex').padEnd(12, '0').slice(0, 12);
+const PLAYER_TYPE = (registry.entitiesByName.player || {}).internalId ?? (registry.entitiesByName.player || {}).id;
+// serve's names for packets that share a protocol name with another shape
+const PACKET = { spawn_player: 'spawn_entity', player_meta: 'entity_metadata' };
 
 // the translation key of each menu's title (what the vanilla server sends as the window title)
 const TITLES = { generic_9x3: 'container.chest', generic_9x6: 'container.chestDouble', shulker_box: 'container.shulkerBox', hopper: 'container.hopper', generic_3x3: 'container.dispenser',
@@ -79,7 +84,7 @@ class Server {
         for (const [to, name, params] of j.out || []) {
             const p = this.players.get(to); if (!p) continue;
             // the chunks around a teleport's target go first (a real server sends them before the client may move there)
-            p.chain = p.chain.then(async () => { if (name === 'position') { p.pos = new Vec3(params.x, params.y, params.z); await this.sendChunks(p); } const pk = this.shape(name, params); if (!pk) return; p.client.send(name, pk);
+            p.chain = p.chain.then(async () => { if (name === 'position') { p.pos = new Vec3(params.x, params.y, params.z); await this.sendChunks(p); } const pk = this.shape(name, params); if (!pk) return; p.client.send(PACKET[name] || name, pk);
                 // minecraft-protocol's chat plugin turns system_chat into `systemChat` (mineflayer's 'message' / 'actionBar' come from that)
                 if (name === 'system_chat') p.client.signal('systemChat', { positionId: params.isActionBar ? 2 : 1, formattedMessage: JSON.stringify({ translate: params.translate }) }); });
         }
@@ -94,6 +99,12 @@ class Server {
             case 'respawn': return { worldState: { ...this.capture.login.worldState, gamemode: GAMEMODES[a.gamemode] || 'survival', death: undefined }, copyMetadata: 0 };
             case 'spawn_entity': return { ...a, objectUUID: entityUuid(a.entityId), type: ITEM_TYPE, pitch: 0, yaw: 0, headPitch: 0, objectData: 0 };
             case 'entity_metadata': return { entityId: a.entityId, metadata: [{ key: ITEM_META, type: 'item_stack', value: toNotch(a.item) }] };
+            case 'spawn_player': return { entityId: a.entityId, objectUUID: playerUuid(a.name), type: PLAYER_TYPE, x: a.x, y: a.y, z: a.z, pitch: a.pitch, yaw: a.yaw, headPitch: a.yaw, objectData: 0, velocity: { x: 0, y: 0, z: 0 } };
+            // Entity.DATA_SHARED_FLAGS_ID bit 1 (crouching) and DATA_POSE (5 = CROUCHING)
+            case 'player_meta': return { entityId: a.entityId, metadata: [{ key: 0, type: 'byte', value: a.sneak ? 2 : 0 }, { key: 6, type: 'pose', value: a.sneak ? 5 : 0 }] };
+            case 'player_info': return { action: { add_player: true, initialize_chat: false, update_game_mode: true, update_listed: true, update_latency: true, update_display_name: false },
+                data: a.players.map((q) => ({ uuid: playerUuid(q.name), player: { name: q.name, properties: [] }, gamemode: q.gamemode, listed: 1, latency: 0 })) };
+            case 'player_remove': return { players: [playerUuid(a.name)] };
             default: return a;
         }
     }

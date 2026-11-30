@@ -20,8 +20,8 @@
 //! the sky), commands.rs (the other commands and `execute`), dig.rs (digging), place.rs (using an item on a block: menus, toggles, beds,
 //! placement, buckets, flint and steel, portals), items.rs (items with components, SNBT), players.rs (the player), containers.rs (menus and
 //! clicks), craft.rs (crafting results, furnaces), entities.rs (item entities and their packets, redstone's effects, comparator readings),
-//! food.rs (FoodData, exhaustion, eating).
-mod commands; mod containers; mod craft; mod dig; mod entities; mod food; mod items; mod place; mod players; mod world;
+//! food.rs (FoodData, exhaustion, eating), tracking.rs (players seeing each other).
+mod commands; mod containers; mod craft; mod dig; mod entities; mod food; mod items; mod tracking; mod place; mod players; mod world;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -171,6 +171,7 @@ impl Server {
             self.check_menu(pi);
             self.health(pi);
         }
+        self.track_players();
     }
     /// ServerPlayer.sendHealth: update_health when health, food or saturation changed.
     fn health(&mut self, pi: usize) {
@@ -193,6 +194,7 @@ impl Server {
         // PlayerList.placeNewPlayer: the selected hotbar slot (ClientboundSetCarriedItemPacket)
         let held = self.players[pi].held;
         self.send(pi, "held_item_slot", J::o(vec![("slot", J::n(held as f64))]));
+        self.info_join(pi);
         self.full_state(pi);
         self.teleport(pi, sp[0], sp[1], sp[2], Some(0.0), Some(0.0));
         self.pair_items(pi);
@@ -282,6 +284,7 @@ impl Server {
         if let Some(c) = p.carried.take() { lost.push(c); }
         let name = p.name.clone();
         self.drop_all(pi, lost);
+        self.untrack(pi);
         let objs: Vec<String> = self.objectives.iter().filter(|(_, c)| c.as_str() == "deathCount").map(|(o, _)| o.clone()).collect();
         for o in objs { *self.scores.entry((o, name.clone())).or_insert(0) += 1; }
         self.health(pi);
@@ -348,7 +351,7 @@ impl Server {
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
             "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
             "join" => { let p = self.join(q.get("p").s()); extra.push(("eid", J::n(self.players[p].eid))); }
-            "leave" => if let Some(p) = pi { self.close_menu(p, false); self.players.remove(p); },
+            "leave" => if let Some(p) = pi { self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
             op => {
                 let Some(p) = pi else { return J::o(vec![("error", J::st(&format!("{}: no player {}", op, q.get("p").s())))]) };
                 match op {
@@ -357,7 +360,7 @@ impl Server {
                     // handleSetCarriedItem: a new slot stops the item in use
                     "held" => { let s = i("slot"); if (0..9).contains(&s) { if self.players[p].held != s as usize { self.players[p].using = None; } self.players[p].held = s as usize; } }
                     // ServerboundPlayerCommandPacket: 0 press shift, 1 release, 3 start sprinting, 4 stop
-                    "action" => match i("a") { 0 => self.players[p].sneak = true, 1 => self.players[p].sneak = false, 3 => self.players[p].sprint = true, 4 => self.players[p].sprint = false, _ => {} },
+                    "action" => match i("a") { 0 => { self.players[p].sneak = true; self.sneak_meta(p); } 1 => { self.players[p].sneak = false; self.sneak_meta(p); } 3 => self.players[p].sprint = true, 4 => self.players[p].sprint = false, _ => {} },
                     "dig" => self.dig_action(p, q),
                     "use_on" => self.use_on(p, q),
                     // ServerboundUseItemPacket carries the look (handleUseItem: absRotateTo when it differs)

@@ -73,6 +73,8 @@ const check = (name, ok, detail) => { results.push([name, !!ok]); console.log(`[
     await once(bot2, 'spawn');
     await cmd(`tp Chk2 ${E + 0.5} ${Y} ${Z + 4.1}`);
     await sleep(1000);
+    const other = bot.players.Chk2 && bot.players.Chk2.entity;
+    check('the bots see each other (tab list and entity, where it stands)', other && other.position.distanceTo(new Vec3(E + 0.5, Y, Z + 4.1)) < 0.2 && bot2.players.Chk && bot2.players.Chk.entity, { at: other && other.position });
     await cmd('clear Chk'); await cmd('give Chk minecraft:cobblestone 5');
     await sleep(300);
     let collected = null; bot2.on('playerCollect', (who, what) => { if (who === bot2.entity) collected = what && what.id; });

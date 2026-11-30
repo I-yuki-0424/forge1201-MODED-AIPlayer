@@ -116,11 +116,13 @@ const rowsOf = (bot) => require('./record').botState(bot).inv;
             await S.must(`tp ${name} ${x} ${y} ${z} ${yaw.toFixed(2)} ${pitch.toFixed(2)}`);
             for (let i = 0; i < 40 && bot.entity.position.distanceTo(new Vec3(x, y, z)) > 0.05; i++) await T.sleep(50);
         }
+        let moved = false;
         for (const [other, ob] of bots) {
             if (other === name) continue;
             const q = posAt(other, cmd.ms), o = ob.entity && ob.entity.position;
-            if (q && o && Math.hypot(o.x - q[0], o.y - q[1], o.z - q[2]) > 0.3) await S.cmd(`tp ${other} ${q[0]} ${q[1]} ${q[2]}`);
+            if (q && o && Math.hypot(o.x - q[0], o.y - q[1], o.z - q[2]) > 0.3) { await S.cmd(`tp ${other} ${q[0]} ${q[1]} ${q[2]}`); moved = true; }
         }
+        if (moved) await T.sleep(200);          // the server tells the others' new places on its next tracking updates (players: every 2 ticks)
         // the pack
         if (invKey(rowsOf(bot)) !== invKey(b.inv)) {
             await S.cmd(`clear ${name}`);
