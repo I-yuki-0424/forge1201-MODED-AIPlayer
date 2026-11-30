@@ -71,9 +71,9 @@ the real bot code on the Rust server from its recorded state (`scripts/sim/parit
 | Recording | Paired | Outcome | All | Ticks | What is left |
 | :-- | --: | --: | --: | --: | :-- |
 | r085-move_b | 370 | 100 % | **100 %** | 100 % | |
-| r085-mine_b (DEPTH=8) | 1,408 | 99.9 % | **99.8 %** | 99.9 % | 2 crafts (recipe book), 2 dig ticks |
+| r085-mine_b (DEPTH=8) | 1,408 | 99.9 % | **99.9 %** | 99.9 % | 2 crafts (recipe book) |
 | ci085-move_a (500 blocks, Normal) | 244 | 99.2 % | 98.8 % | 92.1 % | hunger: the server's exhaustion is not visible to the client, so a re-play cannot restore it; walk ticks |
-| r085-place_b | 295 | 100 % | 96.3 % | 100 % | 7 placements: the real pack shows the decrement one command late (investigated below) |
+| r085-place_b | 295 | 100 % | 96.3 % (99.0 % without `slot_timing`) | 100 % | 8 `slot_timing` pairs: on the server the hand slot arrives in the next tick, and whether that is before or after the command ends is a client-timing race (ServerReplay timestamps: 1-32 ms); the simulator sends packets in vanilla order, the pack differences cancel out over the pair |
 | r085-tags | 10 | 100 % | 90 % | 100 % | one walk picked up a drop on the server |
 | r085-place_c2 (3 bots) | 1,502 | 88.9 % | 88.0 % | 99.7 % | 201 take/withdraw: on the server another bot's body stood in front of the chest (`entity_in_the_way`); the re-play has the other bots only at their recorded command ends, not mid-walk |
 | r085-build_t | 2 | | | | the builder's own moves (`src/build/move.js`) are not recorded: build runs are compared by verdict |
