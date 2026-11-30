@@ -221,6 +221,14 @@ test('pistons: the other phase of a retracted piston pushes the row, of an exten
     const tk = sv.tasks.find((q) => q.k === '0,66,0');
     assert(tk && tk.kind === 'place' && tk.want && tk.want.name === 'smooth_stone', 'the stone goes where the push leaves it');
     assert(!sv.tasks.some((q) => q.k === '0,65,0'), 'the head is not touched');
+    // the world contradicts the other phase (b081ae5: a sticky piston built retracted under the stone its snapshot shows pushed out, never yet powered): the blueprint's own cells
+    // stand, nothing is dug; a cell in motion leaves the piston's cells alone (b081ag7: the running clock made clear and place tasks of a working machine)
+    const w2 = new Map([['2,64,0', { name: 'sticky_piston', props: { facing: 'up', extended: 'false' } }], ['2,66,0', { name: 'smooth_stone', props: {} }]]);
+    const sv2 = await survey(t, fakeBot(w2));
+    assert(!sv2.tasks.some((q) => q.k === '2,66,0' || q.k === '2,65,0'), `the never-cycled piston's stone is right where the blueprint has it (${sv2.tasks.map((q) => q.kind + ' ' + q.k)})`);
+    const w3 = new Map([['2,64,0', { name: 'sticky_piston', props: { facing: 'up', extended: 'false' } }], ['2,65,0', { name: 'moving_piston', props: {} }]]);
+    const sv3 = await survey(t, fakeBot(w3));
+    assert(!sv3.tasks.some((q) => q.k === '2,66,0' || q.k === '2,65,0'), 'in motion: no task in front of the piston');
 });
 test('the owner\'s blueprints: every cell has a recipe or is the world\'s (air, heads, flows, bed heads, portal cells)', () => {
     for (const f of ['iron-farm-34', 'iron-farm-34-nether-side-main']) {

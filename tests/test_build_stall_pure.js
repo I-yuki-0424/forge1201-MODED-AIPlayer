@@ -92,6 +92,10 @@ test('the quiet tail: cells waiting on parked cells bring the end round now, the
     const job2 = new BuildJob(t, {}); job2.stage = 'place'; job2.started = Date.now() - 10 * 60000; job2.okAt = Date.now() - 4 * 60000;
     for (let i = 0; i < 41; i++) job2.tasks.set(`k${i}`, { k: `k${i}`, kind: 'place', i: -1, x: 100 + i, y: 64, z: 0 });
     job2.rounds = 3; assert.strictEqual(job2.exhausted(), true); assert.strictEqual(job2.parked.size, 0, 'negative control: 41 open cells are no tail');
+    // the prepare stage (the pit's) is never a quiet tail: b081ag7 used the end rounds at minute 0
+    const job3 = new BuildJob(t, {}); job3.stage = 'prepare'; job3.started = Date.now() - 10 * 60000; job3.okAt = Date.now() - 4 * 60000;
+    job3.tasks.set('c1', { k: 'c1', kind: 'clear', i: -1, x: 200, y: 64, z: 0 }); job3._park(mk(12, 12), 'no stance');
+    assert.strictEqual(job3.exhausted(), true); assert.strictEqual(job3.rounds, 0, 'no round used in the prepare stage'); assert(job3.tasks.has('c1'), 'nothing parked');
 });
 
 (async () => { for (const [name, fn] of queue) { await fn(); n++; console.log(`  ok ${name}`); } console.log(`test_build_stall_pure: ${n} passed`); })().catch((e) => { console.error(e); process.exit(1); });

@@ -1341,7 +1341,9 @@ class BuildJob {
         }
         if (open.length) {
             if (!this._quietLogged) { this._quietLogged = true; this.log(`no progress for ${Math.round(NOPROGRESS_MS / 1000)} s with ${this.tasks.size} tasks left in ${this.stage} and none claimed: surveyed again`); }
-            if (open.length <= QUIET_TAIL) this._quietTail(open, now);
+            // (only once the site is the crew's: in the prepare stage the pit does the work and no claim is made, so 'quiet' is no tail; b081ag7, 1.21.1: the rule fired at
+            // minute 0 with the pit running and used the end rounds before the first block was placed)
+            if (open.length <= QUIET_TAIL && this.stage !== 'prepare' && !(this.pitPhase && !this.pitPhase.done)) this._quietTail(open, now);
         }
         return true;
     }
