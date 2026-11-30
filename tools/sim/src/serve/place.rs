@@ -298,7 +298,7 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         else if matches!(name, "piston" | "sticky_piston" | "dispenser" | "dropper" | "barrel") { "nearest" } else if name == "observer" { "observer" }
         else if matches!(name, "furnace" | "blast_furnace" | "smoker" | "loom" | "stonecutter" | "lectern" | "anvil" | "chipped_anvil" | "damaged_anvil" | "carved_pumpkin" | "jack_o_lantern" | "ender_chest") { "facing_opposite" }
         else if name.ends_with("_fence_gate") { "gate" } else if name.ends_with("_bed") { "bed" } else if name.ends_with("_door") { "door" }
-        else if matches!(name, "torch" | "soul_torch" | "redstone_torch") { "torch" } else if name == "redstone_wire" { "wire" } else if name == "ladder" { "ladder" }
+        else if matches!(name, "torch" | "soul_torch" | "redstone_torch") { "torch" } else if (name.ends_with("_sign") && !name.ends_with("hanging_sign")) || name.ends_with("_banner") { "sign" } else if name == "redstone_wire" { "wire" } else if name == "ladder" { "ladder" }
         else if name.ends_with("_log") || name.ends_with("_wood") || name.ends_with("_stem") || name.ends_with("_hyphae") || matches!(name, "basalt" | "polished_basalt" | "bone_block" | "hay_block" | "chain" | "purpur_pillar" | "quartz_pillar") { "pillar" }
         else { "plain" };
     Some(match fam {
@@ -322,6 +322,13 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
             if clicked == "up" { if solid("down") { (n, vec![]) } else { return None } }
             else { let wall = if name == "torch" { "wall_torch".to_string() } else { name.replace("_torch", "_wall_torch") }; if solid(opp(clicked)) { (wall, p(&[("facing", clicked)])) } else { return None } }
         }
+        // StandingAndWallBlockItem (signs, banners): a side face takes the wall block facing out of it (on a sturdy block behind), the top the
+        // standing block turned to the player (SignBlock rotation: RotationSegment.convertToSegment(yaw + 180)), the bottom nothing
+        "sign" => match clicked {
+            "up" => { let r = ((((yaw + 180.0) * 16.0 / 360.0) + 0.5).floor() as i64).rem_euclid(16).to_string(); (n, vec![("rotation".to_string(), r)]) }
+            "down" => return None,
+            c => if solid(opp(c)) { (name.replacen("_sign", "_wall_sign", 1).replacen("_banner", "_wall_banner", 1), p(&[("facing", c)])) } else { return None },
+        },
         _ => (n, vec![]),
     })
 }
@@ -338,6 +345,9 @@ mod tests {
         assert_eq!(placement("oak_log", "east", 0.5, 0.0, 0.0, &solid).unwrap().1, vec![("axis".to_string(), "x".to_string())]);
         let (n, p) = placement("torch", "south", 0.5, 0.0, 0.0, &solid).unwrap();
         assert_eq!((n.as_str(), p), ("wall_torch", vec![("facing".to_string(), "south".to_string())]));
+        let (n, p) = placement("oak_sign", "east", 0.5, 0.0, 0.0, &solid).unwrap();
+        assert_eq!((n.as_str(), p), ("oak_wall_sign", vec![("facing".to_string(), "east".to_string())]));
+        assert_eq!(placement("oak_sign", "up", 1.0, 0.0, 0.0, &solid).unwrap().1, vec![("rotation".to_string(), "8".to_string())]);
         assert!(placement("repeater", "up", 0.5, 0.0, 0.0, &|_| false).is_none());
     }
 }
