@@ -1354,3 +1354,58 @@ Placing per minute roughly doubled, and pause time per block fell by about a thi
 - *Merged from TASK-075* (reviewed against these changes, npm test green): a21cb467, 0950e475 and 8b482653 (tall own columns, leaving the crew, a bot on its own block with no way down), as 46ce181e, 8cc6c5c9 and 96e5dc23 on main.
 
 **Leftover temporary blocks (for TASK-075, through the orchestrator).** No tall column was left in this round. b081ab4's 21: 8 'orphaned (left by the pit)', 7 'orphaned (left the crew), not tried yet' (bots leaving at the wrap-up's pause; 0950e475 was not in that snapshot), 3 'under its placer (no way down)', and 3 'placed again after its entry ended'. b081z5's 9: 6 orphaned when bots left the crew, 3 under their placer.
+
+### Round 6 (2026-11-30): builds that end by themselves; the end of a build split into situations
+
+The temporary blocks left at the end were mostly a symptom: every run timed out, and the end rounds that remove temporary blocks only run when the job ends by itself. The wrap-up at the time limit then cut bots mid-climb. Each situation was rerun on the same world and site: `up.sh N --new --seed S` plus `build_t` `SITE_BOX=x,y,z`. All runs: Fabric 1.21.1, iron-farm-34, 8 bots, pumpkins as the temporary block.
+
+| Seed | Box |
+| :-- | :-- |
+| -4836043745211547969 | 14,76,8 |
+| -8020336877539039455 | 396,71,-4 |
+| 6736625625484400374 | 210,70,106 |
+
+| Round | Code | Result |
+| :-- | :-- | :-- |
+| ae5 (before) | 2702c872- | timeout 270 min, 46 wrong, 15 pumpkins; 98 min idle |
+| af5-7 | ca0f880c | timeouts; 99.9 % right at min ~200-220, then a parked/waiting deadlock; 6 / 21 / 2 pumpkins; snow on w6 |
+| ag5-7 | d63eda55 | timeouts; quiet rule used the end rounds in the pit stage; the finished clock fought by the survey; owner's visual check (below) |
+| ai1-3 | 703dee5f | **all three ended by themselves** (191 / 217 / 202 min); re-judged with the box loaded: 21 / 18 / 13 wrong, nearly all temporary blocks, plus 8 repeaters and 1 trapdoor |
+| aj1-3 | 28ec4f98 | running at the handover; summary in `/mnt/data/forgeaip-play/t26/out/b081aj-summary.txt` (`drivers-081/aj-finish.sh` takes worlds 1-3 down) |
+
+Causes and fixes, in order:
+
+- **Stale scaffold tasks (`ca0f880c`).** Scaffold tasks for blocks already placed kept `exhausted()` false, so no survey ran.
+  - Now: a no-progress re-survey (`NOPROGRESS_MS` 180 s).
+  - Dug built cells get a place task again (`Mover.dig` -> `onDug` -> `job.reopen`).
+  - A temporary block in a piston head's cell is offered for removal.
+  - The judge applies a piston's other phase only when the world holds all of it.
+- **Parked/waiting deadlock (`d63eda55`, `b563eca8`).** Waiting cells waited on parked ones, and parked cells only came back in `_finish` rounds. `_quietTail` now takes the end round itself, once the crew is quiet with 40 open cells or fewer, and only while placing.
+- **Pit deadlock (`a01b8077`).** Bots stood on each other's pillars, and the router had "no rule for no_player_on_it".
+  - The router now returns the precondition failure.
+  - The crew holds the unit and records who is in the way; that bot steps aside.
+- **Snow.** `build_t` sets clear weather and turns the weather cycle off (`WEATHER=1` keeps it).
+- **The finished machine fought by the survey (`b563eca8`, `703dee5f`).**
+  - The world's piston is the truth; the old power-model skip is gone.
+  - The other phase applies unless the world contradicts it.
+  - Cells in motion are dynamic.
+  - `movedRow`: a block of a piston's row standing one cell on belongs to the machine. This stops the second redstone block in the hopper timer, which had stopped the farm.
+  - Temporary blocks in portal cells are offered for removal.
+- **The end (`52b935c8`).**
+  - The build is not finished while a temporary block stands (`TEMP_ROUNDS`). In that end phase a bot may build up to the block.
+  - A bot standing on a temporary block steps off.
+  - `pool.keeps` keeps items for nearby cells only while the holder places: idle bots had kept 12 repeaters.
+- **The judge.** It force-loads the box: "want air, has air" cells were unloaded chunks. `JUDGE_ONLY=1` with `SITE_BOX` judges what stands, without building.
+
+**Owner's visual check of ag5-7 (2026-11-30):**
+- Portals were lit on w7. w6 had 3 portals unlit, each with a pumpkin inside the frame.
+- The lower gate's smooth stones were missing: the pistons extended first.
+- The farm did not cycle: the hopper timer had a second redstone block. After the owner removed it and added the timer item, the farm cycled.
+- Leftover pumpkins were in 2-high stacks clustered at one height, piled up over several climbs.
+- Owner's hypothesis, a desync between the bot's view and the server: on w5, 6 of 22 leftovers were unknown to the ledger or recorded as removed. On w7 all 11 were registered.
+
+**Open at the handover:**
+- Round aj's verdict.
+- Speed: 190-220 min for 7 609 blocks with 8 bots. The owner's next step is the Rust simulator and core, to remove the bottlenecks, so that its results and CI can be trusted.
+- Unregistered temporary blocks outside the box are not adopted.
+- The judge's per-piston other-phase rule is strict, so a machine caught mid-cycle can still show a few cells.
