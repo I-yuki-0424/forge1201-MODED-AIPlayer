@@ -15,7 +15,6 @@ if (process.env.PROFILE_AT) {
         if (!e) { fs.mkdirSync('/out/prof', { recursive: true }); fs.writeFileSync(`/out/prof/${process.env.RUN || 'run'}.cpuprofile`, JSON.stringify(r.profile)); console.log('[build_t] cpu profile written'); }
     }), 120000))), Number(process.env.PROFILE_AT) * 60000).unref();
 }
-const { Vec3 } = require('vec3');
 const lit = require('../../src/work/jobs/litematic');
 const S = require('../../src/build/state');
 const { Target } = require('../../src/build/target');
@@ -51,21 +50,23 @@ async function main() {
     const placed0 = lit.place(parsed, { pos: { x: 0, y: 0, z: 0 }, rotation: 'NONE', mirror: 'NONE' }, { keepAir: true });
     const [sx, sy, sz] = placed0.bp.size;
     // ---- the site: natural terrain near the spawn (Nether: near the spawn's Nether coordinates), a random direction and distance ----
-    const sp = bot0().spawnPoint || bot0().entity.position;
-    const scout = svc.bots.get(names[0]).bot;
+    const sp = T.spawnPoint(svc, names[0]) || bot0().entity.position;
+    // The site choice reads the world through the work service (await, scripts/t26/reads.js: whole columns of the scout's own chunks, read again after every wait that lets chunks load: rd.fresh()),
+    // never through the bot object: a Rust bot has no world to read (docs/proposed/bot-rust/test-reads.md). Choosing only: the judge below asks the server.
+    const rd = T.reader(svc, { bot: names[0] });
     await S0.must(`gamemode spectator ${names[0]}`);                                                   // the site is looked at from above (setup only: no fall)
-    const at = (x, y, z) => { const b = scout.blockAt(new Vec3(x, y, z)); return b ? b.name : null; };
+    const at = (x, y, z) => rd.at(x, y, z);
     // a site on land (Overworld: a farm is not built in the sea; at most a tenth of the footprint's surface water), up to twelve draws
     let cx, cz, dry = false, nY = null, y0;
-    const netherY = () => {
+    const netherY = async () => {
         // somewhere inside the Nether's rock, above the lava sea, under the roof; not a box hanging in the open over the lava sea (nothing to stand on or pillar from, nothing
         // to build down from: a crew placed nothing in 165 min, owner's visual check V8, ha11 w1): the lower third of the box at least 40 % rock
         for (let t = 0; t < 8; t++) {
             y0 = 40 + Math.floor(rnd() * 40);
             let rock = 0, n = 0, fort = 0;
-            for (let x = cx - Math.floor(sx / 2); x < cx + sx / 2; x += 3) for (let z = cz - Math.floor(sz / 2); z < cz + sz / 2; z += 3) for (let y = y0; y < y0 + sy / 3; y += 3) { const b = at(x, y, z); n++; if (b && !/^(air|cave_air|void_air|lava|fire)$/.test(b)) rock++; }
+            for (let x = cx - Math.floor(sx / 2); x < cx + sx / 2; x += 3) for (let z = cz - Math.floor(sz / 2); z < cz + sz / 2; z += 3) for (let y = y0; y < y0 + sy / 3; y += 3) { const b = await at(x, y, z); n++; if (b && !/^(air|cave_air|void_air|lava|fire)$/.test(b)) rock++; }
             // not in a fortress (its pillars stood in the box and the chest in its hall, owner's visual check V14)
-            for (let x = cx - Math.floor(sx / 2); x < cx + sx / 2; x += 2) for (let z = cz - Math.floor(sz / 2); z < cz + sz / 2; z += 2) for (let y = y0; y < y0 + sy; y += 2) if (/nether_brick/.test(at(x, y, z) || '')) fort++;
+            for (let x = cx - Math.floor(sx / 2); x < cx + sx / 2; x += 2) for (let z = cz - Math.floor(sz / 2); z < cz + sz / 2; z += 2) for (let y = y0; y < y0 + sy; y += 2) if (/nether_brick/.test((await at(x, y, z)) || '')) fort++;
             console.log(`[build_t] nether height ${y0}: ${rock}/${n} of the lower third is rock, ${fort} fortress blocks around the box`);
             if (fort > 3) continue;          // (inside the box only; another height first)
             if (rock >= 0.4 * n) return y0;
@@ -73,7 +74,7 @@ async function main() {
             return null;
     };
 
-    const groundYAt = (x, z) => { for (let y = 200; y > -60; y--) { const b = at(x, y, z); if (b && !/^(air|cave_air|void_air|.*_leaves|.*_log|vine|short_grass|tall_grass|snow)$/.test(b)) return y; } return null; };
+    const groundYAt = async (x, z) => { for (let y = 200; y > -60; y--) { const b = await at(x, y, z); if (b && !/^(air|cave_air|void_air|.*_leaves|.*_log|vine|short_grass|tall_grass|snow)$/.test(b)) return y; } return null; };
     // SITE_BIOME=<biome id> (TASK-075, a site with a given kind of trees: old_growth_spruce_taiga, snowy_taiga, dark_forest, jungle, birch_forest ...): the server's `locate biome` from the
     // spawn gives the first draws' centre (each later draw a little farther from it), else the random draw
     let around = null; const SITE_DRAWS = Math.max(1, Math.min(6, Number(process.env.SITE_DRAWS || 1))), dryDraws = [];
@@ -84,51 +85,51 @@ async function main() {
     }
     // SITE_BOX=x,y,z: the box's corner given (the same situation again: a run's world seed with `up.sh N --new --seed S` and its box from the log's 'box' line); no draws
     const FIXED = /^-?\d+,-?\d+,-?\d+$/.test(process.env.SITE_BOX || '') ? process.env.SITE_BOX.split(',').map(Number) : null;
-    if (FIXED) { cx = FIXED[0] + Math.floor(sx / 2); cz = FIXED[2] + Math.floor(sz / 2); await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); dry = true; console.log(`[build_t] site given: box corner ${FIXED.join(' ')}`); }
+    if (FIXED) { cx = FIXED[0] + Math.floor(sx / 2); cz = FIXED[2] + Math.floor(sz / 2); await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); rd.fresh(); dry = true; console.log(`[build_t] site given: box corner ${FIXED.join(' ')}`); }
     for (let draw = 0; !FIXED && draw < 30; draw++) {
         const ang = CREW * 2.4 + rnd() * 1.2, dist = around ? draw * 24 : 40 + rnd() * 60 + draw * 60 + CREW * 160, base = around || { x: NETHER ? sp.x / 8 : sp.x, z: NETHER ? sp.z / 8 : sp.z };
         cx = Math.floor(base.x + Math.cos(ang) * dist); cz = Math.floor(base.z + Math.sin(ang) * dist);
         await srv.must(`tp ${names[0]} ${cx + 0.5} ${NETHER ? 100 : 250} ${cz + 0.5}`);
-        await sleep(NETHER ? 6000 : 9000);
+        await sleep(NETHER ? 6000 : 9000); rd.fresh();
         // the Nether: a height inside rock at this position, or the next position (the height alone was drawn again and again over one lava cavern, ha25)
-        if (NETHER) { nY = netherY(); if (nY !== null) break; continue; }
+        if (NETHER) { nY = await netherY(); if (nY !== null) break; continue; }
         // counted when the site's chunks are in: a draw judged on a third of its surface had no ground at its middle (live 2026-11-22 sK2 w3)
         // powder snow anywhere in the top three blocks of the surface: the draw is refused (bots sank into a snowfield and stood stuck, owner 2026-11-23 problem 6); the margin of 8
         // around the footprint counts too (the crew walks there)
         let wet = 0, n = 0, want = 0, snowy = 0;
         for (let tries = 0; tries < 4; tries++) {
-            wet = 0; n = 0; want = 0; snowy = 0;
+            rd.fresh(); wet = 0; n = 0; want = 0; snowy = 0;
             for (let x = cx - Math.floor(sx / 2) - 8; x < cx + sx / 2 + 8; x += 4) for (let z = cz - Math.floor(sz / 2) - 8; z < cz + sz / 2 + 8; z += 4) {
                 const foot = x >= cx - Math.floor(sx / 2) && x < cx + sx / 2 && z >= cz - Math.floor(sz / 2) && z < cz + sz / 2;
                 if (foot) want++;
-                for (let y = 200; y > -60; y--) { const b = at(x, y, z); if (b && b !== 'air' && !/leaves|log/.test(b)) { if (foot) { n++; if (/water|ice|kelp|seagrass/.test(b)) wet++; } if ([0, 1, 2].some((d) => at(x, y - d, z) === 'powder_snow')) snowy++; break; } }
+                for (let y = 200; y > -60; y--) { const b = await at(x, y, z); if (b && b !== 'air' && !/leaves|log/.test(b)) { if (foot) { n++; if (/water|ice|kelp|seagrass/.test(b)) wet++; } let ps = false; for (const d of [0, 1, 2]) if ((await at(x, y - d, z)) === 'powder_snow') { ps = true; break; } if (ps) snowy++; break; } }
             }
             console.log(`[build_t] site draw ${draw}: ${cx} ${cz}, ${wet}/${n} of the surface is water, ${snowy} columns of powder snow`);
-            if (n >= 0.9 * want && groundYAt(cx, cz) !== null) break;
+            if (n >= 0.9 * want && (await groundYAt(cx, cz)) !== null) break;
             await sleep(4000);
         }
-        if (n && n >= 0.9 * want && wet / n <= 0.1 && !snowy && groundYAt(cx, cz) !== null) {
+        if (n && n >= 0.9 * want && wet / n <= 0.1 && !snowy && (await groundYAt(cx, cz)) !== null) {
             // SITE_DRAWS=k (Overworld): of the first k dry draws the one with the least to clear (tree and terrain cells over the centre's ground, sampled every 4 columns)
             if (SITE_DRAWS > 1 && !NETHER) {
-                const g0 = groundYAt(cx, cz); let cost = 0;
-                for (let x = cx - Math.floor(sx / 2); x < cx + sx / 2; x += 4) for (let z = cz - Math.floor(sz / 2); z < cz + sz / 2; z += 4) { let top = null; for (let y = 200; y > -60; y--) { const b = at(x, y, z); if (b && !/^(air|cave_air|void_air)$/.test(b)) { top = y; break; } } if (top !== null) cost += Math.max(0, top - g0); }
+                const g0 = await groundYAt(cx, cz); let cost = 0;
+                for (let x = cx - Math.floor(sx / 2); x < cx + sx / 2; x += 4) for (let z = cz - Math.floor(sz / 2); z < cz + sz / 2; z += 4) { let top = null; for (let y = 200; y > -60; y--) { const b = await at(x, y, z); if (b && !/^(air|cave_air|void_air)$/.test(b)) { top = y; break; } } if (top !== null) cost += Math.max(0, top - g0); }
                 dryDraws.push({ cx, cz, cost }); console.log(`[build_t] dry draw ${dryDraws.length}/${SITE_DRAWS} at ${cx} ${cz}: ${cost} cells over the centre's ground (sampled)`);
                 if (dryDraws.length < SITE_DRAWS) continue;
                 const best = dryDraws.sort((a, b) => a.cost - b.cost)[0]; cx = best.cx; cz = best.cz;
-                await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000);
+                await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); rd.fresh();
                 console.log(`[build_t] site: the dry draw with the least to clear, ${cx} ${cz} (${best.cost})`);
             }
             dry = true; break;
         }
     }
-    if (!dry && dryDraws.length) { const best = dryDraws.sort((a, b) => a.cost - b.cost)[0]; cx = best.cx; cz = best.cz; await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); dry = true; }
+    if (!dry && dryDraws.length) { const best = dryDraws.sort((a, b) => a.cost - b.cost)[0]; cx = best.cx; cz = best.cz; await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); rd.fresh(); dry = true; }
     // no draw was dry land: the run does not start in the sea (two crews got ocean sites with 55 000 cells of water to fill and drowned, live 2026-11-23 ha8); multi.sh draws again
     if (!NETHER && !dry) throw new Error('no dry site in 30 draws');
     const GROUNDLESS = /^(air|cave_air|void_air|.*_leaves|.*_log|.*_wood|vine|short_grass|tall_grass|fern|large_fern|.*_flower|dandelion|poppy|snow|water|lava|bamboo|sugar_cane)$/;
-    const groundY = (x, z, top) => { for (let y = top; y > (NETHER ? 32 : -60); y--) { const n = at(x, y, z); if (n && !GROUNDLESS.test(n)) return y; } return null; };
+    const groundY = async (x, z, top) => { for (let y = top; y > (NETHER ? 32 : -60); y--) { const n = await at(x, y, z); if (n && !GROUNDLESS.test(n)) return y; } return null; };
     if (NETHER) { if (nY === null) throw new Error('no dry site in 30 draws (nether: open air over the lava sea or a fortress)'); y0 = nY; }
     else if (FIXED) y0 = FIXED[1];
-    else { const g = groundY(cx, cz, 200); if (g === null) throw new Error('no ground under the site'); y0 = g + Math.floor(rnd() * 4) - 2; }
+    else { const g = await groundY(cx, cz, 200); if (g === null) throw new Error('no ground under the site'); y0 = g + Math.floor(rnd() * 4) - 2; }
     const M = { x: cx - Math.floor(sx / 2), y: y0, z: cz - Math.floor(sz / 2) }; M0 = { x: M.x + sx / 2, z: M.z + sz / 2 };
     const pos = { x: M.x - placed0.origin.x, y: M.y - placed0.origin.y, z: M.z - placed0.origin.z };
     const target = new Target(lit.place(parsed, { pos, rotation: 'NONE', mirror: 'NONE' }, { keepAir: true }).bp, M);
@@ -143,15 +144,16 @@ async function main() {
     }
     // ---- the chest: on solid ground beside the box, its own cell and two cells over it free (a bot stands on it: a two-high gap wedged the crew's heads in the rock, live 2026-11-22 sF2 w5) ----
     let C = null;
-    const noLava = (x, y, z) => { for (let dx = -2; dx <= 3; dx++) for (let dy = -2; dy <= 3; dy++) for (let dz = -2; dz <= 2; dz++) if (/lava/.test(at(x + dx, y + dy, z + dz) || '')) return false; return true; };
-    const spot = (x, y, z) => { const n = at(x, y, z), n2 = at(x + 1, y, z); return n && n2 && !GROUNDLESS.test(n) && !GROUNDLESS.test(n2) && [at(x, y + 1, z), at(x, y + 2, z), at(x, y + 3, z), at(x + 1, y + 1, z), at(x + 1, y + 2, z), at(x + 1, y + 3, z)].every((q) => /^(cave_)?air$/.test(q || '')) && noLava(x, y, z); };      // the chest not beside lava (bots stand there)
+    const noLava = async (x, y, z) => { for (let dx = -2; dx <= 3; dx++) for (let dy = -2; dy <= 3; dy++) for (let dz = -2; dz <= 2; dz++) if (/lava/.test((await at(x + dx, y + dy, z + dz)) || '')) return false; return true; };
+    const spot = async (x, y, z) => { const n = await at(x, y, z), n2 = await at(x + 1, y, z); if (!(n && n2 && !GROUNDLESS.test(n) && !GROUNDLESS.test(n2))) return false; for (const q of [[0, 1, 0], [0, 2, 0], [0, 3, 0], [1, 1, 0], [1, 2, 0], [1, 3, 0]]) if (!/^(cave_)?air$/.test((await at(x + q[0], y + q[1], z + q[2])) || '')) return false; return noLava(x, y, z); };      // the chest not beside lava (bots stand there)
     for (let wait = 0; wait < 4 && !C; wait++) {
         if (wait) await sleep(5000);
+        rd.fresh();
         for (let r = 3; r <= 24 && !C; r++) {
             const ring = []; for (let x = M.x - r; x <= M.x + sx - 1 + r; x++) { ring.push([x, M.z - r]); ring.push([x, M.z + sz - 1 + r]); } for (let z = M.z - r; z <= M.z + sz - 1 + r; z++) { ring.push([M.x - r, z]); ring.push([M.x + sx - 1 + r, z]); }
             for (const [x, z] of ring) {
                 if (x + 1 >= M.x && x <= M.x + sx - 1 && z >= M.z && z <= M.z + sz - 1) continue;
-                for (let y = M.y + sy; y >= M.y - 8 && !C; y--) if (spot(x, y, z)) C = { x, y: y + 1, z };
+                for (let y = M.y + sy; y >= M.y - 8 && !C; y--) if (await spot(x, y, z)) C = { x, y: y + 1, z };
                 if (C) break;
             }
         }
@@ -196,7 +198,7 @@ async function main() {
     // ---- the Nether's way back (round 4 of TASK-081): a lit portal pair set up by commands as part of the site, tagged as twins for the console's routes. A bot that respawns in
     // the Overworld (the respawn anchor out of charges: b081x5, one bot left the crew for good, 'no tagged portal leads from overworld to nether') walks to the Overworld gate
     // and through it, survival moves only; vanilla links the gate at 8x to the one beside the chest ----
-    let gates = null; if (NETHER) { try { gates = await gatePair(srv, S0, names[0], at, groundYAt, C, M, [sx, sy, sz], chests); } catch (e) { console.log(`[build_t] portal pair failed: ${e.message}`); } }
+    let gates = null; if (NETHER) { try { gates = await gatePair(srv, S0, names[0], at, groundYAt, rd, C, M, [sx, sy, sz], chests); } catch (e) { console.log(`[build_t] portal pair failed: ${e.message}`); } }
     if (gates) console.log(`[build_t] portal pair: nether ${gates.n.x} ${gates.n.y} ${gates.n.z}, overworld ${gates.o.x} ${gates.o.y} ${gates.o.z}`);
     else if (NETHER) console.log('[build_t] portal pair: no place for the Nether gate beside the chest (a bot that respawns in the Overworld stays there)');
     // ---- the crew: beside the chest, survival; the materials chest tagged for the console ----
@@ -221,7 +223,7 @@ async function main() {
     // the event loop's delay (a blocked loop delays every bot's keep-alive: the ping the owner sees, problem 5)
     const lag = require('perf_hooks').monitorEventLoopDelay({ resolution: 20 }); lag.enable();
     // temporary blocks around the site before the build (TASK-20261125-075): the end scan counts only cells that hold one now and did not before (natural dirt, pumpkins stay out)
-    const scan0 = scanTemps(bot0(), target, M, [sx, sy, sz], tempNames(target, null));
+    const scan0 = await scanTemps(svc, names[0], target, M, [sx, sy, sz], tempNames(target, null));
     console.log(`[build_t] temp scan before: ${scan0.cells.length} cells of ${[...scan0.names].join(',')} around the site (${scan0.unloaded} not loaded)`);
     const t0 = Date.now(); let state = 'control', job = null, err = null;
     if (!T.CONTROL) {
@@ -262,14 +264,15 @@ async function main() {
     const res = job ? job.impl.build.result : null, st = job ? job.impl.build.status() : null;
     // every temporary block left standing, found by the scan (the server's chunk data as a client holds it) and each given its cause by the job's ledger (a/b/c/d)
     const VB = viewer(); console.log(`[build_t] scans and readout from ${VB.username} (${VB.game && VB.game.dimension})`);
-    const temps = tempReport(VB, target, M, [sx, sy, sz], job ? job.impl.build : null, scan0);
+    const temps = await tempReport(svc, VB.username, target, M, [sx, sy, sz], job ? job.impl.build : null, scan0);
     console.log(`[temps] ${JSON.stringify(temps.summary)}`);
     console.log(`[pauses] ${JSON.stringify(PZ.table())}`);
     if (job) { const lo = job.impl.build.leftover(VB); console.log(`[left] ${lo.n} tasks: ${JSON.stringify(lo.byWhy)}`); for (const c of lo.cells.slice(0, 60)) console.log(`  left ${c.k} ${c.kind || ''} ${c.block || ''}: ${c.why}${c.fails ? ` x${c.fails}` : ''}`); }
     for (const c of temps.cells.slice(0, 20)) console.log(`  temp ${c.x},${c.y},${c.z} ${c.name} ${c.cause}: ${c.why}`);
     console.log(`[judge] ${J.checked} cells checked; WRONG ${wrong.length} ${JSON.stringify(wrongBy)}; right in what the builder decides but not in what the world decides (power, connections, flows): ${dynamic.length} ${JSON.stringify(dynBy)}; cells in front of pistons in the other phase: ${J.phase.length}`);
     // what each wrong cell holds (a bot's chunks): a temporary block, natural ground, a fluid (hc1 could not tell its 3 000-7 000 wrong air cells apart)
-    const wrongHas = {}; for (const w0 of wrong) { const b = VB.blockAt(new Vec3(M.x + w0.at[0], M.y + w0.at[1], M.z + w0.at[2]), false); w0.has = b ? b.name : null; const k = `${w0.want.replace(/\[.*$/, '').replace('minecraft:', '')} <- ${w0.has}`; wrongHas[k] = (wrongHas[k] || 0) + 1; }
+    const wReg = wrong.length ? await T.region(svc, { x0: M.x, x1: M.x + sx - 1, y0: M.y, y1: M.y + sy - 1, z0: M.z, z1: M.z + sz - 1 }, { bot: VB.username }) : null;
+    const wrongHas = {}; for (const w0 of wrong) { const b = wReg.at(M.x + w0.at[0], M.y + w0.at[1], M.z + w0.at[2]); w0.has = b ? b.name : null; const k = `${w0.want.replace(/\[.*$/, '').replace('minecraft:', '')} <- ${w0.has}`; wrongHas[k] = (wrongHas[k] || 0) + 1; }
     console.log(`[judge] wrong cells by what they hold: ${JSON.stringify(Object.entries(wrongHas).sort((a, b) => b[1] - a[1]).slice(0, 30))}`);
     for (const w of wrong.slice(0, 40)) console.log(`  wrong ${w.at.join(',')} want ${w.want} has ${w.has}`);
     // the containers' contents (the blueprint's block-entity Items, owner addendum 3): each goal container holds exactly its slots, read from the server
@@ -292,12 +295,12 @@ function tempNames(target, build) {
     return out;
 }
 
-/** Cells around the box (24 across, 16 up and down) holding one of the temporary-block names, read from a bot's chunks; a box cell whose blueprint has that very block does not count. */
-function scanTemps(bot, target, M, size, names) {
+/** Cells around the box (24 across, 16 up and down) holding one of the temporary-block names, read from one bot's chunks through the work service (T.region); a box cell whose blueprint has that very block does not count. */
+async function scanTemps(svc, botName, target, M, size, names) {
     const cells = [], R = 24, H = 16; let unloaded = 0;
-    const v = new Vec3(0, 0, 0);
-    for (let x = M.x - R; x < M.x + size[0] + R; x++) for (let z = M.z - R; z < M.z + size[2] + R; z++) for (let y = M.y - H; y < M.y + size[1] + H; y++) {
-        v.x = x; v.y = y; v.z = z; const b = bot.blockAt(v, false);
+    const box = { x0: M.x - R, x1: M.x + size[0] + R - 1, y0: M.y - H, y1: M.y + size[1] + H - 1, z0: M.z - R, z1: M.z + size[2] + R - 1 }, reg = await T.region(svc, box, { bot: botName });
+    for (let x = box.x0; x <= box.x1; x++) for (let z = box.z0; z <= box.z1; z++) for (let y = box.y0; y <= box.y1; y++) {
+        const b = reg.at(x, y, z);
         if (!b) { unloaded++; continue; }
         if (!names.has(b.name)) continue;
         if (target.inside(x, y, z) && S.bare(target.stateOf(target.idx(x, y, z)).name) === b.name) continue;
@@ -307,9 +310,9 @@ function scanTemps(bot, target, M, size, names) {
 }
 
 /** The end scan against the one before the build, each cell found classified by the ledger; the ledger's own counts and the most blocks a bot held at once. */
-function tempReport(bot, target, M, size, build, scan0) {
+async function tempReport(svc, botName, target, M, size, build, scan0) {
     const before = new Set(scan0.cells.map((c) => `${c.x},${c.y},${c.z}`));
-    const sc = scanTemps(bot, target, M, size, tempNames(target, build)), cells = [];
+    const sc = await scanTemps(svc, botName, target, M, size, tempNames(target, build)), cells = [];
     for (const c of sc.cells) {
         if (before.has(`${c.x},${c.y},${c.z}`)) continue;
         const r = build && build.ledger ? build.ledger.classify(c) : { cause: '?', why: 'no ledger' };
@@ -336,14 +339,14 @@ function tempsLine(build) {
  * two cells to the chest), outside the box and three cells round it, no lava within two; its Overworld twin at 8 x its coordinates on the ground there (the scout reads the
  * ground and comes back). Returns { n, o } (the lower portal cell of each) or null.
  */
-async function gatePair(srv, S0, scout, at, groundYAt, C, M, [sx, sy, sz], chests) {
+async function gatePair(srv, S0, scout, at, groundYAt, rd, C, M, [sx, sy, sz], chests) {
     const near = (x, y, z) => x >= M.x - 3 && x <= M.x + sx + 2 && z >= M.z - 3 && z <= M.z + sz + 2 && y >= M.y - 3 && y <= M.y + sy + 2;
     let G = null;
     const byChest = (x, y, z) => chests.some((ch) => x >= ch.x - 1 && x <= ch.x + 2 && z >= ch.z - 1 && z <= ch.z + 1 && y >= ch.y - 1 && y <= ch.y + 3);
     for (const [dx, dz] of [[0, -5], [-6, 0], [6, 0], [-6, -5], [6, -5], [0, -8], [-6, 5], [0, 7 + 2 * chests.length]]) {
         const g = { x: C.x + dx, y: C.y, z: C.z + dz }; let ok = true;
         for (let x = g.x - 3; x <= g.x + 6 && ok; x++) for (let y = g.y - 3; y <= g.y + 7 && ok; y++) for (let z = g.z - 4; z <= g.z + 4 && ok; z++) {
-            if (near(x, y, z) || (Math.abs(z - g.z) <= 1 && x >= g.x - 1 && x <= g.x + 4 && byChest(x, y, z))) ok = false; else if (/lava/.test(at(x, y, z) || '')) ok = false;
+            if (near(x, y, z) || (Math.abs(z - g.z) <= 1 && x >= g.x - 1 && x <= g.x + 4 && byChest(x, y, z))) ok = false; else if (/lava/.test((await at(x, y, z)) || '')) ok = false;
         }
         if (ok) { G = g; break; }
     }
@@ -364,8 +367,8 @@ async function gatePair(srv, S0, scout, at, groundYAt, C, M, [sx, sy, sz], chest
     // the Overworld twin: the scout looks at the ground at 8 x the gate's cell and the frame stands on it, the cells round it cleared
     const OW = (c) => S0.must(/^execute /.test(c) ? c.replace(/^execute /, 'execute in minecraft:overworld ') : `execute in minecraft:overworld run ${c}`);
     const ox = G.x * 8, oz = G.z * 8;
-    await OW(`tp ${scout} ${ox + 0.5} 250 ${oz + 0.5}`); await new Promise((r) => setTimeout(r, 9000));
-    let gy = null; for (let i = 0; i < 4 && gy === null; i++) { gy = groundYAt(ox, oz); if (gy === null) await new Promise((r) => setTimeout(r, 4000)); }
+    await OW(`tp ${scout} ${ox + 0.5} 250 ${oz + 0.5}`); await new Promise((r) => setTimeout(r, 9000)); rd.fresh();
+    let gy = null; for (let i = 0; i < 4 && gy === null; i++) { gy = await groundYAt(ox, oz); if (gy === null) await new Promise((r) => setTimeout(r, 4000)); rd.fresh(); }
     if (gy === null) gy = 70;
     await OW(`fill ${ox - 2} ${gy + 1} ${oz - 2} ${ox + 5} ${gy + 6} ${oz + 2} minecraft:air`);
     await OW(`fill ${ox - 2} ${gy} ${oz - 2} ${ox + 5} ${gy} ${oz + 2} minecraft:stone`);
