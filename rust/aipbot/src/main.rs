@@ -5,6 +5,7 @@
 //! connection once per 50 ms tick like a host would, prints packet counts and bytes by name, process RSS and CPU, and disconnects.
 //! `aipbot live <host:port> <name> <seconds> <rcon host:port>`: one bot through the scripted scenario, verified over RCON (password in
 //! AIPBOT_RCON_PASSWORD). `aipbot swarm <host:port> <prefix> <n> <seconds> walk|idle [workers] [rcon host:port]`: n bots in this process.
+//! `aipbot rl env ...` / `aipbot rl skills ...`: the RL environment processes of src/rl (docs/proposed/bot-rust/rl.md).
 
 use aipbot::net::{Channels, Config, Conn, Incoming, NotUnderstood, Stats};
 use aipbot::proto::v767::V767;
@@ -18,6 +19,15 @@ fn main() {
         Some("live") => std::process::exit(live(&args[2..])),
         Some("swarm") => std::process::exit(swarm(&args[2..])),
         Some("serve") => std::process::exit(aipbot::host::service::serve(&args[2..])),
+        // the RL environment processes (docs/proposed/bot-rust/rl.md): the arguments of src/rl/run_env.js / run_skill_env.js
+        Some("rl") => std::process::exit(match args.get(2).map(String::as_str) {
+            Some("env") => aipbot::rl::run_env::main(&args[3..]),
+            Some("skills") => aipbot::rl::run_skill_env::main(&args[3..]),
+            _ => {
+                eprintln!("usage: aipbot rl env <run_env.js arguments> | aipbot rl skills <run_skill_env.js arguments>");
+                2
+            }
+        }),
         _ => {}
     }
     println!("aipbot {}", env!("CARGO_PKG_VERSION"));
