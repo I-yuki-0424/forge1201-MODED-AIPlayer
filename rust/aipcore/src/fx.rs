@@ -10,13 +10,8 @@ pub struct Fx(u64);
 impl Hasher for Fx {
     #[inline]
     fn finish(&self) -> u64 {
-<<<<<<< HEAD
-        // a multiplicative hash mixes upward only: hashbrown indexes by the LOW bits, and a packed cell has x in its high bits (every x of a
-        // row would share a bucket), so the well-mixed high half is rotated down
-=======
         // the product's low bits depend only on the key's low bits, and the table indexes by the low bits: a cell key (x in the top
         // bits) put every x of one (y, z) into one probe chain (the crew search ran at 36 k nodes/s, 82 k with this); the high bits depend on all of it
->>>>>>> worktree-agent-a7fc409c621b2c874
         self.0.rotate_left(26)
     }
     #[inline]
