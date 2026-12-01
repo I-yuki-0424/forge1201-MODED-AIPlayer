@@ -270,10 +270,10 @@ class RemoteWorkService extends EventEmitter {
     }
     isFixture(name, x, y, z) { const fx = require('../../skills/fixtures'); return fx.isBox(name) || fx.isBed(name) || !!this.sites.at(x, y, z); }
 
-    /** The block at a cell from the host's world store (null when no bot has the chunk); `o.dim`: only bots in that dimension. Same shape as the JS service (library.js). */
-    async blockAt(x, y, z, o = {}) { const R = require('./region'); R.checkBox({ x0: x, x1: x, y0: y, y1: y, z0: z, z1: z }); const dim = R.checkDim(o.dim); return this._call('block_at', dim ? { x, y, z, dim } : { x, y, z }); }
+    /** The block at a cell from the host's world store (null when no bot has the chunk); `o.dim` / `o.bot`: only bots in that dimension / only that bot's world. Same shape as the JS service (library.js). */
+    async blockAt(x, y, z, o = {}) { const R = require('./region'); R.checkBox({ x0: x, x1: x, y0: y, y1: y, z0: z, z1: z }); return this._call('block_at', { x, y, z, ...R.scopeArgs(R.checkScope(o)) }); }
     /** A box as `{palette, runs}` (region.js; at most MAX_CELLS cells: `readRegion(svc, box)` asks in slabs), from the host's world store. Same shape as the JS service. */
-    async blocks(box, o = {}) { const R = require('./region'), b = R.checkBox(box), dim = R.checkDim(o.dim); return this._call('blocks', dim ? { ...b, dim } : b); }
+    async blocks(box, o = {}) { const R = require('./region'), b = R.checkBox(box); return this._call('blocks', { ...b, ...R.scopeArgs(R.checkScope(o)) }); }
     metrics() { return this._call('metrics', {}); }
     problemsView() { return this._call('problems', {}); }
 

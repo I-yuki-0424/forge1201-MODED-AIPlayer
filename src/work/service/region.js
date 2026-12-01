@@ -27,6 +27,14 @@ function checkBox(b) {
     return out;
 }
 const checkDim = (d) => { if (d !== undefined && d !== null && !DIMS.has(d)) throw bad('dim: overworld, nether or end'); return d || null; };
+/** Whose chunks answer: `{dim, bot}` -> `{dim, bot}` checked (bot: a bot name, only that bot's world; dim: only bots in that dimension; both absent: any bot). */
+function checkScope(o = {}) {
+    const bot = o.bot === undefined || o.bot === null ? null : o.bot;
+    if (bot !== null && (typeof bot !== 'string' || !/^[A-Za-z0-9_]{3,16}$/.test(bot))) throw bad('bot: a bot name');
+    return { dim: checkDim(o.dim), bot };
+}
+/** The wire form of a scope: only the keys that are set. */
+const scopeArgs = (sc) => ({ ...(sc.dim ? { dim: sc.dim } : {}), ...(sc.bot ? { bot: sc.bot } : {}) });
 
 /** The `blocks` answer from `cellAt(x, y, z)` -> {key, name, waterlogged} | null (the JS service: a bot's block). `key` (a state id) lets equal states share the work. */
 function encodeBlocks(b, cellAt) {
@@ -119,18 +127,18 @@ function slabWidths(b) {
 }
 
 /**
- * Read a box of the world through `svc.blocks` (any WorkService: JS or the Rust proxy) into a Region. `opts.dim`: only the worlds of bots in that dimension
- * ('overworld' | 'nether' | 'end'); `opts.boundingOf(name)`: replaces the registry lookup of `boundingBox` (tests).
+ * Read a box of the world through `svc.blocks` (any WorkService: JS or the Rust proxy) into a Region. `opts.dim`: only the worlds of bots in that dimension ('overworld' | 'nether' | 'end');
+ * `opts.bot`: only that bot's own world (what its client holds, as `bot.blockAt` did); `opts.boundingOf(name)`: replaces the registry lookup of `boundingBox` (tests).
  */
 async function readRegion(svc, box, opts = {}) {
     const b = {}; for (const k of ['x0', 'x1', 'y0', 'y1', 'z0', 'z1']) b[k] = box[k];
     if (b.x0 > b.x1 || b.y0 > b.y1 || b.z0 > b.z1) throw bad('the box: x0 <= x1, y0 <= y1, z0 <= z1');
-    const { wx, wz } = slabWidths(b), boundingOf = opts.boundingOf || registryBounding(), slabs = [];
+    const sc = checkScope(opts), { wx, wz } = slabWidths(b), boundingOf = opts.boundingOf || registryBounding(), slabs = [];
     for (let x = b.x0; x <= b.x1; x += wx) for (let z = b.z0; z <= b.z1; z += wz) {
         const sb = { x0: x, x1: Math.min(b.x1, x + wx - 1), y0: b.y0, y1: b.y1, z0: z, z1: Math.min(b.z1, z + wz - 1) };
-        slabs.push(new Slab(sb, await svc.blocks(sb, opts.dim ? { dim: opts.dim } : {}), boundingOf));
+        slabs.push(new Slab(sb, await svc.blocks(sb, scopeArgs(sc)), boundingOf));
     }
     return new Region(b, slabs, wx, wz);
 }
 
-module.exports = { MAX_CELLS, MAX_Y, DIMS, checkBox, checkDim, encodeBlocks, readRegion, Region, RegionBlock, Slab, slabWidths };
+module.exports = { MAX_CELLS, MAX_Y, DIMS, checkBox, checkDim, checkScope, scopeArgs, encodeBlocks, readRegion, Region, RegionBlock, Slab, slabWidths };

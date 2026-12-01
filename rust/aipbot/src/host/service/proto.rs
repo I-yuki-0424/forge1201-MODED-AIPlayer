@@ -284,13 +284,25 @@ impl Area {
 /// The most cells one `blocks` request may ask for (the answer is run-length coded, so it is bounded by this too).
 pub const MAX_CELLS: u64 = 131_072;
 
-/// `dim`: absent / null (any bot's world) or one of the three dimensions (fixtures.js `dimOf`).
-fn dim_arg(v: &Json) -> Result<Option<String>, Error> {
-    match v {
-        Json::Null => Ok(None),
-        Json::Str(s) if matches!(s.as_str(), "overworld" | "nether" | "end") => Ok(Some(s.clone())),
-        _ => Err(Error::invalid("dim: overworld, nether or end")),
-    }
+/// Whose chunks answer a world read: `dim` = only bots in that dimension ("overworld", "nether", "end": fixtures.js `dimOf`), `bot` = only that bot's world; both absent = any bot's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scope {
+    pub dim: Option<String>,
+    pub bot: Option<String>,
+}
+
+fn scope_arg(o: &[(String, Json)]) -> Result<Scope, Error> {
+    let dim = match get(o, "dim") {
+        Json::Null => None,
+        Json::Str(s) if matches!(s.as_str(), "overworld" | "nether" | "end") => Some(s.clone()),
+        _ => return Err(Error::invalid("dim: overworld, nether or end")),
+    };
+    let bot = match get(o, "bot") {
+        Json::Null => None,
+        Json::Str(s) if bot_name_ok(s) => Some(s.clone()),
+        _ => return Err(Error::invalid("bot: a bot name")),
+    };
+    Ok(Scope { dim, bot })
 }
 
 /// A validated request.
@@ -342,12 +354,12 @@ pub enum Method {
         x: i32,
         y: i32,
         z: i32,
-        dim: Option<String>,
+        scope: Scope,
     },
     /// A box of the world store as runs of palette indexes (at most `MAX_CELLS` cells).
     Blocks {
         area: Area,
-        dim: Option<String>,
+        scope: Scope,
     },
     Metrics,
     Save,
@@ -734,16 +746,16 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
             Method::Problems
         }
         "block_at" => {
-            let o = args_of(a, &["x", "y", "z", "dim"])?;
+            let o = args_of(a, &["x", "y", "z", "dim", "bot"])?;
             Method::BlockAt {
                 x: int_in(get(o, "x"), -COORD, COORD, "x")? as i32,
                 y: int_in(get(o, "y"), -MAX_Y, MAX_Y, "y")? as i32,
                 z: int_in(get(o, "z"), -COORD, COORD, "z")? as i32,
-                dim: dim_arg(get(o, "dim"))?,
+                scope: scope_arg(o)?,
             }
         }
         "blocks" => {
-            let o = args_of(a, &["x0", "x1", "y0", "y1", "z0", "z1", "dim"])?;
+            let o = args_of(a, &["x0", "x1", "y0", "y1", "z0", "z1", "dim", "bot"])?;
             let c = |k: &str, lim: i64| int_in(get(o, k), -lim, lim, k).map(|v| v as i32);
             let area = Area {
                 x0: c("x0", COORD)?,
@@ -764,7 +776,7 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
             }
             Method::Blocks {
                 area,
-                dim: dim_arg(get(o, "dim"))?,
+                scope: scope_arg(o)?,
             }
         }
         "metrics" => {
@@ -946,13 +958,14 @@ mod tests {
             ("problems", "{}"),
             ("block_at", r#"{"x":1,"y":-64,"z":3}"#),
             ("block_at", r#"{"x":1,"y":-64,"z":3,"dim":"nether"}"#),
+            ("block_at", r#"{"x":1,"y":-64,"z":3,"bot":"Bot_1"}"#),
             (
                 "blocks",
                 r#"{"x0":0,"x1":15,"y0":-64,"y1":319,"z0":0,"z1":15}"#,
             ),
             (
                 "blocks",
-                r#"{"x0":-5,"x1":5,"y0":0,"y1":10,"z0":-5,"z1":5,"dim":"end"}"#,
+                r#"{"x0":-5,"x1":5,"y0":0,"y1":10,"z0":-5,"z1":5,"dim":"end","bot":"Bot_1"}"#,
             ),
             ("metrics", "{}"),
             ("save", "{}"),
@@ -976,8 +989,8 @@ mod tests {
                 "{m}"
             );
         }
-        // (block_at and blocks are listed twice above: the second form carries `dim`)
-        assert_eq!(ok.len() - 2 + NOT_PORTED.len(), METHODS.len());
+        // (block_at is listed three times and blocks twice above: the extra forms carry `dim` / `bot`)
+        assert_eq!(ok.len() - 3 + NOT_PORTED.len(), METHODS.len());
         let bad = [
             ("add_bot", r#"{"name":"x"}"#),
             ("add_bot", r#"{"name":"Bot1","host":"evil:25565"}"#),
@@ -996,6 +1009,11 @@ mod tests {
             ("block_at", r#"{"x":1.5,"y":0,"z":0}"#),
             ("block_at", r#"{"x":1,"y":99999,"z":0}"#),
             ("block_at", r#"{"x":1,"y":1,"z":0,"dim":"mars"}"#),
+            ("block_at", r#"{"x":1,"y":1,"z":0,"bot":"x y"}"#),
+            (
+                "blocks",
+                r#"{"x0":0,"x1":1,"y0":0,"y1":1,"z0":0,"z1":1,"bot":7}"#,
+            ),
             ("blocks", r#"{"x0":0,"x1":15,"y0":0,"y1":10}"#),
             ("blocks", r#"{"x0":5,"x1":4,"y0":0,"y1":10,"z0":0,"z1":1}"#),
             (

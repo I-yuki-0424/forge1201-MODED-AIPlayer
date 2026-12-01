@@ -35,9 +35,9 @@ function scanTemps(reg, box, names = null, before = null) {
  * Cell by cell reads for a search that cannot know its cells in advance (a site draw, a cave flood): `at(x, y, z)` -> name | null, async, answered from whole columns
  * (y0..y1) that are read once and kept until `fresh()` (call it after anything that lets chunks load: a sleep, a teleport). One service call per column, not per cell.
  */
-function reader(svc, { dim = null, y0 = -64, y1 = 319 } = {}) {
+function reader(svc, { dim = null, bot = null, y0 = -64, y1 = 319 } = {}) {
     const cols = new Map();
-    const col = (x, z) => { const k = `${x},${z}`; let p = cols.get(k); if (!p) { p = readRegion(svc, { x0: x, x1: x, y0, y1, z0: z, z1: z }, dim ? { dim } : {}); cols.set(k, p); } return p; };
+    const col = (x, z) => { const k = `${x},${z}`; let p = cols.get(k); if (!p) { p = readRegion(svc, { x0: x, x1: x, y0, y1, z0: z, z1: z }, { dim, bot }); cols.set(k, p); } return p; };
     return {
         async block(x, y, z) { if (y < y0 || y > y1) return null; return (await col(x, z)).at(x, y, z); },
         async at(x, y, z) { const b = await this.block(x, y, z); return b ? b.name : null; },
@@ -68,7 +68,7 @@ function watchTemps(svc, names, kinds, { every = 500, r = 10, down = 6, up = 6, 
         if (!e || !e.position) return;
         const p = e.position, fx = Math.floor(p.x), fy = Math.floor(p.y), fz = Math.floor(p.z);
         const box = { x0: fx - r, x1: fx + r, y0: fy - down, y1: fy + up, z0: fz - r, z1: fz + r };
-        const reg = await readRegion(svc, box);
+        const reg = await readRegion(svc, box, { bot: n });
         for (let x = box.x0; x <= box.x1; x++) for (let z = box.z0; z <= box.z1; z++) for (let y = box.y0; y <= box.y1; y++) {
             const b = reg.at(x, y, z); if (!b) continue;
             mark(x, y, z, kinds.has(b.name)); stats.cells++;

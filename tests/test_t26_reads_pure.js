@@ -91,6 +91,9 @@ function fakeHost(sock, world, dimOfWorld = 'overworld') {
         assert.strictEqual(await svc.blockAt(5, 30, 5, { dim: 'overworld' }), world.cellAt(5, 30, 5).name);
         const nether = jsService([A]); assert.strictEqual(await nether.blockAt(5, 30, 5, { dim: 'nether' }), null, 'no bot in the nether');
         assert.strictEqual(await jsService([N]).blockAt(5, 30, 5, { dim: 'nether' }), world.cellAt(5, 30, 5).name);
+        assert.strictEqual(await svc.blockAt(50, 30, 50, { bot: 'Ana' }), world.cellAt(50, 30, 50).name, 'only Ana world'); assert.strictEqual(await svc.blockAt(50, 30, 50, { bot: 'Ben' }), null, 'Ben alone has not that chunk');
+        assert.strictEqual(await svc.blockAt(50, 30, 50, { bot: 'Nobody' }), null); await assert.rejects(svc.blockAt(50, 30, 50, { bot: 'x y' }), (e) => e.status === 400);
+        const ben = await svc.blocks({ x0: 50, x1: 50, y0: 30, y1: 31, z0: 50, z1: 50 }, { bot: 'Ben' }); assert.deepStrictEqual(ben, { palette: [], runs: [-1, 2] });
         // a bot that is not online or whose blockAt throws is skipped
         const th = { username: 'Thr', game: { dimension: 'overworld' }, blockAt() { throw new Error('chunk'); } }; const s2 = jsService([th, A]); assert.strictEqual(await s2.blockAt(5, 30, 5), world.cellAt(5, 30, 5).name);
     });
@@ -141,6 +144,9 @@ function fakeHost(sock, world, dimOfWorld = 'overworld') {
         for (const [x, y, z] of [[0, 0, 0], [12, 71, 9], [40, 319, 30], [-5, -64, -5], [30, 40, 3]]) assert.deepStrictEqual(a.at(x, y, z) && a.at(x, y, z).name, b.at(x, y, z) && b.at(x, y, z).name);
         await assert.rejects(rsvc.blocks({ ...box, x1: 4000 }), (e) => e.status === 400, 'refused before the wire');
         await assert.rejects(rsvc.blocks(box, { dim: 'mars' }), (e) => e.status === 400);
+        await rsvc.blocks(box, { bot: 'Ana', dim: 'overworld' }); assert.deepStrictEqual(H.calls.filter((c) => c.m === 'blocks').pop().a, { ...box, dim: 'overworld', bot: 'Ana' });
+        await assert.rejects(rsvc.blocks(box, { bot: 'a' }), (e) => e.status === 400);
+
         await rsvc.stop(); H.server.close();
     });
 
@@ -214,9 +220,9 @@ function fakeHost(sock, world, dimOfWorld = 'overworld') {
     });
 
     await test('watchTemps: the placements the bots make while walking are found by polling and equal the listener\'s (wild cells of newly seen chunks are not)', async () => {
-        const w = makeWorld(5, { loaded: 400 }), bot = fakeBot(w, 'W', new Vec3(0.5, 0, 0.5)), s = jsService([bot]);
+        const w = makeWorld(5, { loaded: 400 }), bot = fakeBot(w, 'Walker', new Vec3(0.5, 0, 0.5)), s = jsService([bot]);
         bot.entity.position.y = w.surf(0, 0) + 1;
-        const kinds = new Set(['pumpkin']); const wt = watchTemps(s, ['W'], kinds, { every: 20, r: 10, down: 6, up: 6, listener: true });
+        const kinds = new Set(['pumpkin']); const wt = watchTemps(s, ['Walker'], kinds, { every: 20, r: 10, down: 6, up: 6, listener: true });
         const truth = new Set(); let t = 0;
         // the bot walks east 2 blocks per 40 ms and, every 5th step, places a pumpkin 2 cells ahead on the ground (the world changes, the listener fires), one of them is taken away again
         for (let i = 0; i < 60; i++) {
@@ -235,10 +241,10 @@ function fakeHost(sock, world, dimOfWorld = 'overworld') {
     });
 
     await test('watchTemps tolerates a bot without a position (dead, offline) and a failing read, and a Rust proxy gets no listener', async () => {
-        const w = makeWorld(5), bot = fakeBot(w, 'X', new Vec3(0, 70, 0)); bot.entity = null; const s = jsService([bot]);
-        const wt = watchTemps(s, ['X', 'nobody'], new Set(['pumpkin']), { every: 10 }); await sleep(60); await wt.flush(); assert.strictEqual(wt.placed.size, 0); await wt.stop();
-        const failing = { runtime: 'rust', bots: new Map([['Y', { bot: { entity: { position: new Vec3(0, 70, 0) } } }]]), blocks() { return Promise.reject(new Error('host gone')); } };
-        const w2 = watchTemps(failing, ['Y'], new Set(['pumpkin']), { every: 10, listener: true }); await sleep(60); await w2.flush(); assert.ok(w2.stats.errors > 0 && w2.legacy.size === 0); await w2.stop();
+        const w = makeWorld(5), bot = fakeBot(w, 'Xavier', new Vec3(0, 70, 0)); bot.entity = null; const s = jsService([bot]);
+        const wt = watchTemps(s, ['Xavier', 'nobody'], new Set(['pumpkin']), { every: 10 }); await sleep(60); await wt.flush(); assert.strictEqual(wt.placed.size, 0); await wt.stop();
+        const failing = { runtime: 'rust', bots: new Map([['Yolanda', { bot: { entity: { position: new Vec3(0, 70, 0) } } }]]), blocks() { return Promise.reject(new Error('host gone')); } };
+        const w2 = watchTemps(failing, ['Yolanda'], new Set(['pumpkin']), { every: 10, listener: true }); await sleep(60); await w2.flush(); assert.ok(w2.stats.errors > 0 && w2.legacy.size === 0); await w2.stop();
     });
 
     console.log('t26 reads: all tests passed');
