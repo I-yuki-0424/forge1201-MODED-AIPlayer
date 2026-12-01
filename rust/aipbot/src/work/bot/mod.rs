@@ -7,14 +7,20 @@
 
 pub mod abyss;
 pub mod bridge;
+pub mod climb;
+pub mod env;
 pub mod escape;
 pub mod force;
 pub mod janitor;
 pub mod l4;
+pub mod l4_work;
 pub mod moves;
 pub mod problems;
+pub mod queue;
+pub mod reach;
 pub mod route;
 pub mod script;
+pub mod upkeep;
 pub mod v8sort;
 
 use crate::bot::Bot;
