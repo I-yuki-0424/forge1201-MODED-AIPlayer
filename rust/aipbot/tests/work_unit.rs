@@ -494,7 +494,8 @@ fn temps_registry_view_and_holds_nothing_back() {
     assert_eq!(
         add(&mut t, "overworld", 9.0, 9.0, 9.0, "x", "bogus", "A")
             .unwrap()
-            .kind,
+            .kind
+            .as_ref(),
         "pillar"
     );
     assert!(t.remove("overworld", (1, 2, 3)));

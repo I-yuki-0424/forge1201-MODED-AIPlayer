@@ -382,14 +382,14 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         self.job
             .ledger
             .get(c)
-            .is_some_and(|m| m.by != self.bot.name)
+            .is_some_and(|m| &*m.by != self.bot.name)
     }
     /// `othersMove`: another bot's pillar, bridge or scaffold block in use.
     pub fn others_move(&self, c: Cell) -> bool {
         self.job.ledger.get(c).is_some_and(|m| {
-            m.by != self.bot.name
+            &*m.by != self.bot.name
                 && m.orphan.is_none()
-                && (m.how == "pillar" || m.how == "bridge" || m.how == "scaffold")
+                && (&*m.how == "pillar" || &*m.how == "bridge" || &*m.how == "scaffold")
         })
     }
     /// `ownTemp`.
@@ -397,14 +397,14 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         self.job
             .ledger
             .get(c)
-            .is_some_and(|m| m.by == self.bot.name)
+            .is_some_and(|m| &*m.by == self.bot.name)
     }
     /// `ownPillar`.
     pub fn own_pillar(&self, c: Cell) -> bool {
         self.job
             .ledger
             .get(c)
-            .is_some_and(|m| m.by == self.bot.name && m.how == "pillar" && m.released.is_none())
+            .is_some_and(|m| &*m.by == self.bot.name && &*m.how == "pillar" && m.released.is_none())
     }
     /// `mayDig`.
     pub fn may_dig(&self, c: Cell) -> bool {
@@ -420,7 +420,7 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         let t0 = self.job.tasks.get(&c);
         if t0.is_some_and(|k| k == "untemp")
             && !self.bot.mine.contains(&c)
-            && self.job.ledger.get(c).map(|e| e.by.as_str()) != Some(self.bot.name)
+            && self.job.ledger.get(c).map(|e| &*e.by) != Some(self.bot.name)
         {
             return true;
         }

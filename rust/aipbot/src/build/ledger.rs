@@ -46,28 +46,29 @@ impl State {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
     pub at: f64,
-    pub why: String,
+    pub why: Arc<str>,
 }
 
 /// One ledger entry.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub c: Cell,
-    pub item: String,
-    pub how: String,
-    pub by: String,
-    pub step: String,
+    // (names, purposes, bots and steps repeat across entries: shared, interned per ledger)
+    pub item: Arc<str>,
+    pub how: Arc<str>,
+    pub by: Arc<str>,
+    pub step: Arc<str>,
     pub state: State,
     pub at: f64,
     pub seen_at: f64,
     pub released: Option<Mark>,
     pub orphan: Option<Mark>,
-    pub keep: Option<String>,
+    pub keep: Option<Arc<str>>,
     pub fails: Counts,
-    pub last_fail: Option<String>,
+    pub last_fail: Option<Arc<str>>,
     pub refused: bool,
     pub ended_at: Option<f64>,
-    pub into: Option<String>,
+    pub into: Option<Arc<str>>,
 }
 impl Entry {
     pub fn k(&self) -> String {
@@ -126,7 +127,7 @@ pub struct TempLedger {
     pub map: OrdMap<Cell, Entry>,
     /// the last ended entry per cell
     pub hist: OrdMap<Cell, Entry>,
-    pub steps: OrdMap<String, String>,
+    pub steps: OrdMap<String, Arc<str>>,
     pub seq: u64,
     pub n: Totals,
     pub by_how: Counts,
@@ -139,6 +140,8 @@ pub struct TempLedger {
     pub loose_over_seconds: f64,
     pub loose_over_how: Counts,
     pub last_loose: Vec<String>,
+    /// the interned strings of the entries
+    pool: std::collections::HashSet<Arc<str>>,
 }
 
 /// `loose(by, f)`.
@@ -167,7 +170,16 @@ impl TempLedger {
             loose_over_seconds: 0.0,
             loose_over_how: Counts::new(),
             last_loose: Vec::new(),
+            pool: std::collections::HashSet::new(),
         }
+    }
+    fn intern(&mut self, s: &str) -> Arc<str> {
+        if let Some(a) = self.pool.get(s) {
+            return a.clone();
+        }
+        let a: Arc<str> = Arc::from(s);
+        self.pool.insert(a.clone());
+        a
     }
     pub fn now(&self) -> f64 {
         (self.now)()
@@ -184,7 +196,7 @@ impl TempLedger {
                 let mut y = f.1 - 1;
                 while y >= f.1 - 1 - LEAN_DEPTH && way.is_none() {
                     if let Some(q) = self.map.get(&(f.0 + dx, y, f.2 + dz)) {
-                        if q.by == by && q.how == "pillar" && q.released.is_none() {
+                        if &*q.by == by && &*q.how == "pillar" && q.released.is_none() {
                             way = Some(q);
                         }
                         break;
@@ -201,7 +213,8 @@ impl TempLedger {
             let on_way = way.is_some_and(|w| {
                 e.released.is_none() && e.c.0 == w.c.0 && e.c.2 == w.c.2 && e.c.1 <= w.c.1
             });
-            if e.by == by && e.state == State::Placed && e.how != "fixture" && !under && !on_way {
+            if &*e.by == by && e.state == State::Placed && &*e.how != "fixture" && !under && !on_way
+            {
                 n += 1;
                 bump(&mut hs, &e.how, 1.0);
                 if cells.len() < 6 {
@@ -247,14 +260,21 @@ impl TempLedger {
     pub fn begin(&mut self, by: &str, label: &str) -> String {
         self.seq += 1;
         let id = format!("{label}#{}", self.seq);
-        self.steps.set(by.to_string(), id.clone());
+        let a = self.intern(&id);
+        self.steps.set(by.to_string(), a);
         id
     }
     pub fn step_of(&self, by: &str) -> String {
         self.steps
             .get(&by.to_string())
-            .cloned()
+            .map(|s| s.to_string())
             .unwrap_or_else(|| "none".into())
+    }
+    fn step_arc(&mut self, by: &str) -> Arc<str> {
+        match self.steps.get(&by.to_string()) {
+            Some(s) => s.clone(),
+            None => self.intern("none"),
+        }
     }
     pub fn get(&self, c: Cell) -> Option<&Entry> {
         self.map.get(&c)
@@ -269,32 +289,33 @@ impl TempLedger {
         self.map.values().filter(|e| pred(e)).collect()
     }
     pub fn of(&self, by: &str) -> Vec<&Entry> {
-        self.list(|e| e.by == by)
+        self.list(|e| &*e.by == by)
     }
     /// `inPlace(by)`.
     pub fn in_place(&self, by: &str) -> usize {
         self.map
             .values()
-            .filter(|e| e.by == by && e.state == State::Placed)
+            .filter(|e| &*e.by == by && e.state == State::Placed)
             .count()
     }
 
     /// `intend(c, item, how, by)`: registered before the click.
     pub fn intend(&mut self, c: Cell, item: &str, how: &str, by: &str) -> &Entry {
-        let step = self.step_of(by);
+        let step = self.step_arc(by);
         let same =
-            matches!(self.map.get(&c), Some(old) if old.state == State::Placed && old.by == by);
+            matches!(self.map.get(&c), Some(old) if old.state == State::Placed && &*old.by == by);
         if same {
+            let how = self.intern(how);
             if let Some(old) = self.map.get_mut(&c) {
                 old.step = step;
-                old.how = how.to_string();
+                old.how = how;
             }
         } else {
             let e = Entry {
                 c,
-                item: bare(item).to_string(),
-                how: how.to_string(),
-                by: by.to_string(),
+                item: self.intern(bare(item)),
+                how: self.intern(how),
+                by: self.intern(by),
                 step,
                 state: State::Pending,
                 at: self.now(),
@@ -320,7 +341,7 @@ impl TempLedger {
     pub fn observe(&mut self, c: Cell, name: &str) -> Option<Entry> {
         let n = bare(name);
         let Some(e) = self.map.get(&c) else {
-            let restore = matches!(self.hist.get(&c), Some(h) if h.state == State::Removed && h.item == n && self.now() - h.ended_at.unwrap_or(f64::NAN) < RESTORE_MS);
+            let restore = matches!(self.hist.get(&c), Some(h) if h.state == State::Removed && &*h.item == n && self.now() - h.ended_at.unwrap_or(f64::NAN) < RESTORE_MS);
             if restore {
                 let mut e = self.hist.delete(&c)?;
                 e.state = State::Placed;
@@ -332,10 +353,10 @@ impl TempLedger {
             }
             return None;
         };
-        if n == e.item {
+        if n == &*e.item {
             if e.state == State::Pending {
                 let now = self.now();
-                let by = e.by.clone();
+                let by = e.by.to_string();
                 if let Some(e) = self.map.get_mut(&c) {
                     e.state = State::Placed;
                     e.seen_at = now;
@@ -391,9 +412,11 @@ impl TempLedger {
         } else {
             utf16_head(reason, 60)
         };
+        self.map.get(&c)?;
+        let ra = self.intern(&r);
         let e = self.map.get_mut(&c)?;
         bump(&mut e.fails, &r, 1.0);
-        e.last_fail = Some(r.clone());
+        e.last_fail = Some(ra);
         bump(&mut self.n.failed, &r, 1.0);
         self.map.get(&c)
     }
@@ -406,11 +429,12 @@ impl TempLedger {
         why: &str,
     ) -> Vec<Entry> {
         let now = self.now();
-        let step = self.step_of(by);
+        let step = self.step_arc(by);
+        let why_a = self.intern(why);
         let mut out = Vec::new();
         let mut released = 0.0;
         for (_, e) in self.map.iter_mut() {
-            if e.by != by || e.released.is_some() || e.orphan.is_some() {
+            if &*e.by != by || e.released.is_some() || e.orphan.is_some() {
                 continue;
             }
             if stay.is_some_and(|s| s(e)) {
@@ -419,7 +443,7 @@ impl TempLedger {
             }
             e.released = Some(Mark {
                 at: now,
-                why: why.to_string(),
+                why: why_a.clone(),
             });
             released += 1.0;
             out.push(e.clone());
@@ -431,13 +455,14 @@ impl TempLedger {
     /// `orphan(by, why)`: the placer is gone.
     pub fn orphan(&mut self, by: &str, why: &str) -> Vec<Entry> {
         let now = self.now();
+        let why_a = self.intern(why);
         let mut out = Vec::new();
         let mut k = 0.0;
         for (_, e) in self.map.iter_mut() {
-            if e.by == by && e.orphan.is_none() {
+            if &*e.by == by && e.orphan.is_none() {
                 e.orphan = Some(Mark {
                     at: now,
-                    why: why.to_string(),
+                    why: why_a.clone(),
                 });
                 k += 1.0;
                 out.push(e.clone());
@@ -449,9 +474,11 @@ impl TempLedger {
 
     /// `keep(c, rule)`.
     pub fn keep(&mut self, c: Cell, rule: &str) -> Option<&Entry> {
+        self.map.get(&c)?;
+        let ra = self.intern(rule);
         let e = self.map.get_mut(&c)?;
         if e.keep.as_deref() != Some(rule) {
-            e.keep = Some(rule.to_string());
+            e.keep = Some(ra);
             self.n.kept += 1.0;
         }
         self.map.get(&c)
@@ -464,11 +491,12 @@ impl TempLedger {
 
     fn end(&mut self, c: Cell, how: State, into: Option<&str>) -> Option<Entry> {
         let now = self.now();
+        let into = into.map(|i| self.intern(i));
         let mut e = self.map.delete(&c)?;
         e.state = how;
         e.ended_at = Some(now);
-        if let Some(i) = into {
-            e.into = Some(i.to_string());
+        if into.is_some() {
+            e.into = into;
         }
         match how {
             State::Removed => self.n.removed += 1.0,
@@ -497,7 +525,7 @@ impl TempLedger {
             self.over_events += 1.0;
             let mut hs = Counts::new();
             for q in self.map.values() {
-                if q.by == by && q.state == State::Placed {
+                if &*q.by == by && q.state == State::Placed {
                     bump(&mut hs, &q.how, 1.0);
                 }
             }
@@ -570,7 +598,7 @@ impl TempLedger {
             );
         };
         if let Some(k) = &e.keep {
-            return ('d', k.clone());
+            return ('d', k.to_string());
         }
         if e.released.is_none() && e.orphan.is_none() {
             return (
@@ -591,7 +619,7 @@ impl TempLedger {
         (
             'c',
             match (&e.last_fail, &e.orphan) {
-                (Some(l), _) => l.clone(),
+                (Some(l), _) => l.to_string(),
                 (None, Some(o)) => format!("orphaned ({}), not tried yet", o.why),
                 (None, None) => "released, not tried yet".into(),
             },
@@ -612,17 +640,13 @@ impl TempLedger {
         (t, why)
     }
 
-    /// Bytes held (memory accounting, estimated per entry).
+    /// Bytes held (memory accounting, estimated: the entry, its map slots (a hash slot and a B-tree slot per map), the fail counts, the
+    /// interned strings once).
     pub fn bytes(&self) -> usize {
-        let e = |e: &Entry| {
-            std::mem::size_of::<Entry>()
-                + e.item.capacity()
-                + e.how.capacity()
-                + e.by.capacity()
-                + e.step.capacity()
-                + 48
-        };
-        self.map.values().map(e).sum::<usize>() + self.hist.values().map(e).sum::<usize>()
+        let e = |e: &Entry| std::mem::size_of::<Entry>() + 48 + e.fails.capacity() * 32;
+        self.map.values().map(e).sum::<usize>()
+            + self.hist.values().map(e).sum::<usize>()
+            + self.pool.iter().map(|s| s.len() + 32).sum::<usize>()
     }
 }
 

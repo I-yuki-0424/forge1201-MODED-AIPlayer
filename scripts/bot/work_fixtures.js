@@ -27,7 +27,29 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i >= 0 ? proce
 const OUT = path.resolve(arg('--out', 'rust/aipbot/tests/fixtures'));
 const ROOT = path.resolve(__dirname, '..', '..');
 const LIT = path.join(ROOT, 'rust/aipbot/tests/fixtures/litematic');
-const only = arg('--only', null);
+const only = process.argv.includes('--mem') ? 'mem' : arg('--only', null);
+// --mem (node --expose-gc): what the JS originals hold for the 8-bot iron farm's build state (rust/aipbot/tests/work_bench.rs measures the Rust side)
+if (only === 'mem') {
+    const L = require(path.join(ROOT, 'src/work/jobs/litematic')), { Target } = require(path.join(ROOT, 'src/build/target')), MC = require(path.join(ROOT, 'src/build/machine'));
+    const { TempLedger } = require(path.join(ROOT, 'src/build/temps')), { Temps } = require(path.join(ROOT, 'src/work/bot/temps'));
+    const used = () => { global.gc(); global.gc(); const m = process.memoryUsage(); return m.heapUsed + m.arrayBuffers; };
+    const buf = fs.readFileSync(path.join(LIT, 'iron-farm-34.litematic'));
+    const m0 = used(); let t0 = process.hrtime.bigint();
+    let pl = L.place(L.parse(buf), { pos: { x: 100, y: 64, z: -200 }, rotation: 'NONE', mirror: 'NONE' }, { keepAir: true });
+    const t = new Target(pl.bp, pl.origin); const built = Number(process.hrtime.bigint() - t0) / 1e6; t0 = process.hrtime.bigint();
+    const cyc = t.cycles().length, mach = MC.machines(t).gate.size; const lazy = Number(process.hrtime.bigint() - t0) / 1e6;
+    pl = null; const m1 = used();
+    console.log(`target: ${t.n} cells, ${t.palette.length} palette states, ${cyc} cycles, ${mach} gates; built ${built.toFixed(1)} ms, cycles+machines ${lazy.toFixed(1)} ms; retained ${((m1 - m0) / 1024).toFixed(0)} kB`);
+    const l = new TempLedger({ now: () => 1000 });
+    for (let b = 0; b < 8; b++) for (let k = 0; k < 30; k++) { const c = { x: b * 10, y: 64 + k, z: 0 }; l.intend(c, 'pumpkin', 'pillar', `bot${b}`); l.observe(c, 'pumpkin'); }
+    for (let k = 0; k < 5000; k++) { const c = { x: 1000 + (k % 100), y: 64 + Math.floor(k / 100), z: 5 }; l.intend(c, 'pumpkin', 'bridge', 'bot0'); l.observe(c, 'pumpkin'); l.observe(c, 'air'); }
+    const m2 = used();
+    const T = new Temps(() => 1000); for (let k = 0; k < 4000; k++) T.add({ dim: 'overworld', x: k, y: 64, z: 0, item: 'pumpkin', kind: 'pillar', by: 'bot1' });
+    const m3 = used();
+    console.log(`ledger: ${l.size} alive + ${l.hist.size} ended, retained ${((m2 - m1) / 1024).toFixed(0)} kB; service registry ${T.size} entries, retained ${((m3 - m2) / 1024).toFixed(0)} kB`);
+    void t; void l; void T;
+    process.exit(0);
+}
 
 // ---------------------------------------------------------------------------------------------------------------- canonical forms
 function num(v) { return String(v); }                      // String(number): what the Rust side writes with js::num_str

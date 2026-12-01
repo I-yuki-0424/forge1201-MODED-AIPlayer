@@ -26,21 +26,23 @@ pub fn cell_bound(k: &str) -> bool {
     matches!(k, "seal" | "rescue" | "lake" | "road")
 }
 
-pub type Key = (String, i32, i32, i32);
+/// (the dimension's index in `Temps::dims`, x, y, z)
+pub type Key = (u16, i32, i32, i32);
 
 /// One registered block.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rec {
-    pub dim: String,
+    // (the strings repeat across entries: shared, interned per registry)
+    pub dim: Arc<str>,
     pub x: i32,
     pub y: i32,
     pub z: i32,
-    pub item: Option<String>,
-    pub kind: String,
-    pub by: Option<String>,
-    pub job: Option<String>,
+    pub item: Option<Arc<str>>,
+    pub kind: Arc<str>,
+    pub by: Option<Arc<str>>,
+    pub job: Option<Arc<str>>,
     pub at: f64,
-    pub claim_by: Option<String>,
+    pub claim_by: Option<Arc<str>>,
     pub claim_until: f64,
 }
 
@@ -83,6 +85,9 @@ pub type OthersFn = Arc<dyn Fn() -> Vec<Other> + Send + Sync>;
 
 pub struct Temps {
     pub map: OrdMap<Key, Rec>,
+    /// the dimensions seen, by index (the key's first part)
+    dims: Vec<Arc<str>>,
+    pool: std::collections::HashSet<Arc<str>>,
     now: Clock,
     alive: Option<AliveFn>,
     others: Option<OthersFn>,
@@ -106,6 +111,8 @@ impl Temps {
     pub fn new(now: Clock) -> Temps {
         Temps {
             map: OrdMap::new(),
+            dims: Vec::new(),
+            pool: std::collections::HashSet::new(),
             now,
             alive: None,
             others: None,
@@ -115,6 +122,28 @@ impl Temps {
     }
     pub fn now(&self) -> f64 {
         (self.now)()
+    }
+    fn intern(&mut self, s: &str) -> Arc<str> {
+        if let Some(a) = self.pool.get(s) {
+            return a.clone();
+        }
+        let a: Arc<str> = Arc::from(s);
+        self.pool.insert(a.clone());
+        a
+    }
+    fn dim_index(&self, d: &str) -> Option<u16> {
+        self.dims.iter().position(|x| &**x == d).map(|p| p as u16)
+    }
+    fn dim_key(&mut self, d: &str) -> (u16, Arc<str>) {
+        if let Some(i) = self.dim_index(d) {
+            return (i, self.dims[i as usize].clone());
+        }
+        let a = self.intern(d);
+        self.dims.push(a.clone());
+        ((self.dims.len() - 1) as u16, a)
+    }
+    fn key_of(&self, dim: &str, c: (i32, i32, i32)) -> Option<Key> {
+        self.dim_index(dim).map(|i| (i, c.0, c.1, c.2))
     }
     /// `attach({alive, others})`.
     pub fn attach(&mut self, alive: Option<AliveFn>, others: Option<OthersFn>) {
@@ -129,7 +158,7 @@ impl Temps {
     pub fn may_clean(&self, bot: &str, r: &Rec) -> bool {
         match &r.by {
             None => return true,
-            Some(b) if b == bot => return true,
+            Some(b) if &**b == bot => return true,
             _ => {}
         }
         let by = r.by.as_deref().unwrap_or("");
@@ -157,33 +186,40 @@ impl Temps {
     /// `add(e)`: register a placed block; a cell is listed once (the newest placement wins, moved to the end).
     pub fn add(&mut self, e: &AddSpec) -> Option<&Rec> {
         let (x, y, z) = (int(e.x)?, int(e.y)?, int(e.z)?);
-        let dim = e
-            .dim
-            .clone()
-            .filter(|d| !d.is_empty())
-            .unwrap_or_else(|| "overworld".into());
-        let kind = e
-            .kind
-            .as_deref()
-            .filter(|k| KINDS.contains(k))
-            .unwrap_or("pillar")
-            .to_string();
-        let k: Key = (dim.clone(), x, y, z);
+        let (di, dim) = self.dim_key(
+            e.dim
+                .as_deref()
+                .filter(|d| !d.is_empty())
+                .unwrap_or("overworld"),
+        );
+        let kind = self.intern(
+            e.kind
+                .as_deref()
+                .filter(|k| KINDS.contains(k))
+                .unwrap_or("pillar"),
+        );
+        let k: Key = (di, x, y, z);
+        let mut opt = |v: &Option<String>| {
+            v.as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| self.intern(s))
+        };
+        let (item, by, job) = (opt(&e.item), opt(&e.by), opt(&e.job));
         let rec = Rec {
             dim,
             x,
             y,
             z,
-            item: e.item.clone().filter(|s| !s.is_empty()),
+            item,
             kind,
-            by: e.by.clone().filter(|s| !s.is_empty()),
-            job: e.job.clone().filter(|s| !s.is_empty()),
+            by,
+            job,
             at: self.now(),
             claim_by: None,
             claim_until: 0.0,
         };
         self.map.delete(&k);
-        self.map.set(k.clone(), rec);
+        self.map.set(k, rec);
         while self.map.len() > MAX {
             match self.map.first_key().cloned() {
                 Some(f) => {
@@ -195,14 +231,17 @@ impl Temps {
         self.map.get(&k)
     }
     pub fn get(&self, dim: &str, c: (i32, i32, i32)) -> Option<&Rec> {
-        self.map.get(&(dim.to_string(), c.0, c.1, c.2))
+        self.map.get(&self.key_of(dim, c)?)
     }
     pub fn has(&self, dim: &str, c: (i32, i32, i32)) -> bool {
-        self.map.has(&(dim.to_string(), c.0, c.1, c.2))
+        self.key_of(dim, c).is_some_and(|k| self.map.has(&k))
     }
     /// `remove(dim, c)`: forget a cell.
     pub fn remove(&mut self, dim: &str, c: (i32, i32, i32)) -> bool {
-        self.map.delete(&(dim.to_string(), c.0, c.1, c.2)).is_some()
+        match self.key_of(dim, c) {
+            Some(k) => self.map.delete(&k).is_some(),
+            None => false,
+        }
     }
     pub fn list(&self, pred: impl Fn(&Rec) -> bool) -> Vec<&Rec> {
         self.map.values().filter(|r| pred(r)).collect()
@@ -241,19 +280,17 @@ impl Temps {
                 continue;
             }
             let at = r.at;
-            let key = (
-                r.dim
-                    .clone()
-                    .filter(|d| !d.is_empty())
-                    .unwrap_or_else(|| "overworld".into()),
-                r.x as i32,
-                r.y as i32,
-                r.z as i32,
-            );
+            let dim = r
+                .dim
+                .clone()
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| "overworld".into());
             if self.add(r).is_some() {
                 if let Some(at) = at.filter(|a| a.is_finite()) {
-                    if let Some(rec) = self.map.get_mut(&key) {
-                        rec.at = at;
+                    if let Some(key) = self.key_of(&dim, (r.x as i32, r.y as i32, r.z as i32)) {
+                        if let Some(rec) = self.map.get_mut(&key) {
+                            rec.at = at;
+                        }
                     }
                 }
             }
@@ -281,21 +318,26 @@ impl Temps {
                 continue;
             }
             let Some(by) = &r.by else { continue };
-            let f = spots.get(by).copied();
-            let mut h = per.get(by).cloned().unwrap_or_default();
+            let by = by.to_string();
+            let f = spots.get(&by).copied();
+            let mut h = per.get(&by).cloned().unwrap_or_default();
             if let Some(f) = f {
-                if r.kind == "pillar" && r.x == f.0 && r.z == f.2 && r.y < f.1 && self.column(r, f)
+                if &*r.kind == "pillar"
+                    && r.x == f.0
+                    && r.z == f.2
+                    && r.y < f.1
+                    && self.column(r, f)
                 {
                     match h.iter_mut().find(|e| e.0 == "column") {
                         Some(e) => e.1 = 1.0,
                         None => h.push(("column".into(), 1.0)),
                     }
-                    per.set(by.clone(), h);
+                    per.set(by, h);
                     continue;
                 }
             }
             bump(&mut h, &r.kind, 1.0);
-            per.set(by.clone(), h);
+            per.set(by, h);
         }
         let o = self.over.get_or_insert_with(Over::default);
         o.samples += 1.0;
@@ -322,7 +364,7 @@ impl Temps {
     fn column(&self, r: &Rec, f: (i32, i32, i32)) -> bool {
         let mut y = f.1 - 1;
         while y > r.y {
-            if !self.map.has(&(r.dim.clone(), r.x, y, r.z)) {
+            if !self.has(&r.dim, (r.x, y, r.z)) {
                 return false;
             }
             y -= 1;
@@ -333,13 +375,17 @@ impl Temps {
     /// `claim(dim, c, who, ms)`: true when `who` may take the block (a claim ends after `ms`).
     pub fn claim(&mut self, dim: &str, c: (i32, i32, i32), who: &str, ms: f64) -> bool {
         let now = self.now();
-        let Some(r) = self.map.get_mut(&(dim.to_string(), c.0, c.1, c.2)) else {
+        let Some(k) = self.key_of(dim, c) else {
+            return false;
+        };
+        let w = self.intern(who);
+        let Some(r) = self.map.get_mut(&k) else {
             return false;
         };
         if r.claim_by.as_deref().is_some_and(|b| b != who) && r.claim_until > now {
             return false;
         }
-        r.claim_by = Some(who.to_string());
+        r.claim_by = Some(w);
         r.claim_until = now + ms;
         true
     }
@@ -347,7 +393,7 @@ impl Temps {
     /// `view(bot)`'s list: what this bot placed of the movement kinds, and those another bot left within 10 blocks that this bot may clean.
     pub fn view_list(&self, bot: &str, dim: &str, pos: Option<[f64; 3]>) -> Vec<&Rec> {
         self.list(|r| {
-            r.dim == dim
+            &*r.dim == dim
                 && clean_near(&r.kind)
                 && (r.by.as_deref() == Some(bot) || (near(pos, r, 10.0) && self.may_clean(bot, r)))
         })
@@ -377,18 +423,10 @@ impl Temps {
         parse_key(key).is_some_and(|c| self.has(dim, c))
     }
 
-    /// Bytes held (memory accounting, estimated per entry).
+    /// Bytes held (memory accounting, estimated: the entry and its map slots, the interned strings once).
     pub fn bytes(&self) -> usize {
-        self.map
-            .values()
-            .map(|r| {
-                std::mem::size_of::<Rec>()
-                    + r.dim.capacity() * 2
-                    + r.kind.capacity()
-                    + r.by.as_ref().map_or(0, |b| b.capacity())
-                    + 64
-            })
-            .sum()
+        self.map.len() * (std::mem::size_of::<Rec>() + 64)
+            + self.pool.iter().map(|s| s.len() + 32).sum::<usize>()
     }
 }
 
@@ -460,8 +498,8 @@ pub fn clean_candidates<'a>(
     };
     let d = |r: &Rec| hypot(f0.0 as f64 - r.x as f64, f0.2 as f64 - r.z as f64);
     let mut todo = temps.list(|r| {
-        r.dim == dim
-            && kinds.contains(&r.kind.as_str())
+        &*r.dim == dim
+            && kinds.contains(&&*r.kind)
             && in_box(r)
             && (boxed.is_some() || d(r) <= radius)
     });

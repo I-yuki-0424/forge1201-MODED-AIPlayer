@@ -44,6 +44,11 @@ fn counts_json(c: &[(String, f64)]) -> Json {
 fn opt_s(v: &Option<String>) -> String {
     v.clone().unwrap_or_else(|| "~".into())
 }
+fn opt_a(v: &Option<std::sync::Arc<str>>) -> String {
+    v.as_ref()
+        .map(|x| x.to_string())
+        .unwrap_or_else(|| "~".into())
+}
 fn mark(m: &Option<Mark>) -> String {
     m.as_ref()
         .map(|m| format!("{}/{}", num_str(m.at), m.why))
@@ -58,21 +63,21 @@ fn ent(e: Option<&Entry>) -> String {
         .join(";");
     [
         e.k(),
-        e.item.clone(),
-        e.how.clone(),
-        e.by.clone(),
-        e.step.clone(),
+        e.item.to_string(),
+        e.how.to_string(),
+        e.by.to_string(),
+        e.step.to_string(),
         e.state.name().into(),
         num_str(e.at),
         num_str(e.seen_at),
         mark(&e.released),
         mark(&e.orphan),
-        opt_s(&e.keep),
+        opt_a(&e.keep),
         fails,
-        opt_s(&e.last_fail),
+        opt_a(&e.last_fail),
         (e.refused as u8).to_string(),
         e.ended_at.map(num_str).unwrap_or_else(|| "~".into()),
-        opt_s(&e.into),
+        opt_a(&e.into),
     ]
     .join("|")
 }
@@ -241,16 +246,16 @@ fn ledger_sequences_equal_js() {
 fn rec_c(r: Option<&temps::Rec>) -> String {
     let Some(r) = r else { return "null".into() };
     [
-        r.dim.clone(),
+        r.dim.to_string(),
         r.x.to_string(),
         r.y.to_string(),
         r.z.to_string(),
-        opt_s(&r.item),
-        r.kind.clone(),
-        opt_s(&r.by),
-        opt_s(&r.job),
+        opt_a(&r.item),
+        r.kind.to_string(),
+        opt_a(&r.by),
+        opt_a(&r.job),
         num_str(r.at),
-        opt_s(&r.claim_by),
+        opt_a(&r.claim_by),
         if r.claim_by.is_some() {
             num_str(r.claim_until)
         } else {
@@ -280,14 +285,31 @@ fn temps_json(v: &[temps::Rec]) -> Json {
         v.iter()
             .map(|r| {
                 obj(vec![
-                    ("dim", Json::Str(r.dim.clone())),
+                    ("dim", Json::Str(r.dim.to_string())),
                     ("x", jn(r.x as f64)),
                     ("y", jn(r.y as f64)),
                     ("z", jn(r.z as f64)),
-                    ("item", r.item.clone().map(Json::Str).unwrap_or(Json::Null)),
-                    ("kind", Json::Str(r.kind.clone())),
-                    ("by", r.by.clone().map(Json::Str).unwrap_or(Json::Null)),
-                    ("job", r.job.clone().map(Json::Str).unwrap_or(Json::Null)),
+                    (
+                        "item",
+                        r.item
+                            .as_ref()
+                            .map(|v| Json::Str(v.to_string()))
+                            .unwrap_or(Json::Null),
+                    ),
+                    ("kind", Json::Str(r.kind.to_string())),
+                    (
+                        "by",
+                        r.by.as_ref()
+                            .map(|v| Json::Str(v.to_string()))
+                            .unwrap_or(Json::Null),
+                    ),
+                    (
+                        "job",
+                        r.job
+                            .as_ref()
+                            .map(|v| Json::Str(v.to_string()))
+                            .unwrap_or(Json::Null),
+                    ),
                     ("at", jn(r.at)),
                 ])
             })
