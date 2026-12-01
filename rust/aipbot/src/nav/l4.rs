@@ -957,7 +957,10 @@ impl Actor for NavActor {
         lock(&self.sh).ended = true;
         self.resume(bot);
         let Some(mine) = self.outcome.as_ref() else {
-            return Some("rust: the walk is still running at the recorded result".into());
+            return Some(format!(
+                "rust: the walk is still running at the recorded result; misses {:?}",
+                lock(&self.sh).misses
+            ));
         };
         let Some(rec) = res.result.as_ref() else {
             return Some(format!("recorded: threw {:?}", res.throw));

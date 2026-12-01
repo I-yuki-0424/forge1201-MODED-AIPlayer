@@ -14,6 +14,7 @@ pub mod l4;
 pub mod moves;
 pub mod problems;
 pub mod route;
+pub mod script;
 pub mod v8sort;
 
 use crate::bot::Bot;
