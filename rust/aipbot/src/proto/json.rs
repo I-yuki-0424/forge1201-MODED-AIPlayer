@@ -57,6 +57,8 @@ macro_rules! jint {
                     Ok(*x as $t)
                 }
                 Json::Bool(b) => Ok(*b as $t),
+                // minecraft-protocol writes a missing integer field as 0 (Node coerces undefined to NaN, stored as 0)
+                Json::Null => Ok(0),
                 _ => bad(stringify!($t), self),
             }
         }
@@ -136,6 +138,8 @@ impl Json {
     pub fn j_f64(&self) -> Res<f64> {
         match self {
             Json::Num(x) => Ok(*x),
+            // a missing float field is written as NaN by minecraft-protocol
+            Json::Null => Ok(f64::NAN),
             _ => bad("number", self),
         }
     }
@@ -143,6 +147,7 @@ impl Json {
         match self {
             Json::Bool(b) => Ok(*b),
             Json::Num(x) => Ok(*x != 0.0),
+            Json::Null => Ok(false),
             _ => bad("bool", self),
         }
     }

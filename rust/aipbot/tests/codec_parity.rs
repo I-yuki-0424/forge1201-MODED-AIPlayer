@@ -84,6 +84,10 @@ fn codec_767_matches_minecraft_protocol() {
         }
     }
     eprintln!(
+        "size of v767::Packet: {} bytes",
+        std::mem::size_of::<aipbot::proto::v767::Packet>()
+    );
+    eprintln!(
         "codec parity: {} fixtures over {} packets, {} packets failing",
         fx.len(),
         packets.len(),
