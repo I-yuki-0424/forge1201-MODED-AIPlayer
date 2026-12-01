@@ -659,6 +659,8 @@ impl<'a> Replay<'a> {
                 }
                 // FORMAT 5: a walker's own wait, not the body's
                 Some("sleep") => {}
+                // FORMAT 6: a walker's event-loop turn
+                Some("turn") => {}
                 _ => self.digger.swing(&mut out),
             },
             "call" => {

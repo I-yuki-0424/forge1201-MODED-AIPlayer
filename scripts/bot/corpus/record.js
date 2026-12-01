@@ -15,8 +15,8 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = 6;                             // 6: the work layer's scripts as commands (layer `work`: script, maintain; opts: the sites, the policy) and the job's
-                                              // hold-back of materials (`bot` __reserve, a Map as an object);
+const FORMAT = 6;                             // 6: the work layer's scripts as commands (layer `work`: script, maintain; opts: the sites, the policy), the job's
+                                              // hold-back of materials (`bot` __reserve, a Map as an object) and the walkers' event-loop turns (`timer` kind turn);
                                               // 5: the layers above the action layer as commands (layer `nav`: go, sweep, shelter, walk3, route, drive; layer `expert`: the
                                               // learned policies' decisions), the temporary-block registry's changes in every connection file (`temps`), the work layer's
                                               // per-bot rules (`bot`: __avoidFloor, __keep, __noCollect, __maxDrop, __noVines, __mineBox, __preempt) and the facts the walkers
@@ -357,6 +357,17 @@ function hookTimers() {
             return st.call(this, function corpusSleep(...b) { if (!k.sink.closed) k.ev('timer', `{"e":"timer","t":${now()},"k":${k.k},"c":${id},"kind":"sleep","ms":${enc(ms)}}`); return fn.apply(this, b); }, ms, ...a);
         }
         return st.call(this, fn, ms, ...a);
+    };
+    // FORMAT 6: the walkers' event-loop turns (`await setImmediate`: a sliced search's slice boundaries): when each fires, in the walker's file. Between two
+    // of them the JS search read the world as the packets before the marker left it (the replay re-reads the world there).
+    const sim = global.setImmediate;
+    global.setImmediate = function corpusSetImmediate(fn, ...a) {
+        const x = typeof fn === 'function' ? CMD.getStore() : null;
+        if (x && x.layer === 'nav' && !x.conn.sink.closed) {
+            const k = x.conn, id = x.id;
+            return sim.call(this, function corpusTurn(...b) { if (!k.sink.closed) k.ev('timer', `{"e":"timer","t":${now()},"k":${k.k},"c":${id},"kind":"turn"}`); return fn.apply(this, b); }, ...a);
+        }
+        return sim.call(this, fn, ...a);
     };
     global.setInterval = function corpusSetInterval(fn, ms, ...a) {
         if (typeof fn === 'function' && ms === 350 && S.digConn && /swingArm/.test(Function.prototype.toString.call(fn))) return si.call(this, mark(fn, 'swing', S.digConn), ms, ...a);

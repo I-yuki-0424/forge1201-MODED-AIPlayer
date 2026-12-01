@@ -861,6 +861,7 @@ impl Actor for NavActor {
             return Use::Recorded;
         }
         if kind == "timer" {
+            // (FORMAT 6 `turn`: the walker's event-loop turns; the plan's slices do not wait for them yet: docs/proposed/bot-rust/work-bot.md section 4)
             if ev.get("kind").str() == Some("sleep") {
                 {
                     let mut g = lock(&self.sh);
