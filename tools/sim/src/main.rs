@@ -1,4 +1,4 @@
-mod anvil; mod data; mod export; mod fluid; mod inflate; mod json; mod mobs; mod moves; mod nbt; mod obs; mod physics; mod redstone; mod replay; mod run; mod scan; mod scenario; mod serve; mod sim; mod tile;
+use forgeaip_sim::{export, replay, run, serve};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

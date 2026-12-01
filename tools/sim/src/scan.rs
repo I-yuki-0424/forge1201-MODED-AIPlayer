@@ -66,6 +66,7 @@ fn idx(s: &Sim) -> Option<Rc<Idx>> {
 fn d3(a: [i32; 3], b: [i32; 3]) -> f64 { (((a[0] - b[0]) as f64).powi(2) + ((a[1] - b[1]) as f64).powi(2) + ((a[2] - b[2]) as f64).powi(2)).sqrt() }
 
 thread_local! { static TOPS: RefCell<(String, HashMap<(i32, i32), i32>)> = RefCell::new((String::new(), HashMap::new())); }
+#[allow(dead_code)]
 fn solid_ish(s: &Sim, x: i32, y: i32, z: i32) -> Option<bool> { s.blk(x, y, z).map(|b| !matches!(s.d.block(b).kind, crate::data::Kind::Air | crate::data::Kind::Passable)) }
 /// The top non-air cell of the tile's own blocks in column (x, z), cached per tile (the column walk is 380 lookups; edits are looked at on top of it).
 fn natural_top(s: &Sim, x: i32, z: i32) -> Option<i32> {
@@ -96,7 +97,7 @@ pub fn nearest(s: &Sim, g: usize, ix: &Option<Rc<Idx>>) -> Vec<[i32; 3]> {
         _ => {
             let want = |p: [i32; 3]| -> bool { s.blk(p[0], p[1], p[2]).map_or(false, |b| group_of(&s.d.block(b).name) == Some(g)) };
             // the cheap distance test first: the block lookups run only for cells that would enter the M nearest
-            let mut push = |p: [i32; 3], v: &mut Vec<(f64, [i32; 3])>| {
+            let push = |p: [i32; 3], v: &mut Vec<(f64, [i32; 3])>| {
                 let d = d3(me, p);
                 if v.len() < M || d < v[v.len() - 1].0 { v.push((d, p)); v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)); v.truncate(M); }
             };

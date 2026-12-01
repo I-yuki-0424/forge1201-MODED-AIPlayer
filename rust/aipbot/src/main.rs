@@ -6,6 +6,7 @@
 //! `aipbot live <host:port> <name> <seconds> <rcon host:port>`: one bot through the scripted scenario, verified over RCON (password in
 //! AIPBOT_RCON_PASSWORD). `aipbot swarm <host:port> <prefix> <n> <seconds> walk|idle [workers] [rcon host:port]`: n bots in this process.
 //! `aipbot rl env ...` / `aipbot rl skills ...`: the RL environment processes of src/rl (docs/proposed/bot-rust/rl.md).
+//! `aipbot sim serve ...` / `aipbot sim run ...`: the host and a scripted scenario against the in-process simulated server (docs/proposed/bot-rust/sim.md).
 
 use aipbot::net::{Channels, Config, Conn, Incoming, NotUnderstood, Stats};
 use aipbot::proto::v767::V767;
@@ -19,6 +20,15 @@ fn main() {
         Some("live") => std::process::exit(live(&args[2..])),
         Some("swarm") => std::process::exit(swarm(&args[2..])),
         Some("serve") => std::process::exit(aipbot::host::service::serve(&args[2..])),
+        // Rust bots against the in-process simulated server (docs/proposed/bot-rust/sim.md)
+        Some("sim") => std::process::exit(match args.get(2).map(String::as_str) {
+            Some("serve") => aipbot::host::sim::serve_sim(&args[3..]),
+            Some("run") => aipbot::host::sim::run(&args[3..]),
+            _ => {
+                eprintln!("usage: aipbot sim serve <world options> --socket P --data D [--speed K|max] [--rcon 127.0.0.1:PORT] [serve options] | aipbot sim run <world options> --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash]");
+                2
+            }
+        }),
         // the RL environment processes (docs/proposed/bot-rust/rl.md): the arguments of src/rl/run_env.js / run_skill_env.js
         Some("rl") => std::process::exit(match args.get(2).map(String::as_str) {
             Some("env") => aipbot::rl::run_env::main(&args[3..]),

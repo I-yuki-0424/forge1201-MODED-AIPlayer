@@ -186,6 +186,7 @@ impl Sim {
         true
     }
     // ---- walking ----
+    #[allow(dead_code)]
     pub(crate) fn reach_ref(&self) -> &HashMap<[i32; 3], f32> { &self.reach.as_ref().expect("reach() first").dist }
     pub fn reach(&mut self) -> &Reach {
         if self.reach.is_none() { self.reach = Some(self.flood()); }
@@ -207,7 +208,7 @@ impl Sim {
             nodes.push(n);
             if nodes.len() >= max_nodes { break; }
             let [x, y, z] = n;
-            let mut push = |m: [i32; 3], w: f32, q: &mut BinaryHeap<Qn>, dist: &mut HashMap<[i32; 3], f32>| {
+            let push = |m: [i32; 3], w: f32, q: &mut BinaryHeap<Qn>, dist: &mut HashMap<[i32; 3], f32>| {
                 if (m[0] - start[0]).abs() > radius || (m[2] - start[2]).abs() > radius || (m[1] - start[1]).abs() > 12 { return; }
                 let nc = c + w;
                 if nc < *dist.get(&m).unwrap_or(&f32::MAX) { dist.insert(m, nc); q.push(Qn(nc, m)); }
@@ -305,7 +306,7 @@ impl Sim {
     /// a ladder (1 + 0.5 d, water 1 + 0.2 d), climb and descend ladders (1.5), swim up and down (1); every move into or out of water x 2.5.
     fn p_neighbours(&self, n: [i32; 3], here: u8, out: &mut Vec<([i32; 3], f64)>) {
         out.clear();
-        let mut push = |c: [i32; 3], k: u8, cost: f64, out: &mut Vec<([i32; 3], f64)>| out.push((c, if k == 1 || here == 1 { cost * 2.5 } else { cost }));
+        let push = |c: [i32; 3], k: u8, cost: f64, out: &mut Vec<([i32; 3], f64)>| out.push((c, if k == 1 || here == 1 { cost * 2.5 } else { cost }));
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
             let (x, z, y) = (n[0] + dx, n[2] + dz, n[1]);
             let diag = dx != 0 && dz != 0;

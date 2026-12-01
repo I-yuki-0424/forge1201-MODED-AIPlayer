@@ -25,7 +25,7 @@ impl Reward {
     }
     fn score(&mut self, ev: &[Ev], failed: Option<&str>, t: &Table, entries: &[Entry], step: u32) -> ([f64; 4], f64) {
         let mut terms = [0.0f64; 4];
-        let mut reach = |this: &mut Reward, stat: Option<&str>, name: &str, slept: bool, terms: &mut [f64; 4]| {
+        let reach = |this: &mut Reward, stat: Option<&str>, name: &str, slept: bool, terms: &mut [f64; 4]| {
             for e in entries {
                 let hit = match (&e.stat, stat) { (Some(s), Some(q)) => s == q && e.any.contains(name), _ => e.event.as_deref() == Some("slept") && slept && stat.is_none() };
                 if hit && !this.done.contains(&e.id) { this.done.insert(e.id.clone()); this.at.push((e.id.clone(), step)); if t.scored.as_ref().map_or(true, |s| s.contains(&e.id)) { terms[2] += t.per_entry; } }

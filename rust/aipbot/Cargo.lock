@@ -7,8 +7,13 @@ name = "aipbot"
 version = "0.1.0"
 dependencies = [
  "aipcore",
+ "forgeaip-sim",
 ]
 
 [[package]]
 name = "aipcore"
+version = "0.1.0"
+
+[[package]]
+name = "forgeaip-sim"
 version = "0.1.0"

@@ -7,8 +7,13 @@
 //! delivers every decoded packet in order, the state changes, the server data of each configuration phase, and the close reason.
 //! Offline mode only (the test servers run `online-mode=false`): an encryption request closes the connection; the cipher would wrap the
 //! stream at [`Wire`] (reader) and in `Shared::write_frame` (writer).
+//!
+//! In-memory transport ([`mem`], docs/proposed/bot-rust/sim.md): an address an in-process server listens on ([`mem::listen`]) is reached
+//! through a byte pipe instead of TCP: the same framing, codec and housekeeping, no reader thread; the server runs the client's side of the
+//! pipe on its own thread ([`mem::Peer::pump`]), so a simulated run is single-threaded and deterministic. Nothing above `net` can tell.
 
 mod md5;
+pub mod mem;
 pub mod syncmatica;
 
 use crate::proto::codec::{Reader, Wr};
@@ -198,8 +203,30 @@ pub struct Stats {
     pub bytes_out: u64,
 }
 
+/// Where a connection's frames go: a socket, or the in-memory pipe of [`mem`].
+enum Stream {
+    Tcp(TcpStream),
+    Mem(Arc<mem::Link>),
+}
+impl Stream {
+    fn write_all(&mut self, b: &[u8]) -> io::Result<()> {
+        match self {
+            Stream::Tcp(s) => s.write_all(b),
+            Stream::Mem(l) => l.to_server(b),
+        }
+    }
+    fn shutdown(&self) {
+        match self {
+            Stream::Tcp(s) => {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+            Stream::Mem(l) => l.client_close(),
+        }
+    }
+}
+
 struct WriterState {
-    stream: TcpStream,
+    stream: Stream,
     threshold: i32,
     /// state of the packets the client may send now
     state: State,
@@ -277,6 +304,9 @@ impl<P: Protocol> Conn<P> {
         hook: Box<dyn LoginPluginHook>,
         channels: Channels,
     ) -> io::Result<Conn<P>> {
+        if let Some(server) = mem::find(&cfg.addr) {
+            return mem::connect(server, cfg, hook, channels);
+        }
         let addr = cfg.addr.to_socket_addrs()?.next().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -288,7 +318,7 @@ impl<P: Protocol> Conn<P> {
         stream.set_read_timeout(Some(cfg.read_timeout))?;
         let shared = Arc::new(Shared {
             w: Mutex::new(WriterState {
-                stream: stream.try_clone()?,
+                stream: Stream::Tcp(stream.try_clone()?),
                 threshold: -1,
                 state: State::Handshaking,
                 buf: Vec::new(),
@@ -298,34 +328,18 @@ impl<P: Protocol> Conn<P> {
         });
         let (tx, rx) = channel();
         let sh = shared.clone();
+        let stack = cfg.stack;
         let thread = thread::Builder::new()
             .name(format!("conn-{}", cfg.name))
-            .stack_size(cfg.stack)
+            .stack_size(stack)
             .spawn(move || {
-                let mut s = Session::<P> {
-                    cfg,
-                    shared: sh.clone(),
-                    tx,
-                    wire: Wire {
-                        r: BufReader::with_capacity(16 * 1024, stream),
-                        threshold: -1,
-                    },
-                    state: State::Handshaking,
-                    hook,
-                    channels,
-                    data: ServerData::default(),
-                    batch_start: None,
-                    batch_avg: 2.0,
-                    batch_weight: 1.0,
-                    pos: (0.0, 0.0, 0.0, 0.0, 0.0),
-                };
+                let r = Box::new(BufReader::with_capacity(16 * 1024, stream));
+                let mut s = Session::<P>::new(cfg, sh, tx, r, hook, channels);
                 let reason = match s.run() {
                     Ok(r) => r,
                     Err(e) => e,
                 };
-                sh.closed.store(true, Ordering::SeqCst);
-                let _ = lock(&sh.w).stream.shutdown(Shutdown::Both);
-                let _ = s.tx.send(Incoming::Closed(reason));
+                s.finish(reason);
             })?;
         Ok(Conn {
             shared,
@@ -352,7 +366,7 @@ impl<P: Protocol> Conn<P> {
     /// Closes the socket (the vanilla client just closes it); the reader thread ends with "closed by client".
     pub fn close(&mut self) {
         self.shared.closed.store(true, Ordering::SeqCst);
-        let _ = lock(&self.shared.w).stream.shutdown(Shutdown::Both);
+        lock(&self.shared.w).stream.shutdown();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -366,7 +380,7 @@ impl<P: Protocol> Drop for Conn<P> {
 
 /// The inbound byte stream: framing and decompression.
 struct Wire {
-    r: BufReader<TcpStream>,
+    r: Box<dyn Read + Send>,
     threshold: i32,
 }
 impl Wire {
@@ -459,6 +473,35 @@ struct Session<P: Protocol> {
 type Flow = Result<String, String>;
 
 impl<P: Protocol> Session<P> {
+    fn new(
+        cfg: Config,
+        shared: Arc<Shared>,
+        tx: Sender<Incoming<P>>,
+        r: Box<dyn Read + Send>,
+        hook: Box<dyn LoginPluginHook>,
+        channels: Channels,
+    ) -> Session<P> {
+        Session {
+            cfg,
+            shared,
+            tx,
+            wire: Wire { r, threshold: -1 },
+            state: State::Handshaking,
+            hook,
+            channels,
+            data: ServerData::default(),
+            batch_start: None,
+            batch_avg: 2.0,
+            batch_weight: 1.0,
+            pos: (0.0, 0.0, 0.0, 0.0, 0.0),
+        }
+    }
+    /// The end of the connection: closed for writers, the socket shut, the reason to the bot.
+    fn finish(&mut self, reason: String) {
+        self.shared.closed.store(true, Ordering::SeqCst);
+        lock(&self.shared.w).stream.shutdown();
+        let _ = self.tx.send(Incoming::Closed(reason));
+    }
     fn out(&self, o: Out<'_>) -> Result<(), String> {
         self.shared
             .write_frame::<P>(&P::make(o))
@@ -481,6 +524,16 @@ impl<P: Protocol> Session<P> {
     }
 
     fn run(&mut self) -> Flow {
+        self.start()?;
+        loop {
+            if let Some(end) = self.step()? {
+                return Ok(end);
+            }
+        }
+    }
+
+    /// The client's first packets: handshake and login_start.
+    fn start(&mut self) -> Result<(), String> {
         lock(&self.shared.w).state = State::Handshaking;
         self.out(Out::Handshake {
             host: &self.cfg.host.clone(),
@@ -493,16 +546,20 @@ impl<P: Protocol> Session<P> {
         self.out(Out::LoginStart {
             name: &name,
             uuid: self.cfg.uuid,
-        })?;
-        loop {
+        })
+    }
+
+    /// One frame: read, decode, housekeeping, delivered. Some(reason) ends the connection.
+    fn step(&mut self) -> Result<Option<String>, String> {
+        {
             if self.shared.closed.load(Ordering::SeqCst) {
-                return Ok("closed by client".into());
+                return Ok(Some("closed by client".into()));
             }
             let (pkt, wire) = match self.wire.frame() {
                 Ok(Some(f)) => f,
                 Ok(None) => return Err("server closed the connection".into()),
                 Err(e) if self.shared.closed.load(Ordering::SeqCst) => {
-                    return Ok(format!("closed by client ({e})"))
+                    return Ok(Some(format!("closed by client ({e})")))
                 }
                 Err(e) => return Err(format!("read: {e}")),
             };
@@ -521,7 +578,7 @@ impl<P: Protocol> Session<P> {
                         error: e.0,
                         body: body.to_vec(),
                     });
-                    continue;
+                    return Ok(None);
                 }
             };
             let pname = P::meta(&p).3;
@@ -535,7 +592,7 @@ impl<P: Protocol> Session<P> {
                 e.2 += body.len() as u64;
             }
             if let Some(end) = self.handle(&p, body)? {
-                return Ok(end);
+                return Ok(Some(end));
             }
             if !matches!(
                 P::event(&p),
@@ -543,12 +600,13 @@ impl<P: Protocol> Session<P> {
             ) || self.state == State::Play
             {
                 if self.tx.send(Incoming::Packet(p)).is_err() {
-                    return Ok("receiver dropped".into());
+                    return Ok(Some("receiver dropped".into()));
                 }
             } else {
                 self.data.registries.push((p, body.to_vec()));
             }
         }
+        Ok(None)
     }
 
     /// The protocol housekeeping of one packet; Some(reason) ends the connection.
@@ -738,7 +796,7 @@ mod tests {
     }
     fn read_frames(s: &mut TcpStream, threshold: i32, n: usize) -> Vec<(i32, Vec<u8>)> {
         let mut w = Wire {
-            r: BufReader::new(s.try_clone().unwrap()),
+            r: Box::new(BufReader::new(s.try_clone().unwrap())),
             threshold,
         };
         (0..n)

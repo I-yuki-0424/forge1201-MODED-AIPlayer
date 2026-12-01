@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 aipcore = { path = "../aipcore" }
+# the simulator's server, linked in-process for the simulated CI (host::sim, docs/proposed/bot-rust/sim.md); std only
+forgeaip-sim = { path = "../../tools/sim" }
 
 [profile.release]
 opt-level = 3

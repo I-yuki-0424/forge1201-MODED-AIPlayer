@@ -8,5 +8,8 @@ pub mod live;
 pub mod rcon;
 pub mod sched;
 pub mod service;
+pub mod sim;
+pub mod sim_front;
+pub mod sim_rcon;
 
 pub use crate::bot::{At, Bot, Kit, Note, Options};

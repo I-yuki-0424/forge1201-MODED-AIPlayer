@@ -2,8 +2,7 @@
 //! line of sight and miss, the creeper's fuse and the explosion's falloff with distance, knockback); how many of which kind appear
 //! is not derived from the game's spawn algorithm but fitted to what the real server showed (SIM-RUST-v1.md section 11: share of
 //! observations with a hostile within 16 blocks, by kind and time of day), so those two constants are the only fitted numbers here.
-use crate::data::Kind;
-use crate::sim::{Ev, Mob, Out, Sim, DAY};
+use crate::sim::{Ev, Mob, Out, Sim};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Atk { Melee, Bow, Fuse }

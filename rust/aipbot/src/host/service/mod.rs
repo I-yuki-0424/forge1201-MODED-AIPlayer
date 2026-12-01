@@ -211,6 +211,12 @@ fn cut(s: &str, n: usize) -> String {
 
 impl Service {
     pub fn new(cfg: Config) -> Result<Arc<Service>, String> {
+        let host = Host::new(cfg.workers);
+        Service::with_host(cfg, host)
+    }
+
+    /// The service over a given scheduler (host::sim hands it one whose bots it drives in lockstep with the simulated server).
+    pub fn with_host(cfg: Config, host: Host) -> Result<Arc<Service>, String> {
         let reg = Arc::new(Registry::try_vanilla()?);
         let kit = Arc::new(Kit::new(reg.clone())?);
         let shared = Arc::new(Shared::with_vanilla(reg));
@@ -221,7 +227,6 @@ impl Service {
             Sites::new(&[]),
             TempBlocks::from_env(std::env::var("TEMP_BLOCK").ok().as_deref()),
         );
-        let host = Host::new(cfg.workers);
         let clocks = host.clocks;
         let roster: Arc<Mutex<Vec<Arc<Ctl>>>> = Arc::new(Mutex::new(Vec::new()));
         {
