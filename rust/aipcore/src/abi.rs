@@ -105,12 +105,18 @@ pub fn table(h: u32) -> Option<std::rc::Rc<Table>> {
     TABLES.with(|t| t.borrow().get(h).cloned())
 }
 
-/// The bot's world in JS.
+/// The bot's world in JS, or a mirror of it when the id has `mirror::BIT`.
 #[derive(Clone, Copy)]
 pub struct HostWorld(pub u32);
 impl World for HostWorld {
     #[inline]
     fn state(&mut self, x: i32, y: i32, z: i32) -> Option<u32> {
+        // a mirror's id (mirror.rs): read it in Rust; a missing or busy mirror falls through to host_state, which JS answers from the bot
+        if self.0 & crate::mirror::BIT != 0 {
+            if let Some(v) = crate::mirror::read(self.0, x, y, z) {
+                return v;
+            }
+        }
         let s = unsafe { host_state(self.0, x, y, z) };
         if s < 0 {
             None
