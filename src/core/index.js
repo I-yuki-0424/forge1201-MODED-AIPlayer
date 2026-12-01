@@ -55,8 +55,10 @@ function enabled(part, bot) {
     return want && !!wasm();
 }
 
-function mem() { return inst.exports.memory.buffer; }
+// (every helper loads the wasm first: a caller may start with table() or f64in(); NATIVE physics did and crashed on a null instance)
+function mem() { if (!wasm()) throw new Error(`core: wasm not loaded (${stats.loadError})`); return inst.exports.memory.buffer; }
 function put(Type, arr) {
+    mem();
     const n = arr.length, bytes = n * Type.BYTES_PER_ELEMENT, p = inst.exports.alloc(bytes);
     new Type(mem(), p, n).set(arr);
     return [p, n, bytes];
@@ -100,6 +102,7 @@ function mirrorOf(bot) { return require('./mirror').attach(bot); }
 function rules(fns) { return slot(ctxs, fns); }
 function release(ctx) { if (ctx > 0) ctxs[ctx] = null; }
 
-function table(registry) { return require('./table').handle(registry); }
+let T = null;          // src/core/table.js, required once (it requires this module)
+function table(registry) { if (!wasm()) throw new Error(`core: wasm not loaded (${stats.loadError})`); return (T || (T = require('./table'))).handle(registry); }
 
 module.exports = { ABI, PARTS, ACCEPTED, stats, enabled, wasm, call, f64in, u32in, i32in, free, out, world, dropWorld, worldOf, hostWorldOf, mirrorOf, hosts, rules, release, table, _reset: () => { inst = null; tried = false; } };

@@ -77,6 +77,9 @@ function attach(bot) {
     const had = M.get(bot);
     if (had) return had.dead ? 0 : had.wid;
     if (!core.wasm()) return 0;
+    // only a bot whose chunk store the mirror can follow: a prismarine-world (its columns) under an emitter of mineflayer's world events; a test bot with a
+    // hand-made getColumnAt would mirror nothing and every read would say 'not loaded' (CORE_RUST=1 broke the physics and nav tests that way)
+    if (!bot || typeof bot.prependListener !== 'function' || !bot.world || !bot.world.async || !bot.world.async.columns) return 0;
     const h = core.call('mirror_new'), wid = (h | BIT) >>> 0;
     core.hosts.set(wid, (x, y, z) => { const s = FB.stateId(bot, x, y, z); return s === undefined ? null : s; });
     const m = { h, wid };
