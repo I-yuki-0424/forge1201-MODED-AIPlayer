@@ -128,7 +128,7 @@ pub fn num_str(x: f64) -> String {
         return "0".into();
     }
     let a = x.abs();
-    if (1e-7..1e21).contains(&a) {
+    if (1e-6..1e21).contains(&a) {
         if x.fract() == 0.0 && a < 9.007_199_254_740_992e15 {
             return format!("{}", x as i64);
         }
