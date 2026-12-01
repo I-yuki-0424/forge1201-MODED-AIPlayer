@@ -88,13 +88,18 @@ function ahead(w, c, dir) {
     return { open: open / n, water: water / n, wall: wall / n, rise: open ? rise / open / 3 : 0 };
 }
 
-/** The Dijkstra reach of the path calculator around the bot: a Map 'x,y,z' -> cost, and whether the search ran to the end (not cut by its node budget). */
-async function reachMap(w, here, { maxNodes = 2500, radius = 32 } = {}) {
-    const r = await reachableAsync(w, here, { maxNodes, radius }), m = new Map();       // sliced: 2,500 cells in one go froze the other bots for tens of milliseconds
+const REACH = { maxNodes: 2500, radius: 32 };
+/** The path calculator's raw reach around the bot (sliced: 2,500 cells in one go froze the other bots for tens of milliseconds). */
+const reachRaw = (w, here, { maxNodes = REACH.maxNodes, radius = REACH.radius } = {}) => reachableAsync(w, here, { maxNodes, radius });
+
+/** The Dijkstra reach as a Map 'x,y,z' -> cost, and whether the search ran to the end (not cut by its node budget), from the raw result. */
+function reachFrom(r, { maxNodes = REACH.maxNodes, radius = REACH.radius } = {}) {
+    const m = new Map();
     for (const [x, y, z, c] of r.cells) m.set(`${x},${y},${z}`, c);
     return { cost: m, complete: r.cells.length < maxNodes, nodes: r.cells.length, radius, path: r.path };
 }
 
+async function reachMap(w, here, o = {}) { return reachFrom(await reachRaw(w, here, o), o); }
 
 /**
  * Frontier cells: the cells of the path calculator's own reach that gain most toward the arrival point (3-D when the level is known), at least 4 blocks apart. They are reached by
@@ -118,4 +123,4 @@ function frontierCandidates(reach, here, to, ty, k = 8) {
     return out;
 }
 
-module.exports = { frontierCandidates, stands, chunkStep, exitCandidates, waypointCandidates, waypointCount, ahead, reachMap, chunkOf, ckey, hd, MAX_K, WP_EVERY };
+module.exports = { reachRaw, reachFrom, REACH, frontierCandidates, stands, chunkStep, exitCandidates, waypointCandidates, waypointCount, ahead, reachMap, chunkOf, ckey, hd, MAX_K, WP_EVERY };

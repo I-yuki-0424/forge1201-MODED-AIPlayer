@@ -7,8 +7,8 @@
 const fs = require('fs');
 const path = require('path');
 const C = require('./candidates');
-const F = require('./features');
 const P = require('./policy');
+const { decide } = require('./decision');
 
 const VIA = 10, NEAR = 3, MAX_DECISIONS = 120, PATIENCE = 8, GAIN = 2, MAX_FAILS_ROW = 4;
 const FATAL = new Set(['died', 'disconnected', 'cancelled']);
@@ -59,26 +59,14 @@ async function route(env, to, o = {}) {
             return out({ ok: true, legs, walked: Math.round(C.hd(start, env.here())) });
         }
         const here0 = env.here();
-        const t0 = now();
         const inDest = C.chunkOf(here.x) === C.chunkOf(to.x) && C.chunkOf(here.z) === C.chunkOf(to.z);
         const d3 = ty === null ? d : Math.hypot(d, ty - here.y);                       // the straight-line distance to the arrival point: one waypoint per 3 blocks of it, rounded down
         if (inDest && !wp) wp = { left: C.waypointCount(d3), n: C.waypointCount(d3) };
-        let cands;
-        if (inDest) {
-            const exact = wp.left <= 1 && ty !== null && env.w.kindAt(to.x, ty, to.z) !== 'unknown' && C.stands(env.w, to.x, to.z, ty, ty).length;
-            cands = exact ? [{ x: to.x, y: ty, z: to.z, side: 'wp', dir: [0, 0], diag: 0, off: 0 }] : C.waypointCandidates(env.w, here, to, wp.left <= 1 ? 1 : 1 / (wp.left + 1), { ty });
-        } else cands = C.exitCandidates(env.w, here, to, { back: stalls >= 2 || !!o.back, ty });
-        if (!inDest && !cands.length) cands = C.exitCandidates(env.w, here, to, { back: true, ty });
-        if (inDest && !cands.length) cands = C.exitCandidates(env.w, here, to, { back: true, ty });
-        if (!cands.length) return fail(last ? last.reason : 'unreachable', { ...(last && last.detail ? last.detail : {}), why: 'no cell to stand on at the border of the chunk toward the target' });
-        const reach = await C.reachMap(env.w, here); st.reachNodes += reach.nodes;
-        if (!o.noFrontier && (!inDest || (ty !== null && Math.abs(ty - here.y) > 6))) { const have = new Set(cands.map((q) => `${q.x},${q.y},${q.z}`)); for (const q of C.frontierCandidates(reach, here, to, ty)) if (!have.has(`${q.x},${q.y},${q.z}`)) cands.push(q); }
-        const built = F.build({ w: env.w, here, to, ty, cands, reach, mem, legs, stalls, failsLeg: failsRow, wp: inDest });
-        st.prepMs += now() - t0;
-        const t1 = now(), sc = P.scores(model, built.feat, built.ctx, built.cands.length), pick = P.argmax(sc), dt = now() - t1;
-        st.thinkMs += dt; st.thinkMaxMs = Math.max(st.thinkMaxMs, dt); st.decisions++;
-        const c = built.cands[pick];
-        if (o.onDecision) { try { o.onDecision({ here, to, cand: c, mode: inDest ? 'wp' : 'exit', k: built.cands.length, score: sc[pick] }); } catch (_) { /* a log must not stop a walk */ } }
+        const dec = await decide(env, { here, to, ty, inDest, wp, stalls, back: stalls >= 2 || !!o.back, noFrontier: !!o.noFrontier, legs, failsLeg: failsRow, mem }, model);
+        if (dec.none) return fail(last ? last.reason : 'unreachable', { ...(last && last.detail ? last.detail : {}), why: 'no cell to stand on at the border of the chunk toward the target' });
+        const reach = dec.reach, c = dec.c;
+        st.reachNodes += reach.nodes; st.prepMs += dec.prepMs; st.thinkMs += dec.thinkMs; st.thinkMaxMs = Math.max(st.thinkMaxMs, dec.thinkMs); st.decisions++;
+        if (o.onDecision) { try { o.onDecision({ here, to, cand: c, mode: inDest ? 'wp' : 'exit', k: dec.k, score: dec.score }); } catch (_) { /* a log must not stop a walk */ } }
         const t2 = now();
         let r = await env.exec('move_to', { x: c.x, y: c.y, z: c.z });
         // The planner's own search reached this cell, but the walk's search (guided by the straight line, 6,000 cells) did not find it: walk the way the reach search found, in stretches of VIA cells.

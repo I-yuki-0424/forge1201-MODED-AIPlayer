@@ -346,7 +346,7 @@ function botEnv(bot, { cancel = { cancelled: false }, rcon = null, avoid = null,
             let r;
             if (!!router && router() !== false) {
                 const t0 = ms(); let q;
-                try { q = await rt.route({ exec: envObj.exec, here: envObj.here, w, cancel: unitCancel, wrongDim: envObj.wrongDim }, t, o); }
+                try { q = await rt.route({ exec: envObj.exec, here: envObj.here, w, bot, cancel: unitCancel, wrongDim: envObj.wrongDim }, t, o); }
                 catch (e) { q = { ok: false, reason: 'internal', detail: { message: String((e && e.message) || e).slice(0, 120) } }; }
                 st.record('router', q, ms() - t0);
                 { const rr = q.route || {}; brain.record({ kind: 'expert', name: 'route', bot: bot.username, cid: o && o.cid, ok: !!q.ok, reason: q.reason, ms: ms() - t0, detail: { to: [t.x, t.z], legs: q.legs, decisions: rr.decisions, moveFails: rr.fails, thinkMs: rr.thinkMs, prepMs: rr.prepMs, execMs: rr.execMs, why: q.detail && q.detail.why } }); }

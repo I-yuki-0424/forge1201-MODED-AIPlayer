@@ -30,6 +30,12 @@ pub const W_PARTIAL: u64 = 1 << 37; //     kindOf 'partial'
 pub const W_INTERACTIVE: u64 = 1 << 38;
 pub const NAV_FALLING: u64 = 1 << 39;
 
+// --- route / stack (44..48): the walking kinds src/skills/world.js `kindOf` gives a state (the routers read cells by kind), and its INTERACTIVE rule
+pub const R_PASS: u64 = 1 << 44; //        kind 'air' or 'climb': a body passes through
+pub const R_SOLID: u64 = 1 << 45; //       kind 'solid'
+pub const R_WATER: u64 = 1 << 46; //       kind 'water'
+pub const R_INTERACTIVE: u64 = 1 << 47; // isInteractive(name)
+
 // --- physics / dig (48..56)
 // --- spare (56..64)
 
@@ -56,6 +62,10 @@ pub const NAMES: &[(&str, u64)] = &[
     ("W_PARTIAL", W_PARTIAL),
     ("W_INTERACTIVE", W_INTERACTIVE),
     ("NAV_FALLING", NAV_FALLING),
+    ("R_PASS", R_PASS),
+    ("R_SOLID", R_SOLID),
+    ("R_WATER", R_WATER),
+    ("R_INTERACTIVE", R_INTERACTIVE),
 ];
 
 /// Number columns per state (f64). 0 and 1 are common; each module owns two.
