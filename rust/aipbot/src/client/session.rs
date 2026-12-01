@@ -1,7 +1,7 @@
 //! `client::Session`: one bot's connection, its Registry, its place in the shared world store and its [`State`]; it decodes nothing
 //! itself (net delivers decoded packets) and dispatches each play packet once (hooks::route). docs/proposed/bot-rust/client.md.
 
-use super::hooks::{self, ActHook, InvHook, NoHook};
+use super::hooks::{self, ActHook, InvHook, NoHook, View};
 use super::state::{Duty, State};
 use crate::data::{Registry, RegistryData, TagSet};
 use crate::net::{Channels, Config, Conn, Incoming, LoginPluginHook, ServerData};
@@ -136,6 +136,8 @@ pub struct Session {
     act: Box<dyn ActHook>,
     scratch: Vec<u8>,
     pub counts: Counts,
+    /// a fork ([`Session::fork`]): reads the world its original writes, never writes or leaves it
+    follower: bool,
 }
 
 impl Session {
@@ -161,6 +163,29 @@ impl Session {
             act: Box::new(NoHook),
             scratch: Vec::new(),
             counts: Counts::default(),
+            follower: false,
+        }
+    }
+
+    /// An offline copy of this session's client state that reads the same world (same bot id) but never writes it: the L4 replay forks
+    /// the recorded bot at a command's start and drives the copy alongside it (rec::l4); the original keeps writing the world from the
+    /// same recorded packets. The fork has no connection and no hooks of its own.
+    pub fn fork(&self) -> Session {
+        Session {
+            bot: self.bot,
+            server: self.server.clone(),
+            shared: self.shared.clone(),
+            conn: None,
+            reg: self.reg.clone(),
+            world: self.world.clone(),
+            dim: self.dim.clone(),
+            phase: self.phase,
+            state: self.state.clone(),
+            inv: Box::new(NoHook),
+            act: Box::new(NoHook),
+            scratch: Vec::new(),
+            counts: self.counts,
+            follower: true,
         }
     }
 
@@ -200,18 +225,14 @@ impl Session {
         self.state.heap_bytes() + self.scratch.capacity()
     }
 
-    /// Drains what the connection delivered since the last call, in order, then writes the duties (respawn). Returns the number of
-    /// items handled. Call once per tick.
+    /// Drains what the connection delivered since the last call, in order (the Session's own hooks; what they answer is sent in
+    /// order), then writes the duties (respawn). Returns the number of items handled. Call once per tick. A host `Bot` drains with
+    /// [`Session::recv`] and [`Session::feed_with`] instead.
     pub fn poll(&mut self) -> usize {
-        let mut items = Vec::new();
-        if let Some(c) = &self.conn {
-            while let Ok(i) = c.rx.try_recv() {
-                items.push(i);
-            }
-        }
-        let n = items.len();
-        for i in items {
+        let mut n = 0;
+        while let Some(i) = self.recv() {
             self.feed(i);
+            n += 1;
         }
         if self.conn.is_some() {
             for d in self.state.take_duties() {
@@ -221,10 +242,23 @@ impl Session {
         n
     }
 
+    /// The next item the connection delivered, if any (never blocks).
+    pub fn recv(&mut self) -> Option<Incoming<V767>> {
+        self.conn.as_ref().and_then(|c| c.rx.try_recv().ok())
+    }
+    /// The next item, waiting at most `d` (a host thread that has nothing else due).
+    pub fn recv_timeout(&mut self, d: std::time::Duration) -> Option<Incoming<V767>> {
+        self.conn.as_ref().and_then(|c| c.rx.recv_timeout(d).ok())
+    }
+
     /// Sends a play packet (an error when not connected or not in play).
     pub fn send(&self, p: &play_s::Packet) -> std::io::Result<()> {
+        self.send_owned(p.clone())
+    }
+    /// [`Session::send`] of a packet the caller gives up.
+    pub fn send_owned(&self, p: play_s::Packet) -> std::io::Result<()> {
         match &self.conn {
-            Some(c) => c.send(&Packet::PlayS(p.clone())),
+            Some(c) => c.send(&Packet::PlayS(p)),
             None => Err(std::io::Error::new(
                 std::io::ErrorKind::NotConnected,
                 "offline session",
@@ -232,10 +266,31 @@ impl Session {
         }
     }
 
-    /// One item from the connection (or from a recorded stream), in arrival order.
+    /// One item from the connection (or from a recorded stream), in arrival order, through the Session's own hooks; what they answer
+    /// is sent at once, in order (dropped when offline).
     pub fn feed(&mut self, inc: Incoming<V767>) {
+        let mut inv = std::mem::replace(&mut self.inv, Box::new(NoHook));
+        let mut act = std::mem::replace(&mut self.act, Box::new(NoHook));
+        let mut out = Vec::new();
+        self.feed_with(inc, inv.as_mut(), act.as_mut(), &mut out);
+        self.inv = inv;
+        self.act = act;
+        for p in out {
+            let _ = self.send_owned(p);
+        }
+    }
+
+    /// One item through hooks the caller holds (the host's `Bot`: its inventory and its body); what they answer is appended to `out`
+    /// in the order they wrote it, for the caller to send.
+    pub fn feed_with(
+        &mut self,
+        inc: Incoming<V767>,
+        inv: &mut dyn InvHook,
+        act: &mut dyn ActHook,
+        out: &mut Vec<play_s::Packet>,
+    ) {
         match inc {
-            Incoming::Packet(p) => self.packet(&p),
+            Incoming::Packet(p) => self.packet_with(&p, inv, act, out),
             Incoming::State(s) => self.phase = s,
             Incoming::Configured(d) => self.reg = self.shared.registry_for(&d),
             Incoming::Closed(reason) => {
@@ -246,20 +301,36 @@ impl Session {
         }
     }
 
-    /// One decoded packet.
+    /// One decoded packet (the Session's own hooks; answers are sent).
     pub fn packet(&mut self, p: &Packet) {
+        self.feed(Incoming::Packet(p.clone()));
+    }
+
+    fn packet_with(
+        &mut self,
+        p: &Packet,
+        inv: &mut dyn InvHook,
+        act: &mut dyn ActHook,
+        out: &mut Vec<play_s::Packet>,
+    ) {
         self.counts.packets += 1;
         match p {
             Packet::LogiC(logi_c::Packet::Success(s)) => self.state.username = s.username.clone(),
             Packet::ConfC(conf_c::Packet::CustomPayload(c)) => {
                 self.state.custom_payload(&c.channel, &c.data)
             }
-            Packet::PlayC(p) => self.play(p),
+            Packet::PlayC(p) => self.play(p, inv, act, out),
             _ => {}
         }
     }
 
-    fn play(&mut self, p: &play_c::Packet) {
+    fn play(
+        &mut self,
+        p: &play_c::Packet,
+        inv: &mut dyn InvHook,
+        act: &mut dyn ActHook,
+        out: &mut Vec<play_s::Packet>,
+    ) {
         let r = hooks::route(p, self.state.me);
         // blocks.js (loaded before entities.js and game.js): the world switch of login / respawn
         match p {
@@ -275,7 +346,9 @@ impl Session {
                         self.dim.as_ref().map(|d| d.1.as_str()) == Some(w.name.as_str());
                     self.dim = Some((w.dimension, w.name.clone()));
                     if same_name {
-                        self.shared.worlds.reset(self.bot);
+                        if !self.follower {
+                            self.shared.worlds.reset(self.bot);
+                        }
                     } else {
                         self.enter(w.dimension, &w.name);
                     }
@@ -289,11 +362,19 @@ impl Session {
         if r.state {
             self.state.apply(p, &self.reg);
         }
-        if r.inv {
-            self.inv.packet(p);
-        }
-        if r.act {
-            self.act.packet(p);
+        if r.inv || r.act {
+            let v = View {
+                bot: self.bot,
+                state: &self.state,
+                reg: &self.reg,
+                world: self.world.as_ref(),
+            };
+            if r.inv {
+                inv.packet(p, &v, out);
+            }
+            if r.act {
+                act.packet(p, &v, out);
+            }
         }
     }
 
@@ -321,6 +402,11 @@ impl Session {
     }
 
     fn enter(&mut self, dim_type: i32, name: &str) {
+        if self.follower {
+            // the original enters; the fork reads the world it entered
+            self.world = self.shared.worlds.get(&self.server, name);
+            return;
+        }
         let dim = self.dim_of(dim_type);
         // Err: a world of that name with another shape exists; the bot is not in it (its world packets count as orphans)
         self.world = self
@@ -331,7 +417,9 @@ impl Session {
     }
 
     fn leave(&mut self) {
-        self.shared.worlds.leave(self.bot);
+        if !self.follower {
+            self.shared.worlds.leave(self.bot);
+        }
         self.world = None;
     }
 
@@ -340,6 +428,9 @@ impl Session {
             self.counts.world_orphans += 1;
             return;
         };
+        if self.follower {
+            return;
+        }
         let bot = self.bot;
         let mut buf = std::mem::take(&mut self.scratch);
         buf.clear();
@@ -403,7 +494,9 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.shared.worlds.leave(self.bot);
+        if !self.follower {
+            self.shared.worlds.leave(self.bot);
+        }
     }
 }
 

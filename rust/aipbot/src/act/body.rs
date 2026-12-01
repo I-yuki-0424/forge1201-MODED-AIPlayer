@@ -63,6 +63,8 @@ pub struct Ticked {
     pub stepped: bool,
     /// the fall guard held the body back in this step
     pub guarded: bool,
+    /// the position update is due (the second half of the tick, [`Body::tick_update`])
+    pub update: bool,
 }
 
 /// One bot's body. Created at the play `login` ([`Body::login`]); fed the packets it owns ([`Body::packet`]); ticked at the server's rate.
@@ -393,6 +395,23 @@ impl Body {
         facts: &Facts,
         out: &mut Vec<Out>,
     ) -> Ticked {
+        let r = self.tick_step(reg, table, world, facts, out);
+        if r.update {
+            self.tick_update(clock, out);
+        }
+        r
+    }
+
+    /// The first half of [`Body::tick`]: the step. mineflayer emits `physicsTick` here, and its synchronous listeners (reflexes, the
+    /// recorder) run before the second half, [`Body::tick_update`], which the caller runs when `update` is set.
+    pub fn tick_step<W: World>(
+        &mut self,
+        reg: &Registry,
+        table: &Table,
+        world: &mut W,
+        facts: &Facts,
+        out: &mut Vec<Out>,
+    ) -> Ticked {
         let mut r = Ticked::default();
         if !self.playing || !self.entity.pos[0].is_finite() {
             return r;
@@ -412,10 +431,15 @@ impl Body {
             r.guarded = self.step(reg, table, world, facts, out);
             r.stepped = true;
         }
+        r.update = self.should_use_physics;
+        r
+    }
+
+    /// The second half of [`Body::tick`]: physics.js `updatePosition` (after the `physicsTick` listeners).
+    pub fn tick_update(&mut self, clock: &Clock, out: &mut Vec<Out>) {
         if self.should_use_physics {
             self.update_position(clock.now, out);
         }
-        r
     }
 
     /// simulatePlayer as wrapped on a work bot: the fall guard around the sprint notice around the native step.

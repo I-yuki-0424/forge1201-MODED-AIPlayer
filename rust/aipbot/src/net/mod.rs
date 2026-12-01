@@ -52,7 +52,11 @@ pub struct Config {
     pub known_packs: KnownPacksReply,
     /// `minecraft:brand` sent on the play `login` (mineflayer sends "vanilla"); None sends none
     pub brand: Option<String>,
-    /// answer a teleport with a position_look as mineflayer's physics does (true for a client without its own physics, like the probe)
+    /// answer a server teleport (`position`) with teleport_confirm here, on the reader thread (true: the probe, a client without a body).
+    /// A bot sets it false: its body (act::Body) owns the confirm and the position_look after it, in its packet order, and holds both back
+    /// after a death as mineflayer does (docs/proposed/bot-rust/bot.md)
+    pub confirm_teleport: bool,
+    /// with `confirm_teleport`: also answer with a position_look as mineflayer's physics does (a client without its own physics, like the probe)
     pub echo_teleport: bool,
     pub connect_timeout: Duration,
     /// no bytes for this long closes the connection (minecraft-protocol: 30 s without keep-alive)
@@ -80,6 +84,7 @@ impl Config {
             info_play: Some(ClientInfo::mineflayer_default()),
             known_packs: KnownPacksReply::Empty,
             brand: Some("vanilla".into()),
+            confirm_teleport: true,
             echo_teleport: false,
             connect_timeout: Duration::from_secs(10),
             read_timeout: Duration::from_secs(30),
@@ -135,6 +140,19 @@ pub struct ServerData<P: Protocol> {
     pub known_packs: Vec<KnownPack>,
     pub brand: Option<String>,
     pub channels: Vec<String>,
+}
+impl<P: Protocol> Clone for ServerData<P>
+where
+    P::Packet: Clone,
+{
+    fn clone(&self) -> Self {
+        ServerData {
+            registries: self.registries.clone(),
+            known_packs: self.known_packs.clone(),
+            brand: self.brand.clone(),
+            channels: self.channels.clone(),
+        }
+    }
 }
 impl<P: Protocol> Default for ServerData<P> {
     fn default() -> Self {
@@ -609,6 +627,9 @@ impl<P: Protocol> Session<P> {
                 pitch,
                 flags,
             } => {
+                if !self.cfg.confirm_teleport {
+                    return Ok(None);
+                }
                 self.out(Out::TeleportConfirm(id))?;
                 let o = self.pos;
                 let rel = |bit: i32, base: f64, v: f64| if flags & bit != 0 { base + v } else { v };
@@ -733,6 +754,16 @@ mod tests {
     /// keep-alive, then play with a teleport and a chunk batch. Checks every answer of the client.
     #[test]
     fn login_configuration_play_against_a_scripted_server() {
+        scripted(true);
+    }
+
+    /// A bot's connection (`confirm_teleport` off): net leaves the teleport to the body and answers only the chunk batch.
+    #[test]
+    fn a_bot_connection_leaves_the_teleport_to_the_body() {
+        scripted(false);
+    }
+
+    fn scripted(confirm: bool) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap().to_string();
         let server = std::thread::spawn(move || {
@@ -791,17 +822,21 @@ mod tests {
             s.write_all(&frame(256, 0x40, &b)).unwrap(); // position
             s.write_all(&frame(256, 0x0d, &[])).unwrap(); // chunk_batch_start
             s.write_all(&frame(256, 0x0c, &[4])).unwrap(); // chunk_batch_finished(4)
-            let f = read_frames(&mut s, 256, 3);
-            assert_eq!(f[0], (0x00, vec![5])); // teleport_confirm
-            assert_eq!(f[1].0, 0x1b); // position_look (echo on)
-            assert_eq!(f[2].0, 0x08); // chunk_batch_received
-            let cpt = f32::from_be_bytes(f[2].1[..4].try_into().unwrap());
+            let f = read_frames(&mut s, 256, if confirm { 3 } else { 1 });
+            if confirm {
+                assert_eq!(f[0], (0x00, vec![5])); // teleport_confirm
+                assert_eq!(f[1].0, 0x1b); // position_look (echo on)
+            }
+            let last = &f[f.len() - 1];
+            assert_eq!(last.0, 0x08); // chunk_batch_received
+            let cpt = f32::from_be_bytes(last.1[..4].try_into().unwrap());
             assert!(
                 cpt > 2.0 && cpt <= 7.0 / (2.0 / 3.0) + 0.01,
                 "chunks per tick {cpt}"
             );
         });
         let mut cfg = Config::offline(&addr, "bot");
+        cfg.confirm_teleport = confirm;
         cfg.echo_teleport = true;
         let mut c =
             Conn::<V767>::connect(cfg, Box::new(NotUnderstood), Channels::default()).unwrap();

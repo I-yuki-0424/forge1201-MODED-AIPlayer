@@ -39,7 +39,7 @@ pub struct Stats {
 }
 
 /// Feeds recorded inbound packets to a Session as `net` would.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Feeder {
     data: Option<ServerData<V767>>,
 }
@@ -52,8 +52,13 @@ impl Feeder {
     /// One recorded `in` (or `bad`: minecraft-protocol could not parse it; the Rust codec may) into the Session. Returns false when
     /// it did not decode.
     pub fn inbound(&mut self, s: &mut Session, p: &Rec) -> bool {
+        self.inbound_to(p, &mut |i| s.feed(i))
+    }
+
+    /// [`Feeder::inbound`] into any receiver of what net would deliver (the host's `Bot::feed`).
+    pub fn inbound_to(&mut self, p: &Rec, s: &mut dyn FnMut(Incoming<V767>)) -> bool {
         let Some(st) = State::from_name(&p.state) else {
-            s.feed(Incoming::Bad {
+            s(Incoming::Bad {
                 state: State::Handshaking,
                 id: p.id,
                 error: format!("unknown state {}", p.state),
@@ -64,7 +69,7 @@ impl Feeder {
         let pk = match V767::decode(st, Dir::ToClient, p.id, &p.body) {
             Ok(pk) => pk,
             Err(e) => {
-                s.feed(Incoming::Bad {
+                s(Incoming::Bad {
                     state: st,
                     id: p.id,
                     error: e.0,
@@ -76,16 +81,16 @@ impl Feeder {
         // net::Session::run / handle: state changes first, then the packet itself (unless it is server data of the configuration phase)
         match &pk {
             Packet::LogiC(logi_c::Packet::Success(_)) => {
-                s.feed(Incoming::State(State::Configuration));
+                s(Incoming::State(State::Configuration));
                 self.data = Some(ServerData::default());
             }
             Packet::ConfC(conf_c::Packet::FinishConfiguration(_)) => {
-                s.feed(Incoming::State(State::Play));
+                s(Incoming::State(State::Play));
                 let d = self.data.take().unwrap_or_default();
-                s.feed(Incoming::Configured(Box::new(d)));
+                s(Incoming::Configured(Box::new(d)));
             }
             Packet::PlayC(play_c::Packet::StartConfiguration(_)) => {
-                s.feed(Incoming::State(State::Configuration));
+                s(Incoming::State(State::Configuration));
                 self.data = Some(ServerData::default());
             }
             _ => {}
@@ -110,9 +115,9 @@ impl Feeder {
                         version: x.version.clone(),
                     })
                     .collect();
-                s.feed(Incoming::Packet(pk));
+                s(Incoming::Packet(pk));
             }
-            _ => s.feed(Incoming::Packet(pk)),
+            _ => s(Incoming::Packet(pk)),
         }
         true
     }

@@ -303,6 +303,8 @@ struct Replay<'a> {
     last_tick: String,
     t0: f64,
     scale: f64,
+    /// a tick's position update not run yet (`resolve_update`)
+    pending_update: Option<Clock>,
 }
 
 impl<'a> Replay<'a> {
@@ -799,6 +801,7 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
         last_tick: "before the first tick".into(),
         t0: 0.0,
         scale: 1.0,
+        pending_update: None,
     };
     let mut exact = HashMap::new();
     let (mut integ, mut integ_t) = (0.0f64, 0.0f64);
@@ -827,6 +830,7 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
             now: offset.map_or(0.0, |o| o + integ),
             wall: rp.t0 + t,
         };
+        resolve_update(&mut rp, &ev);
         match ev {
             Event::Hello(h) => {
                 rp.r.format = h.format;
@@ -896,6 +900,11 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
             Event::Tick(tk) => tick(&mut rp, &tk, &exact, integ, &mut offset)?,
             _ => {}
         }
+    }
+    if let Some(c) = rp.pending_update.take() {
+        let mut out = Vec::new();
+        rp.body.tick_update(&c, &mut out);
+        rp.emit(&mut out, "update");
     }
     rp.drain();
     for (g, exp) in &rp.expect {
@@ -1006,9 +1015,13 @@ fn tick(
             return Err(format!("tick k={} before any world", tk.k));
         };
         let mut view = rp.overlay.over(snap);
-        body.tick(&clock, rp.s.reg, rp.s.table, &mut view, &facts, &mut out)
+        body.tick_step(rp.s.reg, rp.s.table, &mut view, &facts, &mut out)
     };
     rp.body = body;
+    // the position update runs after mineflayer's `physicsTick` listeners: see `resolve_update`
+    if ticked.update {
+        rp.pending_update = Some(clock);
+    }
     if ticked.guarded {
         rp.r.guard_stops += 1;
     }
@@ -1051,6 +1064,33 @@ fn tick(
     Ok(())
 }
 
+/// mineflayer's tickPhysics: step, `physicsTick` (its synchronous listeners: reflexes that look, press keys or call helpers at once), then
+/// updatePosition. The update of a tick waits: an input event (ctl, look, call) or a body packet of another group goes before it while the
+/// update has a packet to send (that packet then follows in the recording), otherwise the update runs first; any other event runs it
+/// (the same rule as rust/aipbot/src/rec/follow.rs).
+fn resolve_update(rp: &mut Replay, ev: &Event) {
+    let Some(c) = rp.pending_update else { return };
+    let before = match ev {
+        Event::Other { kind, .. } if rp.f3 && matches!(kind.as_str(), "ctl" | "look" | "call") => {
+            let mut b = rp.body.clone();
+            let mut o = Vec::new();
+            b.tick_update(&c, &mut o);
+            !o.is_empty()
+        }
+        Event::Out(p) => {
+            p.state == "play"
+                && group(&p.name, Some(&p.obj), rp.f3).is_some_and(|g| g != "movement")
+        }
+        _ => false,
+    };
+    if !before {
+        rp.pending_update = None;
+        let mut out = Vec::new();
+        rp.body.tick_update(&c, &mut out);
+        rp.emit(&mut out, "update");
+    }
+}
+
 fn files(root: &Path) -> Vec<PathBuf> {
     let filter: Vec<String> = std::env::var("AIPBOT_L2_RUNS")
         .unwrap_or_default()
@@ -1084,7 +1124,7 @@ fn files(root: &Path) -> Vec<PathBuf> {
 
 /// FORMAT 3 files with a known divergence of the ORACLE (file, last tick it may span, why), docs/proposed/bot-rust/act.md section 3.2: the JS bot's
 /// physics world missed blocks the server had sent, the server corrected it with teleports; the Rust body follows the packets.
-const KNOWN: [(&str, u64, &str); 2] = [
+const KNOWN: [(&str, u64, &str); 3] = [
     (
         "corpus-1201-2234-place_b/Bld9",
         3038,
@@ -1094,6 +1134,11 @@ const KNOWN: [(&str, u64, &str); 2] = [
         "corpus-1201-2300-ironfarm/Bd9b.evl",
         156,
         "the same at the first join: JS falls from its spawn platform at tick 2, the server teleports it back; Rust stands",
+    ),
+    (
+        "corpus-1202-0000-move_a/MvN8.evl",
+        1304,
+        "the same, one tick: 2 ticks after a server teleport to (-3.5, 68, -0.5) JS falls (no world change on the wire), the server teleports it back at 80001 ms; Rust stands (bot.md section 3)",
     ),
 ];
 
