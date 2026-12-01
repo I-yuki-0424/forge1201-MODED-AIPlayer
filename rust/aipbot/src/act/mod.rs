@@ -20,6 +20,7 @@ pub mod digger;
 pub mod facts;
 pub mod fallguard;
 pub mod inputs;
+pub mod jsmath;
 pub mod overlay;
 pub mod physics;
 

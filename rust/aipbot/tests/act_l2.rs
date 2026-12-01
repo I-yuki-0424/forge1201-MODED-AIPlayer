@@ -82,9 +82,12 @@ struct Report {
     format: i64,
     ticks: u64,
     state_bad: u64,
+    /// the ticks of the mismatches: first and last k
+    state_span: Option<(u64, u64)>,
     first_state: Option<String>,
     packets: u64,
     by_group: BTreeMap<&'static str, u64>,
+    bad_by_group: BTreeMap<&'static str, u64>,
     first_packet: Option<(f64, String)>,
     clock_ambiguous: u64,
     unstepped: u64,
@@ -331,7 +334,8 @@ impl<'a> Replay<'a> {
                 let (eb, ectx, et) = exp.pop_front().unwrap_or_default();
                 let (gb, gctx) = got.pop_front().unwrap_or_default();
                 if eb != gb {
-                    *dead = true;
+                    // counted, and the comparison goes on pairwise (a missing or extra packet shifts the rest: the first mismatch is the one to read)
+                    *self.r.bad_by_group.entry(g).or_default() += 1;
                     let msg = format!(
                         "[{g}] #{}: recorded {ectx} {eb:?} | rust {gctx} {gb:?}",
                         self.r.by_group.get(g).copied().unwrap_or(0) + 1
@@ -997,6 +1001,7 @@ fn tick(
         && e.collided_v == tk.st.collided_v;
     if !ok {
         rp.r.state_bad += 1;
+        rp.r.state_span = Some(rp.r.state_span.map_or((tk.k, tk.k), |s| (s.0, tk.k)));
         if rp.r.first_state.is_none() {
             rp.r.first_state = Some(format!(
                 "tick k={} t={} c={} yaw={} pitch={} | recorded pos={:?} vel={:?} og={} w={} l={} ch={} cv={} | rust pos={:?} vel={:?} og={} w={} l={} ch={} cv={} stepped={} guard={} | before pos={:?} vel={:?} og={} | predictions {}",
@@ -1094,11 +1099,18 @@ fn body_replays_the_corpus() {
     let mut text = String::new();
     let (mut bad, mut ticks, mut pk) = (0, 0, 0);
     for r in &rs {
-        let groups: Vec<String> = r.by_group.iter().map(|(g, n)| format!("{g} {n}")).collect();
+        let groups: Vec<String> = r
+            .by_group
+            .iter()
+            .map(|(g, n)| match r.bad_by_group.get(g) {
+                Some(b) => format!("{g} {n} (+{b} unequal)"),
+                None => format!("{g} {n}"),
+            })
+            .collect();
         let _ = writeln!(
             text,
-            "{} F{}: ticks {} state-mismatch {} | packets equal {} ({}) | frames {} calls {} crosshair-mismatch {} dig-time-mismatch {} | clock-ambiguous {} unstepped {} guard-stops {}{}",
-            r.file, r.format, r.ticks, r.state_bad, r.packets, groups.join(", "), r.frames, r.calls, r.crosshair_bad, r.dig_time_bad,
+            "{} F{}: ticks {} state-mismatch {}{} | packets equal {} ({}) | frames {} calls {} crosshair-mismatch {} dig-time-mismatch {} | clock-ambiguous {} unstepped {} guard-stops {}{}",
+            r.file, r.format, r.ticks, r.state_bad, r.state_span.map(|s| format!(" (ticks {}..{})", s.0, s.1)).unwrap_or_default(), r.packets, groups.join(", "), r.frames, r.calls, r.crosshair_bad, r.dig_time_bad,
             r.clock_ambiguous, r.unstepped, r.guard_stops,
             r.skipped.as_ref().map(|s| format!(" | SKIPPED {s}")).unwrap_or_default()
         );

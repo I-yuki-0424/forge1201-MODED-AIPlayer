@@ -49,9 +49,9 @@ pub fn look_at(body: &mut Body, point: [f64; 3], force: bool) -> bool {
         point[1] - (p[1] + EYE_HEIGHT),
         point[2] - p[2],
     );
-    let yaw = (-dx).atan2(-dz);
+    let yaw = super::jsmath::atan2(-dx, -dz);
     let ground = (dx * dx + dz * dz).sqrt();
-    let pitch = dy.atan2(ground);
+    let pitch = super::jsmath::atan2(dy, ground);
     body.look(yaw, pitch, force)
 }
 

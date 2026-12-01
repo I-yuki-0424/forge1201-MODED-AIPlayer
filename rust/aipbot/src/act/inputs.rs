@@ -251,8 +251,9 @@ pub struct Inputs {
 
 /// geometry.js `viewDir`.
 pub fn view_dir(yaw: f64, pitch: f64) -> [f64; 3] {
-    let c = pitch.cos();
-    [-yaw.sin() * c, pitch.sin(), -yaw.cos() * c]
+    use super::jsmath::{cos, sin};
+    let c = cos(pitch);
+    [-sin(yaw) * c, sin(pitch), -cos(yaw) * c]
 }
 
 /// geometry.js `rayBox`: entry (t, face) of the ray `o` + t `d` into box `b`.
