@@ -29,11 +29,13 @@ pub trait Brain: Send {
     fn after(&mut self, _bot: &mut Bot, _at: At, _ticked: bool) {}
 }
 
-/// The host's clocks: `real` is monotonic ms since the host started, `wall` epoch ms.
+/// The host's clocks: `real` is monotonic ms since the host started, `wall` epoch ms. A virtual clock (the simulated run,
+/// docs/proposed/bot-rust/sim.md) reads `real` from a cell its driver advances instead of the system clock.
 #[derive(Clone, Copy, Debug)]
 pub struct Clocks {
     start: Instant,
     wall0: f64,
+    virt: Option<&'static AtomicU64>,
 }
 
 impl Clocks {
@@ -43,10 +45,21 @@ impl Clocks {
             wall0: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0.0, |d| d.as_secs_f64() * 1000.0),
+            virt: None,
+        }
+    }
+    /// Clocks whose `real` is the ms (f64 bits) in `cell`, set by a driver (host::sim); `wall` = the epoch at creation + `real`.
+    pub fn virtual_in(cell: &'static AtomicU64) -> Clocks {
+        Clocks {
+            virt: Some(cell),
+            ..Clocks::new()
         }
     }
     pub fn real(&self) -> f64 {
-        self.start.elapsed().as_secs_f64() * 1000.0
+        match self.virt {
+            Some(c) => f64::from_bits(c.load(Ordering::SeqCst)),
+            None => self.start.elapsed().as_secs_f64() * 1000.0,
+        }
     }
     pub fn at(&self, bot: &Bot) -> At {
         let real = self.real();
@@ -83,8 +96,12 @@ pub struct Metrics {
     pub late: AtomicU64,
 }
 
-/// A worker: where bots are handed to it, and its thread (which returns the bots still running when stopped).
-type Worker = (Sender<(Bot, Box<dyn Brain>)>, thread::JoinHandle<Vec<Bot>>);
+/// A bot and its brain, handed to a worker.
+pub type Handoff = (Bot, Box<dyn Brain>);
+
+/// A worker: where bots are handed to it, and its thread (which returns the bots still running when stopped); no thread when an
+/// outside driver takes the bots ([`Host::external`]).
+type Worker = (Sender<Handoff>, Option<thread::JoinHandle<Vec<Bot>>>);
 
 pub struct Host {
     pub clocks: Clocks,
@@ -108,7 +125,7 @@ impl Host {
                     .name(format!("host-{i}"))
                     .spawn(move || run(rx, clocks, stop, metrics))
                     .unwrap_or_else(|_| thread::spawn(Vec::new));
-                (tx, h)
+                (tx, Some(h))
             })
             .collect();
         Host {
@@ -118,6 +135,22 @@ impl Host {
             stop,
             metrics,
         }
+    }
+
+    /// A host without workers: every bot handed to it goes to the returned receiver, whose owner drives it (host::sim's lockstep loop,
+    /// on the clocks given). `stop` returns no bots (the driver holds them).
+    pub fn external(clocks: Clocks) -> (Host, Receiver<Handoff>) {
+        let (tx, rx) = channel();
+        (
+            Host {
+                clocks,
+                workers: vec![(tx, None)],
+                next: 0,
+                stop: Arc::new(AtomicBool::new(false)),
+                metrics: Arc::new(Metrics::default()),
+            },
+            rx,
+        )
     }
 
     /// Hands a bot (connected) and its brain to the next worker.
@@ -135,7 +168,7 @@ impl Host {
         let mut out = Vec::new();
         for (tx, h) in self.workers {
             drop(tx);
-            if let Ok(v) = h.join() {
+            if let Some(Ok(v)) = h.map(|h| h.join()) {
                 out.extend(v);
             }
         }

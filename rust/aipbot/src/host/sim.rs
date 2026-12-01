@@ -1,0 +1,807 @@
+//! Rust bots against the Rust simulator in one process (docs/proposed/bot-rust/sim.md, BOT-RUST-v1 stage 4): `forgeaip-sim serve`
+//! (tools/sim, a library) behind the packet front end [`super::sim_front`], the bots on the in-memory transport (`net::mem`), all of it
+//! driven by one thread in lockstep on a virtual clock.
+//!
+//! The lockstep ([`Lockstep::step`], one game tick of 50 ms virtual time):
+//!   1. every bot's pass as `host::sched` runs it (drain what net delivered, timers, the physics step when 50 game ms are due, the brain
+//!      as a `physicsTick` listener, the position update, the brain's `after`, flush), at the tick's time;
+//!   2. serve handles what the clients sent (client by client, in order; front.js posts each packet to serve as it is written) and the
+//!      answers are delivered; the bots that got packets handle them in another pass at the same time (a client reacts to a packet before
+//!      the server's next tick); repeated while packets flow, at most [`ROUNDS`] times;
+//!   3. serve's tick (front.js: after the clients acted on the step); its packets reach the bots before their next pass.
+//!
+//! Every timer and wait of the bots (mineflayer's dig timers, the delayed position_look, the action layer's tick budgets, Date.now) reads the
+//! virtual clock, so a run is the same at any speed: [`Pace::Max`] steps as fast as the CPU allows (a scenario, the 50-bot run, the
+//! determinism check), [`Pace::Speed`] holds the game clock at k times wall time (front.js SIM_SPEED: a JS harness drives the host and its
+//! own waits are wall time, so the game must not race ahead of it).
+//!
+//! `aipbot sim serve ...` is the host service (`aipbot serve`, protocol v1) over this loop, with RCON answered by serve on a loopback port
+//! (the JS harness's `src/rl/rcon.js`); `aipbot sim run ...` runs a scripted scenario of N bots without the service.
+
+use super::live::usage;
+use super::sched::{Brain, Clocks, Host};
+use super::service::brain::{Ctl, Order, SvcBrain};
+use super::service::{self, Service};
+use super::sim_front::{Capture, Front};
+use crate::act::inputs::Frame;
+use crate::bot::{At, Bot, Kit, Link, Options};
+use crate::client::Shared;
+use crate::data::Registry;
+use crate::net::mem;
+use crate::proto::json::Json;
+use crate::skills::options::Rules;
+use crate::skills::runner::{j, Cancel};
+use forgeaip_sim::data::Data;
+use forgeaip_sim::serve;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Most reaction passes inside one tick (step 2 of the module doc).
+pub const ROUNDS: usize = 4;
+
+/// The simulated world (front.js's environment: REGIONS, SIM_SPAWN, SIM_SEED, SIM_R, CAPTURE).
+#[derive(Clone, Debug)]
+pub struct WorldOpts {
+    pub regions: String,
+    pub spawn: Option<[f64; 3]>,
+    pub seed: String,
+    pub r: i32,
+    pub capture: String,
+    /// the address the bots connect to (in memory)
+    pub addr: String,
+}
+
+impl WorldOpts {
+    /// From the environment of scripts/sim/ci.sh (the same names front.js reads); `--regions`, `--spawn`, `--seed`, `--r`, `--capture`
+    /// and `--addr` in `a` override them. Returns the options and the arguments it did not take.
+    pub fn parse(a: &[String]) -> Result<(WorldOpts, Vec<String>), String> {
+        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let mut o = WorldOpts {
+            regions: env("REGIONS").unwrap_or_default(),
+            spawn: None,
+            seed: env("SIM_SEED").unwrap_or_else(|| "0".into()),
+            r: env("SIM_R").and_then(|v| v.parse().ok()).unwrap_or(16),
+            capture: env("CAPTURE").unwrap_or_else(|| "/out/simrec/capture-1.21.1.jsonl".into()),
+            addr: "sim:25565".into(),
+        };
+        let mut spawn = env("SIM_SPAWN");
+        let mut rest = Vec::new();
+        let mut i = 0;
+        while i < a.len() {
+            let v = a.get(i + 1).cloned();
+            let take = |v: Option<String>| v.ok_or_else(|| format!("{} needs a value", a[i]));
+            match a[i].as_str() {
+                "--regions" => o.regions = take(v)?,
+                "--spawn" => spawn = Some(take(v)?),
+                "--seed" => o.seed = take(v)?,
+                "--r" => o.r = take(v)?.parse().map_err(|_| "--r: a number")?,
+                "--capture" => o.capture = take(v)?,
+                "--addr" => o.addr = take(v)?,
+                _ => {
+                    rest.push(a[i].clone());
+                    i += 1;
+                    continue;
+                }
+            }
+            i += 2;
+        }
+        if let Some(s) = spawn {
+            let v: Vec<f64> = s
+                .split(',')
+                .map(|x| x.trim().parse::<f64>().unwrap_or(f64::NAN))
+                .collect();
+            o.spawn = match v.as_slice() {
+                [x, y, z] if x.is_finite() && z.is_finite() => Some([*x, *y, *z]),
+                [x, z] if x.is_finite() && z.is_finite() => Some([*x, f64::NAN, *z]),
+                _ => return Err(format!("bad spawn {s}")),
+            };
+        }
+        if o.regions.is_empty() {
+            return Err("no world: --regions DIR (or REGIONS)".into());
+        }
+        if !(1..=64).contains(&o.r) {
+            return Err("--r: 1..64".into());
+        }
+        Ok((o, rest))
+    }
+
+    /// serve's world and the front end listening on the address.
+    pub fn open(&self, reg: Arc<Registry>) -> Result<Front, String> {
+        let d = Rc::new(Data::parse(serve::DATA_1211)?);
+        let (cx, cz) = self.spawn.map_or((0, 0), |s| {
+            ((s[0].floor() as i32) >> 4, (s[2].floor() as i32) >> 4)
+        });
+        let srv = serve::open(d, &self.regions, "", cx, cz, self.r)?;
+        let cap = Capture::load(&self.capture)?;
+        let l = mem::listen(&self.addr).map_err(|e| format!("listen {}: {e}", self.addr))?;
+        Ok(Front::new(srv, cap, l, reg, self.spawn, &self.seed))
+    }
+}
+
+/// How fast the game clock runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pace {
+    /// as fast as the CPU allows
+    Max,
+    /// the game clock at k times wall time (at most; slower when the CPU cannot keep up, as front.js)
+    Speed(f64),
+}
+
+struct Slot {
+    bot: Bot,
+    brain: Box<dyn Brain>,
+    acc: f64,
+    last_now: Option<f64>,
+}
+
+/// Counters of a lockstep run.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Counts {
+    pub ticks: u64,
+    pub passes: u64,
+    pub rounds: u64,
+    /// ticks whose reaction rounds hit [`ROUNDS`] with packets still flowing
+    pub capped: u64,
+    pub bot_steps: u64,
+}
+
+/// Bots and the simulated server, stepped together (module doc).
+pub struct Lockstep {
+    pub front: Front,
+    cell: &'static AtomicU64,
+    pub clocks: Clocks,
+    slots: Vec<Slot>,
+    inbox: Option<Receiver<super::sched::Handoff>>,
+    pub counts: Counts,
+}
+
+impl Lockstep {
+    /// A lockstep over `front`, its virtual clock at 0.
+    pub fn new(front: Front) -> Lockstep {
+        // one cell per run, read by the host's Clocks (they are Copy): leaked on purpose, 8 bytes per process
+        let cell: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0f64.to_bits())));
+        Lockstep {
+            front,
+            cell,
+            clocks: Clocks::virtual_in(cell),
+            slots: Vec::new(),
+            inbox: None,
+            counts: Counts::default(),
+        }
+    }
+    /// A scheduler for the service whose bots this loop drives (`Host::add` hands them over; they join at the next tick).
+    pub fn host(&mut self) -> Host {
+        let (h, rx) = Host::external(self.clocks);
+        self.inbox = Some(rx);
+        h
+    }
+    pub fn add(&mut self, bot: Bot, brain: Box<dyn Brain>) {
+        self.slots.push(Slot {
+            bot,
+            brain,
+            acc: 0.0,
+            last_now: None,
+        });
+    }
+    pub fn bots(&self) -> usize {
+        self.slots.len()
+    }
+    pub fn bot(&self, i: usize) -> Option<&Bot> {
+        self.slots.get(i).map(|s| &s.bot)
+    }
+    /// The virtual time (ms).
+    pub fn now(&self) -> f64 {
+        self.clocks.real()
+    }
+
+    /// One bot's pass (host::sched's per-bot body); true when the bot leaves.
+    fn pass(s: &mut Slot, clocks: &Clocks, c: &mut Counts) -> bool {
+        c.passes += 1;
+        let at = clocks.at(&s.bot);
+        s.bot.poll(at);
+        let dt = s.last_now.map_or(0.0, |l| at.now - l);
+        s.last_now = Some(at.now);
+        s.acc += dt;
+        let (mut ticked, mut update) = (false, false);
+        if s.acc >= 50.0 {
+            update = s.bot.step(at).update;
+            s.acc -= 50.0;
+            ticked = true;
+            c.bot_steps += 1;
+        }
+        let done = s.brain.tick(&mut s.bot, at, ticked);
+        if update {
+            s.bot.update(at);
+        }
+        s.brain.after(&mut s.bot, at, ticked);
+        s.bot.flush();
+        done || s.bot.is_closed()
+    }
+
+    fn passes(&mut self) {
+        let mut i = 0;
+        while i < self.slots.len() {
+            if Lockstep::pass(&mut self.slots[i], &self.clocks, &mut self.counts) {
+                let mut s = self.slots.remove(i);
+                s.bot.close();
+                continue;
+            }
+            i += 1;
+        }
+    }
+
+    /// One game tick (module doc), then the clock moves 50 ms.
+    pub fn step(&mut self) {
+        if let Some(rx) = &self.inbox {
+            while let Ok((bot, brain)) = rx.try_recv() {
+                self.slots.push(Slot {
+                    bot,
+                    brain,
+                    acc: 0.0,
+                    last_now: None,
+                });
+            }
+        }
+        self.front.now = self.counts.ticks;
+        self.passes();
+        let mut round = 0;
+        loop {
+            let n = self.front.exchange();
+            self.front.pump();
+            if n == 0 {
+                break;
+            }
+            if round == ROUNDS {
+                self.counts.capped += 1;
+                break;
+            }
+            round += 1;
+            self.counts.rounds += 1;
+            self.passes();
+        }
+        self.front.tick();
+        self.front.pump();
+        self.counts.ticks += 1;
+        let t = self.now() + 50.0;
+        self.cell.store(t.to_bits(), Ordering::SeqCst);
+    }
+
+    /// Closes every bot and lets the server see them leave.
+    pub fn close_all(&mut self) {
+        for s in &mut self.slots {
+            s.bot.close();
+        }
+        self.slots.clear();
+        self.front.exchange();
+    }
+}
+
+/// Holds the game clock to `pace` (wall time since `t0` for `ticks` ticks).
+fn hold(pace: Pace, t0: Instant, ticks: u64) {
+    if let Pace::Speed(k) = pace {
+        let due = Duration::from_secs_f64(ticks as f64 * 0.05 / k);
+        let el = t0.elapsed();
+        if due > el {
+            std::thread::sleep(due - el);
+        }
+    }
+}
+
+// ---- `aipbot sim run`: a scripted scenario without the service ---------------------------------------------------------------------------
+
+/// What each bot of a scenario does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    /// physics and position updates only
+    Idle,
+    /// forward 10 ticks, back 10 (host::live's swarm)
+    Walk,
+    /// a move_to 8 blocks out, then a mine of the floor two further, through the router (scripts/bot/service_e2e.js's trials)
+    Cmds,
+}
+
+struct Pace20 {
+    walk: bool,
+    n: u64,
+}
+impl Brain for Pace20 {
+    fn tick(&mut self, bot: &mut Bot, _at: At, ticked: bool) -> bool {
+        if !ticked || !self.walk || !bot.act.body.uses_physics() {
+            return bot.is_closed();
+        }
+        self.n += 1;
+        let fwd = (self.n / 10).is_multiple_of(2);
+        bot.frame(
+            1,
+            &Frame {
+                forward: fwd,
+                back: !fwd,
+                ..Frame::default()
+            },
+        );
+        bot.is_closed()
+    }
+}
+
+/// `aipbot sim run [world options] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash]`: N bots join one per tick, then the
+/// scenario runs for T ticks; prints one JSON line of measurements (wall, CPU, RSS, ticks, per-bot outbound hashes with `--hash`).
+pub fn run(a: &[String]) -> i32 {
+    match run_scenario(a) {
+        Ok(j) => {
+            println!("{j}");
+            0
+        }
+        Err(e) => {
+            eprintln!("aipbot sim run: {e}\nusage: aipbot sim run --regions DIR [--spawn x,y,z] [--seed S] [--r R] [--capture F] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash]");
+            2
+        }
+    }
+}
+
+fn run_scenario(a: &[String]) -> Result<Json, String> {
+    let (wo, rest) = WorldOpts::parse(a)?;
+    let (mut n, mut ticks, mut mode, mut pace, mut hash) =
+        (1usize, 1200u64, Mode::Idle, Pace::Max, false);
+    let mut i = 0;
+    while i < rest.len() {
+        let v = rest.get(i + 1).map(String::as_str).unwrap_or("");
+        match rest[i].as_str() {
+            "--bots" => {
+                n = v
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=200).contains(n))
+                    .ok_or("--bots 1..200")?
+            }
+            "--ticks" => ticks = v.parse().map_err(|_| "--ticks: a number")?,
+            "--mode" => {
+                mode = match v {
+                    "idle" => Mode::Idle,
+                    "walk" => Mode::Walk,
+                    "cmds" => Mode::Cmds,
+                    _ => return Err("--mode idle|walk|cmds".into()),
+                }
+            }
+            "--speed" => {
+                pace = Pace::Speed(
+                    v.parse()
+                        .ok()
+                        .filter(|k: &f64| *k > 0.0)
+                        .ok_or("--speed > 0")?,
+                )
+            }
+            "--hash" => {
+                hash = true;
+                i += 1;
+                continue;
+            }
+            o => return Err(format!("unknown option {o}")),
+        }
+        i += 2;
+    }
+    let (rss0, cpu0) = usage();
+    let t_load = Instant::now();
+    let reg = Arc::new(Registry::try_vanilla()?);
+    let kit = Arc::new(Kit::new(reg.clone())?);
+    let shared = Arc::new(Shared::with_vanilla(reg.clone()));
+    let front = wo.open(reg)?;
+    let mut ls = Lockstep::new(front);
+    ls.front.hash = hash;
+    let load_s = t_load.elapsed().as_secs_f64();
+    let (rss_loaded, cpu_loaded) = usage();
+    let t0 = Instant::now();
+    let names: Vec<String> = (0..n).map(|k| format!("Sim{k}")).collect();
+    let mut ctls: Vec<Arc<Ctl>> = Vec::new();
+    // join: one bot per tick
+    for (k, name) in names.iter().enumerate() {
+        let bot = Bot::connect(
+            shared.clone(),
+            kit.clone(),
+            k as u32 + 1,
+            Link::offline(&wo.addr, name),
+            Options::default(),
+            ls.clocks.real(),
+        )
+        .map_err(|e| format!("{name}: {e}"))?;
+        let brain: Box<dyn Brain> = match mode {
+            Mode::Cmds => {
+                let ctl = Ctl::new(name);
+                ctls.push(ctl.clone());
+                Box::new(SvcBrain::new(
+                    ctl,
+                    Arc::new(Mutex::new(Arc::new(Rules::default()))),
+                ))
+            }
+            m => Box::new(Pace20 {
+                walk: m == Mode::Walk,
+                n: 0,
+            }),
+        };
+        ls.add(bot, brain);
+        ls.step();
+        hold(pace, t0, ls.counts.ticks);
+    }
+    // settle: everyone in play
+    let mut settle = 0;
+    while ls.front.players() < n && settle < 400 {
+        ls.step();
+        hold(pace, t0, ls.counts.ticks);
+        settle += 1;
+    }
+    let joined = ls.front.players();
+    let mut trials = Vec::new();
+    if mode == Mode::Cmds {
+        trials = cmds(&mut ls, &names, &ctls, ticks, pace, t0)?;
+    } else {
+        for _ in 0..ticks {
+            ls.step();
+            hold(pace, t0, ls.counts.ticks);
+        }
+    }
+    let wall = t0.elapsed().as_secs_f64();
+    let (rss1, cpu1) = usage();
+    let game_s = ls.counts.ticks as f64 * 0.05;
+    let hashes: Vec<Json> = ls
+        .front
+        .hashes()
+        .into_iter()
+        .map(|(name, count, h)| {
+            j::o(vec![
+                ("bot", j::s(&name)),
+                ("packets", j::i(count as i64)),
+                ("hash", j::s(&format!("{h:016x}"))),
+            ])
+        })
+        .collect();
+    let all = ls
+        .front
+        .hashes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325u64, |acc, (_, _, h)| {
+            fnv(acc, &h.to_le_bytes())
+        });
+    let st = ls.front.stats;
+    ls.close_all();
+    Ok(j::o(vec![
+        ("mode", j::s(&format!("{mode:?}").to_lowercase())),
+        ("bots", j::i(n as i64)),
+        ("joined", j::i(joined as i64)),
+        ("pace", j::s(&format!("{pace:?}"))),
+        ("world", j::s(&wo.regions)),
+        ("loadS", j::n(load_s)),
+        ("ticks", j::i(ls.counts.ticks as i64)),
+        ("gameS", j::n(game_s)),
+        ("wallS", j::n(wall)),
+        ("gameSpeed", j::n(game_s / wall.max(1e-9))),
+        ("cpuS", j::n(cpu1 - cpu_loaded)),
+        ("cpuLoadS", j::n(cpu_loaded - cpu0)),
+        ("rssKb0", j::i(rss0 as i64)),
+        ("rssKbLoaded", j::i(rss_loaded as i64)),
+        ("rssKb", j::i(rss1 as i64)),
+        (
+            "rssKbPerBot",
+            j::n((rss1 as f64 - rss_loaded as f64) / n as f64),
+        ),
+        ("passes", j::i(ls.counts.passes as i64)),
+        ("rounds", j::i(ls.counts.rounds as i64)),
+        ("capped", j::i(ls.counts.capped as i64)),
+        ("botSteps", j::i(ls.counts.bot_steps as i64)),
+        ("packetsIn", j::i(st.packets_in as i64)),
+        ("packetsOut", j::i(st.packets_out as i64)),
+        ("chunks", j::i(st.chunks as i64)),
+        ("bad", j::i(st.bad as i64)),
+        ("trials", j::a(trials)),
+        ("hashAll", j::s(&format!("{all:016x}"))),
+        ("hashes", j::a(hashes)),
+    ]))
+}
+
+/// FNV-1a 64 over `b`, continuing from `h`.
+pub fn fnv(mut h: u64, b: &[u8]) -> u64 {
+    for x in b {
+        h ^= u64::from(*x);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// The service_e2e trials on the simulator, graded from serve (its RCON answers): a stone pad, each bot a move_to 8 blocks out and a mine
+/// of the floor two further through the router; within `ticks` ticks per command. Bot k walks in direction k % 4 from its own start, three
+/// blocks to the side per ring of four (at most 16 bots: four rings on one pad).
+fn cmds(
+    ls: &mut Lockstep,
+    names: &[String],
+    ctls: &[Arc<Ctl>],
+    ticks: u64,
+    pace: Pace,
+    t0: Instant,
+) -> Result<Vec<Json>, String> {
+    const DIRS: [[i32; 2]; 4] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    if ctls.len() > 16 {
+        return Err("--mode cmds: at most 16 bots".into());
+    }
+    let pos0 = ctls.first().map(|c| c.snap().pos).ok_or("no bots")?;
+    let (cx, cz) = (pos0[0].floor() as i32, pos0[2].floor() as i32);
+    let y = pos0[1].floor() as i32;
+    let h = 12 + 3 * (ctls.len() as i32 - 1) / 4;
+    let r = |ls: &mut Lockstep, c: String| ls.front.rcon(&c);
+    let (x0, x1, z0, z1) = (cx - h, cx + h, cz - h, cz + h);
+    r(
+        ls,
+        format!(
+            "fill {x0} {} {z0} {x1} {} {z1} minecraft:stone",
+            y - 3,
+            y - 1
+        ),
+    );
+    r(
+        ls,
+        format!("fill {x0} {y} {z0} {x1} {} {z1} minecraft:air", y + 6),
+    );
+    // bot k: direction k % 4, three blocks to the side per ring of four
+    let start = |k: usize| {
+        let (d, m) = (DIRS[k % 4], (k / 4) as i32);
+        [cx - d[1] * 3 * m, y, cz + d[0] * 3 * m]
+    };
+    for (k, n) in names.iter().enumerate() {
+        let s = start(k);
+        r(ls, format!("tp {n} {}.5 {y} {}.5", s[0], s[2]));
+        r(ls, format!("give {n} minecraft:diamond_pickaxe 1"));
+    }
+    for _ in 0..60 {
+        ls.step();
+        hold(pace, t0, ls.counts.ticks);
+    }
+    let mut out = Vec::new();
+    let mut next_id = 1;
+    let mut run = |ls: &mut Lockstep, cmd: &str, args: Vec<Json>| -> Vec<Option<(bool, String)>> {
+        for (k, c) in ctls.iter().enumerate() {
+            c.order(Order {
+                id: next_id + k as u64,
+                name: cmd.into(),
+                args: args[k].clone(),
+                routed: true,
+                cancel: Cancel(Arc::new(AtomicBool::new(false))),
+            });
+        }
+        let mut res: Vec<Option<(bool, String)>> = vec![None; ctls.len()];
+        let mut t = 0;
+        while res.iter().any(Option::is_none) && t < ticks {
+            ls.step();
+            hold(pace, t0, ls.counts.ticks);
+            t += 1;
+            for (k, c) in ctls.iter().enumerate() {
+                for (_, o) in c.take_done() {
+                    res[k] = Some((o.ok, o.reason.map_or(String::new(), |r| format!("{r:?}"))));
+                }
+            }
+        }
+        next_id += ctls.len() as u64;
+        res
+    };
+    let to: Vec<[i32; 3]> = (0..ctls.len())
+        .map(|k| {
+            [
+                start(k)[0] + DIRS[k % 4][0] * 8,
+                y,
+                start(k)[2] + DIRS[k % 4][1] * 8,
+            ]
+        })
+        .collect();
+    let mv = run(ls, "move_to", to.iter().map(|c| j::cell(*c)).collect());
+    let cell: Vec<[i32; 3]> = (0..ctls.len())
+        .map(|k| {
+            [
+                to[k][0] + DIRS[k % 4][0] * 2,
+                y - 1,
+                to[k][2] + DIRS[k % 4][1] * 2,
+            ]
+        })
+        .collect();
+    let mn = run(ls, "mine", cell.iter().map(|c| j::cell(*c)).collect());
+    for (k, n) in names.iter().enumerate() {
+        let at = r(ls, format!("data get entity {n} Pos"));
+        let air = r(
+            ls,
+            format!(
+                "execute if block {} {} {} minecraft:air",
+                cell[k][0], cell[k][1], cell[k][2]
+            ),
+        );
+        out.push(j::o(vec![
+            ("bot", j::s(n)),
+            ("moveOk", j::b(mv[k].as_ref().is_some_and(|r| r.0))),
+            ("move", j::s(&format!("{:?}", mv[k]))),
+            ("pos", j::s(&at)),
+            ("target", j::cell(to[k])),
+            ("mineOk", j::b(mn[k].as_ref().is_some_and(|r| r.0))),
+            ("mine", j::s(&format!("{:?}", mn[k]))),
+            ("air", j::b(air.starts_with("Test passed"))),
+        ]));
+    }
+    Ok(out)
+}
+
+// ---- `aipbot sim serve`: the host service over the lockstep ------------------------------------------------------------------------------
+
+/// `aipbot sim serve [world options] --socket P --data D [--server sim:25565] [--max-bots N] [--reconnect-ms N] [--view-ms N]
+/// [--speed K] [--rcon 127.0.0.1:PORT]`: the service of `aipbot serve` (protocol v1) whose bots play on the in-process simulated server;
+/// RCON (password: RCON_PASSWORD, required) answered by serve on the loopback port. Runs until a `stop` request.
+pub fn serve_sim(a: &[String]) -> i32 {
+    match serve_inner(a) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("aipbot sim serve: {e}");
+            2
+        }
+    }
+}
+
+fn serve_inner(a: &[String]) -> Result<(), String> {
+    let (mut wo, rest) = WorldOpts::parse(a)?;
+    let env_speed = std::env::var("SIM_SPEED")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok());
+    let (mut pace, mut rcon) = (Pace::Speed(env_speed.unwrap_or(20.0)), None::<String>);
+    let mut svc_args = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let v = rest.get(i + 1).cloned().unwrap_or_default();
+        match rest[i].as_str() {
+            "--speed" => {
+                pace = match v.as_str() {
+                    "max" => Pace::Max,
+                    k => Pace::Speed(
+                        k.parse()
+                            .ok()
+                            .filter(|k: &f64| *k > 0.0)
+                            .ok_or("--speed > 0 | max")?,
+                    ),
+                }
+            }
+            "--rcon" => rcon = Some(v),
+            o => {
+                svc_args.push(o.to_string());
+                svc_args.push(v);
+            }
+        }
+        i += 2;
+    }
+    if !svc_args.iter().any(|s| s == "--server") {
+        svc_args.extend(["--server".to_string(), wo.addr.clone()]);
+    }
+    let cfg = service::Config::from_args(&svc_args)?;
+    wo.addr = cfg.server.clone();
+    let reg = Arc::new(Registry::try_vanilla()?);
+    let mut ls = Lockstep::new(wo.open(reg)?);
+    let svc = Service::with_host(cfg, ls.host())?;
+    let (rcon_tx, rcon_rx) = channel::<(String, Sender<String>)>();
+    if let Some(addr) = &rcon {
+        let pw = std::env::var("RCON_PASSWORD").unwrap_or_default();
+        super::sim_rcon::start(addr, &pw, rcon_tx)?;
+    }
+    let listener = service::socket::bind(&svc.cfg.socket)
+        .map_err(|e| format!("socket {}: {e}", svc.cfg.socket.display()))?;
+    println!(
+        "[host] simulated: serving {} (world {}), bots on {}, rcon {}, pace {pace:?}, pid {}",
+        svc.cfg.socket.display(),
+        wo.regions,
+        wo.addr,
+        rcon.as_deref().unwrap_or("off"),
+        std::process::id()
+    );
+    {
+        let svc = svc.clone();
+        std::thread::Builder::new()
+            .name("accept".into())
+            .spawn(move || service::socket::accept(listener, svc))
+            .map_err(|e| e.to_string())?;
+    }
+    // the service's pass (states, views, finished commands, saves) on its own thread every view_ms of wall time, as `aipbot serve`
+    let pass = {
+        let svc = svc.clone();
+        std::thread::Builder::new()
+            .name("pass".into())
+            .spawn(move || {
+                let period = Duration::from_millis(svc.cfg.view_ms);
+                while !svc.stopping.load(Ordering::SeqCst) {
+                    svc.pass();
+                    std::thread::sleep(period);
+                }
+                for _ in 0..10 {
+                    svc.pass();
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            })
+            .map_err(|e| e.to_string())?
+    };
+    let t0 = Instant::now();
+    // the pace's base: wall time and tick it is measured from (moved forward when the loop fell behind)
+    let (mut base, mut tick0) = (Instant::now(), 0u64);
+    let mut last_report = Instant::now();
+    while !pass.is_finished() {
+        while let Ok((line, answer)) = rcon_rx.try_recv() {
+            let _ = answer.send(ls.front.rcon(&line));
+        }
+        ls.step();
+        if let Pace::Speed(k) = pace {
+            // a pace that fell behind (CPU) does not catch up in a burst (front.js: a late poll slows the game)
+            let behind = base.elapsed().as_secs_f64() - (ls.counts.ticks - tick0) as f64 * 0.05 / k;
+            if behind > 0.25 {
+                (base, tick0) = (Instant::now(), ls.counts.ticks);
+            }
+            hold(pace, base, ls.counts.ticks - tick0);
+        }
+        if last_report.elapsed() >= Duration::from_secs(60) {
+            last_report = Instant::now();
+            let (rss, cpu) = usage();
+            println!(
+                "[host] sim t={:.0}s game={:.0}s bots={} rss={rss} kB cpu={cpu:.1} s passes={} rounds={} capped={}",
+                t0.elapsed().as_secs_f64(),
+                ls.counts.ticks as f64 * 0.05,
+                ls.bots(),
+                ls.counts.passes,
+                ls.counts.rounds,
+                ls.counts.capped
+            );
+        }
+    }
+    let _ = pass.join();
+    ls.close_all();
+    svc.shutdown();
+    let _ = svc.save();
+    let _ = std::fs::remove_file(&svc.cfg.socket);
+    let (rss, cpu) = usage();
+    let st = ls.front.stats;
+    println!(
+        "[host] simulated: stopped after {:.0} s wall, {:.0} s game ({} ticks), rss {rss} kB, cpu {cpu:.1} s, packets in {} out {}, rcon {}, bad {}",
+        t0.elapsed().as_secs_f64(),
+        ls.counts.ticks as f64 * 0.05,
+        ls.counts.ticks,
+        st.packets_in,
+        st.packets_out,
+        st.rcon,
+        st.bad
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn world_options_from_arguments() {
+        let a: Vec<String> = [
+            "--regions",
+            "/w/region",
+            "--spawn",
+            "0,71,0",
+            "--seed",
+            "42",
+            "--bots",
+            "3",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (o, rest) = WorldOpts::parse(&a).unwrap();
+        assert_eq!(o.regions, "/w/region");
+        assert_eq!(o.spawn, Some([0.0, 71.0, 0.0]));
+        assert_eq!(o.seed, "42");
+        assert_eq!(rest, ["--bots", "3"]);
+        let a: Vec<String> = ["--regions", "x", "--spawn", "1,nope"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(WorldOpts::parse(&a).is_err());
+    }
+
+    #[test]
+    fn fnv_is_fnv1a() {
+        assert_eq!(fnv(0xcbf2_9ce4_8422_2325, b"a"), 0xaf63_dc4c_8601_ec8c);
+    }
+}
