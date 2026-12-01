@@ -174,6 +174,8 @@ impl McEnv {
     /// env.js `cmd(c)`: an RCON command; a refusal of the server is a ResetError.
     pub fn cmd(&mut self, c: &str) -> Result<String, EnvError> {
         let out = self.rcon.command(c).map_err(EnvError::Other)?;
+        // the JS event loop handled the bot's packets while the command was out: so does a pass here
+        self.pass()?;
         let lower = out.to_ascii_lowercase();
         if [
             "unknown",

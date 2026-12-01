@@ -303,6 +303,137 @@ impl ProgressTracker {
 mod tests {
     use super::*;
 
+    fn bot() -> Bot {
+        use std::sync::Arc;
+        let reg = Arc::new(crate::data::Registry::vanilla());
+        let kit = Arc::new(crate::bot::Kit::new(reg.clone()).expect("kit"));
+        let shared = Arc::new(crate::client::Shared::with_vanilla(reg));
+        Bot::offline(shared, kit, 1, "T", crate::bot::Options::default(), 0.0)
+    }
+
+    fn stats(t: &mut ProgressTracker, b: &mut Bot, e: &[(i32, i32, i32)]) -> Option<Stats> {
+        use super::super::drive::Ev;
+        t.request(b);
+        let entries = e
+            .iter()
+            .map(|&(c, s, v)| play_c::StatisticsEntries {
+                category_id: c,
+                statistic_id: s,
+                value: v,
+            })
+            .collect();
+        t.on(
+            b,
+            &Ev::Packet(Box::new(play_c::Packet::Statistics(play_c::Statistics {
+                entries,
+            }))),
+            0.0,
+        );
+        t.reply(b)
+    }
+
+    /// tests/test_rl_v2_pure.js 'progress: statistics deltas become kill/mine events' and '... stat events with item names; custom stats are ignored'
+    #[test]
+    fn statistics_deltas() {
+        let mut b = bot();
+        let reg = b.kit.reg.clone();
+        let zombie = reg.entity_id("zombie").expect("z") as i32;
+        let iron = reg.block_id("iron_ore").expect("i") as i32;
+        let it = |n: &str| reg.item_id(n).expect("item") as i32;
+        let mut t = ProgressTracker::new(adv_table().expect("t"));
+        let s0 = stats(
+            &mut t,
+            &mut b,
+            &[(6, zombie, 4), (0, iron, 2), (1, it("oak_planks"), 8)],
+        )
+        .expect("s");
+        t.begin(&b, s0);
+        let s1 = stats(
+            &mut t,
+            &mut b,
+            &[
+                (6, zombie, 5),
+                (0, iron, 4),
+                (8, 1, 99),
+                (1, it("oak_planks"), 12),
+                (2, it("crafting_table"), 1),
+                (4, it("cobblestone"), 3),
+            ],
+        );
+        let (ev, ok) = t.collect(s1);
+        assert!(ok);
+        assert_eq!(
+            ev,
+            vec![
+                PEvent::Killed {
+                    entity: "minecraft:zombie".into(),
+                    n: 1.0
+                },
+                PEvent::Mined {
+                    block: "minecraft:iron_ore".into(),
+                    n: 2.0
+                },
+                PEvent::Stat {
+                    stat: "minecraft:crafted".into(),
+                    name: "minecraft:oak_planks".into(),
+                    n: 4.0
+                },
+                PEvent::Stat {
+                    stat: "minecraft:used".into(),
+                    name: "minecraft:crafting_table".into(),
+                    n: 1.0
+                },
+                PEvent::Stat {
+                    stat: "minecraft:picked_up".into(),
+                    name: "minecraft:cobblestone".into(),
+                    n: 3.0
+                },
+            ]
+        );
+    }
+
+    /// 'progress: dawn after a lived night; slept only when in bed at the skip; a night joined late does not count' (deaths once per life)
+    #[test]
+    fn dawn_and_death() {
+        use super::super::drive::Ev;
+        use crate::client::state::Time;
+        let mut b = bot();
+        let mut t = ProgressTracker::new(HashMap::new());
+        let at = |b: &mut Bot, tod: i128, day: i128| {
+            b.session.state.time = Some(Time {
+                do_daylight_cycle: true,
+                big_time: day * 24000 + tod,
+                big_age: 0,
+            });
+        };
+        at(&mut b, 6000, 3);
+        t.begin(&b, Vec::new());
+        for (tod, day) in [(13000, 3), (23999, 3), (10, 4)] {
+            at(&mut b, tod, day);
+            t.on(&b, &Ev::State(Event::Time), 0.0);
+        }
+        t.on(&b, &Ev::State(Event::Sleep), 1000.0);
+        at(&mut b, 13500, 4);
+        t.on(&b, &Ev::State(Event::Time), 7000.0);
+        t.on(&b, &Ev::State(Event::Wake), 7000.0);
+        at(&mut b, 0, 5);
+        t.on(&b, &Ev::State(Event::Time), 7100.0);
+        assert_eq!(
+            t.collect(None).0,
+            vec![PEvent::Dawn { slept: false }, PEvent::Dawn { slept: true }]
+        );
+        at(&mut b, 100, 6);
+        t.begin(&b, Vec::new());
+        t.on(&b, &Ev::State(Event::Time), 8000.0);
+        assert!(t.collect(None).0.is_empty());
+        t.on(&b, &Ev::State(Event::Death), 0.0);
+        t.on(&b, &Ev::State(Event::Death), 0.0);
+        assert_eq!(t.collect(None).0, vec![PEvent::Death]);
+        t.revive();
+        t.on(&b, &Ev::State(Event::Death), 0.0);
+        assert_eq!(t.collect(None).0, vec![PEvent::Death]);
+    }
+
     #[test]
     fn requirement_groups() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<HashSet<_>>();

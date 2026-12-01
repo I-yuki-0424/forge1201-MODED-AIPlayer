@@ -216,9 +216,16 @@ async function one(file, out, every, max) {
     const Item = require('prismarine-item')(bot.registry);
     const voc = S.vocab(bot.registry, null);
     const space = new S.SkillSpace(bot, voc);
+    // the damage log and the progress tracker on the same stream (no statistics: the recorded bots never asked); physics ticks are counted
+    // from the tick lines (physics is off here)
+    const { DamageLog } = require(path.join(ROOT, 'src/rl/damage_log.js'));
+    const { ProgressTracker } = require(path.join(ROOT, 'src/rl/progress.js'));
+    const dmg = new DamageLog(bot), tracker = new ProgressTracker(bot);
+    const { performance } = require('perf_hooks');
     const lines = [{ e: 'fixture', source: `${path.basename(path.dirname(file))}/${path.basename(file)}`, every, version: VERSION, generator: 'scripts/bot/rl_fixtures.js',
         mineflayer: require('mineflayer/package.json').version }];
     let line = 1, ticks = 0, rows = null, samples = 0, errors = 0;
+    const bench = { obs: 0, sk: 0, n: 0 };
     const setRows = (rs) => {
         for (let i = 0; i < bot.inventory.slots.length; i++) bot.inventory.slots[i] = null;
         for (const [i, name, count] of rs) { const d = bot.registry.itemsByName[name]; if (d) bot.inventory.slots[i] = new Item(d.id, count); }
@@ -235,8 +242,12 @@ async function one(file, out, every, max) {
         return { ep, sp: { progress, last, killed: [...killed], clock } };
     };
     const observe = (inp) => {
+        const t0 = performance.now();
         const o = O.observe(bot, inp.ep);
+        const t1 = performance.now();
         const sk = space.observe(inp.sp.progress, inp.sp.last, new Map(inp.sp.killed), inp.sp.clock);
+        const t2 = performance.now();
+        bench.obs += t1 - t0; bench.sk += t2 - t1; bench.n++;
         const cur = bot.blockAtCursor(5);
         return { obs: o, sk, cands: space.cands.map((c) => [c.cmd, c.args, c.item, c.ent, c.feat]), nodes: space.lastNodes ? space.lastNodes.length : null,
             nodesFirst: (space.lastNodes || []).slice(0, 50).map((n) => [n[0], n[1], n[2]]),
@@ -252,6 +263,7 @@ async function one(file, out, every, max) {
             try { client.emit('packet', j.o, meta, Buffer.alloc(0), Buffer.alloc(0)); client.emit(j.n, j.o, meta); } catch (_) { errors++; }
         } else if (j.e === 'tick') {
             ticks++;
+            dmg.tick++;
             if (j.rows) rows = j.rows;
             if (ticks % every !== 0 || !bot.entity) continue;
             const st = j.st;
@@ -278,11 +290,16 @@ async function one(file, out, every, max) {
             const inp2 = randomInputs();
             let gen;
             try { gen = observe(inp2); } catch (err) { errors++; console.error(`line ${line} (gen): ${err && err.stack}`); continue; }
-            lines.push({ e: 'sample', k: j.k, line, rec: { ...inp, ...rec }, gen: { pos, yaw, pitch, slots, ...inp2, ...gen } });
+            // run_skill_env.js's site checks and describe() at the recorded cell
+            const RS = require(path.join(ROOT, 'src/rl/run_skill_env.js'));
+            const W = require(path.join(ROOT, 'src/skills/world.js'));
+            const fw = W.fromBot(bot), fc = [Math.floor(st.pos[0]), Math.floor(st.pos[1]), Math.floor(st.pos[2])];
+            const site = { logs: RS.countLogs(fw, fc[0], fc[1], fc[2]), cell: RS.groundCell(fw, fc[0], fc[1], fc[2]), labels: space.cands.map((c) => RS.describe(bot, c)) };
+            lines.push({ e: 'sample', k: j.k, line, site, dmg: dmg.take(), prog: tracker.pending.splice(0), rec: { ...inp, ...rec }, gen: { pos, yaw, pitch, slots, ...inp2, ...gen } });
             samples++;
         }
     }
-    lines.push({ e: 'summary', lines: line, ticks, samples, errors });
+    lines.push({ e: 'summary', lines: line, ticks, samples, errors, bench, advErrors: tracker.advErrors });
     gz(out, lines);
     process.exit(errors ? 1 : 0);
 }

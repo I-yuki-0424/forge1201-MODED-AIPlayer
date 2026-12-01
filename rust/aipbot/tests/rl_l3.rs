@@ -16,10 +16,14 @@ use aipbot::proto::json::Json;
 use aipbot::proto::v767::{play_c, types, Packet};
 use aipbot::rec::corpus::{self, Event};
 use aipbot::rec::follow::Follow;
+use aipbot::rl::damage::DamageLog;
+use aipbot::rl::drive::Ev;
 use aipbot::rl::goal::{assess, Goal, Snap};
 use aipbot::rl::js;
 use aipbot::rl::observation::{block_at_cursor, category_of, obs_spec, observe, EpView};
+use aipbot::rl::progress::{adv_table, ProgressTracker};
 use aipbot::rl::reward::{CrafterReward, PEvent, Table};
+use aipbot::rl::run_skill_env::{count_logs, ground_cell};
 use aipbot::rl::space::{self, Clock, Last, SkillSpace};
 use aipbot::rl::spec;
 use aipbot::skills::options::Rules;
@@ -473,6 +477,15 @@ fn v3(j: &Json) -> [f64; 3] {
     }
 }
 
+/// (rust observe ms, rust skill observe ms, js observe ms, js skill observe ms, rust samples, js samples) over all fixtures
+static TOTAL: std::sync::Mutex<(f64, f64, f64, f64, u64, u64)> =
+    std::sync::Mutex::new((0.0, 0.0, 0.0, 0.0, 0, 0));
+
+thread_local! {
+    /// (observe ms, SkillSpace.observe ms, samples) of this thread
+    static BENCH: std::cell::RefCell<(f64, f64, u64)> = const { std::cell::RefCell::new((0.0, 0.0, 0)) };
+}
+
 /// Observes `bot` with a sample's inputs and compares every part; the differences.
 fn check(bot: &aipbot::host::Bot, sp: &mut SkillSpace, s: &Json, what: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -483,7 +496,10 @@ fn check(bot: &aipbot::host::Bot, sp: &mut SkillSpace, s: &Json, what: &str) -> 
         origin: v3(ep.get("origin")),
         step: ep.get("step").int().unwrap_or(0),
     };
-    if let Some(d) = diff(&observe(bot, &view), s.get("obs"), &format!("{what}.obs")) {
+    let t0 = std::time::Instant::now();
+    let obs = observe(bot, &view);
+    BENCH.with(|b| b.borrow_mut().0 += t0.elapsed().as_secs_f64() * 1000.0);
+    if let Some(d) = diff(&obs, s.get("obs"), &format!("{what}.obs")) {
         out.push(d);
     }
     let p = s.get("sp");
@@ -515,7 +531,13 @@ fn check(bot: &aipbot::host::Bot, sp: &mut SkillSpace, s: &Json, what: &str) -> 
         tod: c.get("tod").num().unwrap_or(0.0),
     };
     let rules = Rules::default();
+    let t0 = std::time::Instant::now();
     let sk = sp.observe(bot, &rules, &progress, &last, &killed, clock);
+    BENCH.with(|b| {
+        let mut b = b.borrow_mut();
+        b.1 += t0.elapsed().as_secs_f64() * 1000.0;
+        b.2 += 1;
+    });
     let cands = Json::Arr(
         sp.cands
             .iter()
@@ -677,6 +699,10 @@ fn one(root: &Path, fixture: &Path, kit: &Arc<Kit>) -> (String, usize, usize, us
     let mut sp = SkillSpace::new(voc.clone());
     let mut sp_gen = SkillSpace::new(voc);
     let (mut done, mut cands, mut skipped, mut diffs) = (0, 0, 0, Vec::new());
+    // damage_log.js and progress.js on the same stream (no statistics: the recorded bots never asked)
+    let mut dmg = DamageLog::new(&fl.bot);
+    let mut tracker = ProgressTracker::new(adv_table().expect("advancements"));
+    let mut dmg_rows = 0usize;
     while let Some(ev) = rd.next() {
         let ev = match ev {
             Ok(e) => e,
@@ -692,12 +718,46 @@ fn one(root: &Path, fixture: &Path, kit: &Arc<Kit>) -> (String, usize, usize, us
             }
         }
         fl.event(rd.line_no, &ev);
+        if let Event::In(p) = &ev {
+            if p.state == "play" {
+                if let Ok(pk) = play_c::Packet::decode(p.id, &p.body) {
+                    match &pk {
+                        play_c::Packet::DamageEvent(d) => dmg.on_damage(&fl.bot, d),
+                        play_c::Packet::DeathCombatEvent(d) => dmg.on_death_combat(d),
+                        play_c::Packet::Login(_) => dmg.on_login(),
+                        _ => {}
+                    }
+                    tracker.on(&fl.bot, &Ev::Packet(Box::new(pk)), 0.0);
+                }
+            }
+        }
+        for e in fl.bot.session.state.take_events() {
+            if e == aipbot::client::state::Event::Health {
+                dmg.on_health(&fl.bot);
+            }
+            tracker.on(&fl.bot, &Ev::State(e), 0.0);
+        }
         let Event::Tick(t) = &ev else { continue };
+        dmg.on_tick();
         let Some(s) = samples.front() else { break };
         if s.get("k").int() != Some(t.k as i64) {
             continue;
         }
         let s = samples.pop_front().expect("front");
+        let rows = Json::Arr(dmg.take().iter().map(|r| r.to_json()).collect());
+        dmg_rows += rows.items().len();
+        if let Some(d) = diff(&rows, s.get("dmg"), &format!("k{}.dmg", t.k)) {
+            diffs.push(d);
+        }
+        let prog = Json::Arr(
+            std::mem::take(&mut tracker.pending)
+                .iter()
+                .map(PEvent::to_json)
+                .collect(),
+        );
+        if let Some(d) = diff(&prog, s.get("prog"), &format!("k{}.prog", t.k)) {
+            diffs.push(d);
+        }
         if !fl.bot.act.overlay.is_empty() {
             skipped += 1;
             continue;
@@ -709,12 +769,57 @@ fn one(root: &Path, fixture: &Path, kit: &Arc<Kit>) -> (String, usize, usize, us
         let g = s.get("gen");
         let f = generated(&fl.bot, g, at);
         d.extend(check(&f, &mut sp_gen, g, &format!("k{}.gen", t.k)));
+        // run_skill_env.js countLogs / groundCell at the recorded cell, describe() of the generated state's candidates
+        let site = s.get("site");
+        let p = fl.bot.act.body.entity.pos;
+        let fc = [
+            p[0].floor() as i32,
+            p[1].floor() as i32,
+            p[2].floor() as i32,
+        ];
+        let rules = Rules::default();
+        let (logs, cell) = {
+            let mut w = Wv::of(&fl.bot, &rules);
+            (
+                count_logs(&mut w, fc[0], fc[1], fc[2], 16),
+                ground_cell(&mut w, fc[0], fc[1], fc[2], 8),
+            )
+        };
+        let labels: Vec<String> = sp_gen
+            .cands
+            .iter()
+            .map(|c| space::describe(&f, c))
+            .collect();
+        let mine = js::obj(vec![
+            ("logs", js::int(logs)),
+            ("cell", cell.map_or(Json::Null, |c| js::ints(&c))),
+            ("labels", js::strs(&labels)),
+        ]);
+        if let Some(x) = diff(&mine, site, &format!("k{}.site", t.k)) {
+            d.push(x);
+        }
         cands += g.get("cands").items().len();
         diffs.extend(d);
         done += 1;
     }
     if !samples.is_empty() {
         diffs.push(format!("{} samples not reached", samples.len()));
+    }
+    if dmg_rows > 0 {
+        eprintln!("{name}: {dmg_rows} damage rows compared");
+    }
+    let (ro, rs, rn) = BENCH.with(|b| std::mem::take(&mut *b.borrow_mut()));
+    let jb = lines
+        .last()
+        .map(|l| l.get("bench").clone())
+        .unwrap_or_default();
+    if let Ok(mut t) = TOTAL.lock() {
+        t.0 += ro;
+        t.1 += rs;
+        t.2 += jb.get("obs").num().unwrap_or(0.0);
+        t.3 += jb.get("sk").num().unwrap_or(0.0);
+        t.4 += rn;
+        t.5 += jb.get("n").num().unwrap_or(0.0) as u64;
     }
     (name, done, cands, skipped, diffs)
 }

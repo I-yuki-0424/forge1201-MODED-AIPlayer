@@ -515,6 +515,12 @@ impl BotRun {
             None => Ok(()),
         }
     }
+    /// An RCON command from this bot's thread, then a pass (the JS event loop handled the bot's packets while the command was out).
+    fn cmd(&mut self, sh: &Shared, c: &str) -> Result<String, Fatal> {
+        let r = sh.cmd(c)?;
+        self.pass(&mut |_| {}, &mut |_, _| {})?;
+        Ok(r)
+    }
     fn idle_pass(&mut self) -> Result<(), Fatal> {
         self.pass(&mut |_| {}, &mut |_, _| {})?;
         self.drive.wait();
@@ -648,13 +654,16 @@ fn tp_to(sh: &Shared, b: &mut BotRun, x: i32, y: i32, z: i32) -> Result<(), Fata
     let pos = b.pos();
     let target = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
     let far = super::observation::dist(target, pos) >= 1.0;
-    sh.cmd(&format!(
-        "tp {} {} {} {}",
-        b.name,
-        js::number(target[0]),
-        y,
-        js::number(target[2])
-    ))?;
+    b.cmd(
+        sh,
+        &format!(
+            "tp {} {} {} {}",
+            b.name,
+            js::number(target[0]),
+            y,
+            js::number(target[2])
+        ),
+    )?;
     let mut t = 0;
     while far && t < 400 && super::observation::dist(pos, b.pos()) < 1.0 {
         b.sleep(50.0)?;
@@ -694,7 +703,7 @@ fn place(
         format!("xp set {name} 0 levels"),
         format!("xp set {name} 0 points"),
     ] {
-        sh.cmd(&c)?;
+        b.cmd(sh, &c)?;
     }
     loop {
         let who = [("bot", js::int(b.env_id)), ("episode", js::int(episode))];
@@ -757,7 +766,7 @@ fn place(
         }
         let Some(cell) = cell else { continue };
         tp_to(sh, b, cell[0], cell[1], cell[2])?;
-        sh.cmd(&format!("gamemode survival {name}"))?;
+        b.cmd(sh, &format!("gamemode survival {name}"))?;
         b.sleep(500.0)?;
         if b.drive.bot.act.body.entity.in_water {
             sh.book
@@ -767,10 +776,10 @@ fn place(
                 .map_err(|e| Fatal(e, 6))?;
             continue;
         }
-        sh.cmd(&format!(
-            "spawnpoint {name} {} {} {}",
-            cell[0], cell[1], cell[2]
-        ))?;
+        b.cmd(
+            sh,
+            &format!("spawnpoint {name} {} {} {}", cell[0], cell[1], cell[2]),
+        )?;
         let who2 = [
             ("bot", js::int(b.env_id)),
             ("episode", js::int(episode)),
@@ -1000,7 +1009,7 @@ fn play(sh: &Shared, b: &mut BotRun, episode: i64) -> Result<(), Fatal> {
                 ]),
                 "info",
             );
-            sh.cmd(&format!("kill {}", b.name))?;
+            b.cmd(sh, &format!("kill {}", b.name))?;
         }
         let time = b.drive.bot.session.state.time.map_or(0.0, |t| t.time());
         msg = vec![
@@ -1530,8 +1539,8 @@ fn start(o: Args) -> Result<i32, String> {
                     }
                     gate.wait(&mut b, &sh)?;
                     if k == 0 {
-                        sh.cmd("time set 0")?;
-                        sh.cmd("weather clear")?;
+                        b.cmd(&sh, "time set 0")?;
+                        b.cmd(&sh, "weather clear")?;
                         if let Ok(mut o) = order.lock() {
                             *o = (0, Vec::new());
                         }
