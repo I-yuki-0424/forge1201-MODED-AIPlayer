@@ -57,15 +57,16 @@ without its wall-clock fields (planMs, planCpuMs, moveMs, sweepMs).
 | :-- | --: | --: |
 | ironfarm (8 bots, 20 min) | 363 / 364 | 15 / 15 |
 | place_c (3 bots) | 214 / 214 | - |
-| move_a (4 bots, 500-block journeys) | 1 / 4 | - |
+| move_a (4 bots, 500-block journeys) | 2 / 4 | - |
 | mine_b, move_b, place_b, build_t, tags, container_b | 14 / 14 | 5 / 5 |
-| **all** | **592 / 596** | **20 / 20** |
+| **all** | **593 / 596** | **20 / 20** |
 
-(612 of 616 walker commands, 103 108 packets equal; report /mnt/data/forgeaip-play/tmp/nav_l4-1202-045932.txt. place_a recorded no walk.)
-The four left: three of move_a's 500-block journeys (MvN7 and MvS7 after 3 149-3 202 equal packets at k 4 344-4 380, around a held_item_slot of an
-equip; MvW7 after 1 364 at k 2 519, a walk with 12 fights: the fight reflex is the work layer's, applied as recorded, and its timing against the
-walk's own `cancelled` steps is the open point), and one ironfarm walk (Bd9c cmd 1605: the Rust walk is still running at the recorded result,
-14 packets in). Not traced yet.
+(613 of 616 walker commands, 103 444 packets equal; report /mnt/data/forgeaip-play/tmp/nav_l4-1202-053226.txt. place_a recorded no walk.)
+The three left: two of move_a's 500-block journeys (MvN7 after 3 202 equal packets at k 4 380, the Rust walk still running at the recorded
+result; MvW7 after 1 364 at k 2 519, a walk with 12 fights: the fight reflex is the work layer's, applied as recorded, and its timing against the
+walk's own `cancelled` steps is the open point), and one ironfarm walk (Bd9c cmd 1605: still running at the recorded result, 14 packets in; its
+first move_to differs inside the action layer). Not traced yet. A replay rule found on the way (rec::follow `info_only`): a work-layer line without
+`c` (a reflex's `__preempt` inside the tick's listeners) leaves the tick's position update pending; act L2 and the L4 replays use it.
 
 How the replay drives the walk (what made it exact; each found on the corpus):
 
@@ -100,5 +101,5 @@ reach, the night rule per difficulty, masked choices, exp.
 - `experts/space.rs` needs SkillSpace (`Base`) from the RL port; `drive` (index.js) is the runner over `Spaced<B>` once it exists.
 - walk3, route and drive are not in the corpus as walks (the settings run nav; move3 and route are the legacy chain): they are L3 / unit only.
 - go.js's `watch` health listener and `fight` are unused in go.js and not ported; `NAV_TRACE` lines go to `Env::say` (silent by default).
-- The 4 diverging walks above.
+- The 3 diverging walks above.
 - go's scenario tests of test_nav_plan_pure.js run through the generated L3 worlds, not one by one.
