@@ -3,3 +3,4 @@
 //! its JSON is the crate's one parser, `crate::proto::json` (the recorder's tags: `Json::tag_bytes`, `bigint`, `float`). The replayers
 //! (L1 codec, L2 client state, L4 command) build on `corpus::Reader`.
 pub mod corpus;
+pub mod replay;
