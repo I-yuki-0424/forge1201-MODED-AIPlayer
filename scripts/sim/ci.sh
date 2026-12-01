@@ -16,6 +16,9 @@ REF=${REF:-origin/main}; LABEL=${LABEL:-}; JOBS=${JOBS:-3}; SPEED=${SIM_SPEED:-2
 # extra NAME=value settings for every test of the run (A/B runs of a switch, e.g. CORE_RUST=1 / =0: CORE-RUST-v1)
 CI_ENV=${CI_ENV:-}; for a in $CI_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._-]{0,40}$ ]] || { echo "bad CI_ENV entry" >&2; exit 2; }; done
 [[ $JOBS =~ ^[1-6]$ && $SPEED =~ ^[0-9]{1,2}$ ]] || { echo "bad JOBS or SIM_SPEED" >&2; exit 2; }
+# BOT_RUNTIME=rust: the Rust host connects to a game server over TCP; the simulator's front end (scripts/sim/front.js) is a fake client inside the node
+# process, so there is nothing for the host to connect to until the simulator is linked into the host (BOT-RUST-v1 stage 4; docs/proposed/bot-rust/service.md).
+for a in $CI_ENV; do [ "$a" = BOT_RUNTIME=rust ] && { echo "BOT_RUNTIME=rust is not supported on the simulator yet (front.js is in-process): use scripts/t26/run.sh on a test world" >&2; exit 2; }; done
 mkdir -p "$CI_HOME/runs"
 exec 9>"$CI_HOME/lock"; flock -n 9 || { echo "a simulated CI run is already going" >&2; exit 75; }
 

@@ -1,0 +1,304 @@
+'use strict';
+// The work service over the Rust bot host (BOT_RUNTIME=rust; docs/proposed/bot-rust/service.md): the same members the console and the test harness use,
+// answered by `aipbot serve` through its unix socket (JSON lines, protocol v1). The bots live in the host; this side keeps a MIRROR of what callers read
+// synchronously (svc.bots records, rec.bot.entity.position, rec.cmd, svc.sites, svc.temps, svc.settings, svc.log), refreshed from the host's pushed views.
+// Staleness of the mirror: a bot's snapshot is at most SNAP_MS (50) old when the host pushes it, pushes come every viewMs (100), plus one worker pass (10 ms)
+// and the socket: a value read here is at most ~160 ms behind the host (temps: refreshed once a second). Writes go to the host; nothing here runs a bot.
+// Not ported yet (jobs, scripts, the work bots' moves, the world reads of the bot object): those members throw a Problem with status 501 that says so.
+// The host: AIPBOT_SOCKET=<path> connects to a running one (a console deployment); else AIPBOT_BIN=<binary> starts one for this process (the harness),
+// socket <dataDir>/aipbot.sock, killed with the service.
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const { EventEmitter } = require('events');
+const { Sites } = require('../bot/sites');
+const { need, BOT_NAME, DEFAULT_KIT, Problem } = require('./common');
+
+const PROTOCOL = 1;
+
+/** A Vec3 when the module is there (the harness reads .x/.y/.z and calls .floored(), .offset(), .distanceTo()). */
+function vec(x, y, z) { try { const { Vec3 } = require('vec3'); return new Vec3(x, y, z); } catch (_) { return { x, y, z }; } }
+
+const notPorted = (what) => new Problem(`${what} is not ported to BOT_RUNTIME=rust yet (docs/proposed/bot-rust/service.md section 6)`, 501);
+
+/** The mirror of one bot (what mineflayer's bot object gave the callers that read it synchronously). */
+class RemoteBot extends EventEmitter {
+    constructor(name) {
+        super();
+        this.username = name; this.version = process.env.MC_VERSION || '1.21.1';
+        this.entity = null; this.health = null; this.food = null; this.foodSaturation = null; this.isAlive = false; this.quickBarSlot = 0;
+        this.game = { dimension: null, gameMode: null, minY: null, height: null }; this.time = { age: null, timeOfDay: null };
+        this._items = []; this._deaths = 0; this._ticks = 0; this.at = 0;
+        const self = this;
+        this.inventory = {
+            get slots() { const s = new Array(46).fill(null); for (const i of self._items) if (i.slot >= 0 && i.slot < 46) s[i.slot] = i; return s; },
+            items() { return self._items.filter((i) => i.slot >= 9 && i.slot < 45); },
+            emptySlotCount() { let n = 36; for (const i of self._items) if (i.slot >= 9 && i.slot < 45) n--; return n; },
+            count(name) { return this.items().filter((i) => i.name === name).reduce((n, i) => n + i.count, 0); },
+        };
+    }
+    get heldItem() { return this._items.find((i) => i.slot === 36 + (this.quickBarSlot || 0)) || null; }
+    get registry() { if (!this._reg) this._reg = require('prismarine-registry')(this.version); return this._reg; }
+    /** One snapshot from the host (raw view): a new position object each time, as prismarine-physics gives a new one each tick. */
+    _apply(raw) {
+        const was = this.isAlive;
+        this.entity = { position: vec(raw.pos[0], raw.pos[1], raw.pos[2]), velocity: vec(raw.vel[0], raw.vel[1], raw.vel[2]), yaw: raw.yaw, pitch: raw.pitch, onGround: raw.onGround, height: 1.8, username: this.username, type: 'player' };
+        this.health = raw.health; this.food = raw.food; this.foodSaturation = raw.foodSaturation; this.isAlive = !!raw.alive; this.quickBarSlot = raw.quickBar ?? 0;
+        this.game = { dimension: raw.dim, gameMode: raw.gameMode, minY: raw.minY, height: raw.height };
+        this.time = { age: raw.age, timeOfDay: raw.timeOfDay };
+        this._items = (raw.items || []).map(([slot, name, count, damage, max]) => ({ slot, name, count, type: null, durabilityUsed: damage, maxDurability: max, stackSize: undefined })).sort((a, b) => a.slot - b.slot);
+        this._ticks = raw.ticks; this.at = Date.now();
+        if (raw.deaths > this._deaths) { this._deaths = raw.deaths; this.emit('death'); }
+        if (!was && this.isAlive && raw.state === 'online') this.emit('spawn');
+    }
+    blockAt() { throw notPorted('bot.blockAt (the world stays in the host; await svc.blockAt(x, y, z))'); }
+    findBlocks() { throw notPorted('bot.findBlocks'); }
+    chat() { throw notPorted('bot.chat'); }
+    quit() { /* the host owns the connection: svc.removeBot */ }
+}
+
+/** The temps registry as callers read it: a mirror refreshed once a second; sample() asks the host. */
+class RemoteTemps {
+    constructor(svc) { this.svc = svc; this.rows = []; this._size = 0; this.over = null; this.converted = 0; }
+    get size() { return this._size; }
+    list(pred = () => true) { return this.rows.filter(pred); }
+    counts() { const o = {}; for (const r of this.rows) o[r.kind] = (o[r.kind] || 0) + 1; return o; }
+    toJSON() { return this.rows.slice(); }
+    get(dim, c) { return this.rows.find((r) => r.dim === dim && r.x === c.x && r.y === c.y && r.z === c.z) || null; }
+    has(dim, c) { return !!this.get(dim, c); }
+    sample(dt = 1) { this.svc._call('temps_sample', { dt }).then((o) => { this.over = o; }, () => {}); return this.over; }
+    add() { throw notPorted('temps.add'); }
+    remove() { throw notPorted('temps.remove'); }
+    async refresh() { const r = await this.svc._call('temps', {}); this.rows = r.list; this._size = r.size; this.converted = r.converted; }
+}
+
+class RemoteWorkService extends EventEmitter {
+    /** The options of WorkService (dataDir, host, port, maxBots, reconnectMs, rcon, kit, known, harness) plus `socket`, `bin`. */
+    constructor(opts) {
+        super();
+        this.o = { host: 'localhost', port: 25565, maxBots: 24, kit: DEFAULT_KIT, reconnectMs: 3000, ...opts };
+        this.o.kit = this.o.kit || DEFAULT_KIT;
+        need(this.o.dataDir, 'dataDir');
+        fs.mkdirSync(this.o.dataDir, { recursive: true });
+        this.runtime = 'rust';
+        this.known = this.o.known || null;
+        this.harness = this.o.harness || null;
+        this.bots = new Map();
+        this.jobs = new Map();                       // jobs are not ported: always empty here (the host keeps restored ones in state.json)
+        this.log = [];
+        this.problems = { list: [] };
+        this.health = { unit() {}, sample() {}, act() {}, sub() {} };
+        this.sites = new Sites([]);
+        this.temps = new RemoteTemps(this);
+        this.started = Date.now();
+        this.cmdSeq = 0;
+        this._settings = {};
+        const self = this;
+        // writes to a top-level key go to the host (closed keys and types there); nested writes (settings.display.on = ...) do not: use setSettings
+        this.settings = new Proxy(this._settings, {
+            set(t, k, v) { t[k] = v; self._call('set_settings', { [k]: v }).catch((e) => self.note('warn', `setting ${String(k)} refused by the host: ${e.message}`)); return true; },
+        });
+        this._id = 0; this._pending = new Map(); this._queue = []; this._buf = ''; this._sock = null; this._child = null; this._closed = false;
+        this.ready = this._open();
+        this.ready.catch((e) => this.note('error', `bot host: ${e.message}`));
+        this._tempsTimer = setInterval(() => { this.temps.refresh().catch(() => {}); }, 1000); this._tempsTimer.unref?.();
+    }
+
+    // ---- the link ----------------------------------------------------------------------------------------------------------------------
+
+    async _open() {
+        let sock = this.o.socket || process.env.AIPBOT_SOCKET || null;
+        if (!sock) {
+            const bin = this.o.bin || process.env.AIPBOT_BIN;
+            if (!bin) throw new Error('BOT_RUNTIME=rust needs AIPBOT_SOCKET (a running host) or AIPBOT_BIN (start one)');
+            if (process.env.SIM_BIN) throw new Error('BOT_RUNTIME=rust cannot run on the simulator front end (scripts/sim/front.js is in-process; the host needs a TCP game server)');
+            sock = path.join(this.o.dataDir, 'aipbot.sock');
+            const { spawn } = require('child_process');
+            const args = ['serve', '--socket', sock, '--data', this.o.dataDir, '--server', `${this.o.host}:${this.o.port}`, '--max-bots', String(Math.min(64, this.o.maxBots)), '--reconnect-ms', String(Math.max(100, Math.min(60000, this.o.reconnectMs)))];
+            this._child = spawn(bin, args, { stdio: ['ignore', 'inherit', 'inherit'] });
+            this._child.on('exit', (code, sig) => { this._child = null; if (!this._closed) this.note('error', `bot host exited (${code ?? sig})`); });
+            process.once('exit', () => { try { if (this._child) this._child.kill('SIGKILL'); } catch (_) { /* gone */ } });
+            for (let i = 0; i < 200 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 50));
+        }
+        await new Promise((resolve, reject) => {
+            const s = net.createConnection(sock);
+            s.once('connect', () => { this._sock = s; resolve(); });
+            s.once('error', reject);
+            s.setEncoding('utf8');
+            s.on('data', (d) => this._data(d));
+            s.on('close', () => { this._sock = null; for (const p of this._pending.values()) p.reject(new Problem('the bot host closed the connection', 503)); this._pending.clear(); if (!this._closed) this.note('error', 'bot host connection closed'); });
+        });
+        for (const l of this._queue.splice(0)) this._sock.write(l);
+        const h = await this._call('hello', { v: PROTOCOL, client: 'remote.js' });
+        Object.assign(this._settings, h.settings); this._hello = h;
+        this.sites = new Sites(h.sites || []);
+        return h;
+    }
+
+    _call(m, a = {}) {
+        if (this._closed && m !== 'stop') return Promise.reject(new Problem('the service is stopped', 503));
+        const id = ++this._id, line = JSON.stringify({ v: PROTOCOL, id, m, a }) + '\n';
+        return new Promise((resolve, reject) => {
+            this._pending.set(id, { resolve, reject });
+            if (this._sock) this._sock.write(line); else this._queue.push(line);
+        });
+    }
+
+    _data(d) {
+        this._buf += d;
+        let k;
+        while ((k = this._buf.indexOf('\n')) >= 0) {
+            const line = this._buf.slice(0, k); this._buf = this._buf.slice(k + 1);
+            let v; try { v = JSON.parse(line); } catch (_) { continue; }
+            if (v.ev) { try { this._event(v.ev, v.d); } catch (e) { this.note('debug', `event ${v.ev}: ${e.message}`); } continue; }
+            const p = this._pending.get(v.id);
+            if (!p) continue;
+            this._pending.delete(v.id);
+            if (v.ok) p.resolve(v.r);
+            else { const e = new Problem(v.err ? v.err.msg : 'error', v.err ? v.err.status : 500); e.code = v.err && v.err.code; p.reject(e); }
+        }
+    }
+
+    _rec(name) {
+        let r = this.bots.get(name);
+        if (!r) { r = { name, bot: new RemoteBot(name), state: 'connecting', job: null, cmd: null, error: null, removed: false, since: Date.now(), view: null }; this.bots.set(name, r); }
+        return r;
+    }
+
+    _cmd(rec, c) {
+        if (!c) { rec.cmd = null; return; }
+        if (rec.cmd && rec.cmd.id === c.id) { rec.cmd.status = c.status; rec.cmd.result = c.result; rec.cmd.progress = c.progress; return; }
+        const self = this;
+        let cancelled = false;
+        // `rec.cmd.cancel.cancelled = true` is how the harness and commands.js stop a command: the setter sends it to the host
+        const cancel = { get cancelled() { return cancelled; }, set cancelled(v) { if (v && !cancelled) { cancelled = true; self._call('cancel', { name: rec.name, id: c.id }).catch(() => {}); } } };
+        rec.cmd = { id: c.id, name: c.name, args: c.args || null, status: c.status, started: c.since, result: c.result, progress: c.progress, cancel };
+    }
+
+    _event(ev, d) {
+        if (ev === 'views') {
+            for (const { view, raw } of d.bots) {
+                const rec = this._rec(view.name); if (rec.removed) continue;
+                const was = rec.state;
+                rec.view = view; rec.state = view.state; rec.job = view.job; rec.error = view.error;
+                this._cmd(rec, view.cmd);
+                rec.bot._apply(raw);
+                if (was === 'online' && rec.state !== 'online') rec.bot.emit('end', 'host');
+            }
+            this.emit('change');
+        } else if (ev === 'cmd') {
+            const rec = this.bots.get(d.name); if (rec) this._cmd(rec, d.cmd);
+        } else if (ev === 'note') {
+            this.log.push(d); if (this.log.length > 400) this.log.shift();
+            this.emit('event', d);
+        } else if (ev === 'settings') {
+            for (const k of Object.keys(this._settings)) if (!(k in d)) delete this._settings[k];
+            Object.assign(this._settings, d);
+        } else if (ev === 'sites') {
+            const s = new Sites(d); if (Number.isInteger(this._settings.reachChunks)) try { s.setReach(this._settings.reachChunks); } catch (_) { /* default reach */ }
+            this.sites = s;
+        } else if (ev === 'removed') {
+            this.bots.delete(d.name);
+        }
+    }
+
+    // ---- the members the console and the harness use ----------------------------------------------------------------------------------
+
+    note(level, msg, extra = {}) {
+        const e = { t: Date.now(), level, msg: String(msg).slice(0, 900), ...extra };
+        this.log.push(e); if (this.log.length > 400) this.log.shift();
+        this.emit('event', e);
+        if (level !== 'debug') console.log(`[work] ${level} ${e.msg}`);
+    }
+
+    _localView(rec) {
+        return rec.view || { name: rec.name, state: rec.state, dim: null, job: rec.job, working: false, retired: null, error: rec.error, cmd: null, pos: null, health: null, food: null, pickaxes: 0, free: null, tools: [], script: null, routine: null, phase: null, act: null, problem: null, inPit: false, reflex: null, moved: null };
+    }
+
+    /** Sync, as WorkService.addBot: checked here first (the same rules), then sent; the host's refusal is a note and the record goes. */
+    addBot(name, { job = null } = {}) {
+        need(typeof name === 'string' && BOT_NAME.test(name), 'bot name: 3-16 letters, digits or _');
+        need(!this.bots.has(name) || this.bots.get(name).removed, `bot ${name} exists`, 409);
+        need([...this.bots.values()].filter((b) => !b.removed).length < this.o.maxBots, `at most ${this.o.maxBots} bots`, 409);
+        const rec = this._rec(name); rec.job = job;
+        this._call('add_bot', job ? { name, job } : { name }).catch((e) => { this.note('warn', `bot ${name}: ${e.message}`); if (this.bots.get(name) === rec && !rec.view) this.bots.delete(name); });
+        return this._localView(rec);
+    }
+
+    removeBot(name) {
+        const rec = this.bots.get(name);
+        need(rec && !rec.removed, `no bot ${name}`, 404);
+        rec.removed = true; this.bots.delete(name);
+        this._call('remove_bot', { name }).catch((e) => this.note('warn', `remove ${name}: ${e.message}`));
+    }
+
+    status() {
+        return {
+            now: Date.now(), uptime: Date.now() - this.started, server: { host: this.o.host, port: this.o.port }, settings: { ...this._settings }, rcon: !!this.o.rcon,
+            temps: this.temps.counts(), kit: this.o.kit, maxBots: this.o.maxBots, map: false, problems: 0, runtime: 'rust',
+            bots: [...this.bots.values()].filter((b) => !b.removed).map((b) => this._localView(b)),
+            jobs: [], harness: this.harnessBots(), log: this.log.filter((e) => e.level !== 'debug').slice(-60),
+        };
+    }
+    harnessBots() { return this.harness ? this.harness.bots(Date.now(), new Set(this.bots.keys())) : []; }
+    botDetail(name) { return this._call('bot_detail', { name }); }
+    catalog() { return require('../operator/catalog').catalog(); }
+
+    /** As WorkService.runCommand: {started, refused, via?}; the started commands are in the mirror (rec.cmd running) when it resolves. */
+    async runCommand({ bots, command, args = {} }) {
+        await this.ready;
+        const r = await this._call('run_command', { bots, command, args });
+        for (const [name, c] of Object.entries(r.cmds || {})) { const rec = this.bots.get(name); if (rec) { this._cmd(rec, { ...c, args }); } }
+        const out = { started: r.started, refused: r.refused }; if (r.via) out.via = r.via;
+        return out;
+    }
+
+    async setSettings(s) { const r = await this._call('set_settings', s); Object.assign(this._settings, r); return this.settings; }
+
+    listSites() { return this._call('list_sites', {}); }
+    /** Sync as in JS: the same rules (bot/sites.js) checked on the mirror at once, then the host (it also checks the block is not air: a refusal is a note). */
+    addSite(s) {
+        let site; try { site = this.sites.add(s); } catch (e) { throw new Problem(e.message); }
+        this._call('add_site', { site: s }).catch((e) => { this.note('warn', `site ${s && s.name}: ${e.message}`); try { this.sites.remove(site.name); } catch (_) { /* gone */ } });
+        return site;
+    }
+    removeSite(name) {
+        let gone; try { gone = this.sites.remove(String(name)); } catch (e) { throw new Problem(e.message, 409); }
+        need(gone, `no site ${String(name).slice(0, 24)}`, 404);
+        this._call('remove_site', { name: String(name) }).catch((e) => this.note('warn', `site ${name}: ${e.message}`));
+        return { ok: true };
+    }
+    isFixture(name, x, y, z) { const fx = require('../../skills/fixtures'); return fx.isBox(name) || fx.isBed(name) || !!this.sites.at(x, y, z); }
+
+    /** The block at a cell from the host's world store (null when no bot has the chunk). */
+    blockAt(x, y, z) { return this._call('block_at', { x, y, z }); }
+    metrics() { return this._call('metrics', {}); }
+    problemsView() { return this._call('problems', {}); }
+
+    /** The server moved a bot (the harness wraps this to count server moves; the host does not move bots by RCON). */
+    _moved(name, m) { this.note('info', `${name} was moved by the server ${m && m.dist} blocks`); }
+
+    async restore() { await this.ready; return this._call('restore', {}); }
+    save() { return this._call('save', {}); }
+
+    async stop() {
+        if (this._closed) return;
+        clearInterval(this._tempsTimer);
+        try { await Promise.race([this._call('stop', {}), new Promise((r) => setTimeout(r, 10000))]); } catch (_) { /* gone already */ }
+        this._closed = true;
+        const child = this._child;
+        if (child) await new Promise((r) => { const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } r(); }, 8000); child.once('exit', () => { clearTimeout(t); r(); }); });
+        if (this._sock) this._sock.end();
+    }
+}
+
+// The members of WorkService that need the work layer (jobs, scripts, the work bot's env) or the world on this side: not ported.
+for (const m of ['envFactory', '_envFor', '_command', '_pitPolicy', '_jobView', '_actView', '_buildFrom', 'createPit', 'createConstruct', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
+    'startJob', 'pauseJob', 'cancelJob', 'wrapJob', 'deleteJob', 'repairJob', 'jobDetail', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
+    'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
+    'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
+    'deleteStructure', 'generate', 'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {
+    Object.defineProperty(RemoteWorkService.prototype, m, { value() { throw notPorted(m); }, writable: true, configurable: true });
+}
+
+module.exports = { RemoteWorkService, RemoteBot, RemoteTemps, PROTOCOL };

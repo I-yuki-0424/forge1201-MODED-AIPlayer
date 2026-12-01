@@ -201,4 +201,8 @@ for (const file of ['bots', 'jobs', 'workers', 'structures', 'operator', 'comman
     for (const name of Object.getOwnPropertyNames(Part.prototype)) if (name !== 'constructor') Object.defineProperty(WorkService.prototype, name, Object.getOwnPropertyDescriptor(Part.prototype, name));
 }
 
-module.exports = { WorkService, Problem, normalizeBox, BOT_NAME, STRUCT_NAME, DEFAULT_KIT };
+// BOT_RUNTIME=rust: the same members over the Rust bot host (remote.js, docs/proposed/bot-rust/service.md); anything else (default): this JS service.
+const { RemoteWorkService } = require('./remote');
+const Selected = process.env.BOT_RUNTIME === 'rust' ? RemoteWorkService : WorkService;
+
+module.exports = { WorkService: Selected, JsWorkService: WorkService, RemoteWorkService, Problem, normalizeBox, BOT_NAME, STRUCT_NAME, DEFAULT_KIT };
