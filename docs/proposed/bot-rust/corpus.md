@@ -132,6 +132,18 @@ The L2/L4 replays treat a `sleep` timer as no body input. Recorded 2026-12-02 04
 (3/4), -0426-tags (2/2), -0429-place_c (0/1 as every run on this seed), -0413-mine_b (1/1), -0417-move_b (1/1), -0421-place_a (2/4, the known x4 flake),
 -0424-place_b (1/1), -0426-build_t (1/1), -0430-container_b (1/1), -0413-ironfarm (0/1, timeout by design); `README.txt` has every line.
 
+### 2.4 FORMAT 6: the work layer's scripts, the job's hold-back, the walkers' turns (work bot L4, docs/proposed/bot-rust/work-bot.md)
+
+| `e` | Fields | Written when |
+| :-- | :-- | :-- |
+| `cmd` / `res` layer `work` | `name` `script` (`args` the script, `opts` {sites: {reach, list}, policy (the janitor policy, its functions resolved, without the sites), box, within}) or `maintain` (`args` the policy, `opts` {sites}); `d` 1 when inside another recorded command | src/work/bot/script.js `runScript` and janitor.js `maintain` are called through their module (record.js `hookWork`) |
+| `bot` `__reserve` | `v` the Map as an object {item: count} | a build job sets or clears the materials it holds back from temporary use (builder/run.js); the bridge's and the pillar's block choice reads it (tempblocks.js `freeHeld`) |
+| `timer` kind `turn` | `c` (the nav command) | a `setImmediate` armed in a nav command's own code fires: the boundaries of a sliced search's slices (plan.js `searchAsync`); the packets between two markers are what the JS search's next slice saw |
+
+Readers: `rec::corpus::FORMAT` = 6; rec::follow forks on layer `work` too; act L2, rec::follow and nav L4 treat `timer` kind `turn` as no body input; nav L4's
+prescan treats a walk inside a `work` command as top-level. Recorded 2026-12-02 on test world 7 (commit 20db7e8a's recorder, without the `turn` markers):
+corpus-1202-0638-tags (2/2), corpus-1202-*-place_c (`README.txt`).
+
 ### Order and timing notes for the replayers
 
 - `in` order is minecraft-protocol's emit order. Bundles (`bundle_delimiter` ... `bundle_delimiter`) are emitted together when the closing delimiter arrives,
@@ -152,7 +164,7 @@ The L2/L4 replays treat a `sleep` timer as no body input. Recorded 2026-12-02 04
 `corpus::Reader::open(path)` is an iterator of `Result<Event, String>`, one member in memory at a time (inflated with `crate::zlib::gunzip`). `Event` is
 `Hello`, `In(Packet)`, `Out(Packet)`, `Bad(Packet)`, `Tick`, `Cmd`, `Res`, `Rand {t, v}`, or `Other {kind, obj}` (state, end, err, stats). `Packet` = {t, state,
 id, name, body: Vec<u8>, obj: Json, rest, msg}; `Tick` = {t, k, controls, yaw, pitch, st: TickState, rows}. `corpus::run_files(dir)` lists a run's files,
-`corpus::count(path)` counts events by kind and returns what the file's `stats` line states (it accepts `corpus::FORMATS` = 1 to 5; `corpus::FORMAT` = 5 is what the recorder writes now). FORMAT 3's input events are `Other {kind, obj}`; `Tick` carries `now` and `guard`; FORMAT 4's `r`, `m`, `c` are `Packet::read`, `batch`, `cmd` (and `c` in the input events' JSON). `json::Json` keeps key order and reads the tags (`bytes()`,
+`corpus::count(path)` counts events by kind and returns what the file's `stats` line states (it accepts `corpus::FORMATS` = 1 to 6; `corpus::FORMAT` = 6 is what the recorder writes now). FORMAT 3's input events are `Other {kind, obj}`; `Tick` carries `now` and `guard`; FORMAT 4's `r`, `m`, `c` are `Packet::read`, `batch`, `cmd` (and `c` in the input events' JSON). `json::Json` keeps key order and reads the tags (`bytes()`,
 `bigint()`, `float()`). Damaged input (cut member, bad gzip, bad JSON or base64) is an `Err`, never a panic.
 
 Tests: `rec::json` (values, tags, bad input), `rec::corpus` on `fixture.evl.gz` (written by `test_record.js`: 2009 lines in 5 members), and
