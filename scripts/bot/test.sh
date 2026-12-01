@@ -5,7 +5,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); d=$root/rust/aipbot
 mkdir -p /mnt/data/forgeaip-play/tmp
-if [ "${KEEP_TARGET:-0}" = 1 ]; then t=/mnt/data/forgeaip-play/tmp/aipbot-target; mkdir -p "$t"; else t=$(mktemp -d /mnt/data/forgeaip-play/tmp/aipbot-XXXXXX); trap 'rm -rf "$t"' EXIT; fi
+if [ "${KEEP_TARGET:-0}" = 1 ]; then t=/mnt/data/forgeaip-play/tmp/aipbot-target-$(echo "$root" | md5sum | cut -c1-8); mkdir -p "$t"; else t=$(mktemp -d /mnt/data/forgeaip-play/tmp/aipbot-XXXXXX); trap 'rm -rf "$t"' EXIT; fi
 (cd "$d" && cargo fmt --check && CARGO_TARGET_DIR="$t/host" cargo clippy --quiet --all-targets -- -D warnings)
 C=${CORPUS:-/mnt/data/forgeaip-play/corpus}; CV=(); [ -d "$C" ] && CV=(-v "$C":/corpus:ro)
 docker run --rm --network none -e CARGO_TARGET_DIR=/t -e AIPBOT_CORPUS=/corpus -v "$root/rust":/w/rust:ro -v "$t":/t "${CV[@]}" -w /w/rust/aipbot rust:1-bookworm cargo test --offline -q "$@"
