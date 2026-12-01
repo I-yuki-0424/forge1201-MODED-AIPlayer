@@ -5,6 +5,8 @@
 // (fall distance, pose, sprinting, swimming, eyes in water, the supporting block, being stuck in a cobweb) is kept here, per physics object (one per bot).
 const { Tick, fresh } = require('./player');
 const { dataVersionOf } = require('./versions');
+const core = require('../../core');
+const RC = require('./core');            // the Rust tick (CORE_RUST_PHYSICS); registers its table contributor
 
 const RAD = 180 / Math.PI;
 const EFFECTS = ['jumpBoost', 'slowFalling', 'levitation', 'dolphinsGrace'];
@@ -24,6 +26,7 @@ function attrValue(e, def) {
 /**
  * The native physics for a registry (prismarine-registry / minecraft-data of the connected version) or a version string.
  * opts.env(): the inputs PlayerState does not carry, read each tick: { food, usingItem, walksOnPowderSnow, ultraWarm, minY }.
+ * opts.bot: the bot this physics moves (CORE_RUST's per-bot switch; with Rust on, cells are read from its chunk store, which is what mineflayer's world reads).
  */
 function Physics(registryOrVersion, opts = {}) {
     const md = typeof registryOrVersion === 'string' ? require('minecraft-data')(registryOrVersion) : registryOrVersion;
@@ -32,6 +35,15 @@ function Physics(registryOrVersion, opts = {}) {
     const keys = Object.fromEntries(['movementSpeed', ...ATTRS].map((n) => [n, res(n)]));
     const carry = fresh();
     const env = typeof opts.env === 'function' ? opts.env : () => ({});
+    const bot = opts.bot || null;
+
+    /** One native tick: Rust when core.enabled('physics', bot), player.js otherwise and after a trap (counted in RC.stats / core.stats). */
+    function run(s, world) {
+        if (core.enabled('physics', bot)) {
+            try { return RC.step(tick.feat, md, s, world, bot && bot.world && bot.world.getColumnAt ? core.worldOf(bot) : 0); } catch (e) { RC.stats.fallbacks++; RC.stats.lastError = e.message; }
+        }
+        return tick.step(s, world);
+    }
 
     function toNative(st) {
         const s = fresh();
@@ -66,9 +78,9 @@ function Physics(registryOrVersion, opts = {}) {
         features: tick.feat,
         carry,
         /** prismarine-physics' entry point: one tick of `state` (PlayerState) in `world` ({getBlock(Vec3)}); returns the same state. */
-        simulatePlayer(state, world) { return fromNative(tick.step(toNative(state), world), state); },
+        simulatePlayer(state, world) { return fromNative(run(toNative(state), world), state); },
         /** The native state API (vanilla units: yaw/pitch in degrees), for the trace replayer and the tests. */
-        step(s, world) { return tick.step(s, world); },
+        step(s, world) { return run(s, world); },
         reset() { Object.assign(carry, fresh()); },
     };
 }
@@ -82,6 +94,7 @@ function install(bot) {
     if (bot.__nativePhysics) return bot.__nativePhysics;
     const orig = bot.physics.simulatePlayer;
     const ph = Physics(bot.registry, {
+        bot,
         env: () => {
             const feet = bot.inventory && bot.inventory.slots ? bot.inventory.slots[8] : null, dim = String((bot.game && bot.game.dimension) || '');
             return { food: typeof bot.food === 'number' ? bot.food : 20, usingItem: !!bot.usingHeldItem, walksOnPowderSnow: !!feet && feet.name === 'leather_boots', ultraWarm: /nether/.test(dim), minY: bot.game && Number.isFinite(bot.game.minY) ? bot.game.minY : -64 };
