@@ -233,6 +233,8 @@ pub struct Inputs {
     /// an item is in use (eating, drawing a bow)
     pub using: bool,
     pub tick_no: u64,
+    /// what the crosshair hit in the last frame, one entry per look through it (attack, then use)
+    pub hits: Vec<Option<Hit>>,
 }
 
 /// geometry.js `viewDir`.
@@ -598,6 +600,7 @@ impl Inputs {
         inv: &mut Vec<InvChange>,
     ) {
         self.tick_no += 1;
+        self.hits.clear();
         if let Some(h) = frame.hotbar {
             if Some(h) != body.quick_bar_slot {
                 body.set_quick_bar_slot(h, out);
@@ -701,7 +704,11 @@ impl Inputs {
                 point: [0.0; 3],
                 dist: 0.0,
             }),
-            None => Self::crosshair(body, ctx),
+            None => {
+                let h = Self::crosshair(body, ctx);
+                self.hits.push(h);
+                h
+            }
         };
         if let Some(Hit::Entity { id, .. }) = target {
             self.cancel_dig(out);
@@ -804,7 +811,11 @@ impl Inputs {
                     dist: 0.0,
                 })
             }
-            None => Self::crosshair(body, ctx),
+            None => {
+                let h = Self::crosshair(body, ctx);
+                self.hits.push(h);
+                h
+            }
         };
         let held = ctx.held;
         match target {
