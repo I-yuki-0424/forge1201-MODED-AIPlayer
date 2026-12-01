@@ -9,6 +9,7 @@
 //! stream at [`Wire`] (reader) and in `Shared::write_frame` (writer).
 
 mod md5;
+pub mod syncmatica;
 
 use crate::proto::codec::{Reader, Wr};
 use crate::proto::{ClientInfo, Dir, Event, KnownPack, Out, Protocol, State};
