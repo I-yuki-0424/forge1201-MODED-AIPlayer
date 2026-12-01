@@ -156,7 +156,11 @@ fn check_tick(inv: &Inventory, t: &Tick) -> Option<String> {
     None
 }
 
-fn replay(path: &Path, items: Arc<ItemTable>) -> Result<Option<Tally>, String> {
+/// `perturb`: 0 none; negative controls: 1 drops the 5th set_slot, 2 drops the 2nd open_window, 3 does not send the 3rd click's prediction into
+/// the state (clicks it on a copy), 4 sets the quick bar to slot 8 after the 50th tick.
+fn replay(path: &Path, items: Arc<ItemTable>, perturb: u8) -> Result<Option<Tally>, String> {
+    let mut n_set_slot = 0u64;
+    let mut n_open = 0u64;
     let mut inv = Inventory::with_table(items);
     let mut tl = Tally::default();
     let mut ctx = Ctx {
@@ -233,6 +237,18 @@ fn replay(path: &Path, items: Arc<ItemTable>) -> Result<Option<Tally>, String> {
                     }
                     _ => {}
                 }
+                if matches!(pk, play_c::Packet::SetSlot(_)) {
+                    n_set_slot += 1;
+                    if perturb == 1 && n_set_slot == 5 {
+                        continue;
+                    }
+                }
+                if matches!(pk, play_c::Packet::OpenWindow(_)) {
+                    n_open += 1;
+                    if perturb == 2 && n_open == 2 {
+                        continue;
+                    }
+                }
                 if let Some(r) = inv.packet(&pk) {
                     echo = Some(enc(&r));
                 }
@@ -266,8 +282,14 @@ fn replay(path: &Path, items: Arc<ItemTable>) -> Result<Option<Tally>, String> {
                             Ok(play_s::Packet::WindowClick(inv.sync()))
                         } else {
                             tl.clicks += 1;
-                            inv.click(c.slot, c.mouse_button, c.mode)
-                                .map(|r| play_s::Packet::WindowClick(r.packet))
+                            if perturb == 3 && tl.clicks == 3 {
+                                let mut copy = inv.clone();
+                                let r = copy.click(c.slot, c.mouse_button, c.mode);
+                                r.map(|r| play_s::Packet::WindowClick(r.packet))
+                            } else {
+                                inv.click(c.slot, c.mouse_button, c.mode)
+                                    .map(|r| play_s::Packet::WindowClick(r.packet))
+                            }
                         };
                         match mine {
                             Ok(m) => {
@@ -365,6 +387,9 @@ fn replay(path: &Path, items: Arc<ItemTable>) -> Result<Option<Tally>, String> {
             }
             Event::Tick(t) => {
                 tl.ticks += 1;
+                if perturb == 4 && tl.ticks == 50 {
+                    inv.quick_bar = Some(8);
+                }
                 if t.rows.is_some() {
                     tl.rows += 1;
                 }
@@ -432,7 +457,7 @@ fn inv_l2_corpus() {
         hs.push(std::thread::spawn(move || loop {
             let next = q.lock().ok().and_then(|mut q| q.pop());
             let Some(f) = next else { break };
-            let r = replay(&f, items.clone());
+            let r = replay(&f, items.clone(), 0);
             if let Ok(mut v) = res.lock() {
                 v.push((f, r));
             }
@@ -482,4 +507,27 @@ fn inv_l2_corpus() {
         sum.ticks, sum.clicks, sum.selects, sum.closes
     );
     assert_eq!(bad, 0, "client::inv L2 mismatches on the corpus");
+    // negative controls on the container test: each perturbation must be caught
+    if let Some((f, _)) = res
+        .iter()
+        .find(|(f, _)| f.to_string_lossy().contains("container_b"))
+    {
+        for k in 1..=4u8 {
+            let t = replay(f, items.clone(), k)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let b = t.tick_bad + t.click_bad + t.unmodelled + t.select_bad + t.close_bad;
+            eprintln!(
+                "negative control {k}: {b} mismatches; first: {}",
+                t.first
+                    .as_deref()
+                    .unwrap_or("-")
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+            );
+            assert!(b > 0, "negative control {k} not caught");
+        }
+    }
 }
