@@ -23,10 +23,29 @@ impl Rules for NoRules {
     }
 }
 
+/// What a sliced search holds in place of its world and its rules between two slices (`park` / `resume`): a parked search keeps
+/// neither, so it is `Send` and outlives the borrow its world came from; the caller hands it the world as it is at the next slice.
+/// It implements neither trait: a parked search cannot run.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Gone;
+
 /// A world read once per cell for the life of one search (the world does not change under a synchronous search).
-pub struct Cached<W: World> {
+pub struct Cached<W> {
     pub inner: W,
     map: FxMap<u64, Option<u32>>,
+}
+
+impl<W> Cached<W> {
+    /// The cells read so far over another world (a sliced search's next slice): what was read stays as it was read.
+    pub fn swap<W2>(self, inner: W2) -> (Cached<W2>, W) {
+        (
+            Cached {
+                inner,
+                map: self.map,
+            },
+            self.inner,
+        )
+    }
 }
 
 impl<W: World> Cached<W> {

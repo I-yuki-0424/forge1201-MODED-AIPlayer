@@ -13,8 +13,8 @@
 use crate::flags::*;
 use crate::fx::{cell, FxMap};
 use crate::table::Table;
-use crate::world::{Cached, Rules, World};
-use std::rc::Rc;
+use crate::world::{Cached, Gone, Rules, World};
+use std::sync::Arc;
 
 /// Rule kinds (host_rule): answers of the JS side, numbers (booleans 0/1).
 pub mod rule {
@@ -115,8 +115,8 @@ fn truthy(v: f64) -> bool {
 }
 
 /// The world as movement sees it (move.js View): a cell's kind with the overlay, standing, placing, lava, falls, digging.
-pub struct View<W: World, R: Rules> {
-    tbl: Rc<Table>,
+pub struct View<W, R> {
+    tbl: Arc<Table>,
     world: Cached<W>,
     pub rules: R,
     mask: u32,
@@ -127,9 +127,43 @@ pub struct View<W: World, R: Rules> {
     memo: FxMap<(u32, u64), f64>,
 }
 
+impl<W, R> View<W, R> {
+    /// The same view over another world and rules (a sliced search's next slice): what the JS View keeps for its life (the cells it
+    /// read, diggable, deadly, nearLava) stays; the per-slice rule memo goes at the slice's start ([`Search::run`]).
+    fn swap<W2, R2>(self, w: W2, r: R2) -> (View<W2, R2>, W, R) {
+        let View {
+            tbl,
+            world,
+            rules,
+            mask,
+            over,
+            dig,
+            dead,
+            lava,
+            memo,
+        } = self;
+        let (world, old_w) = world.swap(w);
+        (
+            View {
+                tbl,
+                world,
+                rules: r,
+                mask,
+                over,
+                dig,
+                dead,
+                lava,
+                memo,
+            },
+            old_w,
+            rules,
+        )
+    }
+}
+
 impl<W: World, R: Rules> View<W, R> {
     /// `mask`: bit k set when rule kind k exists on the JS side (an absent rule answers 0 without a call).
-    pub fn new(tbl: Rc<Table>, world: W, rules: R, mask: u32, over: FxMap<u64, Kind>) -> Self {
+    pub fn new(tbl: Arc<Table>, world: W, rules: R, mask: u32, over: FxMap<u64, Kind>) -> Self {
         View {
             tbl,
             world: Cached::new(world),
@@ -419,7 +453,7 @@ pub enum Status {
     Done,
 }
 
-pub struct Search<W: World, R: Rules> {
+pub struct Search<W, R> {
     pub view: View<W, R>,
     pub p: Params,
     w: f64,
@@ -432,6 +466,58 @@ pub struct Search<W: World, R: Rules> {
     pub closest: Option<Closest>,
     pending: bool,
     pub nodes_order: Vec<u32>,
+}
+
+/// A crew search between two slices: no world, no rules (`Send`, no borrow); see [`Search::park`].
+pub type Parked = Search<Gone, Gone>;
+
+impl<W, R> Search<W, R> {
+    fn swap<W2, R2>(self, w: W2, r: R2) -> (Search<W2, R2>, W, R) {
+        let Search {
+            view,
+            p,
+            w: weight,
+            arena,
+            heap,
+            best,
+            entries,
+            col_memo,
+            n,
+            closest,
+            pending,
+            nodes_order,
+        } = self;
+        let (view, old_w, old_r) = view.swap(w, r);
+        (
+            Search {
+                view,
+                p,
+                w: weight,
+                arena,
+                heap,
+                best,
+                entries,
+                col_memo,
+                n,
+                closest,
+                pending,
+                nodes_order,
+            },
+            old_w,
+            old_r,
+        )
+    }
+    /// Takes the world and the rules out between two slices (a caller that awaits there): what the view keeps for its life stays.
+    pub fn park(self) -> (Parked, W, R) {
+        self.swap(Gone, Gone)
+    }
+}
+
+impl Parked {
+    /// The next slice reads `world` and asks `rules`.
+    pub fn resume<W: World, R: Rules>(self, world: W, rules: R) -> Search<W, R> {
+        self.swap(world, rules).0
+    }
 }
 
 impl<W: World, R: Rules> Search<W, R> {

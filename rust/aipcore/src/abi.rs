@@ -25,7 +25,7 @@ extern "C" {
 thread_local! {
     static OUT: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
     static ERR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static TABLES: RefCell<Slots<std::rc::Rc<Table>>> = RefCell::new(Slots::default());
+    static TABLES: RefCell<Slots<std::sync::Arc<Table>>> = RefCell::new(Slots::default());
 }
 
 /// Handles: a slot vector; 0 is never a handle.
@@ -101,7 +101,7 @@ pub fn now_ms() -> f64 {
 }
 
 /// The table behind a handle from `table_load`.
-pub fn table(h: u32) -> Option<std::rc::Rc<Table>> {
+pub fn table(h: u32) -> Option<std::sync::Arc<Table>> {
     TABLES.with(|t| t.borrow().get(h).cloned())
 }
 
@@ -197,7 +197,7 @@ pub unsafe extern "C" fn table_load(
         slice(nums, n_nums),
         slice(boxes, n_boxes),
     ) {
-        Ok(t) => TABLES.with(|s| s.borrow_mut().put(std::rc::Rc::new(t))) as i32,
+        Ok(t) => TABLES.with(|s| s.borrow_mut().put(std::sync::Arc::new(t))) as i32,
         Err(e) => fail(-1, e),
     }
 }
