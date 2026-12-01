@@ -190,8 +190,8 @@ t('a trap in Rust falls back to the JS search for that call and is counted; a th
     setWalk(false);
 });
 
-t('off by default; a fake world without a bot keeps the JS path even when the part is on', () => {
-    delete process.env.CORE_RUST_WALK;
+t('off: no Rust call; a fake world without a bot keeps the JS path even when the part is on', () => {
+    setWalk(false);          // (not the default: on Fabric 1.21.1 walk is ACCEPTED)
     const g = genWorld(7), bot = botFor(g, {}), w = W.fromBot(bot), s = { x: 0, y: g.H.get('0,0') + 1, z: 0 };
     const c0 = core.stats.calls; P.reachable(w, s, { maxNodes: 100 }); assert.strictEqual(core.stats.calls, c0, 'no Rust call when off');
     setWalk(true);

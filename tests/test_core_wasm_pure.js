@@ -74,7 +74,12 @@ t('a world read goes through host_state, unloaded is -1', () => {
 t('enabled: off by default, CORE_RUST and CORE_RUST_<PART> switch it', () => {
     const save = { ...process.env };
     delete process.env.CORE_RUST; delete process.env.CORE_RUST_CREW;
-    assert.strictEqual(core.enabled('crew', { version: '1.21.1' }), false);
+    delete process.env.MC_PLATFORM;
+    assert.strictEqual(core.enabled('crew', { version: '1.21.1' }), false);          // forge (the default platform): not accepted
+    process.env.MC_PLATFORM = 'fabric';
+    assert.strictEqual(core.enabled('crew', { version: '1.21.1' }), true);           // accepted on Fabric 1.21.1
+    assert.strictEqual(core.enabled('menu', { version: '1.21.1' }), false);          // exact but slower than JS: not accepted
+    assert.strictEqual(core.enabled('crew', { version: '1.21.4' }), false);
     process.env.CORE_RUST = '1'; assert.strictEqual(core.enabled('crew', null), true);
     process.env.CORE_RUST_CREW = '0'; assert.strictEqual(core.enabled('crew', null), false);
     assert.throws(() => core.enabled('nope'));

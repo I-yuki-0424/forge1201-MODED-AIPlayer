@@ -89,9 +89,17 @@ Rust in the format prismarine already holds them (palette + packed bit array: a 
 
 ## 6. Results
 
-(filled in as modules land)
+**Live check and rollout (2026-12-01).** All nine parts landed with exact parity (one test file each, `tests/test_core_*_pure.js`; `npm test` 117 files green with
+`CORE_RUST=0`, `=1` and the Fabric default; 67 Rust unit tests). Simulated CI (`scripts/sim/ci.sh`, new `CI_ENV`), the same commit's 9 tests with `CORE_RUST=0` and `=1`:
+the same verdicts (6/9: move_b 0/1, place_a 3/4, place_c 0/1 fail either way, as before this work), `CORE_REPORT=1` shows Rust ran (move_a 119 827 core calls, place_c
+28 450, build_t 9 810; 0 traps); wall time per test move_a 139 -> 58 s, place_c 223 -> 86 s. **The 8-bot iron farm** (iron-farm-34, seed -4836043745211547969,
+`SITE_BOX=14,76,8`, LIMIT_MIN 20 + 2 wrap-up, one CPU per harness, both runs side by side, `out/iron086-{off,on}`): the same work per game minute (place work
+7 294 / 7 299, wrong cells at the end 8 924 / 8 894), **wall time 972 s -> 270 s (3.6x)**, bot event-loop lag at minute 19 p99 4 196 -> 457 ms, max 9 680 -> 2 250 ms.
+`ACCEPTED` = crew, walk, nav, route, stack, physics, mirror on `fabric 1.21.1`; menu and dig stay JS by default (exact, but 2-6x slower than JS per call: the
+slot objects live in JS and every call marshals them; worth it only once the inventory state lives in Rust). Forge 1.20.1 and 26.x: not compared, JS.
 
-**physics** (`rust/aipcore/src/physics.rs` + `physics/{mth,shapes,view}.rs`; JS side `src/native/physics/core.js`, switch in `src/native/physics/index.js`, `CORE_RUST_PHYSICS`).
+
+- **physics** (`rust/aipcore/src/physics.rs` + `physics/{mth,shapes,view}.rs`; JS side `src/native/physics/core.js`, switch in `src/native/physics/index.js`, `CORE_RUST_PHYSICS`).
 Block facts: `describe()` of blocks.js per state into bits 48-55 (`PH_CLIMBABLE PH_FENCE_LIKE PH_BLOCKS_MOTION PH_ICE PH_FLUID PH_LAVA PH_FALLING PH_SPEED_WATER`),
 `N_PHYS0` = friction | speed factor << 10 | jump factor << 20 in thousandths (n / 1000 is the JS literal's double), `N_PHYS1` = kind | fluid amount << 4 | drag,
 open, facing, scaffolding bits. The state crosses as 63 f64s plus the speed modifiers (`State::read`, `core.js` `packInto`); cells come from `core.worldOf(bot)`
@@ -102,7 +110,7 @@ Time per tick (node 20, the same world served as shared Blocks to JS and as stat
 of which about 3 us is the crossing (pack, 46 `host_state` calls, unpack): the world mirror (section 5) removes the host calls.
 - **nav** (2026-12-01): `rust/aipcore/src/nav.rs`, switch inside `src/nav/plan.js` `searchSteps` (details: docs/implemented/NAV-v1.md). Exactly the JS result on 1400 generated searches (1.3 million expansions); the same searches take
   JS 75 s, Rust 11 s (6.9x, the Rust figure including the world reads through the JS chunk store).
-**crew** (`rust/aipcore/src/crew.rs`, switch inside `src/build/move.js` `plan0`, JS original `planJs`). Flag bits `CREW_*` (16-24) and `N_CREW0` (partialTop's block test) from
+- **crew** (`rust/aipcore/src/crew.rs`, switch inside `src/build/move.js` `plan0`, JS original `planJs`). Flag bits `CREW_*` (16-24) and `N_CREW0` (partialTop's block test) from
 move.js's own regexes and its `standsOn` / `partialOn` (contributor `crewFlags`); the job's rules are host rule kinds 1-18 (`crew.rs` `rule`): canDig through the view's own
 `digC` (kept for the view's life, as in JS), the goal asked at every pop (as in JS), every other rule kept for one slice (no other JS runs inside a slice, so the ledger, the
 bot's position and its pack cannot change in it), digTicks per state id with the bot's tools, the lava regions through move.js `lavaRegion` and the bot's 5 s cache. The search

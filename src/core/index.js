@@ -17,8 +17,10 @@ const path = require('path');
 const ABI = 1;
 const FILE = path.join(__dirname, 'aipcore.wasm');
 const PARTS = ['crew', 'walk', 'nav', 'route', 'stack', 'physics', 'menu', 'dig', 'mirror'];
-// `<platform> <version>` where a part was compared with its JS original live and found not worse (CORE-RUST-v1 section "Rollout"); empty until then
-const ACCEPTED = {};
+// `<platform> <version>` where a part was compared with its JS original live and found not worse (CORE-RUST-v1 section 6, 2026-12-01: simulated CI
+// 9 tests same verdicts, 8-bot iron farm same work at 3.6x less wall time). menu and dig are left out: exact, but slower than JS (marshalling per call).
+const FABRIC = new Set(['fabric 1.21.1']);
+const ACCEPTED = { crew: FABRIC, walk: FABRIC, nav: FABRIC, route: FABRIC, stack: FABRIC, physics: FABRIC, mirror: FABRIC };
 
 const stats = { loaded: false, loadError: null, traps: 0, calls: 0, hostReads: 0, rules: 0 };
 let inst = null, tried = false;
