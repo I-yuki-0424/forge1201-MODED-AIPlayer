@@ -657,6 +657,8 @@ impl<'a> Replay<'a> {
                         self.predict(c, 0, wall);
                     }
                 }
+                // FORMAT 5: a walker's own wait, not the body's
+                Some("sleep") => {}
                 _ => self.digger.swing(&mut out),
             },
             "call" => {
