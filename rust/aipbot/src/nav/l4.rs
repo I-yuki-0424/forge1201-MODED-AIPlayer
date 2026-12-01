@@ -801,8 +801,10 @@ impl Actor for NavActor {
                 if rec {
                     self.recorded.insert(c.id);
                 }
+                let of_walk = parent.as_ref().is_none_or(|p| p.1 == "nav");
                 self.open.push((c.id, c.layer.clone(), rec));
-                if !rec {
+                // the walk's own commands (its moves too: the Rust walk calls them here) and what runs inside its Rust commands
+                if of_walk || !rec {
                     self.resume(bot);
                 }
             }
