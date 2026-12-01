@@ -17,6 +17,7 @@ fn main() {
         Some("probe") => std::process::exit(probe(&args[2..])),
         Some("live") => std::process::exit(live(&args[2..])),
         Some("swarm") => std::process::exit(swarm(&args[2..])),
+        Some("serve") => std::process::exit(aipbot::host::service::serve(&args[2..])),
         _ => {}
     }
     println!("aipbot {}", env!("CARGO_PKG_VERSION"));

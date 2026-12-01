@@ -24,6 +24,9 @@ pub const PASS_MS: f64 = 10.0;
 /// What runs after each physics tick of a bot (the logic above the body). `done` true removes the bot from the host (closed).
 pub trait Brain: Send {
     fn tick(&mut self, bot: &mut Bot, at: At, ticked: bool) -> bool;
+    /// After the pass's position update, before the flush (where the JS runner resumes a command: in a microtask after mineflayer's
+    /// tick callback, and after a batch of packets); `ticked` as in [`Brain::tick`]. Default: nothing.
+    fn after(&mut self, _bot: &mut Bot, _at: At, _ticked: bool) {}
 }
 
 /// The host's clocks: `real` is monotonic ms since the host started, `wall` epoch ms.
@@ -188,6 +191,7 @@ fn run(
             if update {
                 s.bot.update(at);
             }
+            s.brain.after(&mut s.bot, at, ticked);
             s.bot.flush();
             // the time until this bot's next tick (real ms) and its next timer
             let k = s.bot.act.clock.scale();
