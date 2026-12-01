@@ -171,7 +171,7 @@ fn corpus_l2_state_fields() {
             Err(e) => return (p.to_path_buf(), d, Some(e), 0usize, 0usize),
         };
         let stats = replay::run(rd, &mut s, &mut d);
-        let mem = s.state.heap_bytes();
+        let mem = s.heap_bytes();
         let ents = s.state.entity_count();
         let c = s.counts;
         // the world packets went through the store (one bot per store here: every one is applied), none refused
@@ -195,7 +195,7 @@ fn corpus_l2_state_fields() {
             .unwrap_or("");
         let file = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
         eprintln!(
-            "L2 {run}/{file}: {} ticks, {} fields, {} mismatches{}{} (end: {ents} entities, state heap {mem} B; peak {} B with {} entities)",
+            "L2 {run}/{file}: {} ticks, {} fields, {} mismatches{}{} (end: {ents} entities, session heap {mem} B; peak {} B with {} entities)",
             d.ticks,
             d.fields,
             d.bad,

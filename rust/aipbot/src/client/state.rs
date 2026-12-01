@@ -93,7 +93,8 @@ pub struct Entity {
     pub(crate) effects: Vec<Effect>,
     /// `None` until the first attributes packet
     pub attributes: Option<Vec<Attribute>>,
-    /// `equipment[i]` (prismarine-entity: an array of 5; a packet may set any index >= 0); `None` = empty slot
+    /// `equipment[i]` (prismarine-entity: an array of 5; a packet may set any index >= 0); `None` = empty slot. Empty (no allocation)
+    /// until the first equipment packet: an array of 5 holes and an empty one read the same
     pub equipment: Vec<Option<Slot>>,
     /// the kept metadata entries ([`META_KEPT`]), by key
     pub metadata: Vec<(u8, MV)>,
@@ -127,7 +128,7 @@ impl Entity {
             eye_height: None,
             effects: Vec::new(),
             attributes: None,
-            equipment: vec![None; 5],
+            equipment: Vec::new(),
             metadata: Vec::new(),
             crouching: None,
             elytra_flying: None,
@@ -917,7 +918,7 @@ impl State {
                         continue;
                     };
                     if e.equipment.len() <= i {
-                        e.equipment.resize(i + 1, None);
+                        e.equipment.resize((i + 1).max(5), None);
                     }
                     e.equipment[i] = (eq.item.item_count != 0).then(|| eq.item.clone());
                 }
@@ -1023,7 +1024,10 @@ impl State {
                 let e = self.fetch(s.entity_id);
                 if s.entity_status == 55 {
                     // entityHandSwap: equipment[0] <-> equipment[1]
-                    e.equipment.swap(0, 1);
+                    // two holes swapped is no change; once set, the vector holds at least 5
+                    if e.equipment.len() >= 2 {
+                        e.equipment.swap(0, 1);
+                    }
                 }
             }
             Packet::EntityMetadata(m) => self.metadata(m, reg),
@@ -1119,7 +1123,11 @@ impl State {
             if META_KEPT.contains(&entry.key) {
                 match e.metadata.iter_mut().find(|(k, _)| *k == entry.key) {
                     Some((_, v)) => *v = entry.value.clone(),
-                    None => e.metadata.push((entry.key, entry.value.clone())),
+                    None => {
+                        // exact capacity: a handful of 128-byte values per entity, never the doubling growth
+                        e.metadata.reserve_exact(1);
+                        e.metadata.push((entry.key, entry.value.clone()));
+                    }
                 }
             }
         }

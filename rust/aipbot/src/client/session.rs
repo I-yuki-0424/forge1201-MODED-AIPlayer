@@ -195,6 +195,10 @@ impl Session {
     pub fn conn(&self) -> Option<&Conn<V767>> {
         self.conn.as_ref()
     }
+    /// Heap bytes this session holds of its own (the State and the re-encode buffer; the Registry and the world are shared).
+    pub fn heap_bytes(&self) -> usize {
+        self.state.heap_bytes() + self.scratch.capacity()
+    }
 
     /// Drains what the connection delivered since the last call, in order, then writes the duties (respawn). Returns the number of
     /// items handled. Call once per tick.
@@ -375,7 +379,8 @@ impl Session {
             }
             _ => Ok(Outcome::Untracked),
         };
-        if buf.capacity() > 1 << 20 {
+        // a chunk's buffer (~40-120 kB) is not kept between packets: idle bots hold only small ones
+        if buf.capacity() > 16 << 10 {
             buf = Vec::new();
         }
         self.scratch = buf;
