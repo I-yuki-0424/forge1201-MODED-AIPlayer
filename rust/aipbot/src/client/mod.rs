@@ -12,7 +12,11 @@ pub mod inv;
 pub mod js;
 mod session;
 pub mod state;
+pub mod view;
 
 pub use hooks::{ActHook, InvHook, NoHook, Route};
 pub use session::{duty_packet, Counts, Session, Shared};
 pub use state::{Chat, ChatBody, Duty, Entity, Event, Player, State};
+
+#[cfg(test)]
+mod tests;

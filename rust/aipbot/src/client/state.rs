@@ -316,6 +316,8 @@ pub struct Chat {
     pub position: &'static str,
     /// the sender's uuid (player chat)
     pub sender: Option<u128>,
+    /// prismarine-chat's `msg.translate`: a system message's translation key; a player message's chat type format ("<%s> %s")
+    pub translate: Option<String>,
     pub body: ChatBody,
 }
 
@@ -323,7 +325,7 @@ pub struct Chat {
 pub enum ChatBody {
     /// `system_chat`: the text component
     System(Nbt),
-    /// `player_chat` / `profileless_chat`: the chat type (registry id + 1, as sent), the content (`profileless_chat`'s component;
+    /// `player_chat` / `profileless_chat`: the chat type (its registry id; -1 inline), the content (`profileless_chat`'s component;
     /// `player_chat` gives mineflayer none, so its content is `{text: plain}`), the unsigned content (`msg.unsigned`), the sender's
     /// and the target's names
     Player {
@@ -336,25 +338,61 @@ pub enum ChatBody {
     },
 }
 
-impl Chat {
-    /// prismarine-chat's `translate` of the message: the component's key (system), or the chat type's translation key (player chat).
-    pub fn translate(&self, reg: &Registry) -> Option<String> {
-        match &self.body {
-            ChatBody::System(n) => match n.get("translate") {
-                Some(Nbt::String(s)) => Some(s.clone()),
-                _ => None,
-            },
-            ChatBody::Player { chat_type, .. } => {
-                let ct = reg.dynamic("chat_type")?;
-                let e = ct.entries.get(usize::try_from(*chat_type - 1).ok()?)?;
-                let d = e.data.as_deref()?;
-                match crate::data::nbt_find(d, &["chat", "translation_key"])? {
-                    crate::data::NbtScalar::Str(s) => Some(s),
-                    _ => None,
-                }
-            }
-        }
+/// en_us strings of the vanilla chat types' translation keys (prismarine-registry: `formatString = language[key] || key`). A key outside
+/// this table stays the key, which differs from JS only for a server-defined chat type that uses another vanilla key (client.md).
+const CHAT_FORMATS: [(&str, &str); 8] = [
+    ("chat.type.text", "<%s> %s"),
+    ("chat.type.emote", "* %s %s"),
+    (
+        "commands.message.display.incoming",
+        "%s whispers to you: %s",
+    ),
+    ("commands.message.display.outgoing", "You whisper to %s: %s"),
+    ("chat.type.announcement", "[%s] %s"),
+    ("chat.type.team.text", "%s <%s> %s"),
+    ("chat.type.team.sent", "-> %s <%s> %s"),
+    ("chat.type.admin", "[%s: %s]"),
+];
+
+/// prismarine-chat's `translate` of a system message: the component's `translate`, unless it has a `text` (or `""`) string or number.
+fn system_translate(n: &Nbt) -> Option<String> {
+    let textual = |v: Option<&Nbt>| {
+        matches!(
+            v,
+            Some(
+                Nbt::String(_)
+                    | Nbt::Byte(_)
+                    | Nbt::Short(_)
+                    | Nbt::Int(_)
+                    | Nbt::Float(_)
+                    | Nbt::Double(_)
+            )
+        )
+    };
+    if !matches!(n, Nbt::Compound(_)) || textual(n.get("text")) || textual(n.get("")) {
+        return None;
     }
+    match n.get("translate") {
+        Some(Nbt::String(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// The format string prismarine-registry keeps for chat type `n` (its registry id; on 1.21.1 the formats are keyed by the id itself):
+/// `None` for an unknown id or a type without a `chat` element (then `ChatMessage.fromNetwork` throws and mineflayer emits no message).
+fn chat_format(reg: &Registry, n: i32) -> Option<String> {
+    let ct = reg.dynamic("chat_type")?;
+    let d = ct.entries.get(usize::try_from(n).ok()?)?.data.as_deref()?;
+    let key = crate::data::nbt_find(d, &["chat", "decoration", "translation_key"])
+        .or_else(|| crate::data::nbt_find(d, &["chat", "translation_key"]))?;
+    let key = key.as_str()?.to_string();
+    Some(
+        CHAT_FORMATS
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.to_string())
+            .unwrap_or(key),
+    )
 }
 
 /// What mineflayer emits that our JS code listens to, in order; drained by the logic layer ([`State::take_events`]).
@@ -381,7 +419,7 @@ pub enum Event {
     },
     PlayerJoined(String),
     PlayerLeft(String),
-    Message(Chat),
+    Message(Box<Chat>),
     Kicked(String),
     End(String),
 }
@@ -420,7 +458,12 @@ pub struct State {
     seq: u64,
     /// `bot.players` in insertion order ([`State::players`] gives JS key order)
     players: Vec<Player>,
-    uuid_to_username: HashMap<u128, String>,
+    /// `bot.uuidToUsername` in insertion order (its keys are never array indices)
+    uuid_to_username: Vec<(u128, String)>,
+    /// `bot.player`: the username of the player entry whose entity was the bot's when a player_info named it (it stays set)
+    pub bot_player: Option<String>,
+    /// player chat of an unknown chat type (mineflayer's listener throws; no message)
+    pub chat_dropped: u64,
     /// `set_ticking_state`: the server's tick rate and frozen flag
     pub tick_rate: Option<f32>,
     pub frozen: Option<bool>,
@@ -457,7 +500,9 @@ impl State {
             entities: HashMap::new(),
             seq: 0,
             players: Vec::new(),
-            uuid_to_username: HashMap::new(),
+            uuid_to_username: Vec::new(),
+            bot_player: None,
+            chat_dropped: 0,
             tick_rate: None,
             frozen: None,
             time_scale,
@@ -505,12 +550,14 @@ impl State {
     }
     /// `bot.uuidToUsername[uuid]`
     pub fn username_of(&self, uuid: u128) -> Option<&str> {
-        self.uuid_to_username.get(&uuid).map(|s| s.as_str())
+        self.uuid_to_username
+            .iter()
+            .find(|(u, _)| *u == uuid)
+            .map(|(_, s)| s.as_str())
     }
-    /// `bot.player` (the bot's own player entry: the one whose entity is the bot's)
-    pub fn player_me(&self) -> Option<&Player> {
-        let me = self.me?;
-        self.players.iter().find(|p| p.entity == Some(me))
+    /// `Object.entries(bot.uuidToUsername)`
+    pub fn uuid_to_username(&self) -> &[(u128, String)] {
+        &self.uuid_to_username
     }
     /// Takes the events queued since the last call.
     pub fn take_events(&mut self) -> Vec<Event> {
@@ -551,11 +598,11 @@ impl State {
                 .iter()
                 .map(|p| p.username.capacity())
                 .sum::<usize>()
-            + self.uuid_to_username.capacity() * (16 + std::mem::size_of::<String>() + 8)
+            + self.uuid_to_username.capacity() * std::mem::size_of::<(u128, String)>()
             + self
                 .uuid_to_username
-                .values()
-                .map(|s| s.capacity())
+                .iter()
+                .map(|(_, s)| s.capacity())
                 .sum::<usize>();
         ent + map + pl + self.events.capacity() * std::mem::size_of::<Event>()
     }
@@ -660,36 +707,54 @@ impl State {
                 } else {
                     "system"
                 };
-                self.emit(Event::Message(Chat {
+                self.emit(Event::Message(Box::new(Chat {
                     position,
                     sender: None,
+                    translate: system_translate(&c.content),
                     body: ChatBody::System(c.content.clone()),
-                }));
+                })));
             }
-            Packet::PlayerChat(c) => self.emit(Event::Message(Chat {
-                position: "chat",
-                sender: Some(c.sender_uuid),
-                body: ChatBody::Player {
-                    chat_type: chat_type(&c.type_),
-                    content: None,
-                    plain: Some(c.plain_message.clone()),
-                    unsigned: c.unsigned_chat_content.clone(),
-                    name: c.network_name.clone(),
-                    target: c.network_target_name.clone(),
-                },
-            })),
-            Packet::ProfilelessChat(c) => self.emit(Event::Message(Chat {
-                position: "chat",
-                sender: None,
-                body: ChatBody::Player {
-                    chat_type: chat_type(&c.type_),
-                    content: Some(c.message.clone()),
-                    plain: None,
-                    unsigned: None,
-                    name: c.name.clone(),
-                    target: c.target.clone(),
-                },
-            })),
+            Packet::PlayerChat(c) => {
+                let ct = chat_type(&c.type_);
+                // an unknown chat type: ChatMessage.fromNetwork throws inside the listener and no message is emitted
+                let Some(f) = chat_format(reg, ct) else {
+                    self.chat_dropped += 1;
+                    return;
+                };
+                self.emit(Event::Message(Box::new(Chat {
+                    position: "chat",
+                    sender: Some(c.sender_uuid),
+                    translate: Some(f),
+                    body: ChatBody::Player {
+                        chat_type: ct,
+                        content: None,
+                        plain: Some(c.plain_message.clone()),
+                        unsigned: c.unsigned_chat_content.clone(),
+                        name: c.network_name.clone(),
+                        target: c.network_target_name.clone(),
+                    },
+                })))
+            }
+            Packet::ProfilelessChat(c) => {
+                let ct = chat_type(&c.type_);
+                let Some(f) = chat_format(reg, ct) else {
+                    self.chat_dropped += 1;
+                    return;
+                };
+                self.emit(Event::Message(Box::new(Chat {
+                    position: "chat",
+                    sender: None,
+                    translate: Some(f),
+                    body: ChatBody::Player {
+                        chat_type: ct,
+                        content: Some(c.message.clone()),
+                        plain: None,
+                        unsigned: None,
+                        name: c.name.clone(),
+                        target: c.target.clone(),
+                    },
+                })))
+            }
             _ => self.entities_apply(p, reg),
         }
     }
@@ -1016,7 +1081,7 @@ impl State {
                         continue;
                     }
                     let p = self.players.remove(i);
-                    self.uuid_to_username.remove(uuid);
+                    self.uuid_to_username.retain(|(u, _)| u != uuid);
                     self.emit(Event::PlayerLeft(p.username));
                 }
             }
@@ -1027,7 +1092,7 @@ impl State {
 
     fn add_player(&mut self, id: i32, uuid: u128, pos: [f64; 3], yaw: i8, pitch: i8) {
         // entities.js addNewPlayer
-        let username = self.uuid_to_username.get(&uuid).cloned();
+        let username = self.username_of(uuid).map(str::to_string);
         let e = self.fetch(id);
         e.ty = Some(Ty::Player);
         e.name = Some(Name::Player);
@@ -1159,7 +1224,10 @@ impl State {
                     Some(i) => self.players[i] = p.clone(),
                     None => self.players.push(p.clone()),
                 }
-                self.uuid_to_username.insert(p.uuid, p.username.clone());
+                match self.uuid_to_username.iter_mut().find(|(u, _)| *u == p.uuid) {
+                    Some((_, n)) => *n = p.username.clone(),
+                    None => self.uuid_to_username.push((p.uuid, p.username.clone())),
+                }
             }
             // player.entity = the first player entity with that username (JS key order), or undefined
             let ent = self
@@ -1170,6 +1238,10 @@ impl State {
                 })
                 .map(|e| e.id);
             p.entity = ent;
+            // `if (playerEntity === bot.entity) bot.player = player` (undefined === undefined before login too)
+            if ent == self.me {
+                self.bot_player = Some(p.username.clone());
+            }
             let name = p.username.clone();
             match found {
                 Some(i) => self.players[i] = p,
@@ -1259,11 +1331,12 @@ fn parse_game_mode(bits: f32) -> &'static str {
     ["survival", "creative", "adventure", "spectator"][(to_int32(Some(bits as f64)) & 3) as usize]
 }
 
-/// The chat type of a player chat packet: the registry id + 1 as sent (an inline chat type is 0).
+/// The chat type of a player chat packet: its registry id (minecraft-protocol's `chatType` is the varint - 1), or -1 for an inline
+/// chat type (mineflayer indexes the formats with the object itself: undefined, no message).
 fn chat_type(h: &play_c::ChatTypesHolder) -> i32 {
     match h {
         play_c::ChatTypesHolder::ChatType(i) => *i,
-        play_c::ChatTypesHolder::Data(_) => 0,
+        play_c::ChatTypesHolder::Data(_) => -1,
     }
 }
 
