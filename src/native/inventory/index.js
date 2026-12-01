@@ -10,7 +10,7 @@ const contents = require('./contents');
 /** Attach the native windows to a mineflayer bot's protocol client (no mineflayer state is read or changed). */
 function attach(bot, opts = {}) {
     if (bot.__nativeWindows) return bot.__nativeWindows;
-    const w = new windows.Windows(bot.registry, (name, params) => bot._client.write(name, params), opts).attach(bot._client);
+    const w = new windows.Windows(bot.registry, (name, params) => bot._client.write(name, params), { bot, ...opts }).attach(bot._client);
     bot.__nativeWindows = w;
     return w;
 }

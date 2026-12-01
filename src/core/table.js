@@ -1,6 +1,6 @@
 'use strict';
 // The per-state table of a registry for the Rust core (rust/aipcore/src/table.rs): every state id's flag bits, number columns and collision boxes, computed from
-// the same prismarine Blocks the JS code reads (so a name rule lives once, in JS). Modules add their bits with contribute(fn): fn(block, set(bit), num(col, v)).
+// the same prismarine Blocks the JS code reads (so a name rule lives once, in JS). Modules add their bits with contribute(fn): fn(block, set(bit), num(col, v), registry).
 // A table is built once per registry and contributor set (about 27 000 states on 1.21.1) and uploaded; a later contributor rebuilds it.
 const core = require('./index');
 const { NUMS, common } = require('./flags');
@@ -24,7 +24,7 @@ function rows(registry, BlockCls) {
         const num = (c, v) => { nums[s * NUMS + c] = v; };
         num(1, -1);
         if (b && b.name) {
-            for (const f of contributors) f(b, set, num);
+            for (const f of contributors) f(b, set, num, registry);
             const sh = b.shapes || [];
             ints[s * 4 + 2] = boxes.length / 6; ints[s * 4 + 3] = sh.length;
             for (const q of sh) boxes.push(q[0], q[1], q[2], q[3], q[4], q[5]);

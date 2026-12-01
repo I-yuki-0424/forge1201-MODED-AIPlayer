@@ -41,6 +41,36 @@ const effectLevel = (effects, registry, name) => { const d = registry.effectsByN
  */
 function destroy(registry, block, p = {}) {
     if (p.creative) return { progress: Infinity, ticks: 0, correctTool: true, speed: Infinity };
+    // the Rust core (CORE_RUST_DIG, src/core/dig.js) for a block of a known state id; a refusal or trap runs the JS below, counted
+    if (Number.isInteger(block.stateId) && rustOn(p.bot)) {
+        try { return core.dig.destroy(registry, block, levels(registry, p)); } catch (e) { core.dig.stats.fallbacks++; }
+    }
+    return destroyJs(registry, block, p);
+}
+
+// the Rust core's switch (src/core: CORE_RUST_DIG / CORE_RUST / ACCEPTED), asked once per bot; without a bot at every call (a test may change the environment)
+const core = { index: null, dig: null };
+const decided = new WeakMap();
+function rustOn(bot) {
+    if (!core.index) { core.index = require('../core'); core.dig = require('../core/dig'); }
+    if (!bot || typeof bot !== 'object') return core.index.enabled('dig', bot);
+    let on = decided.get(bot);
+    if (on === undefined) { on = core.index.enabled('dig', bot); decided.set(bot, on); }
+    return on;
+}
+
+/** The player's numbers for the Rust core, read from the same shapes destroyJs reads. */
+function levels(registry, p) {
+    const held = p.held || null;
+    const haste = Math.max(effectLevel(p.effects, registry, 'Haste'), effectLevel(p.effects, registry, 'ConduitPower'));
+    return {
+        tool: held ? held.type : null, efficiency: enchantLevel(held, 'efficiency', registry), haste, fatigue: effectLevel(p.effects, registry, 'MiningFatigue'),
+        scale: attr(p.attributes, registry, 'playerBlockBreakSpeed'), submerged: attr(p.attributes, registry, 'playerSubmergedMiningSpeed'),
+        eyeInWater: !!p.eyeInWater, aqua: !!enchantLevel(p.helmet, 'aqua_affinity', registry), onGround: !!p.onGround,
+    };
+}
+
+function destroyJs(registry, block, p = {}) {
     const hardness = block.hardness;
     if (hardness === -1 || hardness === null || hardness === undefined) return { progress: 0, ticks: Infinity, correctTool: false, speed: 0 };
     const held = p.held || null, tool = held ? held.type : null;
@@ -77,9 +107,9 @@ function botDigTime(bot) {
         const eye = bot.blockAt ? bot.blockAt(bot.entity.position.offset(0, 1.62, 0)) : null;
         const eyeInWater = !!eye && (eye.name === 'water' || eye.name === 'bubble_column' || (eye.getProperties && eye.getProperties().waterlogged === true));
         const helmet = bot.inventory && bot.inventory.slots ? bot.inventory.slots[5] : null;
-        const r = destroy(bot.registry, block, { held: bot.heldItem || null, helmet, effects: bot.entity.effects, attributes: bot.entity.attributes, onGround: !!bot.entity.onGround, eyeInWater, creative: bot.game && bot.game.gameMode === 'creative' });
+        const r = destroy(bot.registry, block, { bot, held: bot.heldItem || null, helmet, effects: bot.entity.effects, attributes: bot.entity.attributes, onGround: !!bot.entity.onGround, eyeInWater, creative: bot.game && bot.game.gameMode === 'creative' });
         return r.ticks === Infinity ? Infinity : r.ticks * 50;
     };
 }
 
-module.exports = { destroy, botDigTime, enchantLevel };
+module.exports = { destroy, destroyJs, botDigTime, enchantLevel };

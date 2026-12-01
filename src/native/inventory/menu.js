@@ -52,6 +52,7 @@ class Menu {
         this.drops = [];                     // what left through -999 / THROW (for the caller's bookkeeping)
         this.qc = { status: 0, type: 0, slots: [] };
         this.opts = opts;
+        this._facts = new Map(); this._ids = new Map();      // per-name facts and per-(name, components) ids for the Rust core (src/core/menu.js)
     }
     clone() { const m = Object.create(Menu.prototype); Object.assign(m, this, { slots: this.slots.map((s) => I.copy(s)), carried: I.copy(this.carried), offhand: I.copy(this.offhand), drops: [], qc: { ...this.qc, slots: [...this.qc.slots] } }); return m; }
     get size() { return this.slots.length; }
@@ -176,6 +177,25 @@ class Menu {
     }
 
     // ---- doClick -------------------------------------------------------------------------------------------------------
+    /** What Rust needs to know of an item name as numbers: an id of the name and the facts (bits 0-3: fuel, smeltable, shulker box, bucket; 4-6: equipment part). */
+    factsOf(name) {
+        let f = this._facts.get(name);
+        if (!f) {
+            const fuel = (this.opts.isFuel || isFuel)(name), smelt = (this.opts.smeltable || ((n) => SMELTABLE.test(n)))(name);
+            const equip = { mainhand: 0, head: 1, chest: 2, legs: 3, feet: 4, offhand: 5 }[equipmentOf(name)];
+            f = { nid: this._facts.size, facts: (fuel ? 1 : 0) | (smelt ? 2 : 0) | (isShulker(name) ? 4 : 0) | (name === 'bucket' ? 8 : 0) | (equip << 4) };
+            this._facts.set(name, f);
+        }
+        return f;
+    }
+    /** The id of an item's name + components, given the name's id (stacks with equal ids are ItemStack.isSameItemSameComponents): without components that is the name's id. */
+    identity(s, nid) {
+        if (!s.comp) return nid;
+        const key = `${s.name}\0${s.comp}`;
+        let id = this._ids.get(key);
+        if (id === undefined) { id = 1e6 + this._ids.size; this._ids.set(key, id); }
+        return id;
+    }
     /** The player's inventory stack of a hotbar key (0-8) or the off hand (40) in this menu: [get, set]. */
     hotbarRef(b) {
         if (b === 40) return this.L.type === 'player' ? [() => this.slots[45], (v) => { this.slots[45] = v; }] : [() => this.offhand, (v) => { this.offhand = v; }];
@@ -188,7 +208,15 @@ class Menu {
         return I.sameItemSameComponents(t, s) && t.count + (ignoreCount ? 0 : s.count) <= this.max(s);
     }
     resetQC() { this.qc = { status: 0, type: 0, slots: [] }; }
+    /** doClick: with the Rust core when it is on for this menu (a trap or a refusal runs the JS version below, counted), else in JS. */
     click(slot, button, mode) {
+        if (this._rust === undefined) this._rust = (this.opts.rust !== undefined ? !!this.opts.rust : require('../../core').enabled('menu', this.opts.bot || null)) ? require('../../core/menu') : null;
+        if (this._rust) {
+            try { return this._rust.click(this, slot, button, mode); } catch (e) { this._rust.stats.fallbacks++; }
+        }
+        return this.clickJs(slot, button, mode);
+    }
+    clickJs(slot, button, mode) {
         if (mode === 5) return this.quickCraft(slot, button);
         if (this.qc.status !== 0) { this.resetQC(); return; }
         if ((mode === 0 || mode === 1) && (button === 0 || button === 1)) {
@@ -275,7 +303,7 @@ class Menu {
         }
         if (stage === 2) {
             const list = this.qc.slots, t = this.qc.type;
-            if (list.length === 1) { const k = list[0]; this.resetQC(); this.click(k, t, 0); return; }
+            if (list.length === 1) { const k = list[0]; this.resetQC(); this.clickJs(k, t, 0); return; }
             if (list.length) {
                 const s2 = I.copy(this.carried); let l = this.carried.count;
                 for (const p of list) {

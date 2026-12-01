@@ -30,12 +30,13 @@ class Windows extends EventEmitter {
     constructor(registry, send, opts = {}) {
         super();
         this.registry = registry; this.send = send; this.opts = opts;
+        this.menuOpts = { ...(opts.bot ? { bot: opts.bot } : {}), ...opts.menu };      // opts.bot: which version the Rust core's default is looked up for (src/core)
         this.items = I.itemsOf(registry);
         this.dataVersion = registry.version && registry.version.dataVersion;
         const proto = opts.protocol || (() => { try { return require('minecraft-data')(registry.version.minecraftVersion).protocol; } catch (_) { return null; } })();
         const click = proto && proto.play && proto.play.toServer.types.packet_window_click;
         this.hashed = !!click && JSON.stringify(click).includes('HashedSlot');
-        this.inv = new Menu('inventory', this.items, [], opts.menu);
+        this.inv = new Menu('inventory', this.items, [], this.menuOpts);
         this.cur = null;                                     // { id, type, menu }
         this.ids = new Map([[0, 0]]);                        // the state id of each window (the server keeps one per menu: the player's inventory has its own)
         this.stats = { clicks: 0, corrections: 0, syncs: 0, fullStates: 0 };
@@ -63,7 +64,7 @@ class Windows extends EventEmitter {
         this.ids.set(id, 0);
         const name = menuName(type, this.dataVersion);
         let menu = null;
-        try { menu = new Menu(name, this.items, [], this.opts.menu); } catch (_) { menu = null; }      // a screen this layer does not model (anvil, beacon ...)
+        try { menu = new Menu(name, this.items, [], this.menuOpts); } catch (_) { menu = null; }      // a screen this layer does not model (anvil, beacon ...)
         this.cur = { id, type: name, title, menu, loaded: false };
         if (menu) this.copyInvInto(menu);
         this.emit('open', this.cur);
