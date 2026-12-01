@@ -408,7 +408,7 @@ impl Wire {
                 format!("bad decompressed length {dlen}"),
             ));
         }
-        let out = crate::zlib::zlib(&buf[at..])
+        let out = crate::zlib::zlib_limit(&buf[at..], dlen as usize)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         if out.len() != dlen as usize {
             return Err(io::Error::new(

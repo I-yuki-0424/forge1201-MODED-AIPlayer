@@ -74,10 +74,13 @@ const DEXT: [u8; 30] = [
     13,
 ];
 
-fn codes(s: &mut Bits, out: &mut Vec<u8>, lc: &Huff, dc: &Huff) -> Result<(), String> {
+fn codes(s: &mut Bits, out: &mut Vec<u8>, lc: &Huff, dc: &Huff, max: usize) -> Result<(), String> {
     loop {
         let sym = s.decode(lc)? as usize;
         if sym < 256 {
+            if out.len() >= max {
+                return Err("inflate: output over limit".into());
+            }
             out.push(sym as u8);
         } else if sym == 256 {
             return Ok(());
@@ -95,6 +98,9 @@ fn codes(s: &mut Bits, out: &mut Vec<u8>, lc: &Huff, dc: &Huff) -> Result<(), St
             if dist > out.len() {
                 return Err("inflate: distance too far".into());
             }
+            if out.len() + len > max {
+                return Err("inflate: output over limit".into());
+            }
             for _ in 0..len {
                 let b = out[out.len() - dist];
                 out.push(b);
@@ -102,14 +108,20 @@ fn codes(s: &mut Bits, out: &mut Vec<u8>, lc: &Huff, dc: &Huff) -> Result<(), St
         }
     }
 }
+/// Raw DEFLATE (RFC 1951).
 pub fn inflate(d: &[u8]) -> Result<Vec<u8>, String> {
+    inflate_limit(d, usize::MAX)
+}
+
+/// Raw DEFLATE with at most `max` output bytes: a stream that would produce more is an error before the memory is taken (network input).
+pub fn inflate_limit(d: &[u8], max: usize) -> Result<Vec<u8>, String> {
     let mut s = Bits {
         d,
         p: 0,
         buf: 0,
         cnt: 0,
     };
-    let mut out = Vec::with_capacity(d.len() * 4);
+    let mut out = Vec::with_capacity(d.len().saturating_mul(4).min(max));
     loop {
         let last = s.bits(1)?;
         match s.bits(2)? {
@@ -118,6 +130,9 @@ pub fn inflate(d: &[u8]) -> Result<Vec<u8>, String> {
                 s.cnt = 0;
                 let a = s.d.get(s.p..s.p + 4).ok_or("inflate: stored header")?;
                 let len = u16::from_le_bytes([a[0], a[1]]) as usize;
+                if out.len() + len > max {
+                    return Err("inflate: output over limit".into());
+                }
                 s.p += 4;
                 out.extend_from_slice(s.d.get(s.p..s.p + len).ok_or("inflate: stored data")?);
                 s.p += len;
@@ -135,7 +150,7 @@ pub fn inflate(d: &[u8]) -> Result<Vec<u8>, String> {
                         8
                     };
                 }
-                codes(&mut s, &mut out, &build(&l), &build(&[5u8; 30]))?;
+                codes(&mut s, &mut out, &build(&l), &build(&[5u8; 30]), max)?;
             }
             2 => {
                 let nlen = s.bits(5)? as usize + 257;
@@ -181,6 +196,7 @@ pub fn inflate(d: &[u8]) -> Result<Vec<u8>, String> {
                     &mut out,
                     &build(&ll[..nlen]),
                     &build(&ll[nlen..nlen + ndist]),
+                    max,
                 )?;
             }
             _ => return Err("inflate: bad block type".into()),
@@ -195,6 +211,14 @@ pub fn zlib(d: &[u8]) -> Result<Vec<u8>, String> {
         return Err("zlib: short".into());
     }
     inflate(&d[2..])
+}
+
+/// A zlib stream with at most `max` output bytes (the protocol's decompressed packets: the frame states the length).
+pub fn zlib_limit(d: &[u8], max: usize) -> Result<Vec<u8>, String> {
+    if d.len() < 2 {
+        return Err("zlib: short".into());
+    }
+    inflate_limit(&d[2..], max)
 }
 
 /// zlib stream (RFC 1950) of `d` in stored (uncompressed) blocks.
@@ -272,5 +296,12 @@ mod tests {
             let d: Vec<u8> = (0..n).map(|i| (i * 7 % 251) as u8).collect();
             assert_eq!(zlib(&zlib_stored(&d)).unwrap(), d);
         }
+    }
+    #[test]
+    fn limit_stops_before_allocating() {
+        let d: Vec<u8> = vec![7; 100_000];
+        let z = zlib_stored(&d);
+        assert_eq!(zlib_limit(&z, 100_000).unwrap(), d);
+        assert!(zlib_limit(&z, 99_999).is_err());
     }
 }
