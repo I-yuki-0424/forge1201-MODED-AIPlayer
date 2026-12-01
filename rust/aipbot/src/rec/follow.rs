@@ -637,6 +637,8 @@ impl Follow {
                 }
                 // FORMAT 5: a walker's own wait (nav's `sleep`), not the body's
                 Some("sleep") => {}
+                // FORMAT 6: a walker's event-loop turn (a sliced search's slice boundary), not the body's
+                Some("turn") => {}
                 _ => self.bot.act.digger.swing(&mut self.bot.out),
             },
             "call" => {
@@ -1342,7 +1344,8 @@ pub fn l4(path: &Path, kit: &Arc<Kit>, actors: &Actors<'_>) -> Result<L4Report, 
         }
         match &ev {
             Event::Cmd(c)
-                if matches!(c.layer.as_str(), "execute" | "run" | "nav") && forks.is_empty() =>
+                if matches!(c.layer.as_str(), "execute" | "run" | "nav" | "work")
+                    && forks.is_empty() =>
             {
                 if let Some(a) = actors(c) {
                     let k = fl.r.ticks;

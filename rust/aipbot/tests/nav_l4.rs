@@ -223,7 +223,8 @@ fn nav_l4_on_the_corpus() {
                     let mut base = Rules::default();
                     base.opts.plan_nodes = plan_nodes(&file.display().to_string());
                     let r = l4(&file, &kit, &|c| {
-                        if c.layer != "nav" || c.depth != 0 {
+                        // top-level walks only: the prescan lists them (FORMAT 6: a walk inside a work script has depth 1 and is one)
+                        if c.layer != "nav" {
                             return None;
                         }
                         let k = p.navs.get(&c.id)?.clone();

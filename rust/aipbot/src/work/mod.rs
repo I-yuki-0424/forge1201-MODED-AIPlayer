@@ -2,6 +2,7 @@
 //! data, the registries every bot of a host shares (temporary blocks, sites, fixtures), blueprints. The behaviour (worker loop, jobs, service)
 //! is ported on top of it by the later stage-3 parts.
 
+pub mod bot;
 pub mod fixtures;
 pub mod jobs;
 pub mod js;
