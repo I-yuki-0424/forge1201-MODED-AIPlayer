@@ -60,8 +60,51 @@ body's predictions are per bot (`Overlay`); the client clears a cell when this b
 
 ### 3.2 L2: the corpus
 
-RESULTS
+Replay (`scripts/bot/act_l2.sh [RUNS=...]`, `tests/act_l2.rs`; module doc there for the details): every connection file in order; `in` packets to the world
+store (one `World` per file, `snapshot_for(bot)`), the bot's predictions (`Overlay`) and the body; the facts mineflayer tracks (attributes, effects, food, game
+mode) and the entities (for the crosshair); at each `tick` the body ticks and its state must equal the recorded one bit for bit (position, velocity with -0,
+onGround, in water / lava, both collision flags); the body's packets must equal the recorded `out` bytes in order per group (movement packets with
+teleport_confirm and client_command; entity_action 0/1/3/4; held_item_slot, block_dig, use_item, arm_animation, use_entity, body.js's block_place). FORMAT 3
+replays the recorded inputs (corpus.md 2.1) and is strict; FORMAT 2 has no inputs and is reported only. Whole corpus: 623 567 ticks in 0.7 min (release, 8 threads).
+
+**FORMAT 3** (recorded for this part, 2026-12-01 on test world 9, commit 9b38a11c's recorder, the tests' fixed seeds and speeds, `/mnt/data/forgeaip-play/corpus/`):
+
+| Run | Files | Ticks | State | Packets equal (by group) | Inputs replayed | Result |
+| :-- | --: | --: | :-- | :-- | :-- | :-- |
+| corpus-1201-2229-tags | 1 | 1 289 | equal | 290 (movement 282, arm 5, entity_action 2, held slot 1) | 233 frames, 6 calls | exact |
+| corpus-1201-2243-mine_b | 1 | 9 672 | equal | 8 326 (block_dig 3 624, arm 1 813, movement 2 723, held slot 148, entity_action 18) | 8 700 frames | exact |
+| corpus-1201-2247-move_b | 1 | 9 319 | equal | 5 195 (arm 2 447, movement 2 158, block_dig 546, held slot 30, block_place 12) | 4 858 frames | exact |
+| corpus-1201-2252-place_a (3/4 trials) | 4 | 21 620 | equal | 3 712 | 2 525 frames | exact, all four bots |
+| corpus-1201-2254-build_t (sorter-cell, 2 bots: mineflayer `bot.dig`, the crew's clicks) | 2 | 6 568 | equal | 1 847 (block_dig 58, arm 416, movement 1 311) | 508 frames, 68 calls (dig, look, swing), dig timers | exact |
+| corpus-1201-2234-place_b | 1 | 28 920 | 214 ticks unequal, all in ticks 2..3038, equal after | 2 758 (+1 945 movement packets unequal from the same span on) | 3 681 frames | **oracle divergence** (below) |
+
+Crosshair hits recomputed by Rust equal the recorded ones in every frame (after the fdlibm port: with std's sin / cos, 7 of 3 681 place_b frames differed
+in the last bit of the hit distance); every recorded `bot.dig` time equals `inputs::dig_time`.
+
+**The one divergence is the JS bot's, not the body's.** place_b 2234, Bld9: the test sets the bot's platform by block updates at t 2712-2714 ms; the JS bot falls
+through it at tick 2 and keeps falling for 50 s; the server answers with 210 teleports back onto the platform (it has the blocks); the Rust body, fed the same
+packets, stands on them. The JS physics world (src/core/mirror.js, the aipcore mirror under `CORE_RUST_PHYSICS`, attached lazily at the first physics tick, 260 ms
+after the column's chunk) evidently missed those updates. The FORMAT 2 runs show the same signature twice (2044 place_a BrE6 ticks 4276.., 452 ticks; 2108
+place_a BrE6, 1 tick: the bot falls with no world change on the wire right after a teleport, the server teleports it back). Listed in `KNOWN` of the test.
+
+**FORMAT 2** (the stage-1 corpus; reported, not asserted): 43 files, 546 179 ticks. State: 36 files equal on every tick; the other 7 are explained by the
+missing inputs or the oracle: a key pressed and released between two ticks (move_a MvW6, 2 ticks: a jump queued in water), the fall guard's planned-drop columns
+(`allow`, not in FORMAT 2: ironfarm Bd8a/d/g/h, 6 ticks, each a guard stop in Rust where JS had the column open), and the oracle divergence above (2044 and 2108
+place_a BrE6). Before the dig prediction (`Overlay`) was in, the ironfarm files had 51-149 unequal ticks each: mineflayer's `bot.dig` writes air into its own world at the finish. Packets: the movement group is equal up to the first look or key change the ticks cannot show (unforced
+looks, keys toggled between ticks), typically after 100-4 000 packets; that is what FORMAT 3 fixes.
 
 ## 4. Open issues
 
-OPEN
+- **Oracle defect** (owner): the JS bot's physics world can miss block updates the server sent (place_b 2234, place_a 2044 / 2108); the server corrects it with
+  teleports. Recommended: fix in JS (src/core/mirror.js attach-on-first-use) or accept; the Rust body is not made to reproduce it.
+- **JS keys 1.21.1 attributes without the namespace** ("generic.movement_speed"), while src/native/physics/index.js and dig.js look them up as
+  "minecraft:generic.movement_speed": the server's movement speed modifiers, gravity, step height, jump strength and block break speed attributes are never
+  applied on 1.21.1. `Facts::attr` reproduces the miss (parity). Recommended: keep for parity now, fix in both together later (it changes behaviour under
+  speed effects).
+- mineflayer's `equip` changes the held slot through its own closure, invisible to the recorder; the replay takes those held_item_slot packets as inputs (the
+  inventory's equip will call `Body::set_quick_bar_slot`). Chat send is not ported here (mineflayer's chat plugin with minecraft-protocol's last-seen
+  bookkeeping belongs with the client's chat state); `bot.placeBlock` and the crew's raw block_place writes are logic output, not the body's.
+- Not exercised by the corpus: death and the delayed respawn position_look (2 client_command in FORMAT 2, both equal), explosions, entity attack / use (13 use_entity in L3
+  only), the RL environment's `physicsEnabled = false`, game speed changes mid-run, the 1.21.2+ protocol paths. An F3 iron-farm run (8 bots, the fall guard's
+  planned drops) is the next recording.
+- Merge points for the orchestrator: section 2 (net's teleport confirm, `alive`, the overlay and `Digger::block_update`).
