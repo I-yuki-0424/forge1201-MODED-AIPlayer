@@ -158,6 +158,35 @@ function mapChunk (x, z, c, blockEntities = []) {
     });
 }
 
+// ---- memory of one column in a mineflayer world (`--mem full|sky|none`, run with node --expose-gc): the terrain column loaded from its packet as
+// mineflayer does, with the light a real overworld chunk carries (sky light arrays from the surface section up, block light empty) ----
+if (process.argv.includes('--mem')) {
+    const c0 = terrain(0, 0), data = c0.dump();
+    const full = Array.from({ length: N + 2 }, (_, i) => i >= 8);                // sections 7 (y 48..63) and up: sky light sent
+    const mask = (f) => { const l = [0, 0]; f.forEach((on, i) => { if (on) l[i >> 5 === 0 ? 1 : 0] |= (1 << (i & 31)); }); return [l.map((v) => v | 0)]; };
+    const sky = full.filter(Boolean).map(() => new Uint8Array(2048).fill(0xff));
+    const empty = full.map((on) => !on);
+    // light 'full': sky arrays from the surface up, every other section in the empty masks (prismarine allocates 2 kB for an empty one
+    // too); 'sky': sky arrays only, nothing marked empty; 'none': no light (the block states alone)
+    const which = process.argv[process.argv.indexOf('--mem') + 1];             // one mode per process (freed ArrayBuffers are reclaimed late)
+    for (const light of ['full', 'sky', 'none'].filter((m) => !which || m === which)) {
+        const K = 400, keep = [];
+        global.gc(); const m0 = process.memoryUsage();
+        for (let k = 0; k < K; k++) {
+            const c = new Chunk({ minY: MIN_Y, worldHeight: HEIGHT });
+            c.load(data);
+            if (light === 'full') c.loadParsedLight(sky, [], mask(full), mask([]), mask(empty), mask(Array(N + 2).fill(true)));
+            if (light === 'sky') c.loadParsedLight(sky, [], mask(full), mask([]), mask([]), mask([]));
+            keep.push(c);
+        }
+        global.gc(); const m1 = process.memoryUsage();
+        const per = (k) => Math.round((m1[k] - m0[k]) / K);
+        console.log(JSON.stringify({ light, columns: K, heapUsedPerColumn: per('heapUsed'), arrayBuffersPerColumn: per('arrayBuffers'), rssPerColumn: per('rss'), kept: keep.length }));
+        keep.length = 0;
+    }
+    process.exit(0);
+}
+
 // ---- the scenario ----
 rec(0, Buffer.from(JSON.stringify({ version: VERSION, minY: MIN_Y, height: HEIGHT, stateBits: new Chunk({}).maxBitsPerBlock, biomeBits: new Chunk({}).maxBitsPerBiome, maxState, seed })));
 const t1 = terrain(0, 0);

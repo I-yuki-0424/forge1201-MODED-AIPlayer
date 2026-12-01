@@ -80,7 +80,8 @@ pub struct Counts {
 }
 
 enum Op {
-    Chunk(Box<ColumnData>, Vec<BlockEntity>),
+    // a tracker's full chunk: sections equal to the store's when it arrived are that same Arc (no copy)
+    Chunk(Vec<Arc<Section>>, Arc<[Container]>, Vec<BlockEntity>),
     Set(i32, i32, i32, u32),
     Entity(BlockEntity),
     Biomes(Vec<Container>),
@@ -197,19 +198,20 @@ impl World {
             let mut st = write(&c.st);
             match st.trackers.iter().position(|&b| b == bot) {
                 Some(0) => {
-                    self.write_chunk(&mut st, data, entities);
+                    let secs = fresh(data.states);
+                    self.write_chunk(&mut st, secs, data.biomes.into(), entities);
                     self.stats.chunks.fetch_add(1, Relaxed);
                     Outcome::Applied
                 }
                 Some(_) => {
-                    self.log(&mut st, bot, Op::Chunk(Box::new(data), entities));
+                    self.shadow_chunk(&mut st, bot, data, entities);
                     self.stats.chunks_shadowed.fetch_add(1, Relaxed);
                     Outcome::Shadowed
                 }
                 None => {
                     st.trackers.push(bot);
                     // its chunk is the start of its handover log: if it becomes primary within the window, the column is its view
-                    self.log(&mut st, bot, Op::Chunk(Box::new(data), entities));
+                    self.shadow_chunk(&mut st, bot, data, entities);
                     self.stats.chunks_shadowed.fetch_add(1, Relaxed);
                     Outcome::Shadowed
                 }
@@ -307,7 +309,7 @@ impl World {
 
     fn apply(&self, st: &mut ColState, op: Op) {
         match op {
-            Op::Chunk(d, e) => self.write_chunk(st, *d, e),
+            Op::Chunk(secs, biomes, e) => self.write_chunk(st, secs, biomes, e),
             Op::Set(x, y, z, v) => self.write_cell(st, x, y, z, v),
             Op::Entity(e) => set_entities(st, vec![e]),
             Op::Biomes(b) => st.biomes = b.into(),
@@ -357,24 +359,69 @@ impl World {
         }
     }
 
-    fn write_chunk(&self, st: &mut ColState, data: ColumnData, entities: Vec<BlockEntity>) {
+    /// A non-primary tracker's full chunk. Equal to the column as it is now (the usual case: two bots near each other get the same
+    /// chunk): its log starts here with nothing to keep (a later replay of its updates is the suffix from this point). Otherwise
+    /// it is logged, sharing every section that equals the store's.
+    fn shadow_chunk(
+        &self,
+        st: &mut ColState,
+        bot: BotId,
+        data: ColumnData,
+        entities: Vec<BlockEntity>,
+    ) {
+        let same_biomes = st.biomes[..] == data.biomes[..];
+        let mut same = same_biomes;
+        let secs: Vec<Arc<Section>> = data
+            .states
+            .into_iter()
+            .enumerate()
+            .map(|(i, states)| match st.secs.get(i) {
+                Some(old) if old.states == states => old.clone(),
+                _ => {
+                    same = false;
+                    Arc::new(Section { states, version: 0 })
+                }
+            })
+            .collect();
+        if same {
+            st.logs.retain(|l| l.bot != bot);
+            for e in entities {
+                self.log(st, bot, Op::Entity(e));
+            }
+            return;
+        }
+        let biomes: Arc<[Container]> = if same_biomes {
+            st.biomes.clone()
+        } else {
+            data.biomes.into()
+        };
+        self.log(st, bot, Op::Chunk(secs, biomes, entities));
+    }
+
+    fn write_chunk(
+        &self,
+        st: &mut ColState,
+        new: Vec<Arc<Section>>,
+        biomes: Arc<[Container]>,
+        entities: Vec<BlockEntity>,
+    ) {
         let mut secs: Vec<Arc<Section>> = Vec::with_capacity(self.n);
-        for (i, states) in data.states.into_iter().enumerate() {
+        for (i, mut sec) in new.into_iter().enumerate() {
             match st.secs.get(i) {
                 // the same states as now: keep the section, its version and its memory (a reload, a second bot's identical copy)
-                Some(old) if old.states == states => {
+                Some(old) if Arc::ptr_eq(old, &sec) || old.states == sec.states => {
                     self.stats.sections_shared.fetch_add(1, Relaxed);
                     secs.push(old.clone())
                 }
-                _ => secs.push(Arc::new(Section {
-                    states,
-                    version: self.tick(),
-                })),
+                _ => {
+                    Arc::make_mut(&mut sec).version = self.tick();
+                    secs.push(sec)
+                }
             }
         }
         st.secs = secs.into();
-        if st.biomes[..] != data.biomes[..] {
-            st.biomes = data.biomes.into();
+        if st.biomes[..] != biomes[..] {
+            st.biomes = biomes;
         }
         // prismarine reloads into the existing column object: block entities already there stay unless the packet replaces them
         set_entities(st, entities);
@@ -670,12 +717,18 @@ impl World {
                     + l.ops
                         .iter()
                         .map(|(_, o)| match o {
-                            Op::Chunk(d, _) => d
-                                .states
-                                .iter()
-                                .chain(&d.biomes)
-                                .map(Container::bytes)
-                                .sum::<usize>(),
+                            Op::Chunk(secs, biomes, _) => {
+                                secs.iter()
+                                    .zip(st.secs.iter())
+                                    .filter(|(a, b)| !Arc::ptr_eq(a, b))
+                                    .map(|(a, _)| a.states.bytes())
+                                    .sum::<usize>()
+                                    + if Arc::ptr_eq(biomes, &st.biomes) {
+                                        0
+                                    } else {
+                                        biomes.iter().map(Container::bytes).sum::<usize>()
+                                    }
+                            }
                             Op::Biomes(b) => b.iter().map(Container::bytes).sum::<usize>(),
                             _ => 0,
                         })
@@ -684,6 +737,14 @@ impl World {
         }
         n
     }
+}
+
+// Sections of a decoded column, versions not yet given (write_chunk gives them).
+fn fresh(states: Vec<Container>) -> Vec<Arc<Section>> {
+    states
+        .into_iter()
+        .map(|states| Arc::new(Section { states, version: 0 }))
+        .collect()
 }
 
 fn set_entities(st: &mut ColState, entities: Vec<BlockEntity>) {

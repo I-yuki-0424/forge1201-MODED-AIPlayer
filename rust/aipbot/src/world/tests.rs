@@ -82,7 +82,7 @@ fn primary_leaves_and_the_next_replays_what_it_saw_ahead() {
     assert_eq!(w.set(B, 1, 1, 1, 8), Outcome::Applied);
     assert_eq!(w.state(1, 1, 1), Some(8));
     let c = w.counts();
-    assert_eq!((c.promotions, c.replayed), (1, 2)); // B's chunk + its update
+    assert_eq!((c.promotions, c.replayed), (1, 1)); // its update (its chunk equalled the column: nothing kept)
 }
 
 #[test]
