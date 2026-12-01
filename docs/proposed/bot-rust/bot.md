@@ -98,7 +98,9 @@ Result (2026-12-02, all FORMAT 3 and 4 files, release, 8 threads, ~12 s):
 Every file equal in every check and in total order, except the oracle's known fall-throughs (movement only, inside their spans): place_b 2234 Bld9
 (ticks 2..3038), ironfarm 2300 Bd9b (2..156), and one new case of the same class, **move_a 0000 MvN8 tick 1304** (one tick, two ticks after a server
 teleport to (-3.5, 68, -0.5): the JS bot falls 0.078 with no world change on the wire, the server teleports it back at 80 001 ms; Rust stands on the
-block the server's chunk has). It is the third entry of `follow::KNOWN` and of act L2's `KNOWN`. Negative controls on build_t 0017 Bd9b (5th to 15th
+block the server's chunk has). It is the third entry of `follow::KNOWN` and of act L2's `KNOWN`. Its cause is now proven and fixed on main (act.md
+section 5, 822a4d49: aipcore Mirror's read cache aliased columns (0, 0) and (-1, -1); MvN8's spawn is in column (-1, -1)); this recording was made
+before the fix, so the entry stays for it; recordings made after the fix should need no `KNOWN` entry. Negative controls on build_t 0017 Bd9b (5th to 15th
 set_slot dropped, a click not applied, the quick bar moved, a frame skipped): each caught. (The table's numbers are from the run before the last fix,
 `resolve_update` dropping the update of a tick whose connection ended inside it: place_a 0014 BrE9's last tick; that file differed only there.)
 
@@ -184,8 +186,7 @@ BOT-RUST-v1 section 0; a different load, so only the order of magnitude compares
 ## 8. Open
 
 - **A third JS fall-through** (section 4: move_a 0000 MvN8 tick 1304) joined the two of act.md in `KNOWN`. The instruction was that those two stay
-  the only exceptions; this one has the same signature (the JS bot falls with no world change on the wire, the server teleports it back, the Rust
-  body stands on what the server sent) and is one tick. Asked below.
+  the only exceptions; this one is the same defect (column (-1, -1), recorded before main's Mirror fix 822a4d49, act.md section 5). Asked below.
 - **Coverage the corpus does not give**: deaths and the delayed respawn position_look in a FORMAT 3+ file (the unit test covers the order and the
   1500 ms; live1 died twice by accident and respawned), explosions (the act hook's cell clearing is untested), Q / F (block_dig 3/4/6), table
   crafts, nested commands as L4 units (L4 tests top-level commands; a command started inside one belongs to it).
@@ -201,8 +202,8 @@ BOT-RUST-v1 section 0; a different load, so only the order of magnitude compares
 
 **Questions for the owner** (each with the recommended answer):
 
-1. Accept move_a MvN8 tick 1304 as a third known JS fall-through (same class as place_b Bld9 and ironfarm Bd9b)? Recommended: yes, and fix the
-   cause once in JS (src/core/mirror.js attaching the physics world lazily, act.md open issues) rather than teach the Rust bot to fall.
+1. Accept move_a MvN8 tick 1304 as a third known JS fall-through (the Mirror cache defect fixed on main after this recording)? Recommended: yes,
+   rather than re-record move_a (a re-recording after the fix should replace the entry; KNOWN names exact files).
 2. Keep the bot's packet latency bound at 10 ms per worker pass (no epoll in std without unsafe)? Recommended: yes; it costs nothing measurable and
    the alternative is a `libc` dependency.
 3. Keep one worker thread as the default for up to 50 bots? Recommended: yes (0.20 core walking, no late pass); size the workers in stage 4

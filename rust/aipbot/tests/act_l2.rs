@@ -834,7 +834,8 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
         match ev {
             Event::Hello(h) => {
                 rp.r.format = h.format;
-                if h.format < 2 {
+                // FORMAT 1 has no -0; a format newer than this reader is another branch's recording (its own tests check it)
+                if !(2..=aipbot::rec::corpus::FORMAT).contains(&h.format) {
                     rp.r.skipped = Some(format!("FORMAT {}", h.format));
                     return Ok(rp.r);
                 }
