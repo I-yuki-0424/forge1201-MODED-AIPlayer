@@ -11,7 +11,7 @@
 //!
 //! The same `Bot` methods are driven by the corpus replay with recorded time; the scheduler only decides when to call them.
 
-use super::bot::{At, Bot};
+use crate::bot::{At, Bot};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;

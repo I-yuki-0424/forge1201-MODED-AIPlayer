@@ -22,10 +22,10 @@
 
 use crate::act::inputs::{Cell, Drop, Frame, Hit};
 use crate::act::Key;
+use crate::bot::{enchant_level, At, Bot, Kit, Options};
 use crate::client::inv::craft::{Craft, CraftRecipe, Step, Wait};
 use crate::client::inv::Inventory;
 use crate::client::Shared;
-use crate::host::bot::{enchant_level, At, Bot, Kit, Options};
 use crate::net::Incoming;
 use crate::proto::json::Json;
 use crate::proto::v767::{play_s, V767};

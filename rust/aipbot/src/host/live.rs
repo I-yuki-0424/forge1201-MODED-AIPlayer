@@ -3,11 +3,11 @@
 //! CPU of the process, the server's tick times). The bots run on `host::sched` exactly as a host runs them; the scenario talks to its bot's
 //! brain through a shared queue of steps and reads back what the bot did.
 
-use super::bot::{At, Bot, Kit, Options};
 use super::rcon::{numbers, Rcon};
 use super::sched::{Brain, Host};
 use crate::act::conv::to_notchian_yaw;
 use crate::act::inputs::{Cell, Frame};
+use crate::bot::{At, Bot, Kit, Options};
 use crate::client::Shared;
 use crate::data::Registry;
 use std::collections::VecDeque;
@@ -191,7 +191,7 @@ fn connect(
         shared.clone(),
         kit.clone(),
         id,
-        super::bot::Link::offline(addr, name),
+        crate::bot::Link::offline(addr, name),
         Options::default(),
         host.clocks.real(),
     )
