@@ -11,6 +11,7 @@ use crate::flags::{NAV_FALLING, NAV_K0, NAV_NOSKY};
 
 const KIND_SHIFT: u32 = NAV_K0.trailing_zeros();
 use crate::fx::{cell, FxMap};
+use crate::jsmath::{hypot, round};
 use crate::table::Table;
 use crate::world::{Rules, World};
 use std::rc::Rc;
@@ -137,45 +138,6 @@ pub struct Found {
     pub expanded: f64,
 }
 
-/// V8's `Math.hypot(a, b)` (Kahan summation of the scaled squares): the last bit of `f64::hypot` differs, and ties in the heap depend on it.
-pub fn js_hypot(a: f64, b: f64) -> f64 {
-    let (a, b) = (a.abs(), b.abs());
-    let mut max = 0.0;
-    for v in [a, b] {
-        if !v.is_nan() && v > max {
-            max = v;
-        }
-    }
-    if max == f64::INFINITY {
-        return max;
-    }
-    if a.is_nan() || b.is_nan() {
-        return f64::NAN;
-    }
-    if max == 0.0 {
-        return 0.0;
-    }
-    let (mut sum, mut comp) = (0.0, 0.0);
-    for v in [a, b] {
-        let n = v / max;
-        let summand = n * n - comp;
-        let pre = sum + summand;
-        comp = (pre - sum) - summand;
-        sum = pre;
-    }
-    f64::sqrt(sum) * max
-}
-
-/// `Math.round` (ties toward +infinity).
-fn js_round(x: f64) -> f64 {
-    let r = x.floor();
-    if x - r >= 0.5 {
-        r + 1.0
-    } else {
-        r
-    }
-}
-
 impl Goal {
     fn h(&self, x: i32, y: i32, z: i32) -> f64 {
         match *self {
@@ -187,7 +149,7 @@ impl Goal {
                 near_y,
             } => {
                 let (dx, dz) = (x as f64 - tx, z as f64 - tz);
-                let a = f64::max(0.0, js_hypot(dx, dz) - near);
+                let a = f64::max(0.0, hypot([dx, dz]) - near);
                 match ty {
                     Some(ty) => {
                         let yf = y as f64;
@@ -1007,7 +969,7 @@ impl<W: World, R: Rules> Search<W, R> {
                 kind: n.kind,
                 mv: n.mv,
                 placed: n.placed,
-                g: js_round(n.g * 10.0) / 10.0,
+                g: round(n.g * 10.0) / 10.0,
                 dig,
                 place: n.place,
             });
@@ -1189,6 +1151,7 @@ mod wasm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jsmath::hypot2;
     use crate::world::Grid;
 
     const AIR: u32 = 0;
@@ -1469,13 +1432,13 @@ mod tests {
 
     #[test]
     fn hypot_and_round_follow_js() {
-        assert_eq!(js_hypot(3.0, 4.0), 5.0);
-        assert_eq!(js_hypot(0.0, 0.0), 0.0);
-        assert_eq!(js_hypot(-5.0, 0.0), 5.0);
-        assert!((js_hypot(1.0, 1.0) - 2f64.sqrt()).abs() < 1e-15);
-        assert_eq!(js_round(2.5), 3.0);
-        assert_eq!(js_round(-2.5), -2.0);
-        assert_eq!(js_round(0.49999999999999994), 0.0);
+        assert_eq!(hypot2(3.0, 4.0), 5.0);
+        assert_eq!(hypot2(0.0, 0.0), 0.0);
+        assert_eq!(hypot2(-5.0, 0.0), 5.0);
+        assert!((hypot2(1.0, 1.0) - 2f64.sqrt()).abs() < 1e-15);
+        assert_eq!(round(2.5), 3.0);
+        assert_eq!(round(-2.5), -2.0);
+        assert_eq!(round(0.49999999999999994), 0.0);
     }
 
     #[test]

@@ -9,6 +9,7 @@
 
 use crate::flags::{EMPTY_BOX, N_WALK0, W_CLIMB, W_DANGER, W_LIQUID, W_SOLID, W_WATER};
 use crate::fx::{cell, FxMap, FxSet};
+use crate::jsmath::hypot2;
 use crate::table::Table;
 use crate::world::{Rules, World};
 use std::rc::Rc;
@@ -155,38 +156,6 @@ impl<T> Heap<T> {
         }
         Some(top)
     }
-}
-
-/// V8's `Math.hypot` for two arguments (Kahan sum of squares over the larger one), so that `h` agrees to the last bit.
-pub fn hypot2(a: f64, b: f64) -> f64 {
-    let v = [a.abs(), b.abs()];
-    let mut max = 0.0f64;
-    let mut nan = false;
-    for &x in &v {
-        if x.is_nan() {
-            nan = true;
-        } else if x > max {
-            max = x;
-        }
-    }
-    if max == f64::INFINITY {
-        return f64::INFINITY;
-    }
-    if nan {
-        return f64::NAN;
-    }
-    if max == 0.0 {
-        return 0.0;
-    }
-    let (mut sum, mut comp) = (0.0f64, 0.0f64);
-    for &x in &v {
-        let n = x / max;
-        let summand = n * n - comp;
-        let pre = sum + summand;
-        comp = (pre - sum) - summand;
-        sum = pre;
-    }
-    sum.sqrt() * max
 }
 
 /// The world as the planner reads it: cells through the table, the avoid-floor rule memoised per cell.

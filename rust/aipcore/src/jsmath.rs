@@ -36,6 +36,12 @@ pub fn hypot<const N: usize>(v: [f64; N]) -> f64 {
     sum.sqrt() * max
 }
 
+/// `Math.hypot(a, b)`.
+#[inline]
+pub fn hypot2(a: f64, b: f64) -> f64 {
+    hypot([a, b])
+}
+
 /// `Math.round`: halves go up (-2.5 -> -2), unlike `f64::round`.
 pub fn round(x: f64) -> f64 {
     let r = x.floor();
