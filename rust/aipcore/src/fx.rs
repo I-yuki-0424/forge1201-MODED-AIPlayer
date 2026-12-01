@@ -10,7 +10,9 @@ pub struct Fx(u64);
 impl Hasher for Fx {
     #[inline]
     fn finish(&self) -> u64 {
-        self.0
+        // the product's low bits depend only on the key's low bits, and the table indexes by the low bits: a cell key (x in the top
+        // bits) put every x of one (y, z) into one probe chain (the crew search ran at 36 k nodes/s, 82 k with this); the high bits depend on all of it
+        self.0.rotate_left(26)
     }
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
