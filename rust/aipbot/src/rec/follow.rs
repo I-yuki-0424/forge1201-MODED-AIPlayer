@@ -447,6 +447,11 @@ pub trait Actor {
     fn input(&mut self, _kind: &str, _ev: &Json) -> Use {
         Use::Recorded
     }
+    /// [`Actor::input`] with the bot and the moment (an actor that drives the bot resumes its command here: the recording shows the JS
+    /// command running at this event). Defaults to `input`.
+    fn input_at(&mut self, kind: &str, ev: &Json, _bot: &mut Bot, _at: At) -> Use {
+        self.input(kind, ev)
+    }
     /// After each physics tick of the bot (mineflayer's `physicsTick` listeners): where a ported command drives the body.
     fn tick(&mut self, _bot: &mut Bot, _at: At) {}
     /// The recorded result; Some(text) when the actor's own result differs from it.
@@ -575,8 +580,9 @@ impl Follow {
         self.bot.act.at = at;
         let c = j.get("c").int().and_then(|v| u64::try_from(v).ok());
         if self.owned(c) {
-            if let Some(o) = self.owner.as_mut() {
-                if o.actor.input(kind, j) == Use::Own {
+            let Follow { owner, bot, .. } = self;
+            if let Some(o) = owner.as_mut() {
+                if o.actor.input_at(kind, j, bot, at) == Use::Own {
                     self.drain(&format!("{kind} t={t} (actor)"));
                     return;
                 }
@@ -701,15 +707,25 @@ impl Follow {
             }
             _ => {}
         }
-        let Some(g) = group(&p.name, Some(&p.obj)) else {
+        let own = self.owned(p.cmd) && {
+            let Follow { owner, bot, .. } = self;
+            owner
+                .as_mut()
+                .is_some_and(|o| o.actor.input_at("out", &p.obj, bot, at) == Use::Own)
+        };
+        // an actor that writes the command's logic packets itself (mineflayer's activateBlock: a block_place with worldBorderHit) is
+        // compared on them too
+        let Some(g) = group(&p.name, Some(&p.obj)).or(if own && p.name == "block_place" {
+            Some("block_place")
+        } else {
+            None
+        }) else {
+            if own {
+                self.drain(&format!("out {} t={} (actor)", p.name, p.t));
+            }
             return;
         };
         let pending = |s: &Self, g: &str| s.got.get(g).is_some_and(|q| !q.is_empty());
-        let own = self.owned(p.cmd)
-            && self
-                .owner
-                .as_mut()
-                .is_some_and(|o| o.actor.input("out", &p.obj) == Use::Own);
         match p.name.as_str() {
             _ if own => {}
             // mineflayer's equip / equipEmpty call their own setQuickBarSlot closure (invisible to the recorder): a held_item_slot that nothing
@@ -1021,7 +1037,18 @@ impl Follow {
             self.pending_update = None;
             return;
         }
+        // an event of the command under test (L4) is the command's own continuation, which JS runs after the tick's update (the runner
+        // resumes in a microtask after mineflayer's tick callback): the update goes first
+        let of_command = match ev {
+            Event::Other { obj, .. } => {
+                self.owner.is_some()
+                    && self.owned(obj.get("c").int().and_then(|v| u64::try_from(v).ok()))
+            }
+            Event::Out(p) => self.owner.is_some() && self.owned(p.cmd),
+            _ => false,
+        };
         let before = match ev {
+            _ if of_command => false,
             Event::Other { kind, .. } if matches!(kind.as_str(), "ctl" | "look" | "call") => {
                 let mut b = self.bot.act.body.clone();
                 let mut o = Vec::new();

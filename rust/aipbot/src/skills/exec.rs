@@ -1,0 +1,238 @@
+//! How a command runs over time without threads: every command (and the router above it) is an `async fn`, written line for line like its
+//! JS original; its awaits are the JS awaits. A [`Task`] owns one such future and is resumed by its driver (the host's `Brain`, the L4
+//! actor, a test) at the moments the JS event loop would resume it:
+//!
+//! - [`NextTick`]: `ctx.tick(frame)` waits for the next `physicsTick` (the driver calls [`Task::physics_tick`] after the step, and resumes
+//!   the task after the tick's position update: the JS runner resumes in a microtask after mineflayer's tick callback);
+//! - [`Turn`]: a wait that is not a tick (the planner's `setImmediate` slices, a promise that settles on a packet): the driver calls
+//!   [`Task::turn`] (live: on its next pass; the L4 replay: when the recording shows the JS command continue) and resumes.
+//!
+//! While a task runs it holds the bot: [`Task::resume`] swaps the driver's `Bot` into the task's [`Io`] for the poll and back (no unsafe, no
+//! lock held across an await: the futures are `Send`, so a Brain on a worker thread can hold them).
+
+use crate::bot::{Bot, Kit, Options};
+use crate::client::Shared;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll, Waker};
+
+/// What the driver tells a task about the world between resumes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sig {
+    /// physicsTicks seen
+    pub ticks: u64,
+    /// event-loop turns given (resolves [`Turn`])
+    pub turns: u64,
+    /// deaths seen (mineflayer's 'death': alive -> dead)
+    pub deaths: u64,
+    /// the connection ended ('end')
+    pub ends: u64,
+    /// what the future waits for since its last poll
+    pub wait: Wait,
+    alive: Option<bool>,
+    open: Option<bool>,
+}
+
+/// What a pending task waits for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Wait {
+    #[default]
+    Nothing,
+    Tick,
+    Turn,
+}
+
+/// A promise chain that runs beside the command (mineflayer's `activateBlock` continuation, `bot.craft`'s clicks): resumed after the
+/// command at every resume, with the bot; true when it is done.
+pub type Job = Box<dyn FnMut(&mut Bot) -> bool + Send>;
+
+/// The bot slot and the signals shared by a task's future and its driver.
+pub struct Io {
+    bot: Mutex<Bot>,
+    sig: Mutex<Sig>,
+    jobs: Mutex<Vec<Job>>,
+}
+
+impl Io {
+    /// The bot (only while the task is resumed; never hold it across an await).
+    pub fn bot(&self) -> MutexGuard<'_, Bot> {
+        self.bot.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn sig(&self) -> Sig {
+        *self.sig.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn sig_mut(&self) -> MutexGuard<'_, Sig> {
+        self.sig.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Starts a job beside the command (its first part ran already, in the command).
+    pub fn spawn(&self, j: Job) {
+        self.jobs.lock().unwrap_or_else(|e| e.into_inner()).push(j);
+    }
+    fn run_jobs(&self) {
+        let mut jobs = std::mem::take(&mut *self.jobs.lock().unwrap_or_else(|e| e.into_inner()));
+        {
+            let mut b = self.bot();
+            jobs.retain_mut(|j| !j(&mut b));
+        }
+        let mut l = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let new = std::mem::take(&mut *l);
+        *l = jobs;
+        l.extend(new);
+    }
+}
+
+/// `await ctx.tick(...)`'s wait: ready once a physicsTick after `after` has come.
+pub struct NextTick {
+    pub io: Arc<Io>,
+    pub after: u64,
+}
+impl Future for NextTick {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        let mut s = self.io.sig_mut();
+        if s.ticks > self.after {
+            Poll::Ready(())
+        } else {
+            s.wait = Wait::Tick;
+            Poll::Pending
+        }
+    }
+}
+
+/// One turn of the event loop given back (JS `setImmediate`, or a promise settling between ticks).
+pub struct Turn {
+    pub io: Arc<Io>,
+    pub after: u64,
+}
+impl Future for Turn {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        let mut s = self.io.sig_mut();
+        if s.turns > self.after {
+            Poll::Ready(())
+        } else {
+            s.wait = Wait::Turn;
+            Poll::Pending
+        }
+    }
+}
+
+pub type Fut<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// A running command (or router run): its future, its Io, its result once done.
+pub struct Task<T> {
+    io: Arc<Io>,
+    fut: Option<Fut<T>>,
+    out: Option<T>,
+}
+
+/// An offline bot to stand in the task's slot while the driver holds the real one.
+fn placeholder(kit: &Arc<Kit>) -> Bot {
+    let shared = Arc::new(Shared::with_vanilla(kit.reg.clone()));
+    Bot::offline(shared, kit.clone(), 0, "", Options::default(), 0.0)
+}
+
+impl<T> Task<T> {
+    /// A task over `bot` from `make` (given the task's Io); not polled yet ([`Task::resume`] runs its first synchronous part).
+    pub fn new(bot: &Bot, make: impl FnOnce(Arc<Io>) -> Fut<T>) -> Task<T> {
+        let io = Arc::new(Io {
+            bot: Mutex::new(placeholder(&bot.kit)),
+            sig: Mutex::new(Sig::default()),
+            jobs: Mutex::new(Vec::new()),
+        });
+        let fut = make(io.clone());
+        let mut t = Task {
+            io,
+            fut: Some(fut),
+            out: None,
+        };
+        t.observe(bot);
+        t
+    }
+    pub fn io(&self) -> &Arc<Io> {
+        &self.io
+    }
+    pub fn is_done(&self) -> bool {
+        self.fut.is_none()
+    }
+    /// The result, once (None while running).
+    pub fn take(&mut self) -> Option<T> {
+        self.out.take()
+    }
+    pub fn result(&self) -> Option<&T> {
+        self.out.as_ref()
+    }
+
+    /// Deaths and the end of the connection, as mineflayer's 'death' / 'end' events reach the runner.
+    pub fn observe(&mut self, bot: &Bot) {
+        let mut s = self.io.sig_mut();
+        let alive = bot.alive();
+        if s.alive == Some(true) && !alive {
+            s.deaths += 1;
+        }
+        s.alive = Some(alive);
+        let open = bot.session.world().is_some() && !bot.is_closed();
+        if s.open == Some(true) && !open {
+            s.ends += 1;
+        }
+        s.open = Some(open);
+    }
+
+    /// A physicsTick of the bot happened (call after the step; resume after the tick's position update).
+    pub fn physics_tick(&mut self, bot: &Bot) {
+        self.observe(bot);
+        self.io.sig_mut().ticks += 1;
+    }
+    /// One event-loop turn (resolves a pending [`Turn`]).
+    pub fn turn(&mut self) {
+        self.io.sig_mut().turns += 1;
+    }
+
+    /// Polls the future once with `bot` in its slot: it runs until its next wait that is not met yet. True when it finished.
+    pub fn resume(&mut self, bot: &mut Bot) -> bool {
+        if self.fut.is_none() {
+            return true;
+        }
+        self.observe(bot);
+        let Some(fut) = self.fut.as_mut() else {
+            return true;
+        };
+        self.io.sig_mut().wait = Wait::Nothing;
+        std::mem::swap(bot, &mut *self.io.bot());
+        let r = fut.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        self.io.run_jobs();
+        std::mem::swap(bot, &mut *self.io.bot());
+        match r {
+            Poll::Ready(v) => {
+                self.out = Some(v);
+                self.fut = None;
+                true
+            }
+            Poll::Pending => false,
+        }
+    }
+
+    /// What the pending task waits for (after its last resume).
+    pub fn waiting(&self) -> Wait {
+        if self.is_done() {
+            Wait::Nothing
+        } else {
+            self.io.sig().wait
+        }
+    }
+
+    /// Resume with one turn given, and more while the task waits for one (at most `max`); stops at a tick wait or the end.
+    pub fn run_turns(&mut self, bot: &mut Bot, max: usize) -> bool {
+        for _ in 0..max {
+            self.turn();
+            if self.resume(bot) {
+                return true;
+            }
+            if self.waiting() != Wait::Turn {
+                break;
+            }
+        }
+        false
+    }
+}
