@@ -35,10 +35,13 @@ fn members(d: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     Ok(out)
 }
 
-/// The recorder's tags to proto::json's shape: {"$b"} -> base64 string, {"$i"} -> decimal string.
+/// The recorder's tags to proto::json's shape: {"$b"} -> base64 string, {"$i"} -> decimal string, {"$f":"-0"} (FORMAT 2) -> the number -0.
 fn untag(j: Json) -> Json {
     match j {
         Json::Obj(m) => {
+            if m.len() == 1 && m[0].0 == "$f" && m[0].1 == Json::Str("-0".into()) {
+                return Json::Num(-0.0);
+            }
             if m.len() == 1 && (m[0].0 == "$b" || m[0].0 == "$i") {
                 return m.into_iter().next().map(|x| x.1).unwrap_or(Json::Null);
             }
