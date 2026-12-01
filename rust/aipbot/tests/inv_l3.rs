@@ -503,7 +503,7 @@ fn crafts_equal_mineflayer_craft() {
     let (mut n, mut ran, mut errs, mut packets, mut timers) = (0, 0, 0, 0, 0);
     for l in lines().iter().filter(|l| l.get("e").str() == Some("craft")) {
         let mut inv = Inventory::with_table(t.clone());
-        for p in l.get("pre").arr() {
+        for p in l.get("pre").items() {
             let body = b64_decode(p.at(1).str().unwrap_or("")).expect("b64");
             let _ = inv.packet(&decode_c(p.at(0).str().unwrap_or(""), &body));
         }
@@ -518,7 +518,7 @@ fn crafts_equal_mineflayer_craft() {
         let want = |k: &str| {
             l.get("lists")
                 .get(k)
-                .arr()
+                .items()
                 .iter()
                 .map(|x| x.str().unwrap_or("").to_string())
                 .collect::<Vec<_>>()
@@ -577,7 +577,7 @@ fn crafts_equal_mineflayer_craft() {
             s
         };
         step = poll(&mut m, &mut inv, now, &mut queue, &mut clicks);
-        for (k, e) in l.get("timeline").arr().iter().enumerate() {
+        for (k, e) in l.get("timeline").items().iter().enumerate() {
             match e.at(0).str().unwrap_or("") {
                 "out" => {
                     let p = queue.pop_front().unwrap_or_else(|| {
@@ -625,7 +625,7 @@ fn crafts_equal_mineflayer_craft() {
         let after = l.get("after");
         let rows: Vec<(i64, String, i64)> = after
             .get("rows")
-            .arr()
+            .items()
             .iter()
             .map(|r| {
                 (

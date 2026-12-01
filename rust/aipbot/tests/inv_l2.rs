@@ -29,7 +29,7 @@ struct CraftSession {
 }
 
 impl CraftSession {
-    fn start(inv: &Inventory, cmd: u64, args: &aipbot::rec::json::Json) -> CraftSession {
+    fn start(inv: &Inventory, cmd: u64, args: &aipbot::proto::json::Json) -> CraftSession {
         let item = args
             .get("item")
             .str()
