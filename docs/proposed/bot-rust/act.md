@@ -109,3 +109,72 @@ looks, keys toggled between ticks), typically after 100-4 000 packets; that is w
 - Not exercised by the corpus: death and the delayed respawn position_look (2 client_command in FORMAT 2, both equal), explosions, entity attack / use (13 use_entity in L3
   only), the RL environment's `physicsEnabled = false`, game speed changes mid-run, the 1.21.2+ protocol paths. 
 - Merge points for the orchestrator: section 2 (net's teleport confirm, `alive`, the overlay and `Digger::block_update`).
+
+## 5. The JS fall-through
+
+The oracle divergence of section 3.2 (the JS bot falls through blocks the server sent and is teleported back) is a defect of the JS bot's Rust world mirror, found and
+fixed under TASK-20261201-087. Sections 3.2 and 4 still describe the cause as the mirror's lazy attach missing updates. That guess is wrong, as shown below.
+
+**Cause.** `Mirror` in rust/aipcore/src/mirror.rs (compiled into src/core/aipcore.wasm; the JS bot's physics reads its cells from there by default on Fabric 1.21.1:
+`CORE_RUST_PHYSICS` + `CORE_RUST_MIRROR`, `core.worldOf(bot)`) keeps a one-column read cache `last = (column key, slab slot)`. The cache started as `(0, 0)` (derived
+`Default`), and an unload reset it to `(u64::MAX, 0)`. Both are real keys: `key(0, 0) = 0` and `key(-1, -1) = u64::MAX`. So, until the first read of some other column
+replaced the cache, every cell of column (0, 0) (after any unload: of column (-1, -1)) came from slab slot 0, which holds the first column loaded (or the one that
+reused that slot). The test bots spawn and build in exactly those two columns, at the world spawn. Their physics stood them on the wrong column, usually air at the
+platform's height, so the bot fell and the server teleported it back. This repeated until any reader of another column (nav, the crew's planner, a physics read
+across a chunk border) replaced the cache. That reader decides how long the fall lasts (place_b 2234: 3 038 ticks live; 3 588 in a replay where only the
+physics reads), which is why the fall was intermittent.
+
+The other suspects are cleared. `src/core/mirror.js` pushed every loaded column at attach and followed every load, unload and block update: right after attach, mineflayer's
+chunk store and the mirror's contents differ only through the read path. Chunk order, prismarine's store and the fall guard are not involved.
+
+**Proof.**
+- `scripts/bot/fallthrough_replay.js` replays a corpus file's inbound packets into a real mineflayer bot (fake client) with src/native wired as the transport wires it. At
+  each recorded tick it steps mineflayer's physics with the recorded keys and look from the recorded state, and compares the result with the recorded state (`--nodiff`).
+  Without `--nodiff` it also diffs the mirror against mineflayer's store around the bot. That diff reads a box through the mirror and so repairs the stale cache itself:
+  with the diff on, the old wasm did not reproduce Bd9b and BrE6. Results:
+
+| File | Recorded server teleports | Old wasm (`--nodiff`): ticks unequal to the JS recording | Fixed wasm: ticks unequal (the replay stands where JS fell) | act L2 (Rust body) |
+| :-- | --: | :-- | :-- | :-- |
+| 2234 place_b Bld9 (column 0,0) | 210 | 0 in ticks 1..3 452 (then 130 in 3 453..3 588: the replay's cache stayed stale longer than live) | 216, ticks 2..3 038 | 214, ticks 2..3 038 |
+| 2300 ironfarm Bd9b (column 0,0) | 71 | 0 | 74, ticks 2..156 | ticks 2..156 |
+| 2044 place_a BrE6 (FORMAT 2, column -1,-1 after unloads) | 450 | 0 | 452, ticks 4 276..5 464 | 452 ticks from 4 276 |
+| 2108 place_a BrE6 (FORMAT 2, column -1,-1) | 5 | 0 | 1, tick 4 620 | 1 tick |
+
+  With the old wasm, the diff at place_b tick 1 already shows 83 of 125 cells around the bot differing (the mirror's air over mineflayer's stone at y 69). Column by
+  column, the mirror's (0, 0) is the content of column (-1, 1), the first map_chunk of that connection.
+- `tests/test_core_mirror_first_read_pure.js` (in tests/suite.txt) failed in all four cases before the fix: the first read of (0, 0) when another column was loaded first
+  (read glass from (-1, 1) instead of stone); the first read of (-1, -1) after an unload; a column reloaded into a freed slot; and the Rust physics on a stone platform in
+  (0, 0) with an empty column loaded first, which fell to y 57.7 instead of standing at 71. The Rust unit test `first_read_of_column_0_0_and_minus_1_after_unload_is_its_own`
+  covers the same cases inside aipcore. The old randomized parity tests missed the defect because they always read column (-R-1, -R-1) first.
+
+**Fix.** `last: Cell<Option<(u64, u32)>>`: `None` means empty, both at the start and after an unload, so no key value doubles as "empty". The wasm was rebuilt with
+scripts/core/build.sh and the stamp updated. Hot-path cost: one Option match per read (same branch count as before).
+
+As a control, the fixed wasm (`--nodiff`) reproduces the other FORMAT 3 files exactly: tags 2229 / 2357, mine_b, move_b, place_a 2252 (four bots) and ironfarm
+Bd9a all have 0 unequal ticks. build_t Bd9a / Bd9b (1 / 4 ticks) and ironfarm Bd9b.2 (129 ticks from 17 852) differ by the same amounts under the old wasm. Those
+gaps belong to the replay tool, which does not repeat mineflayer's own `bot.dig` writes into its world (act's `Overlay` does); the mirror plays no part in them.
+`npm test`: 118 files green.
+
+**Live (Fabric 1.21.1 test worlds 3 and 4, fixed seeds, the profile's speeds; scripts/bot/fallthrough_live.sh; "before" = the same checkout with the old wasm,
+both arms side by side; 2026-12-02 00:00-00:45).**
+- place_a, seed -4868116279633443435, x4, without the recorder (where the flake shows), 8 runs per arm. Before: 19/32 trials passed. 6 failed the flake's way,
+  as in sch_c_Snk7wO4c3LgttS: `solid 0` at 1-3 s, all six in column (0, 0) or (-1, -1). Five of them follow a `reflex fall (17-39 blocks of air below)` on
+  the platform. The sixth ended `stuck` in phase `start` at 2 s with no reflex line; it is the same signature but not proven to be the same cause. After: 15/28
+  passed (one run lost to a harness error: `posOf` null). **0** failed that way, and the place_a runs had no reflex falls at all. The other failures appear in both arms and are not
+  this defect: a bridge reported done with one or two cells missing (before 7 trials, after 9), `stuck` / `invalid_target` at a bridge edge, and 3 trials lost
+  to `socketClosed` disconnects in one after-run. With the recorder, one run per arm: before 3/4 (one `stuck` at a bridge edge), after 4/4.
+- place_b, seed -1779212649668294440, x3, recorded, 4 runs per arm: every run passed, with 2 server teleports per bot in both arms (the test's own). The
+  210-teleport fall did not recur in the 4 before-runs: whether it strikes depends on which column a connection loads first and whether another reader replaces
+  the cache before the bot stands still. Wall time per run was before 136 / 200 / 128 / 224 s and after 179 / 99 / 105 / 79 s. That is an observation, not a
+  measured effect.
+- act L2 on these 24 recorded connection files (96 296 ticks, both arms): 0 mismatches. The live runs do not contradict the fix, and the offline replay is the proof.
+
+**The place_a x4 flake (sch_c_Snk7wO4c3LgttS) is this defect** for its signature failure: bridges cancelled about 2 s in with nothing placed. The corpus control
+runs show the same picture: every `solid 0` failure there (control 2105, 2109, 2111 and corpus 2044 place_a) follows a `reflex fall` of 38-40 blocks in column
+(0, 0) or (-1, -1). The recorder made the flake rarer because its extra work changed the timing of the first reads after a teleport. The remaining place_a
+failures (a reported-complete bridge missing one or two cells) are a separate, still-open defect.
+
+**What the Rust body must keep.** It reads its own `World` (`snapshot_for(bot)`, not aipcore's `Mirror`) and stands where the server says. That is correct. It must
+not be made to reproduce these falls, and the `KNOWN` entries in tests/act_l2.rs stay exactly as they are: they mark this recorded JS defect in four old
+recordings, and recordings made after the fix should not need them. Any Rust code that caches a column lookup (the Rust nav, crew and route running on aipcore's
+`Mirror` share this fix) keeps "empty" out of the key space, as `Option` does, and has a test that reads column (0, 0) first and (-1, -1) right after an unload.

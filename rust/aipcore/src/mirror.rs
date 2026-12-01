@@ -306,7 +306,10 @@ pub struct Mirror {
     slab: Vec<Option<Column>>,
     free: Vec<u32>,
     index: FxMap<u64, u32>,
-    last: Cell<(u64, u32)>,
+    // The column the last read found: (key, slot), None when empty. Every u64 is some column's key (0 is (0, 0), u64::MAX is (-1, -1)), so
+    // "empty" cannot be a key value: a (0, 0) default and a (u64::MAX, 0) reset read column (0, 0) / (-1, -1) from slot 0, the first column
+    // loaded, until another column was read (the JS fall-through, docs/proposed/bot-rust/act.md).
+    last: Cell<Option<(u64, u32)>>,
 }
 
 impl Mirror {
@@ -333,20 +336,20 @@ impl Mirror {
         if let Some(i) = self.index.remove(&key(cx, cz)) {
             self.slab[i as usize] = None;
             self.free.push(i);
-            self.last.set((u64::MAX, 0));
+            self.last.set(None);
         }
     }
 
     #[inline]
     fn column(&self, x: i32, z: i32) -> Option<&Column> {
         let k = key(x >> 4, z >> 4);
-        let (lk, li) = self.last.get();
-        let i = if lk == k {
-            li
-        } else {
-            let i = *self.index.get(&k)?;
-            self.last.set((k, i));
-            i
+        let i = match self.last.get() {
+            Some((lk, li)) if lk == k => li,
+            _ => {
+                let i = *self.index.get(&k)?;
+                self.last.set(Some((k, i)));
+                i
+            }
         };
         self.slab[i as usize].as_ref()
     }
@@ -685,6 +688,38 @@ mod tests {
             }
         }
         b
+    }
+
+    /// A column of one value everywhere (the read cache test).
+    fn flat(v: u32) -> Column {
+        Column::decode(&encode(-64, &[Some(single(v))])).unwrap()
+    }
+
+    #[test]
+    fn first_read_of_column_0_0_and_minus_1_after_unload_is_its_own() {
+        // (0, 0) loaded second: its first read must not come from slot 0 (the cache's old default (key 0, slot 0))
+        let mut m = Mirror::default();
+        m.load(-1, 1, flat(7));
+        m.load(0, 0, flat(9));
+        assert_eq!(m.get(4, -60, 3), Some(9));
+        // (-1, -1) after an unload (the old reset (u64::MAX, slot 0) named it)
+        let mut m = Mirror::default();
+        m.load(3, 3, flat(7));
+        m.load(-1, -1, flat(9));
+        m.load(5, 5, flat(8));
+        assert_eq!(m.get(50, -60, 50), Some(7));
+        m.unload(5, 5);
+        assert_eq!(m.get(-5, -60, -5), Some(9));
+        // a freed slot taken by another column after the cache named the old one
+        let mut m = Mirror::default();
+        m.load(2, 2, flat(7));
+        m.load(0, 0, flat(9));
+        assert_eq!(m.get(4, -60, 3), Some(9));
+        m.unload(0, 0);
+        m.unload(2, 2);
+        m.load(0, 0, flat(5));
+        assert_eq!(m.get(4, -60, 3), Some(5));
+        assert_eq!(m.get(36, -60, 36), None);
     }
 
     #[test]
