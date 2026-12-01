@@ -85,7 +85,7 @@ fdlibm trigonometry, and `bot.entity.eyeHeight` 1.27 while the server's metadata
 **The one divergence is the JS bot's, not the body's.** place_b 2234, Bld9: the test sets the bot's platform by block updates at t 2712-2714 ms; the JS bot falls
 through it at tick 2 and keeps falling for 50 s; the server answers with 210 teleports back onto the platform (it has the blocks); the Rust body, fed the same
 packets, stands on them. The JS physics world (src/core/mirror.js, the aipcore mirror under `CORE_RUST_PHYSICS`, attached lazily at the first physics tick, 260 ms
-after the column's chunk) evidently missed those updates. The FORMAT 2 runs show the same signature twice (2044 place_a BrE6 ticks 4276.., 452 ticks; 2108
+after the column's chunk) read a wrong column: **cause proven in section 5** (aipcore `Mirror`'s read cache aliased columns (0,0) and (-1,-1); fixed 822a4d49). The FORMAT 2 runs show the same signature twice (2044 place_a BrE6 ticks 4276.., 452 ticks; 2108
 place_a BrE6, 1 tick: the bot falls with no world change on the wire right after a teleport, the server teleports it back). The iron farm's Bd9b shows it at its first join (falls from the spawn platform at tick 2, teleported back for 156 ticks). Both FORMAT 3 cases are
 listed in `KNOWN` of the test (file, last tick, reason); any other FORMAT 3 mismatch fails `scripts/bot/test.sh`.
 
@@ -98,7 +98,7 @@ looks, keys toggled between ticks), typically after 100-4 000 packets; that is w
 ## 4. Open issues
 
 - **Oracle defect** (owner): the JS bot's physics world can miss block updates the server sent (place_b 2234, ironfarm 2300 Bd9b, place_a 2044 / 2108); the server corrects it with
-  teleports. Recommended: fix in JS (src/core/mirror.js attach-on-first-use) or accept; the Rust body is not made to reproduce it.
+  teleports. **Resolved:** the cause was aipcore `Mirror`'s read cache, not the attach (section 5); fixed 822a4d49; the Rust body does not reproduce it.
 - **JS keys 1.21.1 attributes without the namespace** ("generic.movement_speed"), while src/native/physics/index.js and dig.js look them up as
   "minecraft:generic.movement_speed": the server's movement speed modifiers, gravity, step height, jump strength and block break speed attributes are never
   applied on 1.21.1. `Facts::attr` reproduces the miss (parity). Recommended: keep for parity now, fix in both together later (it changes behaviour under
@@ -113,7 +113,7 @@ looks, keys toggled between ticks), typically after 100-4 000 packets; that is w
 ## 5. The JS fall-through
 
 The oracle divergence of section 3.2 (the JS bot falls through blocks the server sent and is teleported back) is a defect of the JS bot's Rust world mirror, found and
-fixed under TASK-20261201-087. Sections 3.2 and 4 still describe the cause as the mirror's lazy attach missing updates. That guess is wrong, as shown below.
+fixed under TASK-20261201-087 (sections 3.2 and 4 point here).
 
 **Cause.** `Mirror` in rust/aipcore/src/mirror.rs (compiled into src/core/aipcore.wasm; the JS bot's physics reads its cells from there by default on Fabric 1.21.1:
 `CORE_RUST_PHYSICS` + `CORE_RUST_MIRROR`, `core.worldOf(bot)`) keeps a one-column read cache `last = (column key, slab slot)`. The cache started as `(0, 0)` (derived
