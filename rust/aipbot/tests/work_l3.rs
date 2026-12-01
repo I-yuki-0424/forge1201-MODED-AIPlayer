@@ -43,6 +43,16 @@ fn patterns_equal_the_js_regexes() {
         ("m_source", machine::is_source_name),
         ("ct_container", contents::is_container),
         ("l_no_item", L::no_item),
+        ("fx_box", aipbot::work::fixtures::is_box),
+        ("fx_bed", aipbot::work::fixtures::is_bed),
+        ("fx_container_top", aipbot::work::fixtures::is_container_top),
+        ("j_tool", aipbot::work::values::is_tool),
+        ("j_food", aipbot::work::values::is_food),
+        ("tb_gravity", aipbot::work::tempblocks::gravity),
+        ("tb_shape", aipbot::work::tempblocks::shape),
+        ("job_full", aipbot::build::facts::full),
+        ("drive_unbreakable", aipbot::build::facts::unbreakable),
+        ("drive_container", aipbot::build::facts::container),
     ];
     let regex = f.get("regex");
     let mut bad = Vec::new();
@@ -80,6 +90,29 @@ fn patterns_equal_the_js_regexes() {
         &mut bad,
     );
     cmp("lit_unwall", &|n| L::unwall(pat::bare(n)), &mut bad);
+    cmp(
+        "dim_of",
+        &|n| aipbot::work::fixtures::dim_of(Some(n)),
+        &mut bad,
+    );
+    cmp(
+        "touches",
+        &|n| {
+            use aipbot::build::facts::touches_shape;
+            let one = |f: &dyn Fn(i32, i32, i32) -> bool| {
+                touches_shape(&mut |x, y, z| f(x, y, z).then(|| n.to_string()), 0, 0, 0)
+                    .unwrap_or("~")
+                    .to_string()
+            };
+            [
+                one(&|x, y, _| y == -1 && x == 0),
+                one(&|x, y, _| x == 1 && y == 0),
+                one(&|x, y, _| x == 1 && y == -1),
+            ]
+            .join(",")
+        },
+        &mut bad,
+    );
     let keys = [
         "lit",
         "waterlogged",

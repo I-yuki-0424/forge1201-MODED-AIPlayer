@@ -12,6 +12,8 @@
 //   work_patterns.json.gz   every regular expression the ported files use, over every block and item name of 1.21.1 plus edge strings
 //   work_states.json.gz     state.js (decided, decidedProps, normalise, itemOf, matches, dynamicPair), rules.js recipe, orient.js model/recipes,
 //                           vanilla.js predict, litematic itemCount, over every block state of 1.21.1
+//   work_registries.json.gz the ledger, the temporary-block registry, tempblocks (three TEMP_BLOCK modes), sites, Ender Storage, and the crew planner's
+//                           facts (drive.js rules + the Mover's) over generated job states, bots and worlds on the iron farm's target
 //   work_blueprints.json.gz litematic parse / toBlueprint / place (4 rotations x 3 mirrors x keepAir) of the real files, blueprint operations, Target
 //                           (palette, cells, recipes, items, portals, contents, pistons, cycles, supports, machines, other phases), layout, dimensions
 const fs = require('fs');
@@ -120,6 +122,23 @@ if (!only || only === 'patterns') {
     out.fn.decided = NAMES.map((n) => ['lit', 'waterlogged', 'shape', 'type', 'north', 'up', 'open', 'level', 'axis', 'age', 'facing', 'power', 'half'].map((k) => (S.decided(n, k) ? '1' : '0')).join(''));
     // localeCompare over the names (sites, ender summaries sort with it): the sorted order
     out.fn.locale_sorted = [...NAMES].sort((a, b) => a.localeCompare(b));
+    // the registries' predicates: fixtures (box, bed, container top), janitor values and classes, sites' classify, tempblocks' shapes
+    const FX = require(path.join(ROOT, 'src/skills/fixtures'));
+    const J = require(path.join(ROOT, 'src/work/bot/janitor'));
+    const SI = require(path.join(ROOT, 'src/work/bot/sites'));
+    const TB = require(path.join(ROOT, 'src/work/bot/tempblocks'));
+    const DR = require(path.join(ROOT, 'src/build/drive'));
+    const JOB = src('src/build/job.js');
+    const FULL = eval(/const FULL = (\/.*\/);/.exec(JOB)[1]);                                    // eslint-disable-line no-eval
+    const DRV = src('src/build/drive.js');
+    const UNBREAKABLE = eval(/const UNBREAKABLE = (\/.*\/);/.exec(DRV)[1]), DCONTAINER = eval(/const CONTAINER = (\/.*\/);/.exec(DRV)[1]);   // eslint-disable-line no-eval
+    Object.assign(out.regex, { fx_box: FX.BOX, fx_bed: FX.BED, fx_container_top: FX.CONTAINER_TOP, j_tool: J.TOOL, j_food: J.FOOD, tb_gravity: TB.GRAVITY, tb_shape: TB.SHAPE,
+        job_full: FULL, drive_unbreakable: UNBREAKABLE, drive_container: DCONTAINER });
+    for (const k of ['fx_box', 'fx_bed', 'fx_container_top', 'j_tool', 'j_food', 'tb_gravity', 'tb_shape', 'job_full', 'drive_unbreakable', 'drive_container']) out.regex[k] = NAMES.map((n) => (out.regex[k].test(n) ? '1' : '0')).join('');
+    out.fn.value_of = NAMES.map((n) => num(J.valueOf(n, {})));
+    out.fn.classify = NAMES.map((n) => SI.classify(n, {}));
+    out.fn.dim_of = NAMES.map((n) => FX.dimOf({ game: { dimension: n } }));
+    out.fn.touches = NAMES.map((n) => [DR.touchesShape((x, y, z) => (y === -1 && x === 0 ? n : null), 0, 0, 0) ?? '~', DR.touchesShape((x, y, z) => (x === 1 && y === 0 ? n : null), 0, 0, 0) ?? '~', DR.touchesShape((x, y, z) => (x === 1 && y === -1 ? n : null), 0, 0, 0) ?? '~'].join(','));
     write('work_patterns.json.gz', out);
 }
 
@@ -299,4 +318,286 @@ if (!only || only === 'blueprints') {
     write('work_blueprints.json.gz', out);
 }
 
-console.log(written.join('\n'));
+// ---------------------------------------------------------------------------------------------------------------- registries: ledger, temps, tempblocks, sites, ender, facts
+if (!only || only === 'registries') {
+    const { TempLedger } = require(path.join(ROOT, 'src/build/temps'));
+    const out = {};
+    let seed = 99; const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    const pickOf = (a) => a[rnd(a.length)];
+    // ---- the ledger: random operation sequences on a small region (collisions), every result recorded
+    {
+        const runs = [];
+        const BOTS = ['a', 'b', 'c'], HOW = ['pillar', 'bridge', 'scaffold', 'fill', 'seal', 'escape', 'fixture'], NAMES2 = ['pumpkin', 'minecraft:pumpkin', 'dirt', 'air', 'cave_air', 'water', 'lava', 'stone', 'cobblestone'];
+        const cellR = () => ({ x: rnd(4), y: 60 + rnd(7), z: rnd(4) });
+        const ent = (e) => (e ? [e.k, e.item, e.how, e.by, e.step, e.state, e.at, e.seenAt, e.released ? `${e.released.at}/${e.released.why}` : '~', e.orphan ? `${e.orphan.at}/${e.orphan.why}` : '~', e.keep ?? '~',
+            Object.entries(e.fails).map(([k, v]) => `${k}=${v}`).join(';'), e.lastFail ?? '~', e.refused ? 1 : 0, e.endedAt ?? '~', e.into ?? '~'].join('|') : 'null');
+        const stat = (s) => JSON.stringify([s.inPlace, s.pending, s.due, s.kept, s.loose, s.looseEver, s.looseOver2s, s.looseHow, s.peak, s.peakEver, s.over2, s.n, s.byHow]);
+        for (let run = 0; run < 40; run++) {
+            let t = 1000; const L = new TempLedger({ now: () => t }); const ops = [];
+            for (let i = 0; i < 400; i++) {
+                const k = rnd(100); let op, res;
+                if (k < 10) { const d = pickOf([0, 1, 100, 900, 4000, 5001, 15000, 20000]); t += d; op = ['tick', d]; res = null; }
+                else if (k < 16) { const by = pickOf(BOTS), lb = pickOf(['claim', 'trip', 'pit']); op = ['begin', by, lb]; res = L.begin(by, lb); }
+                else if (k < 38) { const c = cellR(), it = pickOf(['pumpkin', 'minecraft:pumpkin', 'dirt']), how = pickOf(HOW), by = pickOf(BOTS); op = ['intend', c.x, c.y, c.z, it, how, by]; res = ent(L.intend(c, it, how, by)); }
+                else if (k < 58) { const c = cellR(), n = pickOf(NAMES2); op = ['observe', c.x, c.y, c.z, n]; res = ent(L.observe(c, n)); }
+                else if (k < 66) { const c = cellR(), n = pickOf(NAMES2); op = ['check', c.x, c.y, c.z, n]; res = ent(L.check(c, n)); }
+                else if (k < 72) { const c = cellR(); op = ['removed', c.x, c.y, c.z]; res = ent(L.removed(c)); }
+                else if (k < 76) { const c = cellR(), r = pickOf(['unreachable', 'no face in sight', '', 'x'.repeat(70), 'step 12 of 3 failed at -5']); op = ['fail', c.x, c.y, c.z, r]; res = ent(L.fail(c, r)); }
+                else if (k < 81) { const by = pickOf(BOTS), st = pickOf(['none', 'even']), why = pickOf(['step done', 'trip']); op = ['release', by, st, why]; res = L.release(by, { stay: st === 'even' ? (e) => e.y % 2 === 0 : null, why }).map((e) => e.k).join(';'); }
+                else if (k < 83) { const by = pickOf(BOTS), why = pickOf(['died', 'left']); op = ['orphan', by, why]; res = L.orphan(by, why).map((e) => e.k).join(';'); }
+                else if (k < 85) { const c = cellR(), r = pickOf(['holds water', 'kept']); op = ['keep', c.x, c.y, c.z, r]; res = ent(L.keep(c, r)); }
+                else if (k < 90) { const by = pickOf(BOTS), f = rnd(3) ? cellR() : null; op = ['sample', by, f ? [f.x, f.y, f.z] : null]; res = `${L.sample(by, f)}|${L.lastLoose.join(';')}`; }
+                else if (k < 93) { const r = !!rnd(2); op = ['status', r]; res = stat(L.status({ reset: r })); }
+                else if (k < 96) { const c = cellR(); op = ['classify', c.x, c.y, c.z]; const r = L.classify(c); res = `${r.cause}|${r.why}`; }
+                else if (k < 98) { const cs = [cellR(), cellR(), cellR(), cellR()]; op = ['table', cs.map((c) => [c.x, c.y, c.z])]; res = JSON.stringify(L.table(cs)); }
+                else { const by = pickOf(BOTS), c = cellR(); op = ['query', by, c.x, c.y, c.z]; res = `${L.inPlace(by)}|${L.has(c) ? 1 : 0}|${L.size}|${L.of(by).length}|${L.due(L.get(c)) ? 1 : 0}|${L.stepOf(by)}|${L.list((e) => e.state === 'pending').length}`; }
+                ops.push([op, res]);
+            }
+            runs.push(ops);
+        }
+        out.ledger = runs;
+    }
+    // ---- the service's temporary-block registry
+    {
+        const { Temps, holdsNothingBack, cleanTemps } = require(path.join(ROOT, 'src/work/bot/temps'));
+        const runs = [];
+        const BOTS = ['A', 'B', 'C'], DIMS = ['overworld', 'nether', '', 'end'], KINDS = ['seal', 'pillar', 'scaffold', 'reflex', 'rescue', 'lake', 'bridge', 'road', 'bogus', ''];
+        for (let run = 0; run < 30; run++) {
+            let t = 1000; const alive = new Set(['A', 'B', 'C']); let others = [];
+            const T = new Temps(() => t).attach({ alive: (n) => alive.has(n), others: () => others });
+            const ops = [];
+            const rec = (r) => (r ? [r.dim, r.x, r.y, r.z, r.item ?? '~', r.kind, r.by ?? '~', r.job ?? '~', r.at, r.claimBy ?? '~', r.claimUntil ?? '~'].join('|') : 'null');
+            const cellR = () => ({ x: rnd(6) - 2, y: 60 + rnd(6), z: rnd(6) - 2 });
+            for (let i = 0; i < 300; i++) {
+                const k = rnd(100); let op, res;
+                if (k < 8) { const d = pickOf([0, 1000, 5000, 19999, 20001, 40000, 3 * 24 * 3600 * 1000]); t += d; op = ['tick', d]; res = null; }
+                else if (k < 12) { const b = pickOf(BOTS); if (alive.has(b)) alive.delete(b); else alive.add(b); op = ['alive', [...alive].sort()]; res = null; }
+                else if (k < 16) { others = BOTS.filter(() => rnd(2)).map((n) => ({ name: n, x: rnd(80) / 10 - 2, y: 60 + rnd(80) / 10, z: rnd(80) / 10 - 2 })); op = ['others', others]; res = null; }
+                else if (k < 40) { const c = cellR(), e = { dim: pickOf(DIMS), x: rnd(20) ? c.x : 1.5, y: c.y, z: c.z, item: pickOf(['cobblestone', '', 'pumpkin']), kind: pickOf(KINDS), by: pickOf([...BOTS, '']), job: pickOf(['', 'j1']) }; op = ['add', e]; res = rec(T.add(e)); }
+                else if (k < 50) { const c = cellR(), d = pickOf(DIMS) || 'overworld'; op = ['remove', d, c.x, c.y, c.z]; res = T.remove(d, c) ? 1 : 0; }
+                else if (k < 56) { const c = cellR(), d = pickOf(DIMS) || 'overworld'; op = ['get', d, c.x, c.y, c.z]; res = `${rec(T.get(d, c))}|${T.has(d, c) ? 1 : 0}|${T.size}`; }
+                else if (k < 60) { op = ['counts']; res = JSON.stringify(T.counts()); }
+                else if (k < 63) { op = ['toJSON']; res = JSON.stringify(T.toJSON()); }
+                else if (k < 66) { const dt = pickOf([1, 0.5]); op = ['sample', dt]; res = JSON.stringify(T.sample(dt)); }
+                else if (k < 74) { const c = cellR(), d = pickOf(DIMS) || 'overworld', who = pickOf(BOTS), ms = pickOf([30000, 1000]); op = ['claim', d, c.x, c.y, c.z, who, ms]; res = T.claim(d, c, who, ms) ? 1 : 0; }
+                else if (k < 82) { const b = pickOf(BOTS), d = pickOf(['minecraft:overworld', 'minecraft:the_nether']), p = { x: rnd(80) / 10 - 2, y: 60 + rnd(80) / 10, z: rnd(80) / 10 - 2 }; const bot = { username: b, game: { dimension: d }, entity: { position: p } };
+                    op = ['view', b, d, [p.x, p.y, p.z]]; const v = T.view(bot); res = `${v.size}|${[...v].map(([kk]) => kk).join(';')}|${T.list().map((r) => (T.mayClean(bot, r) ? 1 : 0)).join('')}`; }
+                else if (k < 86) { const b = pickOf(BOTS), d = pickOf(['minecraft:overworld', 'minecraft:the_nether']), c = cellR(); const v = T.view({ username: b, game: { dimension: d }, entity: { position: { x: 0, y: 60, z: 0 } } });
+                    const key = pickOf([`${c.x},${c.y},${c.z}`, 'nonsense', `0${c.x},${c.y},${c.z}`, `-0,${c.y},${c.z}`]); const what = pickOf(['set', 'delete', 'has']);
+                    op = ['vop', b, d, what, key, c.x, c.y, c.z]; res = what === 'set' ? (v.set(key, { ...c, item: 'dirt' }), 1) : what === 'delete' ? (v.delete(key) ? 1 : 0) : (v.has(key) ? 1 : 0); }
+                else if (k < 92) {
+                    // cleanTemps' list: the order its kindAt calls come in (every cell answers 'unknown': nothing is touched)
+                    const b = pickOf(BOTS), f0 = { x: rnd(6) - 2, y: 62, z: rnd(6) - 2 }, box = rnd(2) ? { x0: -1, x1: 2, z0: -1, z1: 1, top: 63, bottom: 61 } : null, radius = pickOf([undefined, 3, 12]), reach = !!rnd(2);
+                    const kinds = rnd(2) ? null : ['seal', 'pillar'];
+                    const calls = []; const env = { bot: { username: b, game: { dimension: 'minecraft:overworld' } }, temps: T, here: () => f0, w: { kindAt: (x, y, z) => { calls.push(`${x},${y},${z}`); return 'unknown'; } }, exec: async () => ({ ok: false }) };
+                    // (cleanTemps is async but returns before its first await when every cell is unknown)
+                    cleanTemps(env, { box, radius, reach, kinds: kinds ? new Set(kinds) : undefined });
+                    op = ['clean', b, [f0.x, f0.y, f0.z], box, radius ?? null, reach, kinds]; res = calls.join(';');
+                } else {
+                    const list = JSON.parse(JSON.stringify(T.toJSON())); list.push({ dim: 'x'.repeat(90), x: 1, y: 1, z: 1 }, { x: 'a' }, { dim: 'nether', x: 1, y: 2, z: 3, at: 'bad' });
+                    const U = new Temps(() => t); U.load(list); op = ['load', list]; res = JSON.stringify(U.toJSON());
+                }
+                ops.push([op, res]);
+            }
+            runs.push(ops);
+        }
+        out.temps = runs;
+        const hnb = [];
+        for (let i = 0; i < 200; i++) { const m = {}; for (const d of ['1,0,0', '-1,0,0', '0,0,1', '0,0,-1', '0,1,0', '0,-1,0']) m[d] = pickOf(['air', 'solid', 'water', 'liquid', 'danger', 'unknown']); hnb.push([m, holdsNothingBack({ kindAt: (x, y, z) => m[`${x},${y},${z}`] || 'air' }, { x: 0, y: 0, z: 0 }) ? 1 : 0]); }
+        out.hnb = hnb;
+    }
+    // ---- tempblocks, with and without TEMP_BLOCK (module state: loaded fresh per mode)
+    {
+        const J = require(path.join(ROOT, 'src/work/bot/janitor'));
+        const registry = require('prismarine-registry')('1.21.1');
+        const modes = [];
+        for (const env of ['', 'pumpkin', 'pumpkin,minecraft:melon, dirt']) {
+            const file = require.resolve(path.join(ROOT, 'src/work/bot/tempblocks')); delete require.cache[file];
+            if (env) process.env.TEMP_BLOCK = env; else delete process.env.TEMP_BLOCK;
+            const TB = require(file);
+            const res = [];
+            const names = ['cobblestone', 'minecraft:dirt', 'pumpkin', 'melon', 'sand', 'oak_planks', 'end_stone', 'obsidian', 'bedrock', 'create:limestone', 'minecraft:create:x', 'diamond', 'stone_slab', 'deepslate', 'netherrack', 'grass_block', 'coarse_dirt', 'gravel', 'tuff', 'basalt', 'mud', 'clay', 'glass', 'oak_log', 'iron_ore', 'cobbled_deepslate', ''];
+            const vo = (n) => J.valueOf(n, { value: { oak_planks: 3, iron_ore: 9 } });
+            for (const n of names) res.push(['isTemp', n, [TB.isTemp(n), TB.isTemp(n, registry), TB.isTemp(n, registry, vo)].map((b) => (b ? 1 : 0)).join('')]);
+            for (let i = 0; i < 60; i++) {
+                const held = []; for (let k = 0; k < 1 + rnd(6); k++) held.push({ name: pickOf(names), count: rnd(3) ? rnd(200) : 0 });
+                const m = new Map(); for (const h of held) m.set(h.name, (m.get(h.name) || 0) + h.count);
+                const min = pickOf([undefined, 1, 6, 99]), hand = !!rnd(2), reg = rnd(2) ? registry : null, rn = pickOf([64, 10, 300]);
+                res.push(['order', held, min ?? null, hand, !!reg, TB.order(held, reg, { hand, valueOf: reg ? vo : null }).join(','), TB.choose(held, reg, { min, hand, valueOf: reg ? vo : null }) ?? '~',
+                    JSON.stringify([...TB.reserve(m, rn, reg, reg ? vo : null)]), rn]);
+            }
+            res.push(['setExtra', JSON.stringify(TB.setExtra('stone, minecraft:dirt,stone')), TB.preferred(), TB.only().join(','), TB.BASE.join(',')]);
+            let err = null; try { TB.setExtra('Bad'); } catch (e) { err = e.message; } res.push(['setExtraBad', err]);
+            try { TB.setExtra('a,b,c,d,e,f'); } catch (e) { err = e.message; } res.push(['setExtraMany', err]);
+            res.push(['afterSet', TB.isTemp('stone') ? 1 : 0, TB.isTemp('pumpkin') ? 1 : 0, TB.order([{ name: 'cobblestone', count: 9 }, { name: 'stone', count: 3 }]).join(',')]);
+            const bot = { inventory: { items: () => [{ name: 'dirt', count: 30 }, { name: 'minecraft:dirt', count: 5 }, { name: 'stone', count: 3 }, { name: 'oak_planks', count: 10 }] }, __reserve: new Map([['dirt', 10], ['oak_planks', 12]]) };
+            res.push(['freeHeld', JSON.stringify(TB.freeHeld(bot))]);
+            modes.push([env, res]);
+        }
+        delete process.env.TEMP_BLOCK;
+        out.tempblocks = modes;
+    }
+    // ---- sites
+    {
+        const { Sites } = require(path.join(ROOT, 'src/work/bot/sites'));
+        const runs = [];
+        const NAMESS = ['tools1', 'ore', 'trash', 'a', 'b', 'c', 'gate-n', 'gate-o', 'Bad', 'x'.repeat(25), 'any1', 'free', 'f1'];
+        const PURP = ['tools', 'ore', 'trash', 'food', 'blocks', 'any', 'materials', 'free', 'furnace', 'portal', 'other', 'junk', 'storage', 'machine', 'wood', '', undefined];
+        const ITEMS = ['diamond', 'dirt', 'iron_pickaxe', 'bread', 'oak_log', 'raw_iron', 'create:zinc_ingot', 'mod:x_nugget', 'cobblestone', 'emerald'];
+        const site = () => {
+            const s = { name: pickOf(NAMESS), x: rnd(20) ? rnd(2000) - 1000 : 1.5, y: 64, z: rnd(2000) - 1000 };
+            if (rnd(4)) s.purpose = pickOf(PURP); else s.tags = [pickOf(PURP), pickOf(PURP)].filter((x) => x !== undefined);
+            if (rnd(5) === 0) s.dim = pickOf(['nether', 'the_end', 'twilightforest:tf', 'bad dim']);
+            if (rnd(6) === 0) s.twin = pickOf(NAMESS); if (rnd(6) === 0) s.leads = pickOf(['nether', 'overworld', 'bad']);
+            if (rnd(5) === 0) s.label = pickOf(['the big tree', '  ', 'a<b', 'x'.repeat(41)]);
+            if (rnd(4) === 0) s.via = pickOf(NAMESS);
+            if (rnd(8) === 0) s.ender = { left: pickOf(['white', 'Light Blue', 'silver', 3, 'teal']), middle: 'red', right: 'blue', owner: pickOf([undefined, '0123abcd-0000-0000-0000-00000000abcd', 'nope']) };
+            return s;
+        };
+        const sc = (s) => (s ? [s.name, s.x, s.y, s.z, s.purpose, s.label ?? '~', s.via ?? '~', s.ender ? `${s.ender.left}/${s.ender.middle}/${s.ender.right}/${s.ender.owner ?? '~'}` : '~', s.dim ?? '~', s.twin ?? '~', s.leads ?? '~', s.linked ?? '~'].join('|') : 'null');
+        for (let run = 0; run < 30; run++) {
+            const stored = []; for (let i = 0; i < 6; i++) stored.push(site());
+            const S = new Sites(stored);
+            const ops = [['new', stored, `${S.list().map(sc).join('#')}|${JSON.stringify(S.migrated)}`]];
+            for (let i = 0; i < 120; i++) {
+                const k = rnd(100); let op, res;
+                const from = rnd(3) ? { x: rnd(3000) - 1500, z: rnd(3000) - 1500, dim: pickOf([undefined, 'overworld', 'nether']) } : null;
+                try {
+                    if (k < 35) { const s = site(), loose = !rnd(4); op = ['add', s, loose]; res = sc(S.add(s, { loose })); }
+                    else if (k < 42) { const n = pickOf(NAMESS); op = ['remove', n]; res = S.remove(n) ? 1 : 0; }
+                    else if (k < 50) { const t = pickOf(PURP.filter(Boolean)); op = ['find', t, from]; res = sc(S.find(t, from)); }
+                    else if (k < 56) { const t = pickOf([...NAMESS, ...PURP.filter(Boolean)]); op = ['pick', t, from]; res = sc(S.pick(t, from)); }
+                    else if (k < 62) { const t = pickOf(PURP.filter(Boolean)); op = ['findAll', t, from]; res = S.findAll(t, from).map(sc).join('#'); }
+                    else if (k < 70) { const p = pickOf([undefined, 'tools', 'food', 'trash', 'junk']); op = ['sources', from, p ?? null]; res = S.sources(from, p).map(sc).join('#'); }
+                    else if (k < 78) { const it = pickOf(ITEMS); op = ['placeFor', it, from]; res = sc(S.placeFor(it, from, {})); }
+                    else if (k < 84) { const it = pickOf(ITEMS); op = ['storesFor', it, from]; res = S.storesFor(it, from, {}).map(sc).join('#'); }
+                    else if (k < 88) { const it = pickOf(ITEMS); op = ['classSite', it]; res = sc(S.classSite(it, {})); }
+                    else if (k < 92) { const c = rnd(2) ? S.list()[0] : { x: 1, y: 2, z: 3 }; op = ['through', c ? [c.x, c.y, c.z] : [0, 0, 0]]; res = JSON.stringify(c ? S.through(c.x, c.y, c.z) : null); }
+                    else if (k < 95) { const ch = pickOf([10, 1, 200, 0, 1.5]); op = ['setReach', ch]; S.setReach(ch); res = S.reach; }
+                    else if (k < 98) { const n = pickOf(NAMESS); op = ['withdrawable', n]; res = S.withdrawable(n) ? 1 : 0; }
+                    else { op = ['list']; res = S.list().map(sc).join('#'); }
+                } catch (e) { res = `ERR ${e.message}`; }
+                ops.push([op, res]);
+            }
+            runs.push(ops);
+        }
+        out.sites = runs;
+    }
+    // ---- Ender Storage
+    {
+        const es = require(path.join(ROOT, 'src/work/world/enderstorage'));
+        const cols = ['white', 'Light Blue', 'lightBlue', 'light_blue', 'light-blue', 'LIGHT BLUE', 'silver', 'grey', 'Light Grey', 'teal', '', 0, 15, 16, -1, 1.5, ' red ', 'aBC', 'abCdE'];
+        const colours = cols.map((c) => { try { return es.colour(c); } catch (e) { return `ERR ${e.message}`; } });
+        const keys = ['left=white,middle=red,right=blue,type=item', 'left=white,middle=red,right=blue,owner=0123abcd-0000-0000-0000-00000000abcd,type=item', 'left=white,middle=red,right=blue,owner=0123abcd-0000-0000-0000-00000000ABCD,type=item',
+            'left=teal,middle=red,right=blue,type=item', 'left=white,middle=red,right=blue,type=liquid', 'left=white,middle=red,right=blue', 'x', 'left=white,middle=red,right=blue,owner=--------------------------------------,type=item'];
+        const parsed = keys.map((k) => { const p = es.parseKey(k); return p ? `${es.keyOf(p, p.type)}|${es.label(p)}` : 'null'; });
+        const items = [{ id: 'minecraft:dirt', Count: 5 }, { id: 'minecraft:stone', Count: 64 }, { id: 'minecraft:dirt', Count: 3 }, { id: 'minecraft:air', Count: 9 }, { id: 'minecraft:apple', Count: 8 }, { id: 'minecraft:Apple', Count: 8 }, { Count: 2 }, { id: 'x', Count: 'bad' }];
+        const summary = es.summarize(items).map((s) => [s.item, s.count]);
+        // two data files (the newer wins) written as the mod writes them
+        const nbtw = require('prismarine-nbt');
+        const file = (content) => zlib.gzipSync(nbtw.writeUncompressed({ type: 'compound', name: '', value: Object.fromEntries(Object.entries(content).map(([k, v]) => [k, { type: 'compound', value: { size: { type: 'byte', value: v.size }, Items: { type: 'list', value: { type: 'compound', value: v.items.map((it, i) => ({ Slot: { type: 'byte', value: i }, id: { type: 'string', value: it.id }, Count: { type: 'byte', value: it.n }, ...(it.tag ? { tag: { type: 'compound', value: { Damage: { type: 'int', value: 3 } } } } : {}) })) } } } }])) }, 'big'));
+        const os = require('os'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ender-')); fs.mkdirSync(path.join(dir, 'EnderStorage'));
+        const d1 = file({ 'left=white,middle=white,right=white,type=item': { size: 1, items: [{ id: 'minecraft:dirt', n: 5 }, { id: 'minecraft:diamond_pickaxe', n: 1, tag: true }] }, 'left=red,middle=red,right=red,owner=0123abcd-0000-0000-0000-00000000abcd,type=item': { size: 2, items: [{ id: 'minecraft:air', n: 0 }] }, garbage: { size: 0, items: [] } });
+        const d2 = file({ 'left=blue,middle=white,right=white,type=item': { size: 0, items: [{ id: 'minecraft:stone', n: 64 }, { id: 'minecraft:stone', n: 3 }] } });
+        fs.writeFileSync(path.join(dir, 'EnderStorage', 'data1.dat'), d1); fs.writeFileSync(path.join(dir, 'EnderStorage', 'data2.dat'), d2);
+        fs.utimesSync(path.join(dir, 'EnderStorage', 'data1.dat'), 1000, 1000); fs.utimesSync(path.join(dir, 'EnderStorage', 'data2.dat'), 2000, 2000);
+        let store = null; es.readStore(dir).then((s) => { store = s; });
+        const done = () => new Promise((r) => setImmediate(r));
+        out.ender = { cols, colours, keys, parsed, items, summary, d1: d1.toString('base64'), d2: d2.toString('base64'), pending: () => store };
+        out.enderStore = done;
+    }
+    // ---- the crew planner's facts: drive.js rules(job, bot) + the Mover's, over generated job states, bots and worlds
+    {
+        const { Target } = require(path.join(ROOT, 'src/build/target'));
+        const L = require(path.join(ROOT, 'src/work/jobs/litematic'));
+        const DR = require(path.join(ROOT, 'src/build/drive'));
+        const { View } = require(path.join(ROOT, 'src/build/move'));
+        const registry = require('prismarine-registry')('1.21.1');
+        const parsed = L.parse(fs.readFileSync(path.join(LIT, 'iron-farm-34.litematic')));
+        const pl = L.place(parsed, { pos: { x: 100, y: 64, z: -200 }, rotation: 'CLOCKWISE_90', mirror: 'NONE' }, { keepAir: true });
+        const t = new Target(pl.bp, pl.origin);
+        const sid = (n, p = {}) => { const b = registry.blocksByName[n]; const B = require('prismarine-block')(registry); const x = B.fromProperties(n, p, 0); return x.stateId; };
+        const extra = [sid('air'), sid('stone'), sid('water'), sid('lava'), sid('chest'), sid('redstone_wire'), sid('glass_pane'), sid('oak_slab', { waterlogged: true }), sid('bedrock'), sid('pumpkin'), sid('cobblestone_wall'), sid('hopper'), sid('white_bed')];
+        const scen = [];
+        const RK = { canDig: 1, ownTemp: 2, occupied: 3, othersMove: 4, columnBusy: 5, buildBlock: 6, tempCost: 7, noPillar: 8, noTemp: 9, doomed: 10, othersTemp: 11, noBridge: 15 };
+        for (let s = 0; s < 12; s++) {
+            // a region of the target box (plus a margin): world states from the target's own states and the extras
+            const bx = t.box, x0 = bx.x + rnd(Math.max(1, bx.sx - 12)) - 2, y0 = bx.y + rnd(Math.max(1, bx.sy - 8)) - 1, z0 = bx.z + rnd(Math.max(1, bx.sz - 12)) - 2, W = 14, H = 10, D = 14;
+            const B = require('prismarine-block')(registry);
+            const cells = new Map(), unloaded = new Set();
+            for (let cx = Math.floor((x0 - 2) / 16); cx <= Math.floor((x0 + W + 2) / 16); cx++) for (let cz = Math.floor((z0 - 2) / 16); cz <= Math.floor((z0 + D + 2) / 16); cz++) if (rnd(9) === 0) unloaded.add(`${cx},${cz}`);
+            const list = [];
+            for (let x = x0 - 2; x < x0 + W + 2; x++) for (let y = y0 - 2; y < y0 + H + 2; y++) for (let z = z0 - 2; z < z0 + D + 2; z++) {
+                let st;
+                const r = rnd(10);
+                if (r < 5 && t.inside(x, y, z)) { const w = t.at(x, y, z); try { st = B.fromProperties(w.name, w.props, 0).stateId; } catch (_) { st = extra[0]; } if (st === undefined || st === null || Number.isNaN(st)) st = extra[0]; }
+                else st = pickOf(extra);
+                cells.set(`${x},${y},${z}`, st); list.push(st);
+            }
+            const world = { getColumnAt: ({ x, z }) => (unloaded.has(`${Math.floor(x / 16)},${Math.floor(z / 16)}`) ? null : { getBlockStateId: ({ x: lx, y, z: lz }) => { const wx = Math.floor(x / 16) * 16 + lx, wz = Math.floor(z / 16) * 16 + lz; const v = cells.get(`${wx},${y},${wz}`); return v === undefined ? 0 : v; } }) };
+            // the job
+            const L2 = new TempLedger({ now: () => 5000 });
+            const names = ['a', 'b', 'c', 'd'];
+            const rc = () => ({ x: x0 + rnd(W), y: y0 + rnd(H), z: z0 + rnd(D) });
+            for (let i = 0; i < 40; i++) { const c = rc(), by = pickOf(names); L2.intend(c, 'pumpkin', pickOf(['pillar', 'bridge', 'scaffold', 'fill', 'seal']), by); if (rnd(2)) L2.observe(c, 'pumpkin'); if (rnd(4) === 0) L2.release(by, { why: 'x' }); if (rnd(6) === 0) L2.orphan(by, 'died'); }
+            const tasks = new Map(), claims = new Map();
+            for (let i = 0; i < 60; i++) { const c = rc(), k = `${c.x},${c.y},${c.z}`; tasks.set(k, { kind: pickOf(['untemp', 'clear', 'place', 'fill']) }); if (rnd(2)) claims.set(k, pickOf(names)); }
+            const bots = new Map(names.map((n) => [n, { station: rnd(4) ? [rc()] : [] }]));
+            const routes = new Map(); for (const n of names) if (rnd(2)) { const fl = new Set(); for (let i = 0; i < 20; i++) { const c = rc(); fl.add(`${c.x},${c.y},${c.z}`); } routes.set(n, { floors: fl, until: pickOf([4000, 9000]) }); }
+            const columns = new Map(); for (let i = 0; i < 10; i++) { const c = rc(); columns.set(`${c.x},${c.z}`, { by: pickOf(names), until: pickOf([4000, 9000]) }); }
+            const depot = []; for (let i = 0; i < 3; i++) { const c = rc(); const d = { x: c.x, y: c.y, z: c.z }; if (rnd(2)) d.fx = rnd(3) - 1; if (rnd(2)) d.fy = rnd(3) - 1; if (rnd(2)) d.fz = rnd(3) - 1; depot.push(d); }
+            const sites = [rc(), rc()];
+            const anchorAt = rnd(2) ? rc() : null;
+            const job = { t, ledger: L2, tasks, claims, bots, routes, columns, depot, sites, anchorAt };
+            // the bots and their views
+            const pos = new Map(names.map((n) => { const c = rc(); return [n, { x: c.x + rnd(100) / 100, y: c.y + pickOf([0, 0.5, -0.2]), z: c.z + rnd(100) / 100 }]; }));
+            const items = (n) => [{ name: 'pumpkin', count: 9 }, ...(rnd(2) ? [{ name: pickOf(['stone', 'glass', 'smooth_stone', 'oak_planks']), count: 4 }] : [])];
+            const res = [];
+            const realNow = Date.now; Date.now = () => 5000;
+            try {
+                for (const me of names) {
+                    const players = {}; for (const n of names) if (rnd(5)) players[n] = { username: n, entity: { position: pos.get(n) } };
+                    players.stranger = { username: 'stranger', entity: { position: pos.get('a') } };
+                    const its = items(me), mine = new Set(); for (let i = 0; i < 5; i++) { const c = rc(); mine.add(`${c.x},${c.y},${c.z}`); }
+                    const bot = { username: me, registry, world, entity: { position: pos.get(me) }, players, inventory: { items: () => its }, __mine: mine, blockAt: () => null };
+                    const R = DR.rules(job, bot);
+                    const badPillar = new Map(), badBridge = new Map();
+                    for (let i = 0; i < 6; i++) { const c = rc(); badPillar.set(`${c.x},${c.y},${c.z}`, pickOf([4000, 9000])); const d = pickOf([[1, 0], [-1, 0], [0, 1], [0, -1]]); badBridge.set(`${c.x},${c.y},${c.z}>${c.x + d[0]},${c.z + d[1]}`, pickOf([4000, 9000])); }
+                    R.noPillar = (x, y, z) => (badPillar.get(`${x},${y},${z}`) || 0) > Date.now();
+                    R.noBridge = (x, y, z, tx, tz) => (badBridge.get(`${x},${y},${z}>${tx},${tz}`) || 0) > Date.now();
+                    const view = new View(bot, R);
+                    // the functions planRust hands to the planner (move.js planRust: fns)
+                    const yes = (f) => (x, y, z) => !!f(x, y, z);
+                    const fns = {
+                        [RK.canDig]: (x, y, z) => { const k = `${x},${y},${z}`, c = view.digC || (view.digC = new Map()); let v = c.get(k); if (v === undefined) { const b = view.raw(x, y, z); v = !!b && R.canDig(x, y, z, b, view); c.set(k, v); } return !!v; },
+                    };
+                    for (const n of ['ownTemp', 'occupied', 'othersMove', 'buildBlock', 'noPillar', 'noTemp', 'doomed', 'othersTemp']) fns[RK[n]] = yes(R[n]);
+                    fns[RK.columnBusy] = (x, y, z) => !!R.columnBusy(x, z);
+                    fns[RK.tempCost] = (x, y, z) => { const v = R.tempCost(x, y, z, view); return typeof v === 'number' ? v : NaN; };
+                    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dz], i) => { fns[RK.noBridge + i] = (x, y, z) => !!R.noBridge(x, y, z, x + dx, z + dz); });
+                    const host = (k, x, y, z) => { const f = fns[k]; if (!f) return 0; const v = f(x, y, z); return typeof v === 'boolean' ? (v ? 1 : 0) : (v === undefined || v === null ? 0 : v); };
+                    const q = [];
+                    for (let i = 0; i < 1500; i++) { const c = i < 600 ? rc() : { x: x0 - 1 + rnd(W + 2), y: y0 - 1 + rnd(H + 2), z: z0 - 1 + rnd(D + 2) }; const k = pickOf([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 16, 17, 18]); q.push([k, c.x, c.y, c.z, num(host(k, c.x, c.y, c.z))]); }
+                    // the cells of the crew's bodies: occupied, and canDig under them (underCrew)
+                    for (const p of Object.values(players)) { const fx = Math.floor(p.entity.position.x), fy = Math.floor(p.entity.position.y + 0.16), fz = Math.floor(p.entity.position.z); for (const [k, dy] of [[3, 0], [1, -1], [1, -2], [1, -3], [3, 1]]) q.push([k, fx, fy + dy, fz, num(host(k, fx, fy + dy, fz))]); }
+                    // the non-planner closures the drive reads directly
+                    const more = [];
+                    for (let i = 0; i < 300; i++) { const c = rc(); more.push([c.x, c.y, c.z, R.isTemp(c.x, c.y, c.z) ? 1 : 0, R.ownPillar(c.x, c.y, c.z) ? 1 : 0, R.mayDig(c.x, c.y, c.z) ? 1 : 0, R.buildBlock(c.x, c.y, c.z) ?? '~']); }
+                    res.push({ me, pos: pos.get(me), crew: Object.values(players).filter((p) => p.username !== me && bots.has(p.username)).map((p) => [p.entity.position.x, p.entity.position.y, p.entity.position.z]), items: its.map((i) => [i.name, i.count]), mine: [...mine],
+                        badPillar: [...badPillar], badBridge: [...badBridge], q, more });
+                }
+            } finally { Date.now = realNow; }
+            scen.push({ region: [x0 - 2, y0 - 2, z0 - 2, W + 4, H + 4, D + 4], cells: list, unloaded: [...unloaded], ledger: L2.list().map((e) => [e.x, e.y, e.z, e.item, e.how, e.by, e.state, e.released ? 1 : 0, e.orphan ? 1 : 0]),
+                tasks: [...tasks].map(([k, v]) => [k, v.kind]), claims: [...claims], bots: [...bots].map(([n, b]) => [n, b.station.map((c) => [c.x, c.y, c.z])]), routes: [...routes].map(([n, r]) => [n, [...r.floors], r.until]),
+                columns: [...columns].map(([k, v]) => [k, v.by, v.until]), depot, sites: sites.map((c) => [c.x, c.y, c.z]), anchorAt: anchorAt ? [anchorAt.x, anchorAt.y, anchorAt.z] : null, res });
+        }
+        out.facts = { placement: ['iron-farm-34.litematic', 'CLOCKWISE_90', 'NONE', 100, 64, -200], scen };
+    }
+    // (the Ender Storage read is async: finish it, then write)
+    const finish = async () => { await out.enderStore(); await new Promise((r) => setTimeout(r, 50)); const st = out.ender.pending(); delete out.enderStore; delete out.ender.pending;
+        out.ender.store = st && { file: st.file ? path.basename(st.file) : null, frequencies: st.frequencies.map((f) => [f.key, f.type, f.left, f.middle, f.right, f.owner ?? '~', f.size, f.used, f.items.map((i) => [i.item, i.count]), f.slots.map((s) => [s.slot, s.id, s.count, s.tag ? 1 : 0])]) };
+        write('work_registries.json.gz', out); console.log(written.join('\n')); };
+    finish().catch((e) => { console.error(e); process.exit(1); });
+}
+
+if (only !== 'registries') console.log(written.join('\n'));

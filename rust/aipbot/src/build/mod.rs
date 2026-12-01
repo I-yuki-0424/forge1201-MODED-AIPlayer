@@ -6,6 +6,8 @@
 //! - `ledger`: the build's temporary-block ledger (src/build/temps.js), `facts`: the job's facts the crew planner reads (the `host_rule` closures)
 
 pub mod contents;
+pub mod facts;
+pub mod ledger;
 pub mod machine;
 pub mod pistons;
 pub mod rules;
