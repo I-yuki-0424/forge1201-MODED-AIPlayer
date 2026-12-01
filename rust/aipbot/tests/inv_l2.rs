@@ -6,6 +6,7 @@
 //! the recorder wrote them. Reads AIPBOT_CORPUS (scripts/bot/test.sh mounts the corpus at /corpus); skips when absent. INV_L2_RUNS=a,b limits
 //! the runs (substring match on the run directory).
 
+use aipbot::client::inv::craft::{Craft, CraftRecipe, Step, Wait};
 use aipbot::client::inv::{InvError, Inventory, ItemTable};
 use aipbot::data::Registry;
 use aipbot::proto::v767::{play_c, play_s, V767};
@@ -15,8 +16,94 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// A `craft` command of src/skills/commands/gui.js: the recipe chosen at its start as gui.js chooses it, one `bot.craft(recipe, 1, table)` per
+/// batch, each started at the batch's first click (for a table craft the screen is open by then) and run by `craft::Craft` with the recorded
+/// packets and clock.
+struct CraftSession {
+    cmd: u64,
+    recipe: Option<CraftRecipe>,
+    table: bool,
+    machine: Option<Craft>,
+    queue: VecDeque<play_s::Packet>,
+    state: Option<Step>,
+}
+
+impl CraftSession {
+    fn start(inv: &Inventory, cmd: u64, args: &aipbot::rec::json::Json) -> CraftSession {
+        let item = args
+            .get("item")
+            .str()
+            .and_then(|n| inv.items.id(n))
+            .unwrap_or(-1);
+        let n = args.get("count").int().unwrap_or(1);
+        let mut table = false;
+        let mut recipe = if args.has("x") {
+            None
+        } else {
+            inv.recipes_for(item, n, false).into_iter().next()
+        };
+        if recipe.is_none() {
+            recipe = inv.recipes_for(item, n, true).into_iter().next();
+            table = true;
+        }
+        CraftSession {
+            cmd,
+            recipe,
+            table,
+            machine: None,
+            queue: VecDeque::new(),
+            state: None,
+        }
+    }
+    fn poll(&mut self, inv: &mut Inventory, t: f64) {
+        if let Some(m) = self.machine.as_mut() {
+            let mut out = Vec::new();
+            let st = m.poll(inv, t, &mut out);
+            self.queue.extend(out);
+            if matches!(st, Step::Done(_)) {
+                self.machine = None;
+            }
+            self.state = Some(st);
+        }
+    }
+    fn poll_due(&mut self, inv: &mut Inventory, t: f64) {
+        if let Some(Step::Waiting(Wait::Slot0 { deadline, .. })) = self.state {
+            if t >= deadline {
+                self.poll(inv, t);
+            }
+        }
+    }
+    /// The craft's next packet for a recorded window_click / close_window (a batch starts at a click when none runs).
+    fn next_out(&mut self, inv: &mut Inventory, t: f64, click: bool) -> Option<play_s::Packet> {
+        if self.queue.is_empty() && self.machine.is_none() && click {
+            let r = self.recipe.as_ref()?;
+            let m = if self.table {
+                Craft::at_open_table(r, inv)
+            } else {
+                Craft::new(r, false)
+            };
+            self.machine = m.ok();
+            self.poll(inv, t);
+        }
+        self.queue.pop_front()
+    }
+}
+
+fn ev_t(e: &Event) -> Option<f64> {
+    match e {
+        Event::In(p) | Event::Out(p) => Some(p.t),
+        Event::Tick(t) => Some(t.t),
+        Event::Cmd(c) => Some(c.t),
+        Event::Res(r) => Some(r.t),
+        Event::Other { obj, .. } => obj.get("t").float(),
+        _ => None,
+    }
+}
+
 #[derive(Default, Debug, Clone)]
 struct Tally {
+    crafts: u64,
+    craft_packets: u64,
     ticks: u64,
     rows: u64,
     tick_bad: u64,
@@ -167,6 +254,7 @@ fn replay(path: &Path, items: Arc<ItemTable>, perturb: u8) -> Result<Option<Tall
         recent: VecDeque::new(),
     };
     let mut echo: Option<Vec<u8>> = None;
+    let mut craft: Option<CraftSession> = None;
     let first_err = |tl: &mut Tally, ctx: &Ctx, line: u64, msg: String| {
         if tl.first.is_none() {
             tl.first = Some(format!(
@@ -180,7 +268,23 @@ fn replay(path: &Path, items: Arc<ItemTable>, perturb: u8) -> Result<Option<Tall
     while let Some(ev) = rd.next() {
         let ev = ev?;
         let line = rd.line_no;
+        // A craft resumes in a microtask after the handlers of the packet that ended its wait: after every packet of the same socket read,
+        // i.e. before the next event that is not an inbound packet (an out, a tick, a frame, a command), or at its 1 s timer.
+        if let (Some(cs), Some(t)) = (craft.as_mut(), ev_t(&ev)) {
+            if matches!(ev, Event::In(_)) {
+                cs.poll_due(&mut inv, t);
+            } else {
+                cs.poll(&mut inv, t);
+            }
+        }
         match ev {
+            Event::Cmd(c) if c.layer == "run" && c.depth == 0 && c.name == "craft" => {
+                tl.crafts += 1;
+                craft = Some(CraftSession::start(&inv, c.id, &c.args));
+            }
+            Event::Res(r) if craft.as_ref().is_some_and(|cs| cs.cmd == r.id) => {
+                craft = None;
+            }
             Event::Hello(h) => {
                 format = h.format;
                 if format < 2 {
@@ -271,6 +375,40 @@ fn replay(path: &Path, items: Arc<ItemTable>, perturb: u8) -> Result<Option<Tall
                     p.name,
                     short(&pk.to_json().to_string())
                 ));
+                if let Some(cs) = craft.as_mut() {
+                    if matches!(
+                        pk,
+                        play_s::Packet::WindowClick(_) | play_s::Packet::CloseWindow(_)
+                    ) {
+                        match cs.next_out(
+                            &mut inv,
+                            p.t,
+                            matches!(pk, play_s::Packet::WindowClick(_)),
+                        ) {
+                            Some(m) => {
+                                tl.craft_packets += 1;
+                                if enc(&m) != p.body {
+                                    tl.click_bad += 1;
+                                    first_err(&mut tl, &ctx, line, format!("craft packet differs\n      mine     {}\n      recorded {}", short(&m.to_json().to_string()), short(&pk.to_json().to_string())));
+                                }
+                                continue;
+                            }
+                            None if cs.machine.is_some() => {
+                                tl.click_bad += 1;
+                                first_err(
+                                    &mut tl,
+                                    &ctx,
+                                    line,
+                                    format!(
+                                        "craft: JS sent {} while the craft waits ({:?})",
+                                        p.name, cs.state
+                                    ),
+                                );
+                            }
+                            None => {}
+                        }
+                    }
+                }
                 match &pk {
                     play_s::Packet::WindowClick(c) => {
                         let mine = if c.state_id == -1
@@ -489,8 +627,8 @@ fn inv_l2_corpus() {
                     + t.decode_err;
                 bad += b;
                 eprintln!(
-                    "{name}: ticks {} (rows {}) bad {} | clicks {} bad {} unmodelled {} syncs {} | selects {} echoes {} bad {} | closes {} bad {} | Q/F {} | set_slot w255 {} | componented {} | in {} undecodable {}",
-                    t.ticks, t.rows, t.tick_bad, t.clicks, t.click_bad, t.unmodelled, t.syncs, t.selects, t.echoes, t.select_bad, t.closes, t.close_bad, t.keys, t.cursor_255, t.with_components, t.in_seen, t.decode_err
+                    "{name}: ticks {} (rows {}) bad {} | crafts {} ({} packets) | clicks {} bad {} unmodelled {} syncs {} | selects {} echoes {} bad {} | closes {} bad {} | Q/F {} | set_slot w255 {} | componented {} | in {} undecodable {}",
+                    t.ticks, t.rows, t.tick_bad, t.crafts, t.craft_packets, t.clicks, t.click_bad, t.unmodelled, t.syncs, t.selects, t.echoes, t.select_bad, t.closes, t.close_bad, t.keys, t.cursor_255, t.with_components, t.in_seen, t.decode_err
                 );
                 if let Some(fm) = &t.first {
                     eprintln!("  FIRST MISMATCH {fm}");

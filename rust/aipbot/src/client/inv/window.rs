@@ -86,6 +86,10 @@ pub struct Window {
     pub crafting_result_slot: i32,
     /// the stack on the cursor (`selectedItem`)
     pub selected: Option<Item>,
+    /// which window object this is (JS compares objects): 0 for `bot.inventory`, then one per window mineflayer creates
+    pub serial: u64,
+    /// how often `updateSlot(0, ..)` ran (the `updateSlot:0` event the craft path waits for)
+    pub slot0_updates: u64,
 }
 
 impl Window {
@@ -99,6 +103,8 @@ impl Window {
             hotbar_start: kind.inv_end_incl + 1 - 9,
             crafting_result_slot: kind.craft,
             selected: None,
+            serial: 0,
+            slot0_updates: 0,
         }
     }
     pub fn key(&self) -> &'static str {
@@ -114,6 +120,9 @@ impl Window {
             self.slots.resize(i + 1, None);
         }
         self.slots[i] = item;
+        if i == 0 {
+            self.slot0_updates += 1;
+        }
     }
     pub fn slot(&self, i: i64) -> Option<&Item> {
         usize::try_from(i)

@@ -216,7 +216,87 @@ async function oneOp(n) {
     const outs = writes.map(([name, params]) => [name, b64(bodyOf(serS.createPacketBuffer({ name, params })))]);
     put({ e: 'op', n, pre, op: k, args, out: outs, err, after: state(bot) });
 }
+// ---- craft: mineflayer's craft plugin (bot.craft, recipesFor) on the native click, against a scripted server ---------------------------------
+// Timeline events: ['out', name, b64] what the bot wrote; ['in', name, b64] a server packet; ['batch'] the end of one macrotask of server packets
+// (the craft's awaits resume after it); ['timer', k] the 1 s wait after the bot's k-th click (1-based) ran out. A click's 1 s timer fires only when
+// the scripted server answers that click with nothing; the server answers in one macrotask (setImmediate) right after the click.
+const CRAFT_ITEMS = ['stick', 'stick', 'oak_planks', 'oak_planks', 'crafting_table', 'torch', 'chest', 'wooden_pickaxe', 'stone_pickaxe', 'oak_button',
+    'bread', 'furnace', 'oak_slab', 'ladder', 'bowl', 'white_wool', 'iron_ingot', 'stone_bricks'];
+const STOCK = ['oak_log', 'oak_planks', 'stick', 'cobblestone', 'coal', 'wheat', 'string', 'iron_nugget', 'stone', 'dirt'];
+async function oneCraft(n) {
+    const { bot, client, writes } = makeBot();
+    require('mineflayer/lib/plugins/craft')(bot);
+    const pre = [];
+    const inv = []; for (let i = 0; i < 46; i++) inv.push(i >= 9 && rnd() < 0.35 ? [pick(STOCK), 1 + ri(64), []] : null);
+    feed(client, 'window_items', { windowId: 0, stateId: 1 + ri(50), items: inv.map(notch), carriedItem: notch(null) }, pre);
+    feed(client, 'held_item_slot', { slot: ri(9) }, pre);
+    writes.length = 0;
+    const item = pick(CRAFT_ITEMS), id = reg.itemsByName[item].id, cnt = pick([1, 1, 4, 12]);
+    const lists = { noTable: bot.recipesFor(id, null, cnt, null), table: bot.recipesFor(id, null, cnt, true), all: bot.recipesAll(id, null, true) };
+    const key = (r) => JSON.stringify([r.result.count, r.inShape && r.inShape.map((row) => row.map((c) => c.id)), r.ingredients && r.ingredients.map((c) => c.id)]);
+    let table = false, recipe = lists.noTable[0];
+    if (!recipe || rnd() < 0.15) { recipe = lists.table[0] || lists.all[0]; table = !!recipe && (recipe.requiresTable || rnd() < 0.5); }
+    const rec = { e: 'craft', n, pre, item, count: cnt, lists: { noTable: lists.noTable.map(key), table: lists.table.map(key), all: lists.all.map(key) },
+        recipe: recipe ? key(recipe) : null, table, timeline: [], err: null };
+    if (!recipe) { put(rec); return; }
+    const tl = rec.timeline;
+    let clicks = 0, stateId = 100, winId = 0, decision = null;
+    const send = (name, params) => {
+        const buf = serC.createPacketBuffer({ name, params });
+        tl.push(['in', name, b64(bodyOf(buf))]);
+        const p = desC.parsePacketBuffer(buf).data;
+        client.emit(p.name, p.params);
+    };
+    const snapshot = (w) => w.slots.map((it) => (it ? [it.name, it.count, []] : null));
+    const respond = (params) => {
+        const w = bot.currentWindow || bot.inventory, sync = params.stateId === -1;
+        const kind = sync ? 'items' : pick(['none', 'slot0', 'slot0', 'slot0', 'items', 'both', 'empty0']);
+        decision = kind;
+        if (kind === 'none') return;
+        setImmediate(() => {
+            const res = [recipe.result.id, recipe.result.count];
+            if (kind === 'slot0' || kind === 'both') send('set_slot', { windowId: w.id, stateId: stateId++, slot: 0, item: notch(rnd() < 0.7 ? [reg.items[res[0]].name, res[1], []] : null) });
+            if (kind === 'empty0') send('set_slot', { windowId: w.id, stateId: stateId++, slot: 0, item: notch(null) });
+            if (kind === 'items' || kind === 'both') {
+                const items = snapshot(w); if (rnd() < 0.5) items[0] = null;
+                send('window_items', { windowId: w.id, stateId: stateId++, items: items.map(notch), carriedItem: notch(rnd() < 0.85 || !w.selectedItem ? null : [w.selectedItem.name, w.selectedItem.count, []]) });
+            }
+            tl.push(['batch']);
+        });
+    };
+    client.write = (name, params) => {
+        writes.push([name, params]);
+        tl.push(['out', name, b64(bodyOf(serS.createPacketBuffer({ name, params })))]);
+        if (name === 'window_click') { clicks++; respond(params); }
+    };
+    bot.activateBlock = () => {
+        setImmediate(() => {
+            winId = 1 + ri(99);
+            send('open_window', { windowId: winId, inventoryType: 12, windowTitle: { type: 'compound', value: {} } });
+            const items = [null]; for (let i = 0; i < 9; i++) items.push(null);
+            for (let i = 9; i < 45; i++) items.push(bot.inventory.slots[i] ? [bot.inventory.slots[i].name, bot.inventory.slots[i].count, []] : null);
+            send('window_items', { windowId: winId, stateId: stateId++, items: items.map(notch), carriedItem: notch(null) });
+            tl.push(['batch']);
+        });
+    };
+    const realSetTimeout = global.setTimeout;
+    global.setTimeout = (fn, ms, ...a) => {
+        if (ms !== 1000) return realSetTimeout(fn, ms, ...a);
+        const k = clicks;
+        if (decision === 'none') setImmediate(() => { tl.push(['timer', k]); fn(...a); });
+        return { unref() {}, ref() {} };
+    };
+    let hung = false;
+    const guard = new Promise((resolve) => realSetTimeout(() => { hung = true; resolve(); }, 5000));
+    try { await Promise.race([bot.craft(recipe, 1, table ? { position: { x: 0, y: 0, z: 0 }, name: 'crafting_table' } : null), guard]); } catch (e) { rec.err = String(e && e.message); }
+    if (hung) throw new Error(`fixture: craft ${n} (${item}) never finished`);
+    global.setTimeout = realSetTimeout;
+    rec.after = state(bot);
+    put(rec);
+}
+
 (async () => {
+    for (let n = 0; n < 400; n++) await oneCraft(n);
     for (let n = 0; n < 3000; n++) await oneOp(n);
     fs.writeFileSync(out, zlib.gzipSync(lines.join('\n') + '\n', { level: 9 }));
     const c = {}; for (const l of lines) { const e = JSON.parse(l).e; c[e] = (c[e] || 0) + 1; }

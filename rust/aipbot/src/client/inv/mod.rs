@@ -10,6 +10,7 @@
 //! (transfer, deposit, withdraw, putAway, moveSlotItem, equip, unequip, toss, tossStack).
 
 pub mod contents;
+pub mod craft;
 pub mod item;
 pub mod native;
 pub mod ops;
@@ -66,6 +67,12 @@ pub struct Inventory {
     gone: Vec<Window>,
     /// simple_inventory.js `nextQuickBarSlot` (equip's LRU)
     pub next_quick_bar: u8,
+    /// mineflayer's events the craft path waits for: `windowOpen` emissions, `setWindowItems:<id>` emissions per window id
+    pub window_opens: u64,
+    pub set_window_items: std::collections::HashMap<i32, u64>,
+    /// `bot.once('setWindowItems:<id>')` listeners of prepareWindow (a window opened before its contents came)
+    open_listeners: Vec<i32>,
+    serials: u64,
     /// the native client
     pub native: Windows,
     /// furnace / brewing / enchanting progress (craft_progress_bar): (window id, property) -> value, cleared when the window goes
@@ -87,6 +94,10 @@ impl Inventory {
             last_closed: None,
             gone: Vec::new(),
             next_quick_bar: 0,
+            window_opens: 0,
+            set_window_items: std::collections::HashMap::new(),
+            open_listeners: Vec::new(),
+            serials: 0,
             native: Windows::new(),
             properties: Vec::new(),
         }
@@ -203,14 +214,22 @@ impl Inventory {
         if let Some(w) = self.current.take() {
             self.window_gone(w);
         }
-        self.current = window::win_type(ty).map(|k| Window::new(id, k));
+        self.serials += 1;
+        let serial = self.serials;
+        self.current = window::win_type(ty).map(|k| Window {
+            serial,
+            ..Window::new(id, k)
+        });
         if let Some(cur) = &mut self.current {
-            if let Some((wid, items)) = self.window_items.take_if(|(wid, _)| *wid == cur.id) {
-                let _ = wid;
+            // prepareWindow: the buffered contents now, or wait for them
+            if let Some((_, items)) = self.window_items.take_if(|(wid, _)| *wid == cur.id) {
                 for (i, s) in items.iter().enumerate() {
                     let it = Item::from_wire(s, &self.items);
                     cur.update_slot(i as i64, it);
                 }
+                self.window_opens += 1;
+            } else {
+                self.open_listeners.push(cur.id);
             }
         }
         // native
@@ -251,6 +270,10 @@ impl Inventory {
                 win.update_slot(i as i64, Item::from_wire(s, &items));
             }
             win.selected = Item::from_wire(&w.carried_item, &items);
+            *self.set_window_items.entry(id).or_insert(0) += 1;
+            let before = self.open_listeners.len();
+            self.open_listeners.retain(|&l| l != id);
+            self.window_opens += (before - self.open_listeners.len()) as u64;
         }
         // native
         let st: Vec<Option<Item>> = w.items.iter().map(|s| self.native_of(s)).collect();
@@ -392,6 +415,17 @@ impl Inventory {
         let k = self.gone.iter().rposition(|w| w.id == id)?;
         let w = self.gone[k].clone();
         Some(self.close_window_object(w, false))
+    }
+
+    /// A window that left `current` (closed by the server or replaced), by its object serial.
+    pub fn gone_window(&self, serial: u64) -> Option<&Window> {
+        self.gone.iter().rev().find(|w| w.serial == serial)
+    }
+    pub fn gone_window_mut(&mut self, serial: u64) -> Option<&mut Window> {
+        self.gone.iter_mut().rev().find(|w| w.serial == serial)
+    }
+    pub fn gone_by_serial(&self, serial: u64) -> Option<i32> {
+        self.gone_window(serial).map(|w| w.id)
     }
 
     /// The native client's own `close()` (src/skills/commands/container.js when mineflayer has no window): the packet and the native state only.
