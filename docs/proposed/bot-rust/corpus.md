@@ -28,9 +28,9 @@ tick, and the commands' arguments and results; Math.random returns the same valu
 
 ## 2. The file
 
-`FORMAT = 4` (history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
+`FORMAT = 5` (history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
 the FORMAT 1 runs differed from the Rust encoder only by the sign of a zero; 3 = 2 plus the body's input events, section 2.1; 4 = 3 plus read boundaries
-and command attribution, section 2.2. The reader reads all four; every field FORMAT 4 adds is optional, older files read as before). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
+and command attribution, section 2.2; 5 = 4 plus the walkers and the experts, section 2.3. The reader reads all five; every field and event a format adds is optional, older files read as before). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
 member's total size in bytes (u32 LE), so a reader steps from member to member without inflating to find the end (BGZF's idea; `zcat` reads the file as one
 stream). A member holds about 256 KB of JSON lines; the recorder compresses on the thread pool and writes members strictly in order, flushes at least every 5 s,
 and compresses whatever is left synchronously at process exit. A killed process (SIGKILL by `timeout`) loses at most the last 5 s; such a file has no closing
@@ -115,6 +115,23 @@ Cost: the `in` line grows by ~16 bytes; `AsyncLocalStorage` puts a hook on every
 FORMAT 4 (section 4.2 is FORMAT 2's); process CPU per run is in `README.txt` (`cpuMs`). The microtask that closes a run is queued from the packet
 hook and runs at the same checkpoint as the bot's own microtasks; the verdicts of the FORMAT 4 runs equal the CI history of the same seeds.
 
+### 2.3 FORMAT 5: the walkers and the experts (nav L4, docs/proposed/bot-rust/nav-experts.md)
+
+What a replay of nav's `go` needs besides the inbound stream, and the learned policies' inputs (record.js `hookWalkers`, `hookTemps`, `hookBotRules`):
+
+| `e` | Fields | Written when |
+| :-- | :-- | :-- |
+| `cmd` / `res` layer `nav` | as section 2 (`args` the target, `opts` the options; `d` 1 when inside another recorded command of the connection) | src/nav/go.js `go` and `sweep`, shelter.js `shelter`, move3/walk.js `walk3`, route/router.js `route`, experts/index.js `drive` are called through their module (calls inside a module, e.g. go's own `sweep`, are part of the caller) |
+| `cmd` + `res` layer `expert` | `name` pit / move3 / route; `args` the policy's inputs (`feats`, `glob`, `x`, `feat`, `ctx` as `{"$b"}` of the typed array, `mask`, `ban`, `temperature`, `model` name or null); `r` the decision | a policy decides (pit `choose`, move3 `act`, route `scores`): in the file of the running command's bot, else in `@process` as one `cmd` line with `r` |
+| `temps` | `i` (the registry's number), `op`: `all` with `list` [{dim, x, y, z, item, kind, by, job, at}], `add` with `r`, `del` with `dim`, `c`; `c` (the command) when inside one | work/bot/temps.js `add` / `remove` / `load`, in EVERY open connection file (each file has the registry's history in its own order); `all` when a file opens or a registry is first seen or loaded |
+| `bot` | `k`, `n` (__avoidFloor, __keep, __noCollect, __maxDrop, __noVines, __mineBox, __preempt), `v` (a function as `{fn: id}`) | the work layer assigns one of these on the bot |
+| `fact` | `k`: `keep` (`f`, `c`, `v`: once per function and cell), `spots`, `wrongDim`, `tempItem`, `profile` ({minY}), `packBlocks` / `packCount` (the count go.js / view.js computed), `cancel` (the first time the walk reads its cancel set), `difficulty` (in every file); `v` | the walker reads the work layer (its `env` is wrapped with the same prototype chain; tempblocks.js `order` sees its caller) |
+| `timer` kind `sleep` | `c` (the nav command), `ms` | a `setTimeout` armed in a nav command's own code fires |
+
+The L2/L4 replays treat a `sleep` timer as no body input. Recorded 2026-12-02 04:13-04:50 on test worlds 7, 8, 9 (commit e1973a97): corpus-1202-0413-move_a
+(3/4), -0426-tags (2/2), -0429-place_c (0/1 as every run on this seed), -0413-mine_b (1/1), -0417-move_b (1/1), -0421-place_a (2/4, the known x4 flake),
+-0424-place_b (1/1), -0426-build_t (1/1), -0430-container_b (1/1), -0413-ironfarm (0/1, timeout by design); `README.txt` has every line.
+
 ### Order and timing notes for the replayers
 
 - `in` order is minecraft-protocol's emit order. Bundles (`bundle_delimiter` ... `bundle_delimiter`) are emitted together when the closing delimiter arrives,
@@ -135,7 +152,7 @@ hook and runs at the same checkpoint as the bot's own microtasks; the verdicts o
 `corpus::Reader::open(path)` is an iterator of `Result<Event, String>`, one member in memory at a time (inflated with `crate::zlib::gunzip`). `Event` is
 `Hello`, `In(Packet)`, `Out(Packet)`, `Bad(Packet)`, `Tick`, `Cmd`, `Res`, `Rand {t, v}`, or `Other {kind, obj}` (state, end, err, stats). `Packet` = {t, state,
 id, name, body: Vec<u8>, obj: Json, rest, msg}; `Tick` = {t, k, controls, yaw, pitch, st: TickState, rows}. `corpus::run_files(dir)` lists a run's files,
-`corpus::count(path)` counts events by kind and returns what the file's `stats` line states (it accepts `corpus::FORMATS` = 1 to 4; `corpus::FORMAT` = 4 is what the recorder writes now). FORMAT 3's input events are `Other {kind, obj}`; `Tick` carries `now` and `guard`; FORMAT 4's `r`, `m`, `c` are `Packet::read`, `batch`, `cmd` (and `c` in the input events' JSON). `json::Json` keeps key order and reads the tags (`bytes()`,
+`corpus::count(path)` counts events by kind and returns what the file's `stats` line states (it accepts `corpus::FORMATS` = 1 to 5; `corpus::FORMAT` = 5 is what the recorder writes now). FORMAT 3's input events are `Other {kind, obj}`; `Tick` carries `now` and `guard`; FORMAT 4's `r`, `m`, `c` are `Packet::read`, `batch`, `cmd` (and `c` in the input events' JSON). `json::Json` keeps key order and reads the tags (`bytes()`,
 `bigint()`, `float()`). Damaged input (cut member, bad gzip, bad JSON or base64) is an `Err`, never a panic.
 
 Tests: `rec::json` (values, tags, bad input), `rec::corpus` on `fixture.evl.gz` (written by `test_record.js`: 2009 lines in 5 members), and

@@ -15,7 +15,11 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = 4;                             // 4: read boundaries of `in` (r, m) and the command an input or out belongs to (c); 3: the body's inputs (ctl, look, call, frame, timer) and
+const FORMAT = 5;                             // 5: the layers above the action layer as commands (layer `nav`: go, sweep, shelter, walk3, route, drive; layer `expert`: the
+                                              // learned policies' decisions), the temporary-block registry's changes in every connection file (`temps`), the work layer's
+                                              // per-bot rules (`bot`: __avoidFloor, __keep, __noCollect, __maxDrop, __noVines, __mineBox, __preempt) and the facts the walkers
+                                              // read from it (`fact`), and the walkers' own waits (`timer` kind sleep);
+                                              // 4: read boundaries of `in` (r, m) and the command an input or out belongs to (c); 3: the body's inputs (ctl, look, call, frame, timer) and
                                               // the tick's clock (now, g); 2: negative zero as {"$f":"-0"} (1 wrote it as 0)
 const BLOCK = 256 * 1024;                     // raw bytes per gzip member
 const CAP = 64 * 1024;                        // largest encoded cmd args / result kept whole
@@ -147,7 +151,7 @@ function readVarInt(buf) {
     return [-1, 0];
 }
 
-const S = { dir: null, sinks: [], conns: new Map(), proc: null, run: null, sha: null, t0: 0, h0: 0, rand: [], randT: 0, perf: null, perfHooked: false, digConn: null };
+const S = { dir: null, sinks: [], conns: new Map(), proc: null, run: null, sha: null, t0: 0, h0: 0, rand: [], randT: 0, perf: null, perfHooked: false, digConn: null, tempsIds: new WeakMap(), tempsList: [], tempsSeq: 0, fnSeq: 0 };
 const now = () => Math.round((hr() - S.h0) * 100) / 100;
 
 /** The recorder of one bot connection (one minecraft-protocol client). */
@@ -162,6 +166,9 @@ class Conn {
         S.sinks.push(this);
         this.ev('hello', `{"e":"hello","format":${FORMAT},"version":${enc(client.version)},"username":${enc(username)},"run":${enc(S.run)},"sha":${enc(S.sha)},"t0":${S.t0},"conn":${k},` +
             `"pid":${process.pid},"script":${enc(path.basename(process.argv[1] || ''))},"world":${enc(process.env.T26_WORLD || null)},"profile":${enc(process.env.TW_PROFILE || null)},"speed":${enc(Number(process.env.GAME_SPEED || 1))},"recorder":"scripts/bot/corpus/record.js"}`);
+        // FORMAT 5: the registries that exist already, whole (their later changes follow as ops)
+        for (const w of S.tempsList) { const T = w.deref(); if (T) this.ev('temps', tempsSnap(S.tempsIds.get(T), T)); }
+        if (S.difficulty !== undefined) this.ev('fact', `{"e":"fact","t":${now()},"k":"difficulty","v":${enc(S.difficulty)}}`);
     }
     ev(kind, s) { this.sink.line(kind, s); }
     inPkt(data, meta, buffer, full) {
@@ -341,6 +348,12 @@ function hookTimers() {
     };
     global.setTimeout = function corpusSetTimeout(fn, ms, ...a) {
         if (typeof fn === 'function' && fn.name === 'finishDigging' && S.digConn) return st.call(this, mark(fn, 'dig', S.digConn), ms, ...a);
+        // FORMAT 5: a wait of the walkers (`await sleep(ms)` in a nav command's own code): when it fires, in the walker's file
+        const x = typeof fn === 'function' ? CMD.getStore() : null;
+        if (x && x.layer === 'nav' && !x.conn.sink.closed) {
+            const k = x.conn, id = x.id;
+            return st.call(this, function corpusSleep(...b) { if (!k.sink.closed) k.ev('timer', `{"e":"timer","t":${now()},"k":${k.k},"c":${id},"kind":"sleep","ms":${enc(ms)}}`); return fn.apply(this, b); }, ms, ...a);
+        }
         return st.call(this, fn, ms, ...a);
     };
     global.setInterval = function corpusSetInterval(fn, ms, ...a) {
@@ -405,7 +418,7 @@ function wrapCmd(layer, inner, nameOf) {
         };
         let p;
         const self = this, argv = arguments;
-        try { p = CMD.run({ conn: c, id }, () => inner.apply(self, argv)); } catch (e) { done(null, e); throw e; }
+        try { p = CMD.run({ conn: c, id, layer }, () => inner.apply(self, argv)); } catch (e) { done(null, e); throw e; }
         if (p && typeof p.then === 'function') return p.then((r) => { done(r, null); return r; }, (e) => { done(null, e); throw e; });
         done(p, null);
         return p;
@@ -434,6 +447,157 @@ function wrapService(WorkService) {
             return p;
         } });
     }
+}
+
+// ---- FORMAT 5: the walkers and the experts (docs/proposed/bot-rust/nav-experts.md). What a replay of nav's `go` needs besides the inbound stream: the
+// walker's calls as commands, the temporary-block registry it reads (every change, in every connection file, so each file has the registry's history in its
+// own order), the work layer's per-bot rules, the facts it asks the work layer (other bots' positions, the dimension check, the pack's temporary blocks, the
+// structure's cells), when its waits fired, and the learned policies' inputs and decisions (L3 on recorded inputs).
+const tempsRec = (r) => ({ dim: r.dim, x: r.x, y: r.y, z: r.z, item: r.item, kind: r.kind, by: r.by, job: r.job, at: r.at });
+const tempsSnap = (id, T) => `{"e":"temps","t":${now()},"i":${id},"op":"all","list":${enc([...T.map.values()].map(tempsRec))}}`;
+const allConns = (fn) => { for (const c of S.sinks) if (!c.sink.closed) fn(c); };
+/** src/work/bot/temps.js Temps: add / remove / load, in every open connection file (`i` = the registry's number in this process). */
+function hookTemps(Temps) {
+    const P = Temps.prototype;
+    if (!P || P.__corpus) return;
+    P.__corpus = true;
+    const idOf = (T) => {
+        let id = S.tempsIds.get(T);
+        if (!id) { id = ++S.tempsSeq; S.tempsIds.set(T, id); S.tempsList.push(new WeakRef(T)); allConns((c) => c.ev('temps', tempsSnap(id, T))); }
+        return id;
+    };
+    const add = P.add, remove = P.remove, load = P.load;
+    P.add = function corpusTempsAdd() {
+        const id = idOf(this), r = add.apply(this, arguments);
+        if (r) allConns((c) => c.ev('temps', `{"e":"temps","t":${now()},${cmdOf(c)}"i":${id},"op":"add","r":${enc(tempsRec(r))}}`));
+        return r;
+    };
+    P.remove = function corpusTempsRemove(dim, c0) {
+        const id = idOf(this), r = remove.apply(this, arguments);
+        if (r && c0) allConns((c) => c.ev('temps', `{"e":"temps","t":${now()},${cmdOf(c)}"i":${id},"op":"del","dim":${enc(dim)},"c":${enc([c0.x, c0.y, c0.z])}}`));
+        return r;
+    };
+    // load sets `at` after its adds: the whole registry again
+    P.load = function corpusTempsLoad() { const id = idOf(this), r = load.apply(this, arguments); allConns((c) => c.ev('temps', tempsSnap(id, this))); return r; };
+}
+
+const BOT_RULES = ['__avoidFloor', '__keep', '__noCollect', '__maxDrop', '__noVines', '__mineBox', '__preempt'];
+/** The work layer's per-bot rules: every assignment (`bot` event; a function as {fn: id}); the structure's cells (`__keep`) answer once per cell and function (`fact` keep). */
+function hookBotRules(bot) {
+    for (const name of BOT_RULES) {
+        let cur = bot[name];
+        Object.defineProperty(bot, name, { configurable: true, enumerable: true, get() { return cur; }, set(v) {
+            let rec = v;
+            if (typeof v === 'function') {
+                if (!v.__corpusId) {
+                    const id = ++S.fnSeq, inner = v, seen = new Map();
+                    v = name !== '__keep' ? inner : function corpusKeep(x, y, z) {
+                        const r = inner.apply(this, arguments), key = `${x},${y},${z}`;
+                        if (!seen.has(key)) { seen.set(key, !!r); const k = connOf(bot); if (k && !k.sink.closed) k.ev('fact', `{"e":"fact","t":${now()},${cmdOf(k)}"k":"keep","f":${id},"c":[${x},${y},${z}],"v":${r ? 'true' : 'false'}}`); }
+                        return r;
+                    };
+                    Object.defineProperty(v, '__corpusId', { value: id });
+                }
+                rec = { fn: v.__corpusId };
+            }
+            cur = v;
+            const k = connOf(bot);
+            if (k && !k.sink.closed) { try { k.ev('bot', `{"e":"bot","t":${now()},"k":${k.k},${cmdOf(k)}"n":"${name}","v":${encCap(rec === undefined ? null : rec)}}`); } catch (_) { /* never stop the bot */ } }
+        } });
+    }
+}
+
+/** A fact the walker read from the work layer, in the file of its bot, attributed to the running command. */
+function fact(bot, k, v) {
+    const c = connOf(bot);
+    if (c && !c.sink.closed) { try { c.ev('fact', `{"e":"fact","t":${now()},${cmdOf(c)}"k":"${k}","v":${encCap(v === undefined ? null : v)}}`); } catch (_) { /* never stop the walk */ } }
+}
+/** The env a walker gets, with the work layer's answers recorded (spots, wrongDim, tempItem, profile) and the first `cancelled` it reads. Same prototype chain. */
+function factEnv(env) {
+    if (!env || typeof env !== 'object' || env.__corpusEnv) return env;
+    const bot = env.bot, e = Object.create(env);
+    Object.defineProperty(e, '__corpusEnv', { value: true });
+    if (typeof env.spots === 'function') e.spots = function corpusSpots() { const v = env.spots.apply(this, arguments); fact(bot, 'spots', Array.isArray(v) ? v.map((s) => ({ name: s.name, x: s.x, y: s.y, z: s.z })) : v); return v; };
+    if (typeof env.wrongDim === 'function') e.wrongDim = function corpusWrongDim() { const v = env.wrongDim.apply(this, arguments); fact(bot, 'wrongDim', !!v); return v; };
+    if (typeof env.tempItem === 'function') e.tempItem = function corpusTempItem() { const v = env.tempItem.apply(this, arguments); fact(bot, 'tempItem', v); return v; };
+    if (typeof env.profile === 'function') e.profile = function corpusProfile() { const v = env.profile.apply(this, arguments); fact(bot, 'profile', v && { minY: v.minY }); return v; };
+    const base = env.cancel;
+    if (base && typeof base === 'object') {
+        let told = false;
+        e.cancel = { get cancelled() { const v = !!base.cancelled; if (v && !told) { told = true; fact(bot, 'cancel', true); } return v; } };
+    }
+    return e;
+}
+/** A walker (layer nav): its call as a command of its bot's connection (`args` the target, `opts` its options), its env with the facts recorded. */
+function wrapNav(name, inner, botOf, envAt) {
+    return function corpusNav(...a) {
+        const bot = botOf(a), c = connOf(bot);
+        if (!c || c.sink.closed) return inner.apply(this, a);
+        if (envAt >= 0) a[envAt] = factEnv(a[envAt]);
+        const x = CMD.getStore(), d = x && x.conn === c ? 1 : 0, id = ++c.cmdSeq;
+        try { c.ev('cmd', `{"e":"cmd","t":${now()},"id":${id},"layer":"nav","d":${d},"k":${c.k},"name":"${name}","args":${encCap(a[1])},"opts":${encCap(a[2])}}`); } catch (_) { /* never stop the walk */ }
+        const done = (res, err) => { if (c.sink.closed) return; try { c.ev('res', `{"e":"res","t":${now()},"id":${id},"k":${c.k},${err ? `"throw":${enc(String(err && err.stack || err).slice(0, 1500))}` : `"r":${encCap(res)}`}}`); } catch (_) { /* ditto */ } };
+        let p;
+        const self = this;
+        try { p = CMD.run({ conn: c, id, layer: 'nav' }, () => inner.apply(self, a)); } catch (e) { done(null, e); throw e; }
+        if (p && typeof p.then === 'function') return p.then((r) => { done(r, null); return r; }, (e) => { done(null, e); throw e; });
+        done(p, null);
+        return p;
+    };
+}
+const f32b64 = (v) => (v && ArrayBuffer.isView(v) ? { $b: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64') } : v);
+/** A learned policy's decision (layer expert): its inputs and its answer, in the file of the running command's bot (else the process file). Synchronous. */
+function wrapExpert(name, inner, argsOf, resOf) {
+    return function corpusExpert(...a) {
+        const r = inner.apply(this, a);
+        try {
+            const x = CMD.getStore(), c = x && !x.conn.sink.closed ? x.conn : null;
+            const args = enc(argsOf(a)), res = enc(resOf(r));
+            if (c) { const id = ++c.cmdSeq, t = now(); c.ev('cmd', `{"e":"cmd","t":${t},"id":${id},"layer":"expert","d":1,"k":${c.k},"name":"${name}","args":${args}}`); c.ev('res', `{"e":"res","t":${t},"id":${id},"k":${c.k},"r":${res}}`); }
+            else procEv('cmd', `{"e":"cmd","t":${now()},"id":0,"layer":"expert","name":"${name}","args":${args},"r":${res}}`);
+        } catch (_) { /* never stop the decision */ }
+        return r;
+    };
+}
+const b64 = (v) => (v && v.$b ? { $b: v.$b } : v);
+function hookWalkers() {
+    const req = (p) => require(path.join(ROOT, p));
+    const go = req('src/nav/go.js');
+    go.go = wrapNav('go', go.go, (a) => a[0] && a[0].bot, 0);
+    go.sweep = wrapNav('sweep', go.sweep, (a) => a[0] && a[0].bot, 0);
+    const sh = req('src/nav/shelter.js');
+    sh.shelter = wrapNav('shelter', sh.shelter, (a) => a[0] && a[0].bot, 0);
+    const setD = sh.setDifficulty;
+    sh.setDifficulty = function corpusDifficulty(d) { const r = setD.apply(this, arguments); S.difficulty = d ? String(d).toLowerCase() : null; allConns((c) => c.ev('fact', `{"e":"fact","t":${now()},"k":"difficulty","v":${enc(S.difficulty)}}`)); return r; };
+    const w3 = req('src/experts/move3/walk.js');
+    w3.walk3 = wrapNav('walk3', w3.walk3, (a) => a[0] && a[0].bot, 0);
+    const rt = req('src/experts/route/router.js');
+    rt.route = wrapNav('route', rt.route, (a) => a[0] && a[0].bot, 0);
+    const ex = req('src/experts/index.js');
+    ex.drive = wrapNav('drive', ex.drive, (a) => a[0], -1);
+    // the policies' decisions
+    const pp = req('src/experts/pit/policy.js');
+    pp.choose = wrapExpert('pit', pp.choose, ([m, o, ban]) => ({ model: m ? (m.meta && m.meta.name) || 'pit' : null, feats: b64(f32b64(o.feats)), glob: b64(f32b64(o.glob)), mask: Array.from(o.mask), ban: ban ? [...ban] : null }), (r) => r);
+    const mp = req('src/experts/move3/policy.js');
+    mp.act = wrapExpert('move3', mp.act, ([m, x, mask, ban, temp]) => ({ model: m && m.meta ? m.meta.name || null : null, x: b64(f32b64(x)), mask: Array.from(mask), ban: ban ? [...ban] : null, temperature: temp || 0 }), (r) => ({ action: r.action }));
+    const rp = req('src/experts/route/policy.js');
+    rp.scores = wrapExpert('route', rp.scores, ([m, feat, ctx, K]) => ({ model: m && m.name ? m.name : null, feat: b64(f32b64(feat)), ctx: b64(f32b64(ctx)), K }), (r) => b64(f32b64(r)));
+    // the pack's temporary blocks as go.js `packBlocks` and move3 view.js `packCount` count them (tempblocks.order's caller decides which)
+    const tb = req('src/work/bot/tempblocks.js'), order = tb.order;
+    tb.order = function corpusOrder(held) {
+        const r = order.apply(this, arguments);
+        try {
+            const st = new Error().stack || '', x = CMD.getStore();
+            const which = /at packBlocks /.test(st) ? 'packBlocks' : /at packCount /.test(st) ? 'packCount' : null;
+            if (which && x && x.layer === 'nav' && Array.isArray(held)) {
+                const names = new Set(r), strip = (n) => String(n || '').replace(/^minecraft:/, '');
+                const n = held.reduce((s, i) => s + ((which === 'packBlocks' ? names.has(i.name) : names.has(strip(i.name))) ? i.count : 0), 0);
+                const c = x.conn; if (!c.sink.closed) c.ev('fact', `{"e":"fact","t":${now()},${cmdOf(c)}"k":"${which}","v":${enc(n)}}`);
+            }
+        } catch (_) { /* never stop the count */ }
+        return r;
+    };
+    hookTemps(req('src/work/bot/temps.js').Temps);
 }
 
 function install({ dir = process.env.CORPUS_DIR || path.join('/out/corpus', process.env.RUN || `r${Date.now().toString(36)}`), rand = process.env.CORPUS_RAND !== '0' } = {}) {
@@ -475,7 +639,7 @@ function install({ dir = process.env.CORPUS_DIR || path.join('/out/corpus', proc
             performance.now = function corpusNow() { const v = pn.call(this); S.perf = v; return v; };
         }
         const bot = createBot.apply(this, arguments);
-        try { hookTicks(bot); hookInputs(bot); } catch (e) { console.error(`[corpus] ${e.message}`); }
+        try { hookTicks(bot); hookInputs(bot); hookBotRules(bot); } catch (e) { console.error(`[corpus] ${e.message}`); }
         return bot;
     };
     // the action layer and the work service
@@ -486,6 +650,7 @@ function install({ dir = process.env.CORPUS_DIR || path.join('/out/corpus', proc
     hookBody(require(path.join(ROOT, 'src/skills/body.js')).Body);
     hookTimers();
     try { wrapService(require(path.join(ROOT, 'src/work/service/index.js')).WorkService); } catch (e) { console.error(`[corpus] work service not hooked: ${e.message}`); }
+    try { hookWalkers(); } catch (e) { console.error(`[corpus] walkers not hooked: ${e.message}`); }
     // Math.random: the draws, batched per millisecond (the values are passed through unchanged)
     if (rand) {
         const random = Math.random;

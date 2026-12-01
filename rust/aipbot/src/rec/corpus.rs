@@ -11,11 +11,13 @@ use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 /// The format version the recorder writes now (`hello.format`); this reader reads [`FORMATS`].
-pub const FORMAT: i64 = 4;
+pub const FORMAT: i64 = 5;
 /// The formats this reader reads: 1 (negative zero written as 0), 2 (as `{"$f":"-0"}`, decoded by `Json::float`), 3 (2 plus the body's input events
 /// `ctl`, `look`, `call`, `frame`, `timer`, read as [`Event::Other`], and the tick's `now` and `g`) and 4 (3 plus the read boundaries of every `in`,
-/// [`Packet::read`] and [`Packet::batch`], and the command an `out` or an input event belongs to, [`Packet::cmd`] / the events' `c`).
-pub const FORMATS: [i64; 4] = [1, 2, 3, 4];
+/// [`Packet::read`] and [`Packet::batch`], and the command an `out` or an input event belongs to, [`Packet::cmd`] / the events' `c`) and 5 (4 plus
+/// the walkers and the experts as commands of layers `nav` and `expert`, and the events `temps`, `bot`, `fact` and `timer` kind `sleep`, read as
+/// [`Event::Other`]: docs/proposed/bot-rust/corpus.md section 2.3).
+pub const FORMATS: [i64; 5] = [1, 2, 3, 4, 5];
 
 /// One packet: `in` (decoded by minecraft-protocol), `out` (serialized by it) or `bad` (inbound, the parser failed).
 #[derive(Clone, Debug, PartialEq)]

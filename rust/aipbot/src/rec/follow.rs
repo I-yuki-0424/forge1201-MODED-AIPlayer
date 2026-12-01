@@ -36,6 +36,18 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
+/// FORMAT 5 lines that record what the work layer did outside any command (`temps`, `bot`, `fact` without `c`: a reflex inside the tick's
+/// listeners, the service): they write nothing and say nothing about the tick's position update. With `c` they come from a command's code,
+/// which runs after the update.
+pub fn info_only(ev: &Event) -> bool {
+    match ev {
+        Event::Other { kind, obj } => {
+            matches!(kind.as_str(), "temps" | "bot" | "fact") && !obj.has("c")
+        }
+        _ => false,
+    }
+}
+
 /// The comparison group of a packet the bot owns (None: logic output or net's).
 pub fn group(name: &str, obj: Option<&Json>) -> Option<&'static str> {
     match name {
@@ -452,6 +464,14 @@ pub trait Actor {
     fn input_at(&mut self, kind: &str, ev: &Json, _bot: &mut Bot, _at: At) -> Use {
         self.input(kind, ev)
     }
+    /// [`Actor::input_at`] with the recorded command the input belongs to (FORMAT 4 `c`; an `out` packet's `cmd`): an actor whose command
+    /// runs nested commands it does not port (nav's `go` and the work layer's moves) applies theirs as recorded. Defaults to `input_at`.
+    fn input_of(&mut self, kind: &str, ev: &Json, _c: Option<u64>, bot: &mut Bot, at: At) -> Use {
+        self.input_at(kind, ev, bot, at)
+    }
+    /// FORMAT 5: every other event of the file while the command runs (its nested commands' `cmd` and `res`, the registry's changes, the
+    /// work layer's rules and facts), in order, before the fork applies it.
+    fn event(&mut self, _ev: &Event, _bot: &mut Bot, _at: At) {}
     /// After each physics tick of the bot (mineflayer's `physicsTick` listeners): where a ported command drives the body.
     fn tick(&mut self, _bot: &mut Bot, _at: At) {}
     /// The recorded result; Some(text) when the actor's own result differs from it.
@@ -582,7 +602,7 @@ impl Follow {
         if self.owned(c) {
             let Follow { owner, bot, .. } = self;
             if let Some(o) = owner.as_mut() {
-                if o.actor.input_at(kind, j, bot, at) == Use::Own {
+                if o.actor.input_of(kind, j, c, bot, at) == Use::Own {
                     self.drain(&format!("{kind} t={t} (actor)"));
                     return;
                 }
@@ -615,6 +635,8 @@ impl Follow {
                         self.bot.act.predict(c, 0);
                     }
                 }
+                // FORMAT 5: a walker's own wait (nav's `sleep`), not the body's
+                Some("sleep") => {}
                 _ => self.bot.act.digger.swing(&mut self.bot.out),
             },
             "call" => {
@@ -711,7 +733,7 @@ impl Follow {
             let Follow { owner, bot, .. } = self;
             owner
                 .as_mut()
-                .is_some_and(|o| o.actor.input_at("out", &p.obj, bot, at) == Use::Own)
+                .is_some_and(|o| o.actor.input_of("out", &p.obj, p.cmd, bot, at) == Use::Own)
         };
         // an actor that writes the command's logic packets itself (mineflayer's activateBlock: a block_place with worldBorderHit) is
         // compared on them too
@@ -1037,6 +1059,10 @@ impl Follow {
             self.pending_update = None;
             return;
         }
+        // FORMAT 5's records of the work layer (registry, rules, facts) and a walker's wait write nothing: they say nothing about the update
+        if info_only(ev) {
+            return;
+        }
         // an event of the command under test (L4) is the command's own continuation, which JS runs after the tick's update (the runner
         // resumes in a microtask after mineflayer's tick callback): the update goes first
         let of_command = match ev {
@@ -1095,6 +1121,18 @@ impl Follow {
         }
         self.settle(ev);
         let at = self.at(t, self.now);
+        let other = match ev {
+            Event::Cmd(_) | Event::Res(_) => true,
+            Event::Other { kind, .. } => matches!(kind.as_str(), "temps" | "bot" | "fact"),
+            _ => false,
+        };
+        if other && self.owner.is_some() {
+            let Follow { owner, bot, .. } = self;
+            if let Some(o) = owner.as_mut() {
+                o.actor.event(ev, bot, at);
+            }
+            self.drain("actor event");
+        }
         match ev {
             Event::In(p) | Event::Bad(p) => {
                 if p.state == "play" && p.name == "keep_alive" {
@@ -1303,7 +1341,9 @@ pub fn l4(path: &Path, kit: &Arc<Kit>, actors: &Actors<'_>) -> Result<L4Report, 
             f.event(line, &ev);
         }
         match &ev {
-            Event::Cmd(c) if matches!(c.layer.as_str(), "execute" | "run") && forks.is_empty() => {
+            Event::Cmd(c)
+                if matches!(c.layer.as_str(), "execute" | "run" | "nav") && forks.is_empty() =>
+            {
                 if let Some(a) = actors(c) {
                     let k = fl.r.ticks;
                     forks.push((c.clone(), k, fl.fork(c, out.format >= 4, a)));

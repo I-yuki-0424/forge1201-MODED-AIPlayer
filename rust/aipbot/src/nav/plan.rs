@@ -1,0 +1,462 @@
+//! src/nav/plan.js: the glue around the one movement planner. The search itself (`searchSteps`: moves, costs, the heap, the slices) is
+//! aipcore::nav, the exact port the JS runs (src/nav/rust.js); here: the view of the world it reads (plan.js `view`, `nodeKindOf`), the
+//! rules it asks (the pack's dig cost by block name, protected cells, the structure, own temporary blocks, other bots' scaffolding), the
+//! goals (`cellGoal`, `surfaceGoal`) with their JS predicates for the walker, `seesSky` / `skyLevel`, and `planAsync` (on foot first, then
+//! every move). The search reads the bot's own view of the world store (`snapshot_for(bot)` with its predictions) directly.
+//!
+//! Slices: the JS gives the event loop back every `slice` expansions. As in skills::planner, the whole search runs on one reading of the
+//! world and the slices it yielded are counted ([`Plan::yields`]); the caller awaits that many turns.
+
+use crate::bot::Bot;
+use crate::skills::options::Rules;
+use crate::skills::world::{climbable, passable, swimmable, Wv, K};
+use aipcore::flags::{NAV_FALLING, NAV_NOSKY};
+use aipcore::jsmath::hypot;
+use aipcore::nav::{
+    Found, Goal as CoreGoal, Opts, Search, Start, NK, R_AVOID, R_DIG, R_KEEP, R_PROTECTED, R_TEMP,
+};
+use aipcore::table::Table;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+pub const PILLAR: f64 = 10.0;
+pub const BRIDGE: f64 = 12.0;
+pub const DESCEND: f64 = 5.0;
+pub const MAX_DROP: i32 = 3;
+pub use aipcore::nav::{PathNode, M};
+
+/// plan.js FLUIDS
+fn fluid(k: K) -> bool {
+    matches!(k, K::Water | K::Liquid | K::Danger)
+}
+
+thread_local! {
+    static TABLES: RefCell<Vec<(usize, Rc<Table>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The bot's table as aipcore's searches take it (one Rc per thread and kit).
+pub fn table_rc(bot: &Bot) -> Rc<Table> {
+    let k = std::sync::Arc::as_ptr(&bot.kit) as usize;
+    TABLES.with(|t| {
+        let mut t = t.borrow_mut();
+        if let Some((_, r)) = t.iter().find(|(kk, _)| *kk == k) {
+            return r.clone();
+        }
+        let r = Rc::new(bot.kit.table.clone());
+        t.push((k, r.clone()));
+        r
+    })
+}
+
+/// plan.js `FALLING` (the table's bit, computed from the same name list)
+pub fn is_falling(w: &mut Wv, x: i32, y: i32, z: i32) -> bool {
+    w.sid(x, y, z).is_some_and(|s| w.table.has(s, NAV_FALLING))
+}
+
+/// plan.js `solid(V, x, y, z)`: a solid block that is not another bot's scaffolding.
+pub fn solid(w: &mut Wv, x: i32, y: i32, z: i32) -> bool {
+    w.kind_at(x, y, z) == K::Solid && !w.avoid_floor(x, y, z)
+}
+
+/// plan.js `nodeKindOf(V, x, y, z, placed)` over `view(w)`.
+pub fn node_kind_of(w: &mut Wv, x: i32, y: i32, z: i32, placed: bool) -> Option<NK> {
+    let k = w.kind_at(x, y, z);
+    let h = w.kind_at(x, y + 1, z);
+    if passable(k) && passable(h) && (placed || solid(w, x, y - 1, z)) {
+        return Some(NK::Stand);
+    }
+    if swimmable_raw(w, x, y, z) {
+        return Some(NK::Swim);
+    }
+    if climbable(w, x, y, z) {
+        return Some(NK::Climb);
+    }
+    None
+}
+
+/// world.js `swimmable({kindAt: V.kind})` (the view's kinds; no avoid rule involved)
+fn swimmable_raw(w: &mut Wv, x: i32, y: i32, z: i32) -> bool {
+    swimmable(w, x, y, z)
+}
+
+/// The pack's dig cost by block name (go.js `digCostFor`), memoised: None = never.
+pub type DigCost<'a> = &'a mut dyn FnMut(&str) -> Option<f64>;
+
+/// plan.js `view(w, {dig, protectedCell}).digCost(x, y, z)`: the cost of breaking the block so that the body passes, or None.
+pub fn dig_cost(
+    w: &mut Wv,
+    dig: &mut dyn FnMut(&str) -> Option<f64>,
+    protected: &mut dyn FnMut(i32, i32, i32) -> bool,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> Option<f64> {
+    let k = w.kind_at(x, y, z);
+    if k != K::Solid && k != K::Partial {
+        return None;
+    }
+    if protected(x, y, z) {
+        return None;
+    }
+    let name = w.name_at(x, y, z).unwrap_or("");
+    let c = dig(name)?;
+    for [dx, dy, dz] in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]] {
+        let kk = w.kind_at(x + dx, y + dy, z + dz);
+        if fluid(kk) || kk == K::Unknown {
+            return None;
+        }
+    }
+    Some(3.0 + c + if is_falling(w, x, y + 1, z) { 4.0 } else { 0.0 })
+}
+
+/// plan.js `SKY_BLOCK` on the name of an air-kind block (the table's bit).
+fn no_sky(w: &mut Wv, x: i32, y: i32, z: i32) -> bool {
+    w.sid(x, y, z).is_some_and(|s| w.table.has(s, NAV_NOSKY))
+}
+
+/// plan.js `seesSky(w, x, y, z, top)`: every cell from y + 1 to the top lets the sky through, as far as the loaded chunk shows.
+pub fn sees_sky(w: &mut Wv, x: i32, y: i32, z: i32, top: i32) -> bool {
+    let mut yy = y + 1;
+    while yy <= top {
+        let k = w.kind_at(x, yy, z);
+        if k == K::Unknown {
+            return yy > y + 1;
+        }
+        if k != K::Air {
+            return false;
+        }
+        if no_sky(w, x, yy, z) {
+            return false;
+        }
+        yy += 1;
+    }
+    true
+}
+
+/// plan.js `skyLevel(w, x, y, z, top)`: the lowest level from `y` up at which the column sees the sky (None: not loaded that far).
+pub fn sky_level(w: &mut Wv, x: i32, y: i32, z: i32, top: i32) -> Option<i32> {
+    let mut yy = y;
+    while yy <= top {
+        if w.kind_at(x, yy, z) == K::Unknown {
+            return None;
+        }
+        if sees_sky(w, x, yy, z, 319) {
+            return Some(yy);
+        }
+        yy += 1;
+    }
+    None
+}
+
+/// A goal of the walker (plan.js `cellGoal` / `surfaceGoal`): the spec the search runs, and the JS predicate the walker asks itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Goal {
+    Cell {
+        t: [i32; 2],
+        ty: Option<i32>,
+        near: f64,
+        near_y: f64,
+    },
+    Surface {
+        s: f64,
+    },
+}
+
+impl Goal {
+    /// `cellGoal(t, {near, nearY})` (ty None: the column at any level)
+    pub fn cell(x: i32, ty: Option<i32>, z: i32, near: f64, near_y: f64) -> Goal {
+        Goal::Cell {
+            t: [x, z],
+            ty,
+            near,
+            near_y,
+        }
+    }
+    /// `surfaceGoal(w, from)`: `from.surfaceY || skyLevel(w, from) || from.y + 16`
+    pub fn surface(w: &mut Wv, from: [i32; 3]) -> Goal {
+        let s = sky_level(w, from[0], from[1], from[2], 319)
+            .filter(|v| *v != 0)
+            .unwrap_or(from[1] + 16);
+        Goal::Surface { s: f64::from(s) }
+    }
+    pub fn spec(&self) -> CoreGoal {
+        match *self {
+            Goal::Cell {
+                t,
+                ty,
+                near,
+                near_y,
+            } => CoreGoal::Cell {
+                tx: f64::from(t[0]),
+                ty: ty.map(f64::from),
+                tz: f64::from(t[1]),
+                near,
+                near_y,
+            },
+            Goal::Surface { s } => CoreGoal::Surface { s },
+        }
+    }
+    /// `goal.is(node)` for a node of kind `kind` (go.js asks it with kind 'stand')
+    pub fn is(&self, w: &mut Wv, c: [i32; 3], kind: NK) -> bool {
+        match *self {
+            Goal::Cell {
+                t,
+                ty,
+                near,
+                near_y,
+            } => {
+                f64::from((c[0] - t[0]).abs()) <= near
+                    && f64::from((c[2] - t[1]).abs()) <= near
+                    && ty.is_none_or(|ty| f64::from((c[1] - ty).abs()) <= near_y)
+                    && kind != NK::Climb
+            }
+            Goal::Surface { .. } => kind == NK::Stand && sees_sky(w, c[0], c[1], c[2], 319),
+        }
+    }
+    /// `goal.h(node)`
+    pub fn h(&self, c: [i32; 3]) -> f64 {
+        match *self {
+            Goal::Cell {
+                t,
+                ty,
+                near,
+                near_y,
+            } => {
+                let (dx, dz) = (f64::from(c[0] - t[0]), f64::from(c[2] - t[1]));
+                let a = f64::max(0.0, hypot([dx, dz]) - near);
+                match ty {
+                    Some(ty) => {
+                        let (yf, ty) = (f64::from(c[1]), f64::from(ty));
+                        a + (f64::max(0.0, (yf - ty).abs() - near_y)
+                            + 3.0 * f64::max(0.0, ty - yf - near_y))
+                    }
+                    None => a + 0.0,
+                }
+            }
+            Goal::Surface { s } => f64::max(0.0, s - f64::from(c[1])) * 9.0,
+        }
+    }
+}
+
+/// `o.dig(name)`: the pack's cost of breaking a block (None: never)
+pub type DigRule<'r> = &'r mut dyn FnMut(&str) -> Option<f64>;
+/// `o.protectedCell(x, y, z)` with the cell's block name
+pub type NamedCellRule<'r> = &'r mut dyn FnMut(i32, i32, i32, &str) -> bool;
+/// a yes/no rule of a cell
+pub type CellRule<'r> = &'r mut dyn FnMut(i32, i32, i32) -> bool;
+
+/// The caller's rules of one search (go.js's options to `planAsync`), asked by kind.
+pub struct NavRules<'r> {
+    /// `o.dig(name)`; None: no dig rule
+    pub dig: Option<DigRule<'r>>,
+    /// `o.protectedCell(x, y, z)` (with the cell's block name as the search reads it: go.js reads `w.nameAt` itself)
+    pub protected: Option<NamedCellRule<'r>>,
+    /// `o.keep(x, y, z)`: cells a temporary block must not go into
+    pub keep: Option<CellRule<'r>>,
+    /// `o.isTemp(x, y, z)`: a movement block of this bot
+    pub is_temp: Option<CellRule<'r>>,
+}
+
+/// The search options (go.js's call of `planAsync`).
+#[derive(Clone, Copy, Debug)]
+pub struct PlanOpts {
+    pub no_dig: bool,
+    pub no_place: bool,
+    pub max_nodes: Option<f64>,
+    pub foot_nodes: Option<f64>,
+    /// `o.blocks` (Infinity: not limited)
+    pub blocks: f64,
+    pub foreign_floor: bool,
+    /// the walker's score: Some(y0) = `h + 0.6 * max(0, y0 - y - 2)`; None = the goal's estimate
+    pub score_y0: Option<f64>,
+}
+
+impl Default for PlanOpts {
+    fn default() -> Self {
+        PlanOpts {
+            no_dig: false,
+            no_place: false,
+            max_nodes: None,
+            foot_nodes: None,
+            blocks: f64::INFINITY,
+            foreign_floor: false,
+            score_y0: None,
+        }
+    }
+}
+
+/// A plan and the turns its slices gave back.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub path: Vec<PathNode>,
+    pub partial: bool,
+    pub expanded: f64,
+    /// `foot: true` (found on foot)
+    pub foot: bool,
+    pub yields: usize,
+}
+
+fn b(v: bool) -> f64 {
+    if v {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// One search (`searchAsync(w, start, goal, o)`) run to its end; None when the start is no node or the world is not loaded.
+#[allow(clippy::too_many_arguments)]
+fn search(
+    w: &mut Wv,
+    t: Rc<Table>,
+    r: &mut NavRules,
+    start: Start,
+    goal: &Goal,
+    o: &PlanOpts,
+    weight: f64,
+    max_nodes: f64,
+) -> Option<(Found, usize)> {
+    let view = crate::skills::planner::Dyn(w.view()?);
+    let max_drop = if w.max_drop != 0.0 && !w.max_drop.is_nan() {
+        w.max_drop as i32
+    } else {
+        MAX_DROP
+    };
+    let opts = Opts {
+        no_dig: o.no_dig,
+        no_place: o.no_place,
+        has_dig: r.dig.is_some(),
+        has_protect: r.protected.is_some(),
+        has_keep: r.keep.is_some(),
+        has_temp: r.is_temp.is_some(),
+        has_avoid: w.has_avoid(),
+        foreign_floor: o.foreign_floor,
+        no_vines: w.no_vines,
+        max_nodes,
+        slice: 700.0,
+        radius: 96.0,
+        weight,
+        blocks: o.blocks,
+        max_drop,
+    };
+    let mut yields = 0;
+    let found = {
+        let ask = AskDyn { w, r };
+        let mut s = Search::new(view, ask, t, opts, goal.spec(), o.score_y0, start)?;
+        while s.step().is_some() {
+            yields += 1;
+        }
+        s.found()?.clone()
+    };
+    Some((found, yields))
+}
+
+/// The rules as the search asks them (by kind, once per cell and slice).
+struct AskDyn<'w, 'a, 'x, 'r> {
+    w: &'w mut Wv<'a>,
+    r: &'x mut NavRules<'r>,
+}
+
+impl aipcore::world::Rules for AskDyn<'_, '_, '_, '_> {
+    fn rule(&mut self, kind: u32, x: i32, y: i32, z: i32) -> f64 {
+        match kind {
+            R_DIG => {
+                let name = self.w.name_at(x, y, z).unwrap_or("");
+                self.r
+                    .dig
+                    .as_mut()
+                    .and_then(|d| d(name))
+                    .unwrap_or(f64::NAN)
+            }
+            R_PROTECTED => {
+                let name = self.w.name_at(x, y, z).unwrap_or("");
+                b(self.r.protected.as_mut().is_some_and(|f| f(x, y, z, name)))
+            }
+            R_KEEP => b(self.r.keep.as_mut().is_some_and(|f| f(x, y, z))),
+            R_TEMP => b(self.r.is_temp.as_mut().is_some_and(|f| f(x, y, z))),
+            R_AVOID => b(self.w.avoid_floor(x, y, z)),
+            _ => 0.0,
+        }
+    }
+}
+
+fn plan_of(f: Found, foot: bool, yields: usize) -> Plan {
+    Plan {
+        path: f.path,
+        partial: f.partial,
+        expanded: f.expanded,
+        foot,
+        yields,
+    }
+}
+
+/// plan.js `planAsync(w, start, goal, o)`: on foot first (no dig, no block placed, exact A*), with every move (weighted 1.5) only when that
+/// cannot reach the goal; beyond the loaded chunks the walk on foot when it gets about as far. None: the start is no node.
+pub fn plan(
+    w: &mut Wv,
+    t: Rc<Table>,
+    r: &mut NavRules,
+    start: Start,
+    goal: &Goal,
+    o: &PlanOpts,
+) -> Option<Plan> {
+    let max_nodes = o.max_nodes.unwrap_or(16000.0);
+    let foot_nodes = f64::min(max_nodes, o.foot_nodes.unwrap_or(9000.0));
+    let foot_o = PlanOpts {
+        no_dig: true,
+        no_place: true,
+        ..*o
+    };
+    let foot = search(w, t.clone(), r, start, goal, &foot_o, 1.0, foot_nodes);
+    let mut yields = foot.as_ref().map_or(0, |f| f.1);
+    if let Some((f, _)) = foot.as_ref() {
+        if !f.partial {
+            return Some(plan_of(f.clone(), true, yields));
+        }
+    }
+    if o.no_dig && o.no_place {
+        return foot.map(|(f, y)| plan_of(f, false, y));
+    }
+    let all = search(w, t, r, start, goal, o, 1.5, max_nodes);
+    let Some((all, ya)) = all else {
+        return foot.map(|(f, y)| plan_of(f, false, y));
+    };
+    yields += ya;
+    if let Some((f, _)) = foot.as_ref() {
+        if all.partial && f.partial {
+            let sc = |p: &PathNode| {
+                let h = goal.h([p.x, p.y, p.z]);
+                match o.score_y0 {
+                    Some(y0) => h + 0.6 * f64::max(0.0, y0 - f64::from(p.y) - 2.0),
+                    None => h,
+                }
+            };
+            if let (Some(la), Some(lf)) = (all.path.last(), f.path.last()) {
+                if sc(lf) <= sc(la) + 4.0 {
+                    return Some(plan_of(f.clone(), true, yields));
+                }
+            }
+        }
+    }
+    Some(plan_of(all, false, yields))
+}
+
+/// The reads plan.js's callers make with `P.view(w)` (no rules): the view's `kind`, for the shelter and the walker.
+pub fn kind(w: &mut Wv, x: i32, y: i32, z: i32) -> K {
+    w.kind_at(x, y, z)
+}
+
+/// The rules of a [`Rules`] value the search asks without a work layer (tests): none.
+pub fn no_rules<'r>() -> NavRules<'r> {
+    NavRules {
+        dig: None,
+        protected: None,
+        keep: None,
+        is_temp: None,
+    }
+}
+
+/// A view of a bot's world with its rules (the walkers' `env.w`).
+pub fn view_of<'a>(bot: &'a Bot, rules: &'a Rules) -> Wv<'a> {
+    Wv::of(bot, rules)
+}

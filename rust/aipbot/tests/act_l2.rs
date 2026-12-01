@@ -657,6 +657,8 @@ impl<'a> Replay<'a> {
                         self.predict(c, 0, wall);
                     }
                 }
+                // FORMAT 5: a walker's own wait, not the body's
+                Some("sleep") => {}
                 _ => self.digger.swing(&mut out),
             },
             "call" => {
@@ -1074,6 +1076,10 @@ fn resolve_update(rp: &mut Replay, ev: &Event) {
     // the connection ended inside the tick (a listener quit): updatePosition writes to a closed client, nothing is sent
     if matches!(ev, Event::Other { kind, .. } if kind == "end") {
         rp.pending_update = None;
+        return;
+    }
+    // FORMAT 5's records of the work layer and the walkers write nothing
+    if aipbot::rec::follow::info_only(ev) {
         return;
     }
     let before = match ev {
