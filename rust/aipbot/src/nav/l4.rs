@@ -1,7 +1,8 @@
 //! nav's walker as the L4 replay's actor (rec::follow, FORMAT 5; docs/proposed/bot-rust/nav-experts.md): each recorded top-level `go`
 //! (`sweep`, `shelter`) runs as the Rust walker on the fork of the recorded bot. Its action-layer commands are the Rust commands
-//! (skills::execute with the recorded command's body and caller's cancel), so their packets are the Rust bot's own and compared; the work
-//! layer's moves it calls (pillar, bridge, descend: not ported yet) are applied as recorded and their recorded result is handed back.
+//! (skills::execute with the recorded command's body and caller's cancel), so their packets are the Rust bot's own and compared; so are the
+//! work layer's moves it calls (pillar, bridge, descend: work::bot::moves, with the recorded body and caller's cancel;
+//! AIPBOT_NAV_MOVES=recorded applies them as recorded and hands their recorded result back, as before the work port).
 //!
 //! What the replay feeds the walker from the recording ([`ReplayEnv`]): the temporary-block registry (its every change, `temps`; the
 //! walker's and its commands' own changes apply at once too), the per-bot rules (`bot`: avoid floor, the structure's cells, no collect,
@@ -47,7 +48,7 @@ pub struct BotRules {
 }
 
 impl BotRules {
-    fn apply(&mut self, name: &str, v: &Json) {
+    pub fn apply(&mut self, name: &str, v: &Json) {
         let set = !v.is_null() && !v.absent() && v.bool() != Some(false);
         match name {
             "__avoidFloor" => self.avoid = set,
@@ -228,7 +229,7 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
 // ---- the registry as the recording shows it
 
 /// temps.js CLEAN_NEAR
-fn clean_near(k: &str) -> bool {
+pub fn clean_near(k: &str) -> bool {
     matches!(k, "pillar" | "scaffold" | "reflex" | "bridge")
 }
 const MAX: usize = 4000;
@@ -256,7 +257,7 @@ fn rec_of(r: &Json) -> Option<TempRec> {
 }
 
 impl Replica {
-    fn list(&self) -> &[TempRec] {
+    pub fn list(&self) -> &[TempRec] {
         self.regs.get(&self.current).map_or(&[], |v| v.as_slice())
     }
     fn reg(&mut self) -> &mut Vec<TempRec> {
@@ -283,7 +284,7 @@ impl Replica {
             _ => {}
         }
     }
-    fn put(&mut self, r: TempRec) {
+    pub fn put(&mut self, r: TempRec) {
         let v = self.reg();
         v.retain(|x| !(x.dim == r.dim && x.cell == r.cell));
         v.push(r);
@@ -291,10 +292,10 @@ impl Replica {
             v.remove(0);
         }
     }
-    fn del(&mut self, dim: &str, c: [i32; 3]) {
+    pub fn del(&mut self, dim: &str, c: [i32; 3]) {
         self.reg().retain(|x| !(x.dim == dim && x.cell == c));
     }
-    fn get(&self, dim: &str, c: [i32; 3]) -> Option<TempRec> {
+    pub fn get(&self, dim: &str, c: [i32; 3]) -> Option<TempRec> {
         self.list()
             .iter()
             .find(|x| x.dim == dim && x.cell == c)
@@ -412,6 +413,9 @@ pub struct ReplayEnv {
     moves: VecDeque<Inner>,
     cancel: Cancel,
     dig_structure: Option<Option<u64>>,
+    /// the work layer's moves run as the Rust moves (work::bot::moves); false (AIPBOT_NAV_MOVES=recorded): as recorded
+    rust_moves: bool,
+    pack: crate::work::bot::Pack,
 }
 
 fn fact(sh: &Sh, k: &str) -> Option<Json> {
@@ -484,8 +488,36 @@ impl Env for ReplayEnv {
                 Outcome::failed(Reason::Internal, Json::Null)
             }));
         };
-        if rec.name != name {
+        let want = crate::work::bot::moves::fn_name(name);
+        if rec.name != name && rec.name != want {
             miss(&self.sh, format!("run {name}: recorded {}", rec.name));
+        }
+        if self.rust_moves {
+            // the work move itself (src/work/bot/moves.js runMove through botEnv's `run`: a pillar or a harvest gets the pit's box,
+            // `env.within`, which the replay knows only from the recorded arguments)
+            let mut a = args;
+            if (name == "pillar" || name == "harvest")
+                && a.get("within").absent()
+                && !rec.args.get("within").absent()
+            {
+                a = crate::skills::runner::j::merge(
+                    a,
+                    crate::skills::runner::j::o(vec![("within", rec.args.get("within").clone())]),
+                );
+            }
+            if let Some(d) = crate::skills::l4::diff(&rec.args, &a, "args") {
+                miss(&self.sh, format!("run {name}: {d}"));
+            }
+            let o = crate::work::bot::moves::MoveOpts {
+                cancel: self.cancel.clone(),
+                max_ticks: None,
+                body: rec.body,
+                cancel_at: crate::work::bot::l4::cancel_at_of(rec.result.as_ref()),
+            };
+            let (io, rules, pk) = (self.io.clone(), self.rules.clone(), self.pack.clone());
+            return Some(Box::pin(async move {
+                crate::work::bot::moves::run_move(io, rules, &pk, name, &a, o).await
+            }));
         }
         let (io, sh, id) = (self.io.clone(), self.sh.clone(), rec.id);
         Some(Box::pin(async move {
@@ -642,6 +674,8 @@ pub struct NavActor {
     open: Vec<(u64, String, bool)>,
     recorded: HashSet<u64>,
     preempt: Arc<std::sync::atomic::AtomicBool>,
+    /// the walker's work moves run as Rust moves (default); AIPBOT_NAV_MOVES=recorded applies them as recorded
+    rust_moves: bool,
 }
 
 impl NavActor {
@@ -658,6 +692,7 @@ impl NavActor {
             outcome: None,
             open: Vec::new(),
             recorded: HashSet::new(),
+            rust_moves: std::env::var("AIPBOT_NAV_MOVES").map_or(true, |v| v != "recorded"),
         }
     }
     /// A nested command ended: the JS walk goes on synchronously up to its next event-loop turn (a sliced search yields there), and no
@@ -764,6 +799,7 @@ impl Actor for NavActor {
             self.cancel.clone(),
         );
         let (name, args, opts) = (cmd.name.clone(), cmd.args.clone(), cmd.opts.clone());
+        let rust_moves = self.rust_moves;
         let t: Task<Json> = Task::new(bot, move |io| {
             Box::pin(async move {
                 let mut env = ReplayEnv {
@@ -777,6 +813,8 @@ impl Actor for NavActor {
                     moves,
                     cancel,
                     dig_structure: None,
+                    rust_moves,
+                    pack: crate::work::bot::l4::corpus_pack(),
                 };
                 match name.as_str() {
                     "go" => go(&mut env, target_of(&args), opts_of(&opts)).await,
@@ -832,7 +870,9 @@ impl Actor for NavActor {
                     lock(&self.sh).started += 1;
                 }
                 let rec = parent.as_ref().is_some_and(|p| p.2)
-                    || (c.layer == "run" && parent.as_ref().is_none_or(|p| p.1 == "nav"));
+                    || (!self.rust_moves
+                        && c.layer == "run"
+                        && parent.as_ref().is_none_or(|p| p.1 == "nav"));
                 if rec {
                     self.recorded.insert(c.id);
                 }
