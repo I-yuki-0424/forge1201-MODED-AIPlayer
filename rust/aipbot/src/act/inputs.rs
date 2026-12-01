@@ -167,9 +167,8 @@ pub struct Target<'a> {
 
 /// The held item as the body and the dig time read it (`bot.heldItem`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Held<'a> {
+pub struct Held {
     pub item: u32,
-    pub name: &'a str,
     /// the efficiency enchantment level (src/native/dig.js `enchantLevel(held, 'efficiency')`)
     pub efficiency: f64,
 }
@@ -182,12 +181,25 @@ pub struct Ctx<'a, W: World> {
     /// the bot's own view of the world (a snapshot for this frame)
     pub world: &'a mut W,
     pub entities: &'a [Target<'a>],
-    pub held: Option<Held<'a>>,
+    /// the hotbar (`inventory.slots[36..45]`): the held item is the selected slot's (`bot.heldItem`), read when the body uses it, so a
+    /// hotbar key, Q or F earlier in the same frame counts
+    pub hotbar: [Option<Held>; 9],
+    /// the hotbar stacks' counts (Q of one item empties a stack of one)
+    pub counts: [u32; 9],
+    /// the off-hand item (`inventory.slots[45]`): F puts it in the hand
+    pub offhand: Option<Held>,
     /// the helmet (`inventory.slots[5]`) has aqua affinity
     pub helmet_aqua_affinity: bool,
     pub facts: &'a Facts<'a>,
     /// the clock's rate (time_scale.js `scale`)
     pub scale: f64,
+}
+
+impl<W: World> Ctx<'_, W> {
+    /// `bot.heldItem`
+    pub fn held(&self, body: &Body) -> Option<Held> {
+        self.hotbar[body.quick_bar_slot.unwrap_or(0).clamp(0, 8) as usize]
+    }
 }
 
 /// Changes of the inventory the client makes itself after Q and F (the server sends no slot update back; body.js updates its copy).
@@ -487,7 +499,8 @@ pub fn dig_time<W: World>(body: &Body, ctx: &mut Ctx<W>, state: u32) -> f64 {
     if ctx.facts.game_mode == GameMode::Creative {
         return 0.0;
     }
-    let (speed, harvest) = ctx.dig.tool(ctx.reg, ctx.held.map(|h| h.item));
+    let held = ctx.held(body);
+    let (speed, harvest) = ctx.dig.tool(ctx.reg, held.map(|h| h.item));
     let level = |n: &str| {
         ctx.facts
             .effect_level(ctx.reg.effect_by_name(n).map(|e| e.id))
@@ -495,7 +508,7 @@ pub fn dig_time<W: World>(body: &Body, ctx: &mut Ctx<W>, state: u32) -> f64 {
     let attr = |res: &str| ctx.facts.attr(res).map(|a| attr_value(Some(a), 0.0));
     let p = aipcore::dig::Params {
         harvest,
-        efficiency: ctx.held.map_or(0.0, |h| h.efficiency),
+        efficiency: held.map_or(0.0, |h| h.efficiency),
         haste: aipcore::jsmath::max(level("Haste"), level("ConduitPower")),
         fatigue: level("MiningFatigue"),
         scale: attr("minecraft:player.block_break_speed"),
@@ -619,11 +632,21 @@ impl Inputs {
         for k in KEYS {
             body.set_control(k, frame.key(k), out);
         }
+        // Q and F change the client's inventory at once (body.js updates its copy): what the use key reads next is the new held item
         if let Some(d) = frame.drop {
             self.drop_held(body, d == Drop::Stack, out, inv);
+            let i = body.quick_bar_slot.unwrap_or(0).clamp(0, 8) as usize;
+            if ctx.hotbar[i].is_some() && (d == Drop::Stack || ctx.counts[i] <= 1) {
+                ctx.hotbar[i] = None;
+                ctx.counts[i] = 0;
+            } else if ctx.hotbar[i].is_some() {
+                ctx.counts[i] -= 1;
+            }
         }
         if frame.swap {
             self.swap_hands(body, out, inv);
+            let i = body.quick_bar_slot.unwrap_or(0).clamp(0, 8) as usize;
+            std::mem::swap(&mut ctx.hotbar[i], &mut ctx.offhand);
         }
         self.attack(frame.attack, !self.prev.attack, frame.cell, body, ctx, out);
         self.use_(frame.use_, !self.prev.use_, frame.cell, body, ctx, out);
@@ -817,7 +840,7 @@ impl Inputs {
                 h
             }
         };
-        let held = ctx.held;
+        let held = ctx.held(body);
         match target {
             Some(Hit::Block {
                 cell: p,
@@ -838,7 +861,11 @@ impl Inputs {
                 }));
                 out.push(swing_arm());
                 // vanilla also uses the item when the block did not take the click: food, potions, bows
-                let placeable = held.is_some_and(|h| ctx.reg.block_by_name(h.name).is_some());
+                let placeable = held.is_some_and(|h| {
+                    ctx.reg
+                        .item(h.item)
+                        .is_some_and(|i| ctx.reg.block_by_name(&i.name).is_some())
+                });
                 let name = state.map_or("", |s| ctx.reg.state_name(s));
                 if held.is_some() && !placeable && !(is_interactive(name) && !body.controls.sneak) {
                     activate_item(body, out);

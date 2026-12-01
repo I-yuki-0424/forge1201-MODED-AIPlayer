@@ -289,6 +289,8 @@ struct Replay<'a> {
     mode: GameMode,
     ents: BTreeMap<i32, Ent>,
     held: Option<(String, f64)>,
+    hotbar: [Option<(String, u32)>; 9],
+    offhand: Option<String>,
     aqua: bool,
     expect: BTreeMap<&'static str, Expected>,
     got: BTreeMap<&'static str, VecDeque<(Vec<u8>, String)>>,
@@ -537,14 +539,29 @@ impl<'a> Replay<'a> {
         scale: f64,
         f: impl FnOnce(&mut Body, &mut ICtx<'_, aipbot::act::overlay::View<'_, Snapshot<'_>>>) -> R,
     ) -> Option<R> {
-        let item = self
-            .held
-            .as_ref()
-            .and_then(|h| self.s.reg.item_id(&h.0).map(|id| (id, h)));
-        let held = item.map(|(id, h)| Held {
-            item: id,
-            name: &h.0,
-            efficiency: h.1,
+        // the hotbar as the last tick's rows had it; the held slot's efficiency as the frame or dig recorded it
+        let slot = self.body.quick_bar_slot.unwrap_or(0).clamp(0, 8) as usize;
+        let mut hotbar: [Option<Held>; 9] = [None; 9];
+        let mut counts = [0u32; 9];
+        for (i, h) in self.hotbar.iter().enumerate() {
+            if let Some((n, c)) = h {
+                counts[i] = *c;
+                let eff = match &self.held {
+                    Some((hn, e)) if i == slot && hn == n => *e,
+                    _ => 0.0,
+                };
+                hotbar[i] = self.s.reg.item_id(n).map(|id| Held {
+                    item: id,
+                    efficiency: eff,
+                });
+            }
+        }
+        let off_name = self.offhand.clone();
+        let offhand = off_name.as_ref().and_then(|n| {
+            self.s.reg.item_id(n).map(|id| Held {
+                item: id,
+                efficiency: 0.0,
+            })
         });
         let targets: Vec<Target> = self
             .ents
@@ -566,7 +583,9 @@ impl<'a> Replay<'a> {
             dig: self.s.dig,
             world: &mut view,
             entities: &targets,
-            held,
+            hotbar,
+            counts,
+            offhand,
             helmet_aqua_affinity: self.aqua,
             facts: &facts,
             scale,
@@ -755,6 +774,8 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
         mode: GameMode::Survival,
         ents: BTreeMap::new(),
         held: None,
+        hotbar: Default::default(),
+        offhand: None,
         aqua: false,
         expect: BTreeMap::new(),
         got: BTreeMap::new(),
@@ -876,6 +897,14 @@ fn tick(
     offset: &mut Option<f64>,
 ) -> Result<(), String> {
     rp.r.ticks += 1;
+    // what the inventory holds (the body reads the held stack's count and the off-hand item for Q and F)
+    if let Some(rows) = &tk.rows {
+        rp.offhand = rows.iter().find(|r| r.0 == 45).map(|r| r.1.clone());
+        rp.hotbar = Default::default();
+        for r in rows.iter().filter(|r| (36..45).contains(&r.0)) {
+            rp.hotbar[(r.0 - 36) as usize] = Some((r.1.clone(), r.2.max(0) as u32));
+        }
+    }
     let now = if let Some(n) = tk.now {
         n
     } else {
