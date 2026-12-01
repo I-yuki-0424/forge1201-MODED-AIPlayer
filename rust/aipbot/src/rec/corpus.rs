@@ -727,13 +727,20 @@ mod tests {
             .filter(|p| p.is_dir())
             .collect();
         runs.sort();
-        let (mut files, mut events) = (0u64, 0u64);
+        let (mut files, mut events, mut newer) = (0u64, 0u64, 0u64);
         for run in &runs {
             let Ok((bots, proc)) = run_files(run) else {
                 continue;
             };
             for p in bots.iter().chain(proc.iter()) {
-                let c = count(p).unwrap_or_else(|e| panic!("{e}"));
+                // a run recorded by a newer recorder (another branch's FORMAT) is not this reader's to check: counted, not failed
+                let c = match count(p) {
+                    Err(e) if e.contains("(this reader:") => {
+                        newer += 1;
+                        continue;
+                    }
+                    r => r.unwrap_or_else(|e| panic!("{e}")),
+                };
                 if let Some(stated) = &c.stated {
                     for (k, n) in stated {
                         assert_eq!(c.get(k), *n, "{}: {k}", p.display());
@@ -747,7 +754,7 @@ mod tests {
             }
         }
         eprintln!(
-            "corpus {}: {} runs, {files} files, {events} events",
+            "corpus {}: {} runs, {files} files, {events} events, {newer} files of a newer format skipped",
             root.display(),
             runs.len()
         );

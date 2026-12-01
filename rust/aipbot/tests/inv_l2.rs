@@ -306,7 +306,7 @@ fn replay(path: &Path, items: Arc<ItemTable>, perturb: u8) -> Result<Option<Tall
             }
             Event::Hello(h) => {
                 format = h.format;
-                if format < 2 {
+                if !(2..=aipbot::rec::corpus::FORMAT).contains(&format) {
                     return Ok(None);
                 }
             }
