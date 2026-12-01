@@ -13,6 +13,7 @@ assert.strictEqual(enc({ b: 1, a: [1.5, -0.25], u: undefined, s: 'x"y' }), '{"b"
 assert.strictEqual(enc(Buffer.from([1, 2, 255])), '{"$b":"AQL/"}');
 assert.strictEqual(enc(-9007199254740993n), '{"$i":"-9007199254740993"}');
 assert.strictEqual(enc([NaN, Infinity]), '[{"$f":"NaN"},{"$f":"Infinity"}]');
+assert.strictEqual(enc([-0, 0, -0.5]), '[{"$f":"-0"},0,-0.5]');               // FORMAT 2: negative zero kept
 assert.strictEqual(enc(0.1 + 0.2), '0.30000000000000004');            // doubles round-trip exactly
 const cyc = { a: 1 }; cyc.self = cyc;
 assert.strictEqual(enc(cyc, { n: 1000 }), '{"a":1,"self":{"$cycle":1}}');
@@ -27,7 +28,7 @@ const lines = [
     '{"e":"in","t":0.5,"s":"login","id":2,"n":"success","b":"AAEC","o":{"uuid":"00000000-0000-0000-0000-000000000001","username":"T","properties":[],"strictErrorHandling":true}}',
     '{"e":"out","t":0.75,"s":"configuration","id":3,"n":"finish_configuration","b":"","o":{}}',
     '{"e":"in","t":1,"s":"play","id":38,"n":"keep_alive","b":"AAAAAAAAACo=","o":{"keepAliveId":{"$i":"42"}}}',
-    '{"e":"tick","t":50.25,"k":1,"c":{"forward":true,"back":false,"left":false,"right":false,"jump":false,"sprint":false,"sneak":false},"yaw":2.75,"pitch":-0.5,"st":{"pos":[0.5,64,-1.5],"vel":[0,-0.0784000015258789,0],"onGround":true,"isInWater":false,"isInLava":false,"isCollidedHorizontally":false,"isCollidedVertically":true,"health":20,"food":20,"saturation":5,"quickBarSlot":0,"held":["stone",64],"inv":"0badc0de","win":null,"effects":[]},"rows":[[36,"stone",64]]}',
+    '{"e":"tick","t":50.25,"k":1,"c":{"forward":true,"back":false,"left":false,"right":false,"jump":false,"sprint":false,"sneak":false},"yaw":2.75,"pitch":-0.5,"st":{"pos":[0.5,64,-1.5],"vel":[0,-0.0784000015258789,{"$f":"-0"}],"onGround":true,"isInWater":false,"isInLava":false,"isCollidedHorizontally":false,"isCollidedVertically":true,"health":20,"food":20,"saturation":5,"quickBarSlot":0,"held":["stone",64],"inv":"0badc0de","win":null,"effects":[]},"rows":[[36,"stone",64]]}',
     '{"e":"cmd","t":60,"id":1,"layer":"execute","d":0,"k":1,"name":"walk","args":{"x":1,"y":64,"z":2},"opts":{}}',
     '{"e":"res","t":70,"id":1,"k":3,"r":{"ok":true,"reason":null,"ticks":2}}',
     '{"e":"rand","t":71,"v":[0.25,0.5]}',

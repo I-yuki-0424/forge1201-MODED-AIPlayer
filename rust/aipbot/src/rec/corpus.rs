@@ -10,8 +10,10 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
-/// The format version this reader understands (`hello.format`).
-pub const FORMAT: i64 = 1;
+/// The format version the recorder writes now (`hello.format`); this reader reads [`FORMATS`].
+pub const FORMAT: i64 = 2;
+/// The formats this reader reads: 1 (negative zero written as 0) and 2 (as `{"$f":"-0"}`, decoded by `Json::float`).
+pub const FORMATS: [i64; 2] = [1, 2];
 
 /// One packet: `in` (decoded by minecraft-protocol), `out` (serialized by it) or `bad` (inbound, the parser failed).
 #[derive(Clone, Debug, PartialEq)]
@@ -511,10 +513,10 @@ pub fn count(p: &Path) -> Result<Counts, String> {
         let ev = ev.map_err(|e| format!("{}: {e}", p.display()))?;
         if first {
             match &ev {
-                Event::Hello(h) if h.format == FORMAT => {}
+                Event::Hello(h) if FORMATS.contains(&h.format) => {}
                 Event::Hello(h) => {
                     return Err(format!(
-                        "{}: format {} (this reader: {FORMAT})",
+                        "{}: format {} (this reader: {FORMATS:?})",
                         p.display(),
                         h.format
                     ))
@@ -598,6 +600,7 @@ mod tests {
         );
         assert_eq!(t.st.pos, [0.5, 64.0, -1.5]);
         assert_eq!(t.st.vel[1], -0.0784000015258789);
+        assert!(t.st.vel[2] == 0.0 && t.st.vel[2].is_sign_negative());
         assert_eq!(
             (
                 t.st.on_ground,

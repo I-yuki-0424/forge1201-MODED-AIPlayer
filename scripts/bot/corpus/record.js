@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = 1;
+const FORMAT = 2;                             // 2: negative zero written as {"$f":"-0"} (1 wrote it as 0)
 const BLOCK = 256 * 1024;                     // raw bytes per gzip member
 const CAP = 64 * 1024;                        // largest encoded cmd args / result kept whole
 const hr = () => Number(process.hrtime.bigint()) / 1e6;
@@ -28,7 +28,7 @@ const CUT = new Error('cut');
 const EventEmitter = require('events');
 function enc(v, b, depth = 0, seen = null) {
     switch (typeof v) {
-        case 'number': return Number.isFinite(v) ? JSON.stringify(v) : `{"$f":"${v}"}`;
+        case 'number': return Number.isFinite(v) ? (v === 0 && 1 / v < 0 ? '{"$f":"-0"}' : JSON.stringify(v)) : `{"$f":"${v}"}`;
         case 'string': if (b && (b.n -= v.length) < 0) throw CUT; return JSON.stringify(v);
         case 'boolean': return v ? 'true' : 'false';
         case 'bigint': return `{"$i":"${v.toString()}"}`;

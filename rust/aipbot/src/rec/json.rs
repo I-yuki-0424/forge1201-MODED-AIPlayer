@@ -89,7 +89,7 @@ impl Json {
             _ => None,
         }
     }
-    /// A number, or `{"$f": "NaN" | "Infinity" | "-Infinity"}`.
+    /// A number, or `{"$f": "NaN" | "Infinity" | "-Infinity" | "-0"}` (negative zero since FORMAT 2; FORMAT 1 wrote it as 0).
     pub fn float(&self) -> Option<f64> {
         match self {
             Json::Num(n) => Some(*n),
@@ -98,6 +98,7 @@ impl Json {
                     "NaN" => Some(f64::NAN),
                     "Infinity" => Some(f64::INFINITY),
                     "-Infinity" => Some(f64::NEG_INFINITY),
+                    "-0" => Some(-0.0),
                     _ => None,
                 },
                 _ => None,
@@ -330,12 +331,18 @@ mod tests {
 
     #[test]
     fn tagged() {
-        let j = parse(r#"[{"$b":"AQL/"},{"$i":"-9007199254740993"},{"$f":"NaN"},{"$b":"AQ=="}]"#)
-            .unwrap_or(Json::Null);
+        let j = parse(
+            r#"[{"$b":"AQL/"},{"$i":"-9007199254740993"},{"$f":"NaN"},{"$b":"AQ=="},{"$f":"-0"}]"#,
+        )
+        .unwrap_or(Json::Null);
         assert_eq!(j.at(0).bytes(), Some(vec![1, 2, 255]));
         assert_eq!(j.at(1).bigint(), Some(-9007199254740993));
         assert!(j.at(2).float().is_some_and(f64::is_nan));
         assert_eq!(j.at(3).bytes(), Some(vec![1]));
+        assert!(j
+            .at(4)
+            .float()
+            .is_some_and(|x| x == 0.0 && x.is_sign_negative()));
     }
 
     #[test]
