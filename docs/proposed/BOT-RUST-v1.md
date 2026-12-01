@@ -117,3 +117,10 @@ simulated CI with `BOT_RUNTIME=rust`). L1, L2, L4 run in seconds from the files;
 | the native cursor correction never applies: `set_slot` window -1 arrives as 255 (unsigned byte), windows.js compares with -1 | inv (stage 2) | **fixed now in both** (owner's standard: a wrong cursor corrupts the next click); L2 keeps the old behaviour for recordings made before the fix |
 | the physics never sees the server's attribute values: it looks up `minecraft:generic.movement_speed`, the server sends `generic.movement_speed` | client (stage 2) | after the switch, with a live A/B of movement |
 | `bot.game.difficulty` undefined and `hardcore` always false on 1.21.1; `bot.oxygenLevel` follows any entity's air; `bot.vehicle` not cleared when the vehicle is destroyed | client (stage 2) | after the switch; the readers in src/ checked first |
+
+## 8. Decisions taken during the port (orchestrator; technical, within the owner's instructions)
+
+- Replays feed a recorded cancel or reflex preempt to a command as an input (`cancel_at`), like the inbound stream: it comes from outside the command.
+- The JS "no physics tick for 3 s -> disconnected" timer moves to the host (it sees every bot's clock), not into the runner.
+- A multi-bot L4 divergence that depends on another bot's state the corpus does not record (ironfarm Bd7g command 2072: the avoid-floor rule from other bots' temporary blocks) is accepted as explained; the recorder records the temps registry and the other work-layer rules in a later FORMAT so such runs become exact.
+- Bots handle packets within 10 ms of arrival (one worker thread drives up to 50 bots; resized when the planners run on it); no epoll (it needs unsafe).
