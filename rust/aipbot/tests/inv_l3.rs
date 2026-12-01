@@ -6,7 +6,7 @@
 
 use aipbot::client::inv::native::{diff, Menu};
 use aipbot::client::inv::ops::{Transfer, Win};
-use aipbot::client::inv::{contents, item, InvError, Inventory, Item, ItemTable};
+use aipbot::client::inv::{contents, craft, item, InvError, Inventory, Item, ItemTable};
 use aipbot::data::Registry;
 use aipbot::proto::json::b64_decode;
 use aipbot::proto::json::Json;
@@ -464,4 +464,207 @@ fn signals_equal_contents_js() {
         n += 1;
     }
     eprintln!("signals: {n} equal");
+}
+
+fn recipe_key(r: &craft::CraftRecipe) -> String {
+    let shape = r.in_shape.as_ref().map_or("null".to_string(), |s| {
+        format!(
+            "[{}]",
+            s.iter()
+                .map(|row| format!(
+                    "[{}]",
+                    row.iter()
+                        .map(|c| c.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    });
+    let ing = r.ingredients.as_ref().map_or("null".to_string(), |i| {
+        format!(
+            "[{}]",
+            i.iter()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    });
+    format!("[{},{shape},{ing}]", r.result.1)
+}
+
+/// mineflayer's craft plugin on the native click (scripts/bot/inv_fixtures.js `oneCraft`): recipesFor / recipesAll lists, and bot.craft against
+/// a scripted server: every packet byte-equal in order, the waits resolved where JS resumed (end of a server macrotask, or the 1 s timer), the
+/// error and the state after it.
+#[test]
+fn crafts_equal_mineflayer_craft() {
+    let t = table();
+    let (mut n, mut ran, mut errs, mut packets, mut timers) = (0, 0, 0, 0, 0);
+    for l in lines().iter().filter(|l| l.get("e").str() == Some("craft")) {
+        let mut inv = Inventory::with_table(t.clone());
+        for p in l.get("pre").arr() {
+            let body = b64_decode(p.at(1).str().unwrap_or("")).expect("b64");
+            let _ = inv.packet(&decode_c(p.at(0).str().unwrap_or(""), &body));
+        }
+        let item = t.id(l.get("item").str().unwrap_or("")).expect("item");
+        let cnt = l.get("count").int().unwrap_or(1);
+        let ctx = format!(
+            "craft #{} {:?} x{cnt}",
+            l.get("n").int().unwrap_or(-1),
+            l.get("item").str()
+        );
+        let keys = |v: Vec<craft::CraftRecipe>| v.iter().map(recipe_key).collect::<Vec<_>>();
+        let want = |k: &str| {
+            l.get("lists")
+                .get(k)
+                .arr()
+                .iter()
+                .map(|x| x.str().unwrap_or("").to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(inv.recipes_for(item, cnt, false)),
+            want("noTable"),
+            "{ctx}: recipesFor without a table"
+        );
+        assert_eq!(
+            keys(inv.recipes_for(item, cnt, true)),
+            want("table"),
+            "{ctx}: recipesFor with a table"
+        );
+        assert_eq!(
+            keys(inv.recipes_all(item, true)),
+            want("all"),
+            "{ctx}: recipesAll"
+        );
+        n += 1;
+        let Some(rk) = l.get("recipe").str() else {
+            continue;
+        };
+        let recipe = inv
+            .recipes_all(item, true)
+            .into_iter()
+            .find(|r| recipe_key(r) == rk)
+            .expect("recipe");
+        let table = l.get("table").bool().unwrap_or(false);
+        let werr = l.get("err").str();
+        let mut m = match craft::Craft::new(&recipe, table) {
+            Ok(m) => m,
+            Err(_) => {
+                assert!(werr.is_some(), "{ctx}: mine refuses the recipe, JS crafted");
+                errs += 1;
+                continue;
+            }
+        };
+        ran += 1;
+        let mut queue: std::collections::VecDeque<play_s::Packet> = Default::default();
+        let mut clicks = 0i64;
+        let mut now = 0.0;
+        let mut step;
+        let poll = |m: &mut craft::Craft,
+                    inv: &mut Inventory,
+                    now: f64,
+                    queue: &mut std::collections::VecDeque<play_s::Packet>,
+                    clicks: &mut i64| {
+            let mut out = Vec::new();
+            let s = m.poll(inv, now, &mut out);
+            *clicks += out
+                .iter()
+                .filter(|p| matches!(p, play_s::Packet::WindowClick(_)))
+                .count() as i64;
+            queue.extend(out);
+            s
+        };
+        step = poll(&mut m, &mut inv, now, &mut queue, &mut clicks);
+        for (k, e) in l.get("timeline").arr().iter().enumerate() {
+            match e.at(0).str().unwrap_or("") {
+                "out" => {
+                    let p = queue.pop_front().unwrap_or_else(|| {
+                        panic!(
+                            "{ctx}: event {k}: JS wrote {:?}, mine nothing (state {step:?})",
+                            e.at(1).str()
+                        )
+                    });
+                    let mut w = Vec::new();
+                    p.write(&mut w);
+                    assert_eq!(
+                        (p.name(), aipbot::proto::json::b64_encode(&w)),
+                        (
+                            e.at(1).str().unwrap_or(""),
+                            e.at(2).str().unwrap_or("").to_string()
+                        ),
+                        "{ctx}: event {k}: packet (mine {})",
+                        p.to_json()
+                    );
+                    packets += 1;
+                }
+                "in" => {
+                    let body = b64_decode(e.at(2).str().unwrap_or("")).expect("b64");
+                    let _ = inv.packet(&decode_c(e.at(1).str().unwrap_or(""), &body));
+                }
+                "batch" => step = poll(&mut m, &mut inv, now, &mut queue, &mut clicks),
+                "timer" => {
+                    if let craft::Step::Waiting(craft::Wait::Slot0 { deadline, .. }) = step {
+                        if e.at(1).int() == Some(clicks) {
+                            now = deadline;
+                            timers += 1;
+                            step = poll(&mut m, &mut inv, now, &mut queue, &mut clicks);
+                        }
+                    }
+                }
+                o => panic!("{ctx}: event {o}"),
+            }
+        }
+        assert!(queue.is_empty(), "{ctx}: mine sent more: {queue:?}");
+        match (&step, werr) {
+            (craft::Step::Done(Ok(())), None) => {}
+            (craft::Step::Done(Err(_)), Some(_)) => errs += 1,
+            (s, w) => panic!("{ctx}: mine {s:?}, JS error {w:?}"),
+        }
+        let after = l.get("after");
+        let rows: Vec<(i64, String, i64)> = after
+            .get("rows")
+            .arr()
+            .iter()
+            .map(|r| {
+                (
+                    r.at(0).int().unwrap_or(-1),
+                    r.at(1).str().unwrap_or("").to_string(),
+                    r.at(2).int().unwrap_or(0),
+                )
+            })
+            .collect();
+        let mrows: Vec<(i64, String, i64)> = inv
+            .rows()
+            .into_iter()
+            .map(|(i, nm, c)| (i, nm.to_string(), c))
+            .collect();
+        assert_eq!(mrows, rows, "{ctx}: rows");
+        let win = after.get("win");
+        let ww = win
+            .at(0)
+            .int()
+            .map(|id| (id, win.at(1).str().unwrap_or("").to_string()));
+        assert_eq!(
+            inv.window().map(|(i, k)| (i64::from(i), k.to_string())),
+            ww,
+            "{ctx}: window"
+        );
+        let sel = after.get("sel");
+        let ws = sel
+            .at(0)
+            .str()
+            .map(|nm| (nm.to_string(), sel.at(1).int().unwrap_or(0)));
+        assert_eq!(
+            inv.active()
+                .selected
+                .as_ref()
+                .map(|s| (s.name.to_string(), i64::from(s.count))),
+            ws,
+            "{ctx}: cursor"
+        );
+    }
+    assert!(n >= 300);
+    eprintln!("crafts: {n} recipe lists equal; {ran} crafts run ({errs} with an error), {packets} packets equal, {timers} 1 s timeouts");
 }

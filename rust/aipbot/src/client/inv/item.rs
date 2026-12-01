@@ -16,6 +16,7 @@ pub struct ItemTable {
     stack: Vec<u32>,
     by_name: std::collections::HashMap<Arc<str>, u32>,
     unknown: Arc<str>,
+    recipes: std::collections::HashMap<i32, Vec<super::craft::CraftRecipe>>,
 }
 
 impl ItemTable {
@@ -39,6 +40,7 @@ impl ItemTable {
             stack,
             by_name,
             unknown: Arc::from("unknown"),
+            recipes: super::craft::recipe_table(reg),
         }
     }
     /// prismarine-item's `name`: the registry name, `unknown` for an id it does not know.
@@ -63,6 +65,10 @@ impl ItemTable {
     /// items.js `maxStack` of a stack: the registry's stack size by name, 64 for a name it does not know (`unknown`).
     pub fn max_stack(&self, name: &str) -> i64 {
         self.by_name.get(name).map_or(64, |&s| i64::from(s))
+    }
+    /// prismarine-recipe `Recipe.find(id)`: the recipes making the item, in minecraft-data's order.
+    pub fn recipes(&self, id: i32) -> &[super::craft::CraftRecipe] {
+        self.recipes.get(&id).map_or(&[], |v| v.as_slice())
     }
     pub fn id(&self, name: &str) -> Option<i32> {
         let n = name.strip_prefix("minecraft:").unwrap_or(name);

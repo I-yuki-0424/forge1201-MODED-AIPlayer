@@ -83,6 +83,10 @@ class Windows extends EventEmitter {
         this.emit('items', id);
     }
     onSlot(id, stateId, slot, item) {
+        // the window id is a signed byte in the game (-1 the carried stack, -2 the player's inventory) but minecraft-data types it ContainerID = u8 on
+        // 1.20.5+ (i8 before): there -1 arrives as 255 and -2 as 254 (vanilla numbers its menus 1..100, so neither is a real window). Before
+        // TASK-20261201-087 (docs/proposed/bot-rust/inv.md section 4) only -1 / -2 were tested, so the server's cursor corrections were dropped on 1.21.1.
+        if (id === 255) id = -1; else if (id === 254) id = -2;
         if (id >= 0) this.ids.set(id, stateId); else if (id === -1) this.ids.set(this.windowId(), stateId);      // the carried stack counts on the open menu
         const st = this.items.fromWire(this.Item().fromNotch(item));
         if (id === -1 && slot === -1) return this.onCarried(st);
