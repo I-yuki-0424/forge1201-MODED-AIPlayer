@@ -25,7 +25,7 @@ flags.rs   per-state flag bits and number columns (one range per module), mirror
 fx.rs      fast hash maps for integer keys, cell(x, y, z) -> u64
 table.rs   Table: flags, numbers, collision boxes per state id of one registry (built in JS from the same prismarine Blocks: src/core/table.js)
 world.rs   trait World { state(x, y, z) -> Option<u32> }, trait Rules { rule(kind, x, y, z) -> f64 }, Cached (one read per cell per search), Grid (tests)
-abi.rs     wasm only: alloc/dealloc, the out buffer, error text, Slots (handles), HostWorld (import host_state), HostRules (import host_rule), now_ms, table_load
+abi.rs     wasm only: alloc/dealloc, the out buffer, error text, Slots (handles), HostWorld (import host_state; a mirror id reads mirror.rs), HostRules (import host_rule), now_ms, table_load
 crew.rs    src/build/move.js plan0 + View           walk.rs  src/skills/planner.js           nav.rs  src/nav/plan.js
 route.rs   src/experts/route (candidates, features, policy)                                  stack.rs  src/stack/router.js (standCells, isClosed)
 physics.rs src/native/physics                         menu.rs  src/native/inventory/menu.js  dig.rs  src/native/dig.js
@@ -64,6 +64,41 @@ Stage 1 reads cells through `host_state` (one import call into the bot's prismar
 Rust in the format prismarine already holds them (palette + packed bit array: a copy, no decode), updated on chunk load / unload and block changes, and implements
 `World` directly; the planners do not change when it replaces `host_state`.
 
+**Landed (switched off, `CORE_RUST_MIRROR`).** `rust/aipcore/src/mirror.rs` + `src/core/mirror.js`, test `tests/test_core_mirror_pure.js`.
+
+- **Format.** Per column `minY` and its sections; per section exactly prismarine-chunk's container: `Single {value}`, `Indirect {palette, bits}`,
+  `Direct {bits}`, where `bits` are BitArrayNoSpan's Uint32 words copied as they are (two words per long, low first, values never straddle a long).
+  Block updates run a literal port of `PaletteContainer.set` (single -> indirect at 4 bits, `neededBits` growth up to 8, then direct at the column's
+  `maxBitsPerBlock`), so layout and memory follow JS (a terrain column: 22 kB in Rust, 20 kB of arrays in JS). Reads follow `getBlockStateId`:
+  0 above/below the sections or in a missing section, `None` for an unloaded column.
+- **Sync (JS).** `attach(bot)` pushes `bot.world.async.columns`, then listens (prepended, so it runs before any other listener) to the bot's
+  `chunkColumnLoad` (whole column again: also covers `update_light` creating an empty column and `map_chunk` reloading it), `chunkColumnUnload`
+  (also every column on a dimension change) and `blockUpdate` (the cell's state read back from `bot.world`, applied in Rust). These are the only
+  paths by which mineflayer changes a column (`blocks.js`: `setColumn`, `unloadColumn`, `setBlockStateId`). `end` detaches and frees it.
+- **World ids.** A mirror's id is its handle | `mirror::BIT` (1 << 31). `abi::HostWorld` forwards such an id to the mirror, so every module that
+  takes a world id reads the mirror without a change; `mirror::with_world(wid, |w: &mut dyn World| ...)` does the same without the per-cell handle
+  lookup (a search should use it). `core.worldOf(bot)` returns the mirror's id when `core.enabled('mirror', bot)`, else the host world as before;
+  `core.mirrorOf(bot)` (the mirror or 0) and `core.hostWorldOf(bot)` name each explicitly.
+- **Fallback.** A section format the mirror does not know (pre-1.18 chunks), an error or a trap in a load/update detaches the mirror and counts it
+  (`mirror.stats.failures`, traps also in `core.stats.traps`); `worldOf` then gives the host world, and ids already handed out still answer:
+  a missing or busy (borrowed) mirror falls through to `host_state`, which `core.hosts` maps to the bot's chunk store.
+- **Measured** (node 20 on the VPS, 9 terrain-like 1.21.1 columns, 442k cells per pass): host_state 4.8 M reads/s, mirror through `with_world`
+  72.8 M/s (x15), mirror id through `HostWorld` 53.9 M/s; a plain JS `fastblock.stateId` loop 7.5 M/s. A column load costs 0.03 ms (terrain) to
+  0.14 ms (random columns with direct sections) on top of `setColumn`. Parity: 96.5 M cells compared after 89 loads, 36 unloads and 25 800 block
+  updates (palettes grown to direct included), no difference.
+
 ## 6. Results
 
 (filled in as modules land)
+
+**physics** (`rust/aipcore/src/physics.rs` + `physics/{mth,shapes,view}.rs`; JS side `src/native/physics/core.js`, switch in `src/native/physics/index.js`, `CORE_RUST_PHYSICS`).
+Block facts: `describe()` of blocks.js per state into bits 48-55 (`PH_CLIMBABLE PH_FENCE_LIKE PH_BLOCKS_MOTION PH_ICE PH_FLUID PH_LAVA PH_FALLING PH_SPEED_WATER`),
+`N_PHYS0` = friction | speed factor << 10 | jump factor << 20 in thousandths (n / 1000 is the JS literal's double), `N_PHYS1` = kind | fluid amount << 4 | drag,
+open, facing, scaffolding bits. The state crosses as 63 f64s plus the speed modifiers (`State::read`, `core.js` `packInto`); cells come from `core.worldOf(bot)`
+when `Physics` was given the bot (install does), else from the tick's prismarine world. Parity (`tests/test_core_physics_pure.js`): every field of every tick
+equal (`Object.is`) on the 19 golden traces (911 ticks) and on 24 000 random ticks over special blocks, fluids, edges and step-ups with the 1.20.1, 1.21.1 and
+1.21.5 feature sets; the sine table equal in all 65 536 entries; `test_native_physics_pure.js` passes with `CORE_RUST=1` (2 611 Rust ticks, 0 fallbacks).
+Time per tick (node 20, the same world served as shared Blocks to JS and as state ids to Rust): JS 79 us, Rust 14 us (x5.9); on flat ground Rust 6.5 us,
+of which about 3 us is the crossing (pack, 46 `host_state` calls, unpack): the world mirror (section 5) removes the host calls.
+- **nav** (2026-12-01): `rust/aipcore/src/nav.rs`, switch inside `src/nav/plan.js` `searchSteps` (details: docs/implemented/NAV-v1.md). Exactly the JS result on 1400 generated searches (1.3 million expansions); the same searches take
+  JS 75 s, Rust 11 s (6.9x, the Rust figure including the world reads through the JS chunk store).

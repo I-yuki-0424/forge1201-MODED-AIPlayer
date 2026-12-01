@@ -10,7 +10,9 @@ pub struct Fx(u64);
 impl Hasher for Fx {
     #[inline]
     fn finish(&self) -> u64 {
-        self.0
+        // a multiplicative hash mixes upward only: hashbrown indexes by the LOW bits, and a packed cell has x in its high bits (every x of a
+        // row would share a bucket), so the well-mixed high half is rotated down
+        self.0.rotate_left(26)
     }
     #[inline]
     fn write(&mut self, bytes: &[u8]) {

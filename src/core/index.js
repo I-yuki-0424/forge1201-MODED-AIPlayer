@@ -5,7 +5,8 @@
 //   enabled(part, bot)   is the Rust version of a part on? CORE_RUST_<PART>=1/0, else CORE_RUST=1/0, else ACCEPTED (none yet), and only when the wasm loaded
 //   wasm()               the instance's exports, or null (missing file, ABI mismatch, a trap at load: the JS implementation is used)
 //   table(registry)      the per-state table handle of a registry (src/core/table.js)
-//   world(stateAt)       a world id for host_state: stateAt(x, y, z) -> state id | null; worldOf(bot) for a mineflayer bot (by its chunk store, fastblock.js)
+//   world(stateAt)       a world id for host_state: stateAt(x, y, z) -> state id | null; worldOf(bot) for a mineflayer bot: its mirror in Rust when
+//                        enabled('mirror', bot) (mirrorOf, src/core/mirror.js: no host call per cell), else its chunk store (hostWorldOf, fastblock.js)
 //   rules(fns)           a callback context for host_rule: fns[kind](x, y, z) -> number (booleans as 0/1); release(ctx) when the search is done
 //   f64in / u32in / i32in(array) -> [ptr, n]; free(ptr, bytes); out() -> Float64Array copy of the out buffer; call(name, ...args) -> status (throws on < 0)
 //
@@ -22,13 +23,14 @@ const ACCEPTED = {};
 const stats = { loaded: false, loadError: null, traps: 0, calls: 0 };
 let inst = null, tried = false;
 const worlds = [null], ctxs = [null];
+const hosts = new Map();           // mirror world id (high bit) -> the bot's stateAt: host_state's answer when the mirror is gone (src/core/mirror.js)
 
 function load() {
     tried = true;
     try {
         const mod = new WebAssembly.Module(fs.readFileSync(FILE));
         const env = {
-            host_state: (wid, x, y, z) => { const f = worlds[wid]; const s = f ? f(x, y, z) : null; return s === null || s === undefined ? -1 : s; },
+            host_state: (wid, x, y, z) => { const f = wid < 0 ? hosts.get(wid >>> 0) : worlds[wid]; const s = f ? f(x, y, z) : null; return s === null || s === undefined ? -1 : s; },
             host_rule: (ctx, kind, x, y, z) => { const c = ctxs[ctx]; const f = c && c[kind]; if (!f) return 0; const v = f(x, y, z); return typeof v === 'boolean' ? (v ? 1 : 0) : (v === undefined || v === null ? 0 : v); },
             host_now: () => Date.now(),
         };
@@ -82,10 +84,17 @@ function dropWorld(wid) { if (wid > 0) worlds[wid] = null; }
 /** The world id of a mineflayer bot's chunk store (kept for the bot's life). */
 const BOTW = new WeakMap();
 function worldOf(bot) {
+    if (enabled('mirror', bot)) { const m = mirrorOf(bot); if (m) return m; }
+    return hostWorldOf(bot);
+}
+function hostWorldOf(bot) {
     let w = BOTW.get(bot);
     if (!w) { const FB = require('../build/fastblock'); w = world((x, y, z) => { const s = FB.stateId(bot, x, y, z); return s === undefined ? null : s; }); BOTW.set(bot, w); }
     return w;
 }
+
+/** The world id of the bot's mirror in Rust (src/core/mirror.js, attached on first use), or 0 when it cannot be kept (then use hostWorldOf). */
+function mirrorOf(bot) { return require('./mirror').attach(bot); }
 
 /** A callback context: fns indexed by the module's rule kinds. */
 function rules(fns) { return slot(ctxs, fns); }
@@ -93,4 +102,4 @@ function release(ctx) { if (ctx > 0) ctxs[ctx] = null; }
 
 function table(registry) { return require('./table').handle(registry); }
 
-module.exports = { ABI, PARTS, ACCEPTED, stats, enabled, wasm, call, f64in, u32in, i32in, free, out, world, dropWorld, worldOf, rules, release, table, _reset: () => { inst = null; tried = false; } };
+module.exports = { ABI, PARTS, ACCEPTED, stats, enabled, wasm, call, f64in, u32in, i32in, free, out, world, dropWorld, worldOf, hostWorldOf, mirrorOf, hosts, rules, release, table, _reset: () => { inst = null; tried = false; } };

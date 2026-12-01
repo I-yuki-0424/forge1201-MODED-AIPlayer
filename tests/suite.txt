@@ -107,5 +107,11 @@ tests/test_stack_yield_pure.js
 tests/test_work_harness_feed_pure.js
 tests/test_replay_keep_pure.js
 tests/test_core_wasm_pure.js
+tests/test_core_mirror_pure.js
+tests/test_core_physics_pure.js
+tests/test_core_nav_pure.js
+tests/test_core_route_pure.js
+tests/test_core_stack_pure.js
+tests/test_core_walk_pure.js
 tests/test_core_menu_pure.js
 tests/test_core_dig_pure.js

@@ -12,6 +12,8 @@ const { standable } = require('../skills/world');
 const { reachGoal, AIM_REACH, centre, hdist } = require('../skills/motion');
 const { ENTITY_REACH } = require('../skills/geometry');
 const { supports } = require('../skills/commands/block');
+const core = require('../core');
+const kinds = require('../core/kinds'), cs = require('../core/stack');
 const brain = require('../debug/brain');           // the behaviour trace (events of the page "Brain"): decisions, steps, the run's end
 
 const ROUTED = new Set(['mine', 'place', 'activate', 'attack', 'pickup', 'tunnel', 'set_contents']);
@@ -38,6 +40,10 @@ function targetOf(deps, name, args) {
 
 /** Standing cells from which the target is within reach (and in view), nearest to `here` first. */
 function standCells(deps, t, here, { radius = 5, limit = 14 } = {}) {
+    const bot = deps.bot;
+    if (bot && core.enabled('stack', bot) && kinds.readable(bot, deps.w) && cs.numbersOk(t, here) && Number.isInteger(radius) && Number.isInteger(limit)) {
+        try { return cs.standCells(bot, deps.w, t, here, radius, limit, AIM_REACH - 0.5, ENTITY_REACH - 0.8); } catch (e) { kinds.fell(e); }       // Rust (src/core/stack.js); a trap or an error: the JS below
+    }
     const w = deps.w, out = [];
     // What has to be in view: the block itself (mine, activate); for `place` the cell is air, so the supports it is placed against (as the command's own approach does); an entity: within arm's length.
     let isGoal = null;

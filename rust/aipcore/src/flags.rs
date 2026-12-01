@@ -29,8 +29,29 @@ pub const W_SOLID: u64 = 1 << 36; //       kindOf 'solid'
 pub const W_PARTIAL: u64 = 1 << 37; //     kindOf 'partial'
 pub const W_INTERACTIVE: u64 = 1 << 38;
 pub const NAV_FALLING: u64 = 1 << 39;
+// nav (src/nav/rust.js): world.js `kindOf` as a 3-bit code in 40..42 (0 partial, 1 air, 2 solid, 3 water, 4 climb, 5 liquid, 6 danger, 7 vine: climb, or air for a bot with
+// `__noVines`), so that a state with no bits (unknown to the registry) is `partial` as in JS; and seesSky's name test.
+pub const NAV_K0: u64 = 1 << 40;
+pub const NAV_K1: u64 = 1 << 41;
+pub const NAV_K2: u64 = 1 << 42;
+pub const NAV_NOSKY: u64 = 1 << 43; //     air-kind block whose name blocks the sky (/leaves|water|cobweb/)
 
-// --- physics / dig (48..56)
+// --- route / stack (44..48): the walking kinds src/skills/world.js `kindOf` gives a state (the routers read cells by kind), and its INTERACTIVE rule
+pub const R_PASS: u64 = 1 << 44; //        kind 'air' or 'climb': a body passes through
+pub const R_SOLID: u64 = 1 << 45; //       kind 'solid'
+pub const R_WATER: u64 = 1 << 46; //       kind 'water'
+pub const R_INTERACTIVE: u64 = 1 << 47; // isInteractive(name)
+
+// --- physics / dig (48..56): src/native/physics/blocks.js describe (contributor src/native/physics/core.js)
+pub const PH_CLIMBABLE: u64 = 1 << 48; //  CLIMBABLE
+pub const PH_FENCE_LIKE: u64 = 1 << 49; // fenceLike (getOnPos keeps the cell)
+pub const PH_BLOCKS_MOTION: u64 = 1 << 50; // blocksMotion
+pub const PH_ICE: u64 = 1 << 51; //        name ends in "ice" (FlowingFluid's solid-face exception)
+pub const PH_FLUID: u64 = 1 << 52; //      holds a fluid (water, lava, bubble column, water plants, waterlogged)
+pub const PH_LAVA: u64 = 1 << 53; //       that fluid is lava
+pub const PH_FALLING: u64 = 1 << 54; //    that fluid is falling (level >= 8)
+pub const PH_SPEED_WATER: u64 = 1 << 55; // name water or bubble_column (getBlockSpeedFactor stops at the feet)
+
 // --- dig (56..64): the block's material and harvest-tool set as small indices assigned per registry in JS (src/core/dig.js): 4 bits each, 15 = did not fit.
 pub const DIG_MAT0: u64 = 1 << 56;
 pub const DIG_MAT1: u64 = 1 << 57;
@@ -66,6 +87,22 @@ pub const NAMES: &[(&str, u64)] = &[
     ("W_PARTIAL", W_PARTIAL),
     ("W_INTERACTIVE", W_INTERACTIVE),
     ("NAV_FALLING", NAV_FALLING),
+    ("PH_CLIMBABLE", PH_CLIMBABLE),
+    ("PH_FENCE_LIKE", PH_FENCE_LIKE),
+    ("PH_BLOCKS_MOTION", PH_BLOCKS_MOTION),
+    ("PH_ICE", PH_ICE),
+    ("PH_FLUID", PH_FLUID),
+    ("PH_LAVA", PH_LAVA),
+    ("PH_FALLING", PH_FALLING),
+    ("PH_SPEED_WATER", PH_SPEED_WATER),
+    ("NAV_K0", NAV_K0),
+    ("NAV_K1", NAV_K1),
+    ("NAV_K2", NAV_K2),
+    ("NAV_NOSKY", NAV_NOSKY),
+    ("R_PASS", R_PASS),
+    ("R_SOLID", R_SOLID),
+    ("R_WATER", R_WATER),
+    ("R_INTERACTIVE", R_INTERACTIVE),
     ("DIG_MAT0", DIG_MAT0),
     ("DIG_MAT1", DIG_MAT1),
     ("DIG_MAT2", DIG_MAT2),
@@ -84,5 +121,5 @@ pub const N_CREW0: usize = 2; //     crew
 pub const N_CREW1: usize = 3;
 pub const N_WALK0: usize = 4; //     walk / nav
 pub const N_WALK1: usize = 5;
-pub const N_PHYS0: usize = 6; //     physics / dig
-pub const N_PHYS1: usize = 7;
+pub const N_PHYS0: usize = 6; //     physics: friction | speed factor << 10 | jump factor << 20, each in thousandths (physics/view.rs)
+pub const N_PHYS1: usize = 7; //     physics: kind | fluid amount << 4 | drag, open, facing, scaffolding bits (physics/view.rs)
