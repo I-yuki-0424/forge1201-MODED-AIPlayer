@@ -9,6 +9,7 @@ aux_mod/build/
 aux_mod/.gradle/
 build/
 !src/build/
+!rust/aipbot/src/build/
 out/
 .gradle/
 run/
