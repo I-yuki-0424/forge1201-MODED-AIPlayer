@@ -243,6 +243,8 @@ pub struct Windows {
     /// the last click's prediction: (window id, changed slots)
     pub pending: Option<(i32, Vec<usize>)>,
     pub stats: Stats,
+    /// windows.js before TASK-20261201-087: window ids 255 / 254 not read as -1 / -2 (see `on_slot`)
+    pub legacy_unsigned: bool,
 }
 
 impl Default for Windows {
@@ -272,6 +274,7 @@ impl Windows {
             ids,
             pending: None,
             stats: Stats::default(),
+            legacy_unsigned: false,
         }
     }
     pub fn menu(&self) -> Option<&Menu> {
@@ -357,9 +360,15 @@ impl Windows {
         self.pending = None;
         self.stats.full_states += 1;
     }
-    /// set_slot. `id` is the protocol's ContainerID: an unsigned byte on 1.21.1, so the carried-stack correction (window -1) arrives as 255
-    /// and, as in windows.js (which tests for -1), lands nowhere.
+    /// set_slot. `id` is the protocol's ContainerID, an unsigned byte from 1.20.5: the game's -1 (the carried stack) arrives as 255 and -2 (the
+    /// player's inventory) as 254, and are read as -1 / -2 (windows.js since TASK-20261201-087). With `legacy_unsigned` they stay 255 / 254 and land
+    /// nowhere, as windows.js did before the fix (for replaying recordings made then).
     pub fn on_slot(&mut self, id: i32, state_id: i32, slot: i32, st: Option<Item>) -> bool {
+        let id = match id {
+            255 if !self.legacy_unsigned => -1,
+            254 if !self.legacy_unsigned => -2,
+            x => x,
+        };
         if id >= 0 {
             self.ids.insert(id, state_id);
         } else if id == -1 {

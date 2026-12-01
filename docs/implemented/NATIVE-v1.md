@@ -82,7 +82,8 @@ count (`ServerPlayerGameMode`), and the body waits one spare tick, so neither di
 - **The 26.x click trouble** (offline probe `scripts/native/probe_click_wire.js`, mineflayer 4.39): (a) mineflayer drops the server's corrections of the carried stack
   (`set_slot` window -1 up to 1.21.1, `set_cursor_item` from 1.21.2), so its cursor stays wrong after a click the server corrected; (b) from 1.21.5 (all 26.x servers) the
   click carries `HashedSlot` and mineflayer writes hash 0 for every component, so every click with an enchanted, damaged or named stack is a mismatch the server corrects.
-  (a) is handled natively on every version; (b) does not arise on 1.21.1.
+  (a) is handled natively on every version (from 1.20.5 to 1.21.1 only since TASK-20261201-087: minecraft-data types the window id as an unsigned byte there, so the
+  correction arrives as window 255, which windows.js did not recognise before; docs/proposed/bot-rust/inv.md section 4); (b) does not arise on 1.21.1.
 - **Measured on 1.21.1 with the test-world mods** (click probe `scripts/native/click_probe.js`, world 7, seed -4038785274222633619): 14 operations (deposit / withdraw of an
   enchanted+damaged pickaxe, a named sword and plain stacks, 2x2 and table crafts, a smelt, two equips, a drop, `set_contents`), the bot's 46 slots compared with the server's
   (`data get entity`) after each: **0 conflicts with mineflayer's clicks (ck2-mf) and 0 with the native ones (ck3-native)**. The native client's corrections: 0 in every

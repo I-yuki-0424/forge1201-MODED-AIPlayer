@@ -100,8 +100,27 @@ fn ev_t(e: &Event) -> Option<f64> {
     }
 }
 
+/// The set_slot events with window 255 / 254 (the game's -1 / -2) in recordings made before windows.js read them (TASK-20261201-087): replayed with
+/// the old reading (dropped). Every such event of the corpus at the time of the fix is listed; one in a later recording is read the new way.
+const PRE_FIX_UNSIGNED: &[&str] = &[
+    "corpus-1201-2038-ironfarm/Bd8a.evl.gz:324050",
+    "corpus-1201-2044-place_c/Fm7a.evl.gz:49697",
+];
+
+/// `<run dir>/<file>` of a corpus file.
+fn event_file(p: &Path) -> String {
+    let f = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
+    let d = p
+        .parent()
+        .and_then(|x| x.file_name())
+        .and_then(|x| x.to_str())
+        .unwrap_or("");
+    format!("{d}/{f}")
+}
+
 #[derive(Default, Debug, Clone)]
 struct Tally {
+    unsigned: Vec<String>,
     crafts: u64,
     craft_packets: u64,
     ticks: u64,
@@ -321,7 +340,7 @@ fn replay(path: &Path, items: Arc<ItemTable>, perturb: u8) -> Result<Option<Tall
                 ));
                 match &pk {
                     play_c::Packet::SetSlot(s) => {
-                        if s.window_id == 255 {
+                        if s.window_id >= 254 {
                             tl.cursor_255 += 1;
                         }
                         if s.item
@@ -353,9 +372,22 @@ fn replay(path: &Path, items: Arc<ItemTable>, perturb: u8) -> Result<Option<Tall
                         continue;
                     }
                 }
+                // window 255 / 254: windows.js reads them as -1 / -2 since TASK-20261201-087; the recordings made before that fix are replayed
+                // with the old reading, for exactly the events listed in PRE_FIX_UNSIGNED (an allow-list, docs/proposed/bot-rust/inv.md section 4)
+                let unsigned = matches!(&pk, play_c::Packet::SetSlot(s) if s.window_id >= 254);
+                if unsigned {
+                    let key = format!("{}:{line}", event_file(path));
+                    let legacy = PRE_FIX_UNSIGNED.contains(&key.as_str());
+                    tl.unsigned.push(format!(
+                        "{key}{}",
+                        if legacy { " (pre-fix reading)" } else { "" }
+                    ));
+                    inv.native.legacy_unsigned = legacy;
+                }
                 if let Some(r) = inv.packet(&pk) {
                     echo = Some(enc(&r));
                 }
+                inv.native.legacy_unsigned = false;
             }
             Event::Out(p) if p.state == "play" => {
                 if !matches!(
@@ -630,6 +662,9 @@ fn inv_l2_corpus() {
                     "{name}: ticks {} (rows {}) bad {} | crafts {} ({} packets) | clicks {} bad {} unmodelled {} syncs {} | selects {} echoes {} bad {} | closes {} bad {} | Q/F {} | set_slot w255 {} | componented {} | in {} undecodable {}",
                     t.ticks, t.rows, t.tick_bad, t.crafts, t.craft_packets, t.clicks, t.click_bad, t.unmodelled, t.syncs, t.selects, t.echoes, t.select_bad, t.closes, t.close_bad, t.keys, t.cursor_255, t.with_components, t.in_seen, t.decode_err
                 );
+                for u in &t.unsigned {
+                    eprintln!("  set_slot window 255/254 at {u}");
+                }
                 if let Some(fm) = &t.first {
                     eprintln!("  FIRST MISMATCH {fm}");
                 }

@@ -310,7 +310,7 @@ impl Inventory {
         }
         // native
         let st = self.native_of(&s.item);
-        // the carried-stack path (window -1, slot -1) never runs on 1.21.1: ContainerID is unsigned (see Windows::on_slot)
+        // the carried stack (window 255 = -1, slot -1): mineflayer.js gives it to the bot's window as its cursor (see Windows::on_slot)
         if self
             .native
             .on_slot(id, s.state_id, i32::from(s.slot), st.clone())

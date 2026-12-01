@@ -184,6 +184,9 @@ async function oneOp(n) {
         for (let i = 9; i < 45; i++) items.push(inv[i]);
         feed(client, 'window_items', { windowId: id, stateId: 1 + ri(50), items: items.map(notch), carriedItem: notch(null) }, pre);
     }
+    // the game's window -1 (the carried stack) and -2 (the player's inventory), which arrive as 255 / 254 on 1.20.5+ (windows.js since TASK-20261201-087)
+    if (rnd() < 0.12) feed(client, 'set_slot', { windowId: 255, stateId: 1 + ri(50), slot: -1, item: notch(rnd() < 0.8 ? randStack(false) : null) }, pre);
+    if (rnd() < 0.06) feed(client, 'set_slot', { windowId: 254, stateId: 0, slot: ri(41), item: notch(rnd() < 0.8 ? randStack(false) : null) }, pre);
     writes.length = 0;
     const win = bot.currentWindow || bot.inventory;
     const typeIn = (lo, hi) => { const s = []; for (let i = lo; i < hi; i++) if (win.slots[i]) s.push(win.slots[i].type); return s.length && rnd() < 0.85 ? pick(s) : reg.itemsByName[pick(OP_NAMES)].id; };
