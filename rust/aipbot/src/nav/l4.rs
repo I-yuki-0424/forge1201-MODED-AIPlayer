@@ -84,7 +84,19 @@ pub struct Known {
     /// the registry and the difficulty at its start (the events before it are not the fork's)
     pub temps: Replica,
     pub difficulty: Option<String>,
+    /// the facts the walk (and the walks nested in it) asked, in order: the Rust walk reads them as it asks (they follow the `cmd` line)
+    pub facts: Vec<(String, Json)>,
 }
+
+/// The facts preloaded from the prescan (the others are timed: the caller's cancel, the difficulty).
+const PRELOADED: [&str; 6] = [
+    "spots",
+    "wrongDim",
+    "packBlocks",
+    "packCount",
+    "tempItem",
+    "profile",
+];
 
 /// A prescan of one file: per top-level nav command, its inner commands and the rules at its start; the structure's answers.
 #[derive(Clone, Debug, Default)]
@@ -127,6 +139,7 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
                             rules: rules.clone(),
                             temps: temps.clone(),
                             difficulty: difficulty.clone(),
+                            facts: Vec::new(),
                             ..Known::default()
                         },
                     );
@@ -173,6 +186,22 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
                 "fact" if obj.get("k").str() == Some("keep") => {
                     if let (Some(f), Some(c)) = (obj.get("f").int(), c3(obj.get("c"))) {
                         keep.insert((f as u64, c), obj.get("v").bool() == Some(true));
+                    }
+                }
+                "fact" if PRELOADED.contains(&obj.get("k").str().unwrap_or("")) => {
+                    let top = obj.get("c").int().and_then(|c| {
+                        let c = c as u64;
+                        if out.navs.contains_key(&c) {
+                            Some(c)
+                        } else {
+                            where_.get(&c).map(|w| w.0)
+                        }
+                    });
+                    if let Some(k) = top.and_then(|t| out.navs.get_mut(&t)) {
+                        k.facts.push((
+                            obj.get("k").str().unwrap_or("").to_string(),
+                            obj.get("v").clone(),
+                        ));
                     }
                 }
                 "frame" => {
@@ -702,6 +731,9 @@ impl Actor for NavActor {
             g.keep_fn = r.keep;
             g.temps = self.known.temps.clone();
             g.difficulty = self.known.difficulty.clone();
+            for (k, v) in &self.known.facts {
+                g.facts.entry(k.clone()).or_default().push_back(v.clone());
+            }
         }
         let mut rules = self.base.clone();
         rules.avoid_floor = r.avoid;
@@ -765,10 +797,13 @@ impl Actor for NavActor {
                 }
             })
         });
-        // not polled yet: the facts the walk reads first follow its `cmd` line; it runs at the next event that shows the JS walk went on
-        // (a nested command, an input, a fired wait, a result), with every fact of its synchronous run queued by then
-        let _ = bot;
-        self.task = Some(t);
+        // its first synchronous part runs now, as JS runs it inside the call (the facts it reads are preloaded); it waits at its first turn
+        let mut t = t;
+        if t.resume(bot) {
+            self.outcome = t.take();
+        } else {
+            self.task = Some(t);
+        }
     }
 
     fn input_of(&mut self, kind: &str, ev: &Json, c: Option<u64>, bot: &mut Bot, _at: At) -> Use {
@@ -844,6 +879,7 @@ impl Actor for NavActor {
                             lock(&self.sh).difficulty = obj.get("v").str().map(str::to_string)
                         }
                         Some("cancel") => self.cancel.cancel(),
+                        Some(k) if PRELOADED.contains(&k) => {}
                         Some(k) => lock(&self.sh)
                             .facts
                             .entry(k.to_string())
