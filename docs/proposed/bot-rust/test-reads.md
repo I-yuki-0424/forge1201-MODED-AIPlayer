@@ -82,7 +82,7 @@ read the world through the bot object. They are probes and the history of the re
   service and only reported. mine_b's pass condition includes `!tempScan.unloaded` (a scan that could not see its whole area is no clean scan): that number is the service's count for that bot's chunks, exactly the
   bot's before. Recommended: keep it (question 1).
 - **Placed vs wild by polling.** The listener saw every block update; the poll sees the state every 600 ms. The two differ only for a cell placed and taken away between two polls (not in the end scan either) and for
-  a cell a bot placed outside +-9 across / -3..+4 up of itself (no command places there). The cross-check runs (section 5) compare both sets: 14 cells polled and 14 by the listener, identical, in the three runs with the cross-check.
+  a cell a bot placed outside +-9 across / -3..+4 up of itself (no command places there). The cross-check runs (section 5) compare both sets: equal in every area of the three runs (for example 14 cells polled and 14 by the listener).
 - **Verdict-affecting reads were mine_b's fixtures only** (and `unloaded`, above). Everything else that decides a verdict was RCON already.
 - **Own chunks.** Every scan passes `{bot: name}`: the service reads that bot's world, as `bot.blockAt` did. A bot that died and was replaced is read by name (the replacement's chunks).
 
