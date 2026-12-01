@@ -57,7 +57,11 @@ palette + packed-bits format prismarine and mirror.rs use), so a search reads a 
 **Read/write conflicts between bots.** Every bot's connection receives the same history of a column, each at its own position in its own stream. Applying
 every bot's updates would replay old states over newer ones (A applies t2, t3; B's t2 arrives later and reverts the cell). Rule: **each column has one
 primary tracker; only the primary's chunk data and block updates write it**; the other trackers' copies of the same packets are dropped (counted). When
-the primary unloads the column or leaves the dimension, the next tracker becomes primary and its next full chunk or updates write. A bot's own actions
+the primary unloads the column or leaves the dimension, the next tracker becomes primary and its next full chunk or updates write. **Landed with one
+correction** (docs/proposed/bot-rust/world.md): a non-primary's copies are kept for 5 s in a per-bot handover log (only sections that differ from the
+store) and replayed when that bot becomes primary; dropping them outright lost updates for good when the server had stopped sending the chunk to the old
+primary. Planners read through `snapshot_for(bot)` (only the columns that bot tracks, exactly what its JS bot sees) until L4/L5 parity passes; the whole
+`snapshot()` is the later option. A bot's own actions
 (dig, place) are not predicted into the shared store; the server's packets are the truth (as in mineflayer). Block entities, light and biomes follow the same rule.
 
 **Caches.** Kept only when they are reused and their validity is checkable: a plan cache keyed by (start, goal, rule set) and stamped with the versions of the
