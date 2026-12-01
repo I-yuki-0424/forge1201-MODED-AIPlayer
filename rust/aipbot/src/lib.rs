@@ -2,12 +2,23 @@
 //!
 //! Layering is one way: `proto` <- `net` <- `client` <- `act` <- logic <- `host`; `data` and `world` are used by everything above `proto`.
 //! Nothing above `proto`/`net`/`data` knows a protocol version or a mod: versions are tables, mods are data and registered channels.
+//!
+//! - `proto`: codec of protocol 767 (Fabric 1.21.1), generated packet table, raw passthrough of unknown packets
+//! - `net`: one connection: framing, compression, login/configuration/play, keep-alive, channels and the login-plugin hook
+//! - `data`: generated vanilla tables + the Registry built from them and the server's registry data
+//! - `world`: THE world store: one World per (server, dimension), shared by all bots of the host
+//! - `client`: per-bot state from packets (player, entities, inventory, windows, time)
+//! - `act`: the per-tick loop: physics, controls, dig, place, use; input frames -> packets
+//! - `host`: many bots, scheduler, control socket (the src/work/service API), metrics
+//! - `rec`: the parity corpus: reader and replayers (L1 codec, L2 client state, L4 command)
+//! - `zlib`: inflate (zlib, gzip) and a stored-block zlib writer, shared by `net` and `rec`
 
-pub mod act; // the per-tick loop: physics, controls, dig, place, use; input frames -> packets
-pub mod client; // per-bot state from packets (player, entities, inventory, windows, time)
-pub mod data; // generated vanilla tables + the Registry built from them and the server's registry data
-pub mod host; // many bots, scheduler, control socket (the src/work/service API), metrics
-pub mod net; // one connection: framing, compression, login/configuration/play, keep-alive, channels and the login-plugin hook
-pub mod proto; // codec of protocol 767 (Fabric 1.21.1), generated packet table, raw passthrough of unknown packets
+pub mod act;
+pub mod client;
+pub mod data;
+pub mod host;
+pub mod net;
+pub mod proto;
 pub mod rec;
-pub mod world; // THE world store: one World per (server, dimension), shared by all bots of the host // the parity corpus: reader and replayers (L1 codec, L2 client state, L4 command)
+pub mod world;
+pub mod zlib;
