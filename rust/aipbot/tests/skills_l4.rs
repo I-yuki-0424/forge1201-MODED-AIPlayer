@@ -62,7 +62,7 @@ fn prescan(path: &Path) -> Result<(i64, HashMap<u64, Known>), String> {
         match ev? {
             Event::Hello(h) => {
                 format = h.format;
-                if format < 4 {
+                if !(4..=aipbot::rec::corpus::FORMAT).contains(&format) {
                     return Ok((format, known));
                 }
             }
@@ -138,7 +138,7 @@ fn skills_l4_on_the_corpus() {
                 let next = queue.lock().ok().and_then(|mut q| q.pop_front());
                 let Some(file) = next else { break };
                 let r = prescan(&file).and_then(|(format, known)| {
-                    if format < 4 {
+                    if !(4..=aipbot::rec::corpus::FORMAT).contains(&format) {
                         return Ok(None);
                     }
                     let mut rules = Rules::work(Arc::new(NoSite));

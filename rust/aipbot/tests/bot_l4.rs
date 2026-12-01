@@ -96,7 +96,7 @@ fn l4_harness_is_exact_with_the_recorded_frames() {
     let (mut bad, mut cmds, mut pk) = (0, 0, 0u64);
     for (f, r) in &rs {
         let r = match r {
-            Ok(r) if r.format >= 3 => r,
+            Ok(r) if (3..=aipbot::rec::corpus::FORMAT).contains(&r.format) => r,
             Ok(_) => continue,
             Err(e) => {
                 bad += 1;
@@ -168,9 +168,11 @@ fn l4_harness_is_exact_with_the_recorded_frames() {
     );
     // negative control: withholding the frames of a command that has some must be reported, with context
     if let Some((f, _)) = rs.iter().find(|(f, r)| {
-        r.as_ref()
-            .is_ok_and(|r| r.format >= 3 && r.reference.frames > 100 && r.reference.ticks < 20_000)
-            && !KNOWN.iter().any(|k| f.to_string_lossy().contains(k.0))
+        r.as_ref().is_ok_and(|r| {
+            (3..=aipbot::rec::corpus::FORMAT).contains(&r.format)
+                && r.reference.frames > 100
+                && r.reference.ticks < 20_000
+        }) && !KNOWN.iter().any(|k| f.to_string_lossy().contains(k.0))
     }) {
         let r = l4(f, &kit, &|_c| Some(Box::new(Idle) as Box<dyn Actor>)).expect("control");
         let d = r.commands.iter().filter(|c| c.divergence.is_some()).count();

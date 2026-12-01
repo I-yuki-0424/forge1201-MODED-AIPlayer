@@ -81,7 +81,7 @@ fn bot_replays_the_corpus() {
     let mut text = String::new();
     let (mut failing, mut n3, mut ticks, mut pk, mut order_bad) = (0, 0, 0, 0, 0);
     for r in &rs {
-        if r.format < 3 {
+        if !(3..=aipbot::rec::corpus::FORMAT).contains(&r.format) {
             continue;
         }
         n3 += 1;
@@ -132,7 +132,11 @@ fn bot_replays_the_corpus() {
     // negative controls on the FORMAT 3+ file (under 20 000 ticks) with the most clicks (Follow::perturb); each must be caught
     if let Some(r) = rs
         .iter()
-        .filter(|r| r.format >= 3 && r.ticks < 20_000 && r.frames > 20)
+        .filter(|r| {
+            (3..=aipbot::rec::corpus::FORMAT).contains(&r.format)
+                && r.ticks < 20_000
+                && r.frames > 20
+        })
         .max_by_key(|r| r.clicks)
     {
         for k in [1u8, 3, 4, 5] {

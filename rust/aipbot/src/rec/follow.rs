@@ -1003,7 +1003,7 @@ impl Follow {
         kit: &Arc<Kit>,
     ) -> Result<bool, String> {
         self.r.format = h.format;
-        if h.format < 3 {
+        if !(3..=corpus::FORMAT).contains(&h.format) {
             self.r.skipped = Some(format!("FORMAT {}", h.format));
             return Ok(false);
         }
