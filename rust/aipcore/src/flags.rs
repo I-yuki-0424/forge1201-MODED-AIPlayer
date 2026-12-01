@@ -19,6 +19,9 @@ pub const CREW_NO_STAND: u64 = 1 << 18; // NO_STAND
 pub const CREW_PLACEABLE: u64 = 1 << 19; // PLACEABLE
 pub const CREW_OFFSET: u64 = 1 << 20; //   OFFSET
 pub const CREW_POWDER: u64 = 1 << 21; //   powder_snow
+pub const CREW_FIRE: u64 = 1 << 22; //     name fire (nearLava: fire only where the body is; not soul_fire)
+pub const CREW_FALLING: u64 = 1 << 23; //  water with level >= 8 (a waterfall: kind 'avoid')
+pub const CREW_STANDS: u64 = 1 << 24; //   View.stands' block test: box 'block', not NO_STAND, a top under the cell's middle (standsShape)
 
 // --- walk / nav (32..48): src/skills/world.js kinds, src/nav/plan.js
 pub const W_DANGER: u64 = 1 << 32;
@@ -69,6 +72,9 @@ pub const NAMES: &[(&str, u64)] = &[
     ("CREW_PLACEABLE", CREW_PLACEABLE),
     ("CREW_OFFSET", CREW_OFFSET),
     ("CREW_POWDER", CREW_POWDER),
+    ("CREW_FIRE", CREW_FIRE),
+    ("CREW_FALLING", CREW_FALLING),
+    ("CREW_STANDS", CREW_STANDS),
     ("W_DANGER", W_DANGER),
     ("W_WATER", W_WATER),
     ("W_CLIMB", W_CLIMB),
@@ -99,8 +105,8 @@ pub const NAMES: &[(&str, u64)] = &[
 pub const NUMS: usize = 8;
 pub const N_HARDNESS: usize = 0; //  block hardness (-1: unbreakable)
 pub const N_LEVEL: usize = 1; //     the `level` property of a fluid (0..15), else -1
-pub const N_CREW0: usize = 2; //     crew
-pub const N_CREW1: usize = 3;
+pub const N_CREW0: usize = 2; //     crew: View.partialTop's block test (the top, or -1)
+pub const N_CREW1: usize = 3; //     crew: unused
 pub const N_WALK0: usize = 4; //     walk / nav
 pub const N_WALK1: usize = 5;
 pub const N_PHYS0: usize = 6; //     physics: friction | speed factor << 10 | jump factor << 20, each in thousandths (physics/view.rs)
