@@ -20,7 +20,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let cands = json::parse(&std::fs::read_to_string(sites).map_err(|e| e.to_string())?)?;
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let mut regs: HashMap<(i32, i32), Option<Region>> = HashMap::new();
-    let mut open = |rx: i32, rz: i32, regs: &mut HashMap<(i32, i32), Option<Region>>| {
+    let open = |rx: i32, rz: i32, regs: &mut HashMap<(i32, i32), Option<Region>>| {
         regs.entry((rx, rz)).or_insert_with(|| Region::open(&format!("{}/r.{}.{}.mca", regions, rx, rz)).ok());
     };
     let (mut made, mut tried, mut bytes) = (0usize, 0usize, 0u64);

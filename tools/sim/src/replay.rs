@@ -324,10 +324,10 @@ impl Cursor {
     /// What the server did in command `c` (call after `advance(c.t0)`): the block updates inside its window near the bot's start, end or target
     /// (another bot's changes farther away are not this command's), cells that came back to their first state dropped.
     pub fn outcome(&self, c: &Cmd, near: i32, others: &[Win]) -> Outcome {
-        let (cb, ca) = (c.before.cell(), c.after.cell());
+        let (_cb, ca) = (c.before.cell(), c.after.cell());
         let target = arg_cell(&c.args);
-        let named = arg_cells(&c.args);
-        let mut own = cmd_cells(c);
+        let _named = arg_cells(&c.args);
+        let own = cmd_cells(c);
         let busy: Vec<&Win> = others.iter().filter(|w| w.t0 <= c.t1 && w.t1 >= c.t0).collect();
         let mut blocks: BTreeMap<[i32; 3], String> = BTreeMap::new();
         let mut first: HashMap<[i32; 3], String> = HashMap::new();
