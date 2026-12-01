@@ -90,3 +90,13 @@ Rust in the format prismarine already holds them (palette + packed bit array: a 
 ## 6. Results
 
 (filled in as modules land)
+
+**physics** (`rust/aipcore/src/physics.rs` + `physics/{mth,shapes,view}.rs`; JS side `src/native/physics/core.js`, switch in `src/native/physics/index.js`, `CORE_RUST_PHYSICS`).
+Block facts: `describe()` of blocks.js per state into bits 48-55 (`PH_CLIMBABLE PH_FENCE_LIKE PH_BLOCKS_MOTION PH_ICE PH_FLUID PH_LAVA PH_FALLING PH_SPEED_WATER`),
+`N_PHYS0` = friction | speed factor << 10 | jump factor << 20 in thousandths (n / 1000 is the JS literal's double), `N_PHYS1` = kind | fluid amount << 4 | drag,
+open, facing, scaffolding bits. The state crosses as 63 f64s plus the speed modifiers (`State::read`, `core.js` `packInto`); cells come from `core.worldOf(bot)`
+when `Physics` was given the bot (install does), else from the tick's prismarine world. Parity (`tests/test_core_physics_pure.js`): every field of every tick
+equal (`Object.is`) on the 19 golden traces (911 ticks) and on 24 000 random ticks over special blocks, fluids, edges and step-ups with the 1.20.1, 1.21.1 and
+1.21.5 feature sets; the sine table equal in all 65 536 entries; `test_native_physics_pure.js` passes with `CORE_RUST=1` (2 611 Rust ticks, 0 fallbacks).
+Time per tick (node 20, the same world served as shared Blocks to JS and as state ids to Rust): JS 79 us, Rust 14 us (x5.9); on flat ground Rust 6.5 us,
+of which about 3 us is the crossing (pack, 46 `host_state` calls, unpack): the world mirror (section 5) removes the host calls.

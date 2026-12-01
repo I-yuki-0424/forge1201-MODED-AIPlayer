@@ -30,8 +30,16 @@ pub const W_PARTIAL: u64 = 1 << 37; //     kindOf 'partial'
 pub const W_INTERACTIVE: u64 = 1 << 38;
 pub const NAV_FALLING: u64 = 1 << 39;
 
-// --- physics / dig (48..56)
-// --- spare (56..64)
+// --- physics / dig (48..56): src/native/physics/blocks.js describe (contributor src/native/physics/core.js)
+pub const PH_CLIMBABLE: u64 = 1 << 48; //  CLIMBABLE
+pub const PH_FENCE_LIKE: u64 = 1 << 49; // fenceLike (getOnPos keeps the cell)
+pub const PH_BLOCKS_MOTION: u64 = 1 << 50; // blocksMotion
+pub const PH_ICE: u64 = 1 << 51; //        name ends in "ice" (FlowingFluid's solid-face exception)
+pub const PH_FLUID: u64 = 1 << 52; //      holds a fluid (water, lava, bubble column, water plants, waterlogged)
+pub const PH_LAVA: u64 = 1 << 53; //       that fluid is lava
+pub const PH_FALLING: u64 = 1 << 54; //    that fluid is falling (level >= 8)
+pub const PH_SPEED_WATER: u64 = 1 << 55; // name water or bubble_column (getBlockSpeedFactor stops at the feet)
+                                         // --- spare (56..64)
 
 /// Every named bit with its JS name, for the agreement test.
 pub const NAMES: &[(&str, u64)] = &[
@@ -56,6 +64,14 @@ pub const NAMES: &[(&str, u64)] = &[
     ("W_PARTIAL", W_PARTIAL),
     ("W_INTERACTIVE", W_INTERACTIVE),
     ("NAV_FALLING", NAV_FALLING),
+    ("PH_CLIMBABLE", PH_CLIMBABLE),
+    ("PH_FENCE_LIKE", PH_FENCE_LIKE),
+    ("PH_BLOCKS_MOTION", PH_BLOCKS_MOTION),
+    ("PH_ICE", PH_ICE),
+    ("PH_FLUID", PH_FLUID),
+    ("PH_LAVA", PH_LAVA),
+    ("PH_FALLING", PH_FALLING),
+    ("PH_SPEED_WATER", PH_SPEED_WATER),
 ];
 
 /// Number columns per state (f64). 0 and 1 are common; each module owns two.
@@ -66,5 +82,5 @@ pub const N_CREW0: usize = 2; //     crew
 pub const N_CREW1: usize = 3;
 pub const N_WALK0: usize = 4; //     walk / nav
 pub const N_WALK1: usize = 5;
-pub const N_PHYS0: usize = 6; //     physics / dig
-pub const N_PHYS1: usize = 7;
+pub const N_PHYS0: usize = 6; //     physics: friction | speed factor << 10 | jump factor << 20, each in thousandths (physics/view.rs)
+pub const N_PHYS1: usize = 7; //     physics: kind | fluid amount << 4 | drag, open, facing, scaffolding bits (physics/view.rs)
