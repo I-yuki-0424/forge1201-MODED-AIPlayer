@@ -91,7 +91,29 @@ impl Json {
     pub fn j_varlong(&self) -> Res<i64> {
         self.j_i64()
     }
+    /// protodef's own [high, low] pair (SignedBigInt) as written by minecraft-protocol's callers
+    fn hi_lo(&self) -> Option<u64> {
+        match self {
+            Json::Arr(a) if a.len() == 2 => {
+                let hi = a[0]
+                    .j_i32()
+                    .ok()
+                    .map(|x| x as u32 as u64)
+                    .or_else(|| a[0].j_u32().ok().map(|x| x as u64))?;
+                let lo = a[1]
+                    .j_i32()
+                    .ok()
+                    .map(|x| x as u32 as u64)
+                    .or_else(|| a[1].j_u32().ok().map(|x| x as u64))?;
+                Some(hi << 32 | lo)
+            }
+            _ => None,
+        }
+    }
     pub fn j_i64(&self) -> Res<i64> {
+        if let Some(v) = self.hi_lo() {
+            return Ok(v as i64);
+        }
         match self {
             Json::Str(s) => s.parse().map_err(|_| Error(format!("bad i64 {s}"))),
             Json::Num(x) if x.fract() == 0.0 && x.abs() < 9.3e18 => Ok(*x as i64),
@@ -99,6 +121,9 @@ impl Json {
         }
     }
     pub fn j_u64(&self) -> Res<u64> {
+        if let Some(v) = self.hi_lo() {
+            return Ok(v);
+        }
         match self {
             Json::Str(s) => s.parse().map_err(|_| Error(format!("bad u64 {s}"))),
             Json::Num(x) if x.fract() == 0.0 && *x >= 0.0 && *x < 1.8e19 => Ok(*x as u64),

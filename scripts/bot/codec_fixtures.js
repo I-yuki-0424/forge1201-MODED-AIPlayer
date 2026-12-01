@@ -19,7 +19,7 @@ const nbt = require('prismarine-nbt')
 
 const [, , version = '1.21.1', outPath = 'codec.jsonl.gz', seedArg = '1', perArg = '8'] = process.argv
 const data = mcData(version)
-const P = data.protocol
+const P = require('./proto_patches')(version, data.protocol) // the same corrected schema as the Rust table
 const PER = Number(perArg)
 
 // ---------- deterministic random ----------

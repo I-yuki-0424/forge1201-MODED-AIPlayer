@@ -10,7 +10,7 @@ const fs = require('fs')
 
 const [, , inPath, outPath, protoNum, label] = process.argv
 if (!inPath || !outPath || !protoNum) { console.error('usage: gen_proto.js protocol.json out.rs <protocol-number> <label>'); process.exit(2) }
-const P = JSON.parse(fs.readFileSync(inPath, 'utf8'))
+const P = require('./proto_patches')(label, JSON.parse(fs.readFileSync(inPath, 'utf8'))) // corrections where minecraft-data disagrees with the server
 
 // ---------- names ----------
 const KW = new Set('as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv typeof unsized virtual yield try gen'.split(' '))

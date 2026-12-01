@@ -20741,28 +20741,26 @@ pub mod play_c {
             DeclareRecipesRecipesType(9);
         pub const MINECRAFT_CRAFTING_SPECIAL_BANNERDUPLICATE: DeclareRecipesRecipesType =
             DeclareRecipesRecipesType(10);
-        pub const MINECRAFT_CRAFTING_SPECIAL_BANNERADDPATTERN: DeclareRecipesRecipesType =
-            DeclareRecipesRecipesType(11);
         pub const MINECRAFT_CRAFTING_SPECIAL_SHIELDDECORATION: DeclareRecipesRecipesType =
-            DeclareRecipesRecipesType(12);
+            DeclareRecipesRecipesType(11);
         pub const MINECRAFT_CRAFTING_SPECIAL_SHULKERBOXCOLORING: DeclareRecipesRecipesType =
-            DeclareRecipesRecipesType(13);
+            DeclareRecipesRecipesType(12);
         pub const MINECRAFT_CRAFTING_SPECIAL_SUSPICIOUSSTEW: DeclareRecipesRecipesType =
-            DeclareRecipesRecipesType(14);
+            DeclareRecipesRecipesType(13);
         pub const MINECRAFT_CRAFTING_SPECIAL_REPAIRITEM: DeclareRecipesRecipesType =
-            DeclareRecipesRecipesType(15);
-        pub const MINECRAFT_SMELTING: DeclareRecipesRecipesType = DeclareRecipesRecipesType(16);
-        pub const MINECRAFT_BLASTING: DeclareRecipesRecipesType = DeclareRecipesRecipesType(17);
-        pub const MINECRAFT_SMOKING: DeclareRecipesRecipesType = DeclareRecipesRecipesType(18);
+            DeclareRecipesRecipesType(14);
+        pub const MINECRAFT_SMELTING: DeclareRecipesRecipesType = DeclareRecipesRecipesType(15);
+        pub const MINECRAFT_BLASTING: DeclareRecipesRecipesType = DeclareRecipesRecipesType(16);
+        pub const MINECRAFT_SMOKING: DeclareRecipesRecipesType = DeclareRecipesRecipesType(17);
         pub const MINECRAFT_CAMPFIRE_COOKING: DeclareRecipesRecipesType =
-            DeclareRecipesRecipesType(19);
-        pub const MINECRAFT_STONECUTTING: DeclareRecipesRecipesType = DeclareRecipesRecipesType(20);
+            DeclareRecipesRecipesType(18);
+        pub const MINECRAFT_STONECUTTING: DeclareRecipesRecipesType = DeclareRecipesRecipesType(19);
         pub const MINECRAFT_SMITHING_TRANSFORM: DeclareRecipesRecipesType =
-            DeclareRecipesRecipesType(21);
+            DeclareRecipesRecipesType(20);
         pub const MINECRAFT_SMITHING_TRIM: DeclareRecipesRecipesType =
-            DeclareRecipesRecipesType(22);
+            DeclareRecipesRecipesType(21);
         pub const MINECRAFT_CRAFTING_DECORATED_POT: DeclareRecipesRecipesType =
-            DeclareRecipesRecipesType(23);
+            DeclareRecipesRecipesType(22);
         pub const NAMES: &'static [(i32, &'static str)] = &[
             (0, "minecraft:crafting_shaped"),
             (1, "minecraft:crafting_shapeless"),
@@ -20775,19 +20773,18 @@ pub mod play_c {
             (8, "minecraft:crafting_special_firework_star_fade"),
             (9, "minecraft:crafting_special_tippedarrow"),
             (10, "minecraft:crafting_special_bannerduplicate"),
-            (11, "minecraft:crafting_special_banneraddpattern"),
-            (12, "minecraft:crafting_special_shielddecoration"),
-            (13, "minecraft:crafting_special_shulkerboxcoloring"),
-            (14, "minecraft:crafting_special_suspiciousstew"),
-            (15, "minecraft:crafting_special_repairitem"),
-            (16, "minecraft:smelting"),
-            (17, "minecraft:blasting"),
-            (18, "minecraft:smoking"),
-            (19, "minecraft:campfire_cooking"),
-            (20, "minecraft:stonecutting"),
-            (21, "minecraft:smithing_transform"),
-            (22, "minecraft:smithing_trim"),
-            (23, "minecraft:crafting_decorated_pot"),
+            (11, "minecraft:crafting_special_shielddecoration"),
+            (12, "minecraft:crafting_special_shulkerboxcoloring"),
+            (13, "minecraft:crafting_special_suspiciousstew"),
+            (14, "minecraft:crafting_special_repairitem"),
+            (15, "minecraft:smelting"),
+            (16, "minecraft:blasting"),
+            (17, "minecraft:smoking"),
+            (18, "minecraft:campfire_cooking"),
+            (19, "minecraft:stonecutting"),
+            (20, "minecraft:smithing_transform"),
+            (21, "minecraft:smithing_trim"),
+            (22, "minecraft:crafting_decorated_pot"),
         ];
         pub fn name(&self) -> Option<&'static str> {
             map_name(self.0, Self::NAMES)
@@ -20916,27 +20913,26 @@ pub mod play_c {
                                 || (v_2567.0 == 6)
                                 || (v_2567.0 == 7)
                                 || (v_2567.0 == 8)
-                                || (v_2567.0 == 15)
+                                || (v_2567.0 == 14)
                                 || (v_2567.0 == 9)
                                 || (v_2567.0 == 10)
                                 || (v_2567.0 == 11)
                                 || (v_2567.0 == 12)
                                 || (v_2567.0 == 13)
-                                || (v_2567.0 == 14)
-                                || (v_2567.0 == 23)
+                                || (v_2567.0 == 22)
                             {
                                 DeclareRecipesRecipesData::MinecraftCraftingSpecialArmordye(
                                     super::types::rd_minecraft_simple_recipe_format(r)?,
                                 )
-                            } else if (v_2567.0 == 16)
+                            } else if (v_2567.0 == 15)
+                                || (v_2567.0 == 16)
                                 || (v_2567.0 == 17)
                                 || (v_2567.0 == 18)
-                                || (v_2567.0 == 19)
                             {
                                 DeclareRecipesRecipesData::MinecraftSmelting(
                                     super::types::rd_minecraft_smelting_format(r)?,
                                 )
-                            } else if (v_2567.0 == 20) {
+                            } else if (v_2567.0 == 19) {
                                 DeclareRecipesRecipesData::MinecraftStonecutting({
                                     let v_2583 = r.string()?;
                                     let v_2584 = super::types::rd_ingredient(r)?;
@@ -20947,7 +20943,7 @@ pub mod play_c {
                                         result: v_2585,
                                     }
                                 })
-                            } else if (v_2567.0 == 21) {
+                            } else if (v_2567.0 == 20) {
                                 DeclareRecipesRecipesData::MinecraftSmithingTransform({
                                     let v_2586 = super::types::rd_ingredient(r)?;
                                     let v_2587 = super::types::rd_ingredient(r)?;
@@ -20960,7 +20956,7 @@ pub mod play_c {
                                         result: v_2589,
                                     }
                                 })
-                            } else if (v_2567.0 == 22) {
+                            } else if (v_2567.0 == 21) {
                                 DeclareRecipesRecipesData::MinecraftSmithingTrim({
                                     let v_2590 = super::types::rd_ingredient(r)?;
                                     let v_2591 = super::types::rd_ingredient(r)?;
@@ -21291,29 +21287,28 @@ pub mod play_c {
                                 || (v_2665.0 == 6)
                                 || (v_2665.0 == 7)
                                 || (v_2665.0 == 8)
-                                || (v_2665.0 == 15)
+                                || (v_2665.0 == 14)
                                 || (v_2665.0 == 9)
                                 || (v_2665.0 == 10)
                                 || (v_2665.0 == 11)
                                 || (v_2665.0 == 12)
                                 || (v_2665.0 == 13)
-                                || (v_2665.0 == 14)
-                                || (v_2665.0 == 23)
+                                || (v_2665.0 == 22)
                             {
                                 DeclareRecipesRecipesData::MinecraftCraftingSpecialArmordye(
                                     super::types::fj_minecraft_simple_recipe_format(
                                         jo2663.get("data"),
                                     )?,
                                 )
-                            } else if (v_2665.0 == 16)
+                            } else if (v_2665.0 == 15)
+                                || (v_2665.0 == 16)
                                 || (v_2665.0 == 17)
                                 || (v_2665.0 == 18)
-                                || (v_2665.0 == 19)
                             {
                                 DeclareRecipesRecipesData::MinecraftSmelting(
                                     super::types::fj_minecraft_smelting_format(jo2663.get("data"))?,
                                 )
-                            } else if (v_2665.0 == 20) {
+                            } else if (v_2665.0 == 19) {
                                 DeclareRecipesRecipesData::MinecraftStonecutting({
                                     let jo2680: &Json = jo2663.get("data");
                                     let v_2681 = jo2680.get("group").string()?;
@@ -21326,7 +21321,7 @@ pub mod play_c {
                                         result: v_2683,
                                     }
                                 })
-                            } else if (v_2665.0 == 21) {
+                            } else if (v_2665.0 == 20) {
                                 DeclareRecipesRecipesData::MinecraftSmithingTransform({
                                     let jo2684: &Json = jo2663.get("data");
                                     let v_2685 =
@@ -21342,7 +21337,7 @@ pub mod play_c {
                                         result: v_2688,
                                     }
                                 })
-                            } else if (v_2665.0 == 22) {
+                            } else if (v_2665.0 == 21) {
                                 DeclareRecipesRecipesData::MinecraftSmithingTrim({
                                     let jo2689: &Json = jo2663.get("data");
                                     let v_2690 =
