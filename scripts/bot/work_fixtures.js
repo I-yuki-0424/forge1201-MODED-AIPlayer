@@ -3,7 +3,7 @@
 // data model run over generated and real inputs, their outputs written as gzip JSON that rust/aipbot/tests/work_l3.rs reads and compares exactly.
 //
 //   docker run --rm --network none -v "$PWD":/w -v <main checkout>/node_modules:/w/node_modules:ro [-v /mnt/data/forgeaip-play/sim/worlds:/sw:ro] -w /w node:20-slim \
-//       node scripts/bot/work_fixtures.js [--out rust/aipbot/tests/fixtures] [--only patterns|states|blueprints|registries|world]
+//       node scripts/bot/work_fixtures.js [--out rust/aipbot/tests/fixtures] [--only patterns|states|blueprints|registries|world|syncmatica]
 //
 // Long outputs are compared through FNV-1a 32 digests of canonical lines (the same canonical form is written by the Rust test): a mismatch names the
 // block, state or layer it is in. The litematic files are rust/aipbot/tests/fixtures/litematic/*.litematic (copies of tests/fixtures/*.litematic and
@@ -16,6 +16,7 @@
 //   work_registries.json.gz the ledger, the temporary-block registry, tempblocks (three TEMP_BLOCK modes), sites, Ender Storage, and the crew planner's
 //                           facts (drive.js rules + the Mover's) over generated job states, bots and worlds on the iron farm's target
 //   work_world.json.gz      mca readRegion (real 1.21.1 region files + a synthetic one with every error branch), column topAt, SNBT, the map index
+//   work_syncmatica.json.gz the Syncmatica client against scripted servers: every payload in and out, every event, the placement list after each step
 //   work_blueprints.json.gz litematic parse / toBlueprint / place (4 rotations x 3 mirrors x keepAir) of the real files, blueprint operations, Target
 //                           (palette, cells, recipes, items, portals, contents, pistons, cycles, supports, machines, other phases), layout, dimensions
 const fs = require('fs');
@@ -700,4 +701,78 @@ if (!only || only === 'world') {
     write('work_world.json.gz', out);
 }
 
-if (only !== 'registries') console.log(written.join('\n'));
+// ---------------------------------------------------------------------------------------------------------------- Syncmatica: scripted servers
+if (!only || only === 'syncmatica') {
+    const sm = require(path.join(ROOT, 'src/transport/syncmatica'));
+    const crypto = require('crypto');
+    const realST = global.setTimeout, realCT = global.clearTimeout, realUUID = crypto.randomUUID;
+    global.setTimeout = () => ({ unref() {} }); global.clearTimeout = () => {};
+    let uidN = 0; crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++uidN).padStart(12, '0')}`;
+    let seed = 31; const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    const pickOf = (a) => a[rnd(a.length)];
+    const F = new Set(sm.FEATURES);
+    const uuid = () => Array.from({ length: 4 }, () => (rnd(0x10000) * 0x10000 + rnd(0x10000)).toString(16).padStart(8, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+    const pc = (p) => [p.id, p.fileName, p.hash, p.name ?? '~', p.owner ?? '~', p.ownerName ?? '~', p.lastModifiedBy ?? '~', p.lastModifiedName ?? '~', p.litematicVersion ?? '~', p.dataVersion ?? '~',
+        `${p.pos.x},${p.pos.y},${p.pos.z}`, p.dimension, p.rotation, p.mirror, (p.subRegions || []).map((q) => `${q.name}@${q.pos.x},${q.pos.y},${q.pos.z}@${q.rotation}@${q.mirror}`).join(';')].join('|');
+    const meta = () => ({ id: uuid(), fileName: pickOf(['a.litematic', 'farm.litematic', 'ü.litematic']), hash: uuid(), name: pickOf(['a', 'farm', '']), owner: uuid(), ownerName: pickOf(['Seia_Y', 'x']),
+        lastModifiedBy: uuid(), lastModifiedName: pickOf(['', 'y']), litematicVersion: pickOf([7, 6, 300]), dataVersion: pickOf([5023, 3955]), pos: { x: rnd(2000) - 1000, y: rnd(300) - 64, z: rnd(2000) - 1000 },
+        dimension: pickOf(['minecraft:overworld', 'minecraft:the_nether']), rotation: pickOf(sm.ROTATIONS), mirror: pickOf(sm.MIRRORS), subRegions: rnd(3) ? [] : [{ name: 'r', pos: { x: 1, y: 2, z: 3 }, rotation: 'CLOCKWISE_90', mirror: 'NONE' }] });
+    const enc = (t, b) => sm.encode(t, b);
+    const W = () => new sm.Writer();
+    const runs = [];
+    const finish = async () => {
+        for (let run = 0; run < 25; run++) {
+            const sent = [], events = [], prom = [];
+            const c = new sm.SyncmaticaClient({}, { send: (b) => sent.push(b.toString('hex')) });
+            c.on('ready', (l) => events.push(`ready:${l.map(pc).join('#')}`)); c.on('placement', (p) => events.push(`placement:${pc(p)}`)); c.on('removed', (id) => events.push(`removed:${id}`));
+            c.on('message', (m) => events.push(`message:${m.type}|${m.text}`)); c.on('log', (s) => events.push(`log:${s}`)); c.on('error_packet', (t, e) => events.push(`error:${t}|${e.message}`));
+            const files = new Map(); const fetched = new Set();
+            const steps = [], queue = [];
+            for (let i = 0; i < 80; i++) {
+                const k = i === 0 ? 15 : rnd(100); let step;
+                if (queue.length && rnd(3)) step = queue.shift(); else {
+                const ids = [...c.placements.keys()], known = () => (ids.length && rnd(4) ? pickOf(ids) : uuid());
+                if (k < 6) step = ['in', enc('register_version', W().utf(pickOf(['0.3.20', 'x'])).done())];
+                else if (k < 9) step = ['in', enc('feature_request')];
+                else if (k < 12) step = ['in', enc('feature', W().utf('CORE\nFEATURE\nCORE\n').done())];
+                else if (k < 20) { const ps = Array.from({ length: rnd(3) }, meta); const w = W().int(ps.length); for (const p of ps) w.bytes(sm.writeMetadata(p, F)); const b = w.done(); step = ['in', enc('confirm_user', rnd(6) ? b : b.subarray(0, Math.max(4, b.length - 5)))]; }
+                else if (k < 28) { const p = meta(); const b = sm.writeMetadata(p, F); step = ['in', enc('register_metadata', rnd(6) ? b : b.subarray(0, 20))]; }
+                else if (k < 32) step = ['in', enc('remove_syncmatic', W().uuid(known()).done())];
+                else if (k < 40) { const id = known(), p = meta(); const w = W().uuid(id); sm.readPosition; const pw = new sm.Writer(); const body = Buffer.concat([w.done(), (() => { const x = new sm.Writer(); x.pos(p.pos).utf(p.dimension).int(rnd(5) - 1).int(rnd(4)).int(0); return x.done(); })(), rnd(2) ? W().uuid(uuid()).utf('mod').done() : Buffer.alloc(0)]); void pw; step = ['in', enc('modify', rnd(7) ? body : body.subarray(0, 18))]; }
+                else if (k < 43) step = ['in', enc('mesage', W().utf('info').utf('hello').done())];
+                else if (k < 45) step = ['in', Buffer.concat([W().utf('syncmatica:nope').done(), Buffer.from([1, 2])])];
+                else if (k < 46) step = ['in', Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff])];
+                else if (k < 54) { if (!ids.length) continue; const id = pickOf(ids); step = ['fetch', id]; }
+                else if (k < 64) { const id = rnd(4) ? uuid() : pickOf([...fetched, uuid()]); const f = files.get(id) || Buffer.alloc(30000 + rnd(9000), rnd(256)); files.set(id, f); const n = pickOf([16384, 5000, 30]); const part = f.subarray(0, n);
+                    step = ['in', enc('send_litematic', rnd(8) ? W().uuid(id).int(part.length).bytes(part).done() : W().uuid(id).int(999999).done())]; }
+                else if (k < 70) { const id = pickOf([...fetched, uuid()]); step = ['in', enc('finished_litematic', W().uuid(id).done())]; }
+                else if (k < 72) { const id = pickOf([...fetched, uuid()]); step = ['in', enc('cancel_litematic', W().uuid(id).done())]; }
+                else if (k < 78) { const f = Buffer.alloc(rnd(40000), 3); step = ['share', f.toString('hex'), pickOf(['farm', 'x']), rnd(2000) - 1000, 64, 5]; }
+                else if (k < 90) { const id = `00000000-0000-4000-8000-${String(1 + rnd(Math.max(1, uidN))).padStart(12, '0')}`; step = ['in', enc(pickOf(['request_download', 'received_litematic']), W().uuid(id).done())]; }
+                else if (k < 95) { // a download the client asked for with the right hash: set the placement's hash to the file it will get
+                    if (!ids.length) continue; const id = pickOf(ids); const f = Buffer.alloc(20000 + rnd(5000), 9); files.set(id, f); step = ['hash', id, sm.hashOf(f)]; }
+                else step = ['in', enc('modify_finish', W().uuid(uuid()).done())];
+                // a whole download or upload, its packets queued in order (other steps may come between them)
+                if (step[0] === 'fetch' && rnd(2)) { const id = step[1], f = Buffer.alloc(20000 + rnd(30000), 1 + rnd(200)); queue.push(['fetch', id]); step = ['hash', id, rnd(5) ? sm.hashOf(f) : uuid()];
+                    for (let o = 0; o < f.length; o += sm.CHUNK) queue.push(['in', enc('send_litematic', W().uuid(id).int(Math.min(sm.CHUNK, f.length - o)).bytes(f.subarray(o, o + sm.CHUNK)).done())]);
+                    queue.push(['in', enc('finished_litematic', W().uuid(id).done())]); }
+                if (step[0] === 'share') { const n = Math.ceil(step[1].length / 2 / sm.CHUNK); const id = `00000000-0000-4000-8000-${String(uidN + 1).padStart(12, '0')}`;
+                    queue.push(['in', enc('request_download', W().uuid(id).done())]); for (let q = 0; q < n; q++) queue.push(['in', enc('received_litematic', W().uuid(id).done())]); }
+                }
+                sent.length = 0; events.length = 0; prom.length = 0;
+                if (step[0] === 'in') { step[1] = step[1].toString('hex'); c.receive(Buffer.from(step[1], 'hex')); }
+                else if (step[0] === 'fetch') { const id = step[1]; if (fetched.has(id) && c.downloads.has(id)) { c.fetch(id); } else { fetched.add(id); c.fetch(id).then((f) => prom.push(`downloaded:${id}:${sm.hashOf(f)}`), (e) => prom.push(`downloadFailed:${id}:${e.message}`)); } }
+                else if (step[0] === 'hash') { c.placements.get(step[1]).hash = step[2]; }
+                else if (step[0] === 'share') { const p = c.share({ file: Buffer.from(step[1], 'hex'), name: step[2], pos: { x: step[3], y: step[4], z: step[5] }, owner: '734c8e10-06c7-37ad-9971-6f79965693a1', ownerName: 'Seia_Y' }); p.then((q) => prom.push(`uploaded:${q.id}:${q.already}`), (e) => prom.push(`uploadFailed:${e.message}`)); step.push(uidN); }
+                await null; await null; await null;
+                steps.push([step, [...sent], [...events], [...prom], [...c.placements.values()].map(pc).join('#'), c.ready ? 1 : 0]);
+            }
+            runs.push(steps);
+        }
+        global.setTimeout = realST; global.clearTimeout = realCT; crypto.randomUUID = realUUID;
+        write('work_syncmatica.json.gz', { runs }); if (only === 'syncmatica') console.log(written.join('\n'));
+    };
+    finish().catch((e) => { console.error(e); process.exit(1); });
+}
+
+if (only !== 'registries' && only !== 'syncmatica') console.log(written.join('\n'));
