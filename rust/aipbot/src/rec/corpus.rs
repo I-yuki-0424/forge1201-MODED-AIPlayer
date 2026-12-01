@@ -11,10 +11,11 @@ use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 /// The format version the recorder writes now (`hello.format`); this reader reads [`FORMATS`].
-pub const FORMAT: i64 = 3;
-/// The formats this reader reads: 1 (negative zero written as 0), 2 (as `{"$f":"-0"}`, decoded by `Json::float`) and 3 (2 plus the body's input events
-/// `ctl`, `look`, `call`, `frame`, `timer`, read as [`Event::Other`], and the tick's `now` and `g`).
-pub const FORMATS: [i64; 3] = [1, 2, 3];
+pub const FORMAT: i64 = 4;
+/// The formats this reader reads: 1 (negative zero written as 0), 2 (as `{"$f":"-0"}`, decoded by `Json::float`), 3 (2 plus the body's input events
+/// `ctl`, `look`, `call`, `frame`, `timer`, read as [`Event::Other`], and the tick's `now` and `g`) and 4 (3 plus the read boundaries of every `in`,
+/// [`Packet::read`] and [`Packet::batch`], and the command an `out` or an input event belongs to, [`Packet::cmd`] / the events' `c`).
+pub const FORMATS: [i64; 4] = [1, 2, 3, 4];
 
 /// One packet: `in` (decoded by minecraft-protocol), `out` (serialized by it) or `bad` (inbound, the parser failed).
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +36,13 @@ pub struct Packet {
     pub rest: Vec<u8>,
     /// `bad`: the parser's message
     pub msg: String,
+    /// FORMAT 4, `in`: the connection's socket reads ('data' events) so far when the packet was emitted
+    pub read: Option<u64>,
+    /// FORMAT 4, `in`: the synchronous run that emitted it (per connection, from 1): packets of one run are handled with no microtask checkpoint
+    /// between them, so a command awaiting one of them resumes after the run's last packet (docs/proposed/bot-rust/inv.md section 2)
+    pub batch: Option<u64>,
+    /// FORMAT 4, `out`: the recorded command (`cmd` id) of this connection in whose async context the packet was written
+    pub cmd: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,6 +210,9 @@ fn packet(j: &Json) -> Result<Packet, String> {
         obj: j.get("o").clone(),
         rest: b64(j, "rest")?,
         msg: s(j, "msg"),
+        read: j.get("r").int().and_then(|v| u64::try_from(v).ok()),
+        batch: j.get("m").int().and_then(|v| u64::try_from(v).ok()),
+        cmd: j.get("c").int().and_then(|v| u64::try_from(v).ok()),
     })
 }
 
