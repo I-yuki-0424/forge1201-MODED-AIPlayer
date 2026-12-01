@@ -281,6 +281,9 @@ impl Inventory {
 
     /// `bot.tossStack(item)` of the stack in `slot` of the active window: pick it up, drop it outside, close the window (or the inventory).
     pub fn toss_stack(&mut self, slot: i64, out: &mut Vec<Packet>) -> Result<(), InvError> {
+        if self.active().slot(slot).is_none() {
+            return Err(fail("AssertionError: tossStack of no item"));
+        }
         self.click_into(slot, 0, 0, out)?;
         self.click_into(-999, 0, 0, out)?;
         out.push(Packet::CloseWindow(self.close()));
@@ -327,6 +330,11 @@ impl Inventory {
         destination: &str,
         out: &mut Vec<Packet>,
     ) -> Result<(), InvError> {
+        if self.inventory.slot(source).is_none() {
+            return Err(fail(
+                "Invalid item object in equip (item is null or typeof item is not object)",
+            ));
+        }
         let mut dest = self.dest_slot(destination)?;
         if source == dest {
             return Ok(());
