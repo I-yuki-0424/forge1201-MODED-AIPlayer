@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// The format version the recorder writes now (`hello.format`); this reader reads [`FORMATS`].
 pub const FORMAT: i64 = 2;
 /// The formats this reader reads: 1 (negative zero written as 0) and 2 (as `{"$f":"-0"}`, decoded by `Json::float`).
-pub const FORMATS: [i64; 2] = [1, 2];
+pub const FORMATS: [i64; 3] = [1, 2, 3];
 
 /// One packet: `in` (decoded by minecraft-protocol), `out` (serialized by it) or `bad` (inbound, the parser failed).
 #[derive(Clone, Debug, PartialEq)]
