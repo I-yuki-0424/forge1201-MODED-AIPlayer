@@ -18,7 +18,11 @@ for _ in $(seq 1 1200); do [ -S "$sock" ] && break; kill -0 "$hp" 2>/dev/null ||
 AIPBOT_SOCKET=$sock RCON_HOST=127.0.0.1 RCON_PORT=$port BOT_RUNTIME=rust MC_HOST=${MC_HOST:-sim} MC_PORT=${MC_PORT:-25565} \
   node --require "$here/scripts/bot/sim_clock.js" "$@"
 rc=$?
-# remote.js's stop() asks the host to stop; give it 10 s, then end it
+# remote.js's stop() asks the host to stop; a test that exits without it (container_b) leaves it running: ask it here (protocol v1 `stop`),
+# give it 10 s, then end it
+if kill -0 "$hp" 2>/dev/null && [ -S "$sock" ]; then
+  node -e 'const s = require("net").createConnection(process.argv[1]); s.on("connect", () => s.write(JSON.stringify({ v: 1, id: 1, m: "stop", a: {} }) + "\n")); s.on("data", () => s.end()); s.on("error", () => {});' "$sock"
+fi
 for _ in $(seq 1 100); do kill -0 "$hp" 2>/dev/null || break; sleep 0.1; done
 kill "$hp" 2>/dev/null
 wait "$hp" 2>/dev/null

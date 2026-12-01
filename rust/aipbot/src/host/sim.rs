@@ -721,7 +721,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     };
     let t0 = Instant::now();
     // the pace's base: wall time and tick it is measured from (moved forward when the loop fell behind)
-    let (mut base, mut tick0) = (Instant::now(), 0u64);
+    let (mut base, mut tick0, mut behind_s) = (Instant::now(), 0u64, 0.0f64);
     let mut last_report = Instant::now();
     while !pass.is_finished() {
         while let Ok((line, answer)) = rcon_rx.try_recv() {
@@ -732,6 +732,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             // a pace that fell behind (CPU) does not catch up in a burst (front.js: a late poll slows the game)
             let behind = base.elapsed().as_secs_f64() - (ls.counts.ticks - tick0) as f64 * 0.05 / k;
             if behind > 0.25 {
+                behind_s += behind;
                 (base, tick0) = (Instant::now(), ls.counts.ticks);
             }
             hold(pace, base, ls.counts.ticks - tick0);
@@ -740,7 +741,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             last_report = Instant::now();
             let (rss, cpu) = usage();
             println!(
-                "[host] sim t={:.0}s game={:.0}s bots={} rss={rss} kB cpu={cpu:.1} s passes={} rounds={} capped={}",
+                "[host] sim t={:.0}s game={:.0}s behind={behind_s:.1}s bots={} rss={rss} kB cpu={cpu:.1} s passes={} rounds={} capped={}",
                 t0.elapsed().as_secs_f64(),
                 ls.counts.ticks as f64 * 0.05,
                 ls.bots(),
@@ -758,7 +759,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     let (rss, cpu) = usage();
     let st = ls.front.stats;
     println!(
-        "[host] simulated: stopped after {:.0} s wall, {:.0} s game ({} ticks), rss {rss} kB, cpu {cpu:.1} s, packets in {} out {}, rcon {}, bad {}",
+        "[host] simulated: stopped after {:.0} s wall, {:.0} s game ({} ticks), behind its pace {behind_s:.1} s, rss {rss} kB, cpu {cpu:.1} s, packets in {} out {}, rcon {}, bad {}",
         t0.elapsed().as_secs_f64(),
         ls.counts.ticks as f64 * 0.05,
         ls.counts.ticks,

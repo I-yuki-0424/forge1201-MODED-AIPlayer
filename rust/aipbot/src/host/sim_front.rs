@@ -492,13 +492,12 @@ fn title_of(menu: &str) -> &'static str {
         _ => "container.chest",
     }
 }
-/// The uuid each player has (front/client.js) and each item entity (server.js entityUuid).
+/// A player's uuid: the offline-mode uuid of its name, as an offline server sends it and as the bot logged in with (front/client.js gave its
+/// fake clients made-up uuids and server.js used those; here the bot's own net picks the uuid, so the server follows it).
 fn player_uuid(name: &str) -> String {
-    let hex: String = name.bytes().map(|b| format!("{b:02x}")).collect();
-    let mut h = format!("{hex:0<12}");
-    h.truncate(12);
-    format!("00000000-0000-3000-8000-{h}")
+    crate::proto::json::uuid_str(crate::net::offline_uuid(name))
 }
+/// An item entity's uuid (server.js entityUuid).
 fn entity_uuid(id: i64) -> String {
     format!("00000000-0000-4000-8000-{:012x}", id as u32)
 }
@@ -1288,12 +1287,8 @@ mod tests {
     }
 
     #[test]
-    fn uuids_as_the_js_front_end() {
-        assert_eq!(player_uuid("Sea0"), "00000000-0000-3000-8000-536561300000");
-        assert_eq!(
-            player_uuid("LongerName"),
-            "00000000-0000-3000-8000-4c6f6e676572"
-        );
+    fn uuids_offline_players_and_js_items() {
+        assert_eq!(player_uuid("Notch"), "b50ad385-829d-3141-a216-7e7d7539ba7f");
         assert_eq!(entity_uuid(7), "00000000-0000-4000-8000-000000000007");
     }
 }
