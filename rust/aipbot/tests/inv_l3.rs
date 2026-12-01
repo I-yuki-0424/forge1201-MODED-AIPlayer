@@ -6,7 +6,7 @@
 
 use aipbot::client::inv::native::{diff, Menu};
 use aipbot::client::inv::ops::{Transfer, Win};
-use aipbot::client::inv::{item, InvError, Inventory, Item, ItemTable};
+use aipbot::client::inv::{contents, item, InvError, Inventory, Item, ItemTable};
 use aipbot::data::Registry;
 use aipbot::proto::json::b64_decode;
 use aipbot::proto::v767::{play_c, play_s, V767};
@@ -282,4 +282,172 @@ fn strategies_equal_mineflayer_on_the_native_click() {
     }
     assert!(n > 2000);
     eprintln!("strategies: {n} ops ({with_err} with an error), {packets} packets equal; {by_op:?}");
+}
+
+fn goals(j: &Json) -> Vec<contents::Goal> {
+    j.arr()
+        .iter()
+        .map(|g| contents::Goal {
+            slot: g.get("slot").int().unwrap_or(-1),
+            item: g.get("item").str().unwrap_or("").to_string(),
+            count: g.get("count").int().unwrap_or(0),
+            comp: g.get("comp").str().unwrap_or("").to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn contents_plans_equal_contents_js() {
+    let t = table();
+    let mut n = 0;
+    let mut clicks = 0;
+    for l in lines()
+        .iter()
+        .filter(|l| l.get("e").str() == Some("contents"))
+    {
+        let ty = l.get("type").str().unwrap_or("");
+        let mut m = Menu::new(ty).unwrap_or_else(|| panic!("layout {ty}"));
+        m.slots = l.get("slots").arr().iter().map(|j| stack(j, &t)).collect();
+        m.carried = stack(l.get("carried"), &t);
+        let goal = goals(l.get("goal"));
+        let exact = l.get("exact").bool().unwrap_or(false);
+        let p = contents::plan_clicks(&m, &goal, exact, &t);
+        let ctx = format!("contents #{n} {ty} goal {goal:?} exact {exact}");
+        let wc: Vec<(i64, i64, i64)> = l
+            .get("clicks")
+            .arr()
+            .iter()
+            .map(|c| {
+                (
+                    c.at(0).int().unwrap_or(0),
+                    c.at(1).int().unwrap_or(0),
+                    c.at(2).int().unwrap_or(0),
+                )
+            })
+            .collect();
+        assert_eq!(p.clicks, wc, "{ctx}: clicks");
+        let we: Vec<String> = l.get("end").arr().iter().map(encj).collect();
+        assert_eq!(
+            p.menu.slots.iter().map(enc).collect::<Vec<_>>(),
+            we,
+            "{ctx}: end state"
+        );
+        assert_eq!(
+            enc(&p.menu.carried),
+            encj(l.get("endCarried")),
+            "{ctx}: end carried"
+        );
+        assert_eq!(
+            p.no_room,
+            l.get("noRoom").bool().unwrap_or(false),
+            "{ctx}: noRoom"
+        );
+        let wm: Vec<(String, i64, Option<String>)> = l
+            .get("missing")
+            .arr()
+            .iter()
+            .map(|x| {
+                (
+                    x.get("item").str().unwrap_or("").to_string(),
+                    x.get("need").int().unwrap_or(0),
+                    x.get("why").str().map(str::to_string),
+                )
+            })
+            .collect();
+        let mm: Vec<(String, i64, Option<String>)> = p
+            .missing
+            .iter()
+            .map(|x| (x.item.clone(), x.need, x.why.map(str::to_string)))
+            .collect();
+        assert_eq!(mm, wm, "{ctx}: missing");
+        let wcmp: Vec<contents::Diff> = l
+            .get("compare")
+            .arr()
+            .iter()
+            .map(|d| {
+                let w = d.get("want");
+                let h = d.get("have");
+                (
+                    d.get("slot").int().unwrap_or(-1),
+                    w.get("item")
+                        .str()
+                        .map(|i| (i.to_string(), w.get("count").int().unwrap_or(0))),
+                    h.get("item").str().map(|i| {
+                        (
+                            i.to_string(),
+                            h.get("count").int().unwrap_or(0),
+                            h.get("comp").str().unwrap_or("").to_string(),
+                        )
+                    }),
+                )
+            })
+            .collect();
+        assert_eq!(
+            contents::compare(&p.menu, &goal, exact),
+            wcmp,
+            "{ctx}: compare"
+        );
+        clicks += p.clicks.len();
+        n += 1;
+    }
+    assert!(n >= 500);
+    eprintln!("contents: {n} plans, {clicks} planned clicks equal");
+}
+
+#[test]
+fn signals_equal_contents_js() {
+    let t = table();
+    let l = lines()
+        .into_iter()
+        .find(|l| l.get("e").str() == Some("signal"))
+        .expect("signal record");
+    let mut n = 0;
+    for s in l.get("sig").arr() {
+        let rows: Vec<(String, i64)> = s
+            .at(0)
+            .arr()
+            .iter()
+            .map(|r| {
+                (
+                    r.at(0).str().unwrap_or("").to_string(),
+                    r.at(1).int().unwrap_or(0),
+                )
+            })
+            .collect();
+        let rr: Vec<(&str, i64)> = rows.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+        let size = s.at(1).int().unwrap_or(1) as usize;
+        assert_eq!(
+            contents::signal_of(&rr, size, |it| t.max_stack(it)),
+            s.at(2).int().unwrap_or(-1),
+            "signal of {rows:?} in {size}"
+        );
+        n += 1;
+    }
+    for c in l.get("cfs").arr() {
+        let (size, ms, st) = (
+            c.at(0).int().unwrap_or(0) as usize,
+            c.at(1).int().unwrap_or(0),
+            c.at(2).int().unwrap_or(0),
+        );
+        let r = contents::contents_for_signal(size, "dirt", ms, st);
+        match (c.at(3).str(), r) {
+            (Some(msg), Err(e)) => assert_eq!(e, msg),
+            (None, Ok(v)) => {
+                let w: Vec<(i64, i64)> = c
+                    .at(3)
+                    .arr()
+                    .iter()
+                    .map(|x| (x.at(0).int().unwrap_or(-1), x.at(1).int().unwrap_or(-1)))
+                    .collect();
+                assert_eq!(
+                    v.iter().map(|g| (g.slot, g.count)).collect::<Vec<_>>(),
+                    w,
+                    "contentsForSignal {size} {ms} {st}"
+                );
+            }
+            (w, r) => panic!("contentsForSignal {size} {ms} {st}: JS {w:?}, mine {r:?}"),
+        }
+        n += 1;
+    }
+    eprintln!("signals: {n} equal");
 }

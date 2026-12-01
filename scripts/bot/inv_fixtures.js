@@ -88,6 +88,38 @@ for (let n = 0; n < 1500; n++) {
     put(rec);
 }
 
+// ---- contents: contents.js planClicks / compare on random containers, signalOf, contentsForSignal ---------------------------------------
+{
+    const C = require('../../src/native/inventory/contents');
+    const CT = ['generic_9x3', 'generic_9x1', 'generic_9x6', 'hopper', 'generic_3x3', 'shulker_box'];
+    const GN = ['dirt', 'cobblestone', 'oak_log', 'torch', 'ender_pearl', 'bucket', 'white_shulker_box', 'iron_boots', 'coal'];
+    for (let n = 0; n < 600; n++) {
+        const type = pick(CT), m = new M.Menu(type, items, [], { rust: false }), cf = rnd(), pf = rnd();
+        const mk = () => { const s = items.stack(pick(GN), 1, pick(['', '', '', '[{"a":1}]'])); s.count = 1 + ri(items.maxStack(s)); return s; };
+        for (let i = 0; i < m.size; i++) m.slots[i] = (i < m.L.n ? rnd() < cf : rnd() < pf) ? mk() : null;
+        if (rnd() < 0.15) m.carried = mk();
+        const goal = [];
+        for (let k = ri(6); k > 0; k--) goal.push({ slot: rnd() < 0.05 ? m.L.n + ri(3) : ri(m.L.n), item: pick(GN), count: 1 + ri(70), comp: rnd() < 0.15 ? '[{"a":1}]' : '' });
+        const exact = rnd() < 0.5;
+        const r = C.planClicks(m, goal, { exact });
+        put({ e: 'contents', type, slots: m.slots.map(enc), carried: enc(m.carried), goal, exact, clicks: r.clicks, end: r.menu.slots.map(enc),
+            endCarried: enc(r.menu.carried), missing: r.missing, noRoom: r.noRoom, compare: C.compare(r.menu, goal, { exact }) });
+    }
+    const sig = [];
+    for (let n = 0; n < 400; n++) {
+        const size = pick([1, 5, 9, 27, 54]), rows = [];
+        for (let i = 0; i < size; i++) if (rnd() < 0.5) rows.push({ item: pick(GN), count: 1 + ri(64) });
+        sig.push([rows.map((r) => [r.item, r.count]), size, C.signalOf(rows, size, (it) => items.maxStack({ name: it, count: 1 }))]);
+    }
+    const cfs = [];
+    for (const size of [1, 5, 9, 27, 54]) for (const ms of [1, 16, 64]) for (let st = -1; st <= 16; st++) {
+        let r;
+        try { r = C.contentsForSignal({ size, item: 'dirt', maxStack: ms, strength: st }).map((c) => [c.slot, c.count]); } catch (e) { r = String(e.message); }
+        cfs.push([size, ms, st, r]);
+    }
+    put({ e: 'signal', sig, cfs });
+}
+
 // ---- op: mineflayer's strategies on the native click, on a fake bot fed real packets -------------------------------------------------------
 const serC = mc.createSerializer({ state: 'play', isServer: true, version: VERSION });
 const desC = mc.createDeserializer({ state: 'play', isServer: false, version: VERSION, noErrorLogging: true });

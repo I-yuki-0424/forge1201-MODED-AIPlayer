@@ -9,6 +9,7 @@
 //! [`Inventory::click`], [`Inventory::select`], [`Inventory::close`], the body's Q / F keys, and the strategies in [`ops`]
 //! (transfer, deposit, withdraw, putAway, moveSlotItem, equip, unequip, toss, tossStack).
 
+pub mod contents;
 pub mod item;
 pub mod native;
 pub mod ops;
