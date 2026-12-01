@@ -183,6 +183,37 @@ pub fn quote(s: &str, o: &mut String) {
     o.push('"');
 }
 
+/// Number::toString's tie rule: when the last digit could be one lower or higher with the same round trip and both are exactly as close to
+/// the value (its exact decimal expansion has a 5 right after them and nothing else), the even one is chosen (Rust picks the upper).
+fn even_tie(digits: &mut String, ax: f64, n: i32) {
+    let k = digits.len();
+    let Some(last) = digits.as_bytes().last().map(|b| b - b'0') else {
+        return;
+    };
+    let parse = |d: &str| format!("0.{d}e{n}").parse::<f64>().ok();
+    for alt in [last.checked_sub(1), (last < 9).then_some(last + 1)]
+        .into_iter()
+        .flatten()
+    {
+        if alt == 0 || (alt % 2 != 0) {
+            continue;
+        }
+        let mut cand = digits[..k - 1].to_string();
+        cand.push((b'0' + alt) as char);
+        if parse(&cand) != Some(ax) {
+            continue;
+        }
+        // exact expansion: the digit after the k kept ones is 5 and every later one 0
+        let ex = format!("{:.*e}", k + 1100, ax);
+        let (m, _) = ex.split_once('e').unwrap_or((&ex, "0"));
+        let all: Vec<u8> = m.bytes().filter(|c| *c != b'.').collect();
+        if all.get(k) == Some(&b'5') && all[k + 1..].iter().all(|&c| c == b'0') {
+            *digits = cand;
+        }
+        return;
+    }
+}
+
 /// `String(x)` of a finite number (Number::toString, radix 10): the shortest digits that round-trip, plain between 1e-7 and 1e21, else
 /// with an exponent (`1e-7`, `1.5e+21`); -0 is "0".
 pub fn number(x: f64) -> String {
@@ -201,9 +232,10 @@ pub fn number(x: f64) -> String {
     // Rust's `{:e}` is the shortest round-trip form too: "d.ddde-7"
     let e = format!("{:e}", x.abs());
     let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
+    let mut digits: String = mant.chars().filter(|c| *c != '.').collect();
     let k = digits.len() as i32;
     let n = exp.parse::<i32>().unwrap_or(0) + 1;
+    even_tie(&mut digits, x.abs(), n);
     let mut o = String::new();
     if x < 0.0 {
         o.push('-');

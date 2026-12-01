@@ -6,10 +6,19 @@
 //! - [`spec`] (action_spec.js), [`goal`] (goal.js), [`observation`] (observation.js, mineflayer's crosshair)
 //! - [`space`] (skill_space.js: the K candidates and the skill-level observation; the experts build on it), [`reward`] (crafter_reward.js)
 
+pub mod board;
+pub mod channel;
+pub mod controls;
+pub mod damage;
+pub mod drive;
+pub mod events;
 pub mod goal;
 pub mod js;
 pub mod observation;
+pub mod progress;
+pub mod rcon;
 pub mod reward;
+pub mod run_env;
 pub mod sha256;
 pub mod space;
 pub mod spec;
