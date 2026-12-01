@@ -29,6 +29,12 @@ pub const W_SOLID: u64 = 1 << 36; //       kindOf 'solid'
 pub const W_PARTIAL: u64 = 1 << 37; //     kindOf 'partial'
 pub const W_INTERACTIVE: u64 = 1 << 38;
 pub const NAV_FALLING: u64 = 1 << 39;
+// nav (src/nav/rust.js): world.js `kindOf` as a 3-bit code in 40..42 (0 partial, 1 air, 2 solid, 3 water, 4 climb, 5 liquid, 6 danger, 7 vine: climb, or air for a bot with
+// `__noVines`), so that a state with no bits (unknown to the registry) is `partial` as in JS; and seesSky's name test.
+pub const NAV_K0: u64 = 1 << 40;
+pub const NAV_K1: u64 = 1 << 41;
+pub const NAV_K2: u64 = 1 << 42;
+pub const NAV_NOSKY: u64 = 1 << 43; //     air-kind block whose name blocks the sky (/leaves|water|cobweb/)
 
 // --- physics / dig (48..56): src/native/physics/blocks.js describe (contributor src/native/physics/core.js)
 pub const PH_CLIMBABLE: u64 = 1 << 48; //  CLIMBABLE
@@ -72,6 +78,10 @@ pub const NAMES: &[(&str, u64)] = &[
     ("PH_LAVA", PH_LAVA),
     ("PH_FALLING", PH_FALLING),
     ("PH_SPEED_WATER", PH_SPEED_WATER),
+    ("NAV_K0", NAV_K0),
+    ("NAV_K1", NAV_K1),
+    ("NAV_K2", NAV_K2),
+    ("NAV_NOSKY", NAV_NOSKY),
 ];
 
 /// Number columns per state (f64). 0 and 1 are common; each module owns two.

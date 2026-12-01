@@ -100,3 +100,5 @@ equal (`Object.is`) on the 19 golden traces (911 ticks) and on 24 000 random tic
 1.21.5 feature sets; the sine table equal in all 65 536 entries; `test_native_physics_pure.js` passes with `CORE_RUST=1` (2 611 Rust ticks, 0 fallbacks).
 Time per tick (node 20, the same world served as shared Blocks to JS and as state ids to Rust): JS 79 us, Rust 14 us (x5.9); on flat ground Rust 6.5 us,
 of which about 3 us is the crossing (pack, 46 `host_state` calls, unpack): the world mirror (section 5) removes the host calls.
+- **nav** (2026-12-01): `rust/aipcore/src/nav.rs`, switch inside `src/nav/plan.js` `searchSteps` (details: docs/implemented/NAV-v1.md). Exactly the JS result on 1400 generated searches (1.3 million expansions); the same searches take
+  JS 75 s, Rust 11 s (6.9x, the Rust figure including the world reads through the JS chunk store).

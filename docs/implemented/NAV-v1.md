@@ -46,3 +46,18 @@ The router now reads an instruction's preconditions from the state **before** th
 
 On the T26 worlds (docs/implemented/TEST-WORLDS-T26.md). Smoke on one world (not evidence): move_a at 150 blocks 4/4; move_b from a cave 112 levels deep: surface in 350 s by a dug staircase.
 Suites: see the results table of TEST-WORLDS-T26.md.
+
+## The Rust search (TASK-20261201-086, `rust/aipcore/src/nav.rs`, `src/nav/rust.js`)
+
+`searchSteps` (and with it `search`, `searchAsync`, `plan`, `planAsync`) runs in the wasm core when `core.enabled('nav', bot)` (`CORE_RUST=1` / `CORE_RUST_NAV=1`, default off), the world is a real bot world (`fromBot` with
+state ids; it now carries `w.bot`, `w.noVines`), the goal came from `cellGoal` / `surfaceGoal` (they carry a `spec`) and a custom `score` is labelled `score.nav = {y0}` (go.js does). Anything else, and any trap or exception
+inside the Rust call, runs the JS version (`jsSteps`, the oracle; `rust.stats.traps` counts them). The result is identical: same path, moves, dug and placed cells, rounded costs, `expanded`, `partial`.
+
+- The Heap is the JS Heap's sift literally; moves come in the JS order with the same float operations; `Math.hypot` is V8's algorithm; a stale heap entry is expanded when popped, as in JS.
+- World kinds (world.js `kindOf`) are three flag bits `NAV_K0..2` per state computed in JS from `kindOf` itself (code 0 = partial, so a state the registry does not know is `partial` as in JS; code 7 = vine,
+  air for a `__noVines` bot), `NAV_NOSKY` is `SKY_BLOCK` (seesSky), `NAV_FALLING` is `FALLING`. The rules of the caller (`o.dig` by state id, `protectedCell`, `keep`, `isTemp`, `avoidFloor`) are `host_rule`
+  kinds, asked once per cell and slice.
+- The slicing contract is kept: a search is a handle run per slice of `slice` expansions (`nav_step` returns the expansions when it yields, the generator yields them, `searchAsync` hands the event loop a turn and
+  counts `stats.cpuMs` as before). The world is read afresh in each slice, as JS reads it live after a yield; within a slice cells are read once (16^3 tiles with an epoch tag).
+- `tests/test_core_nav_pure.js`: generated 1.21.1 worlds (caves, water, lava, falling blocks, ladders, vines, leaves, partial blocks), random starts, goals, packs, protected cells, keep, temp blocks, avoided floors,
+  noPlace/noDig, block limits, drops, slices: Rust equals JS exactly (1400 cases, 1.3 million expansions, run once; the suite runs 360), 6-7 times faster on the same searches.

@@ -173,8 +173,23 @@ function moves(V0, n, o) {
  * Search from `start` for a node that satisfies `goal.is(node)`, guided by `goal.h(node)`. `o`: { dig(name) -> hardness-like cost or null, protectedCell(x, y, z), noPlace, noDig,
  * maxNodes (default 16000), slice (yield every n expansions), score(node) (which expanded node is the best partial end: default the lowest h), radius (across from the start) }.
  * Returns { path: [{x, y, z, kind, move, dig, place}] (start first), partial, expanded } or null when the start is no node.
+ * The Rust core runs it when core.enabled('nav', bot) and the world is a real bot world (src/nav/rust.js); a trap there falls back to `jsSteps` (docs/proposed/CORE-RUST-v1.md).
  */
 function* searchSteps(w, start, goal, o = {}) {
+    const R = require('./rust');
+    if (R.eligible(w, start, goal, o)) {
+        const it = R.steps(w, start, goal, o);
+        for (;;) {
+            let r;
+            try { r = it.next(); } catch (e) { R.trapped(e); break; }
+            if (r.done) return r.value;
+            yield r.value;
+        }
+    }
+    return yield* jsSteps(w, start, goal, o);
+}
+
+function* jsSteps(w, start, goal, o = {}) {
     const V = view(w, o), maxNodes = o.maxNodes || 16000, slice = o.slice || 700, R = o.radius || 96, W = o.weight || 1.5;          // weighted A*: a way within 1.5 x the cheapest, found in a fraction of the cells (a tunnel costs ~4 a block, the estimate 1)
     const k0 = nodeKindOf(V, start.x, start.y, start.z, !!start.placed) || (solid(V, start.x, start.y - 1, start.z) || start.ground ? 'stand' : null);
     if (!k0) return null;
@@ -238,6 +253,8 @@ function plan(w, start, goal, o = {}) {
     return all;
 }
 
+const SKY_BLOCK = /leaves|water|cobweb/;          // an air-kind block with such a name does not let the sky through (seesSky; the Rust core gets it as a flag bit)
+
 /** Every cell from (x, y + 1, z) to the top of the column lets the sky through (air, plants, glass), read from the loaded chunk: the server's can_see_sky as far as the bot can know it. */
 function seesSky(w, x, y, z, top = 319) {
     for (let yy = y + 1; yy <= top; yy++) {
@@ -245,7 +262,7 @@ function seesSky(w, x, y, z, top = 319) {
         if (k === 'unknown') return yy > y + 1;
         if (k !== 'air') return false;
         const n = String((w.nameAt && w.nameAt(x, yy, z)) || '');
-        if (/leaves|water|cobweb/.test(n)) return false;
+        if (SKY_BLOCK.test(n)) return false;
     }
     return true;
 }
@@ -254,6 +271,7 @@ function seesSky(w, x, y, z, top = 319) {
 function cellGoal(t, { near = 1, nearY = 1 } = {}) {
     const hasY = Number.isInteger(t.y);
     return {
+        spec: { type: 'cell', tx: t.x, ty: hasY ? t.y : NaN, tz: t.z, near, nearY },          // what the Rust core needs to run the same goal (src/nav/rust.js)
         is: (n) => Math.abs(n.x - t.x) <= near && Math.abs(n.z - t.z) <= near && (!hasY || Math.abs(n.y - t.y) <= nearY) && n.kind !== 'climb',
         h: (n) => Math.max(0, Math.hypot(n.x - t.x, n.z - t.z) - near) + (hasY ? Math.max(0, Math.abs(n.y - t.y) - nearY) + 3 * Math.max(0, t.y - n.y - nearY) : 0),          // a level up costs more than a level down (a pillar, a step): the search goes up first and does not fan out over the whole deck
     };
@@ -266,7 +284,7 @@ function skyLevel(w, x, y, z, top = 319) {
 /** The surface goal. The estimate weighs a level 9 (x 1.5 = what a level dug up through rock costs, ~12.5; walked up it is about 1.3): inflated on purpose, so that the search goes up, not round. */
 function surfaceGoal(w, from) {
     const S = from.surfaceY || skyLevel(w, from.x, from.y, from.z) || from.y + 16;
-    return { is: (n) => n.kind === 'stand' && seesSky(w, n.x, n.y, n.z), h: (n) => Math.max(0, S - n.y) * 9 };
+    return { spec: { type: 'surface', S }, is: (n) => n.kind === 'stand' && seesSky(w, n.x, n.y, n.z), h: (n) => Math.max(0, S - n.y) * 9 };
 }
 
-module.exports = { plan, planAsync, search, searchAsync, searchSteps, moves, view, cellGoal, surfaceGoal, seesSky, skyLevel, nodeKindOf, PILLAR, BRIDGE, DESCEND, MAX_DROP, FALLING };
+module.exports = { plan, planAsync, search, searchAsync, searchSteps, moves, view, cellGoal, surfaceGoal, seesSky, skyLevel, nodeKindOf, PILLAR, BRIDGE, DESCEND, MAX_DROP, FALLING, SKY_BLOCK };
