@@ -36,6 +36,12 @@ pub const NAV_K1: u64 = 1 << 41;
 pub const NAV_K2: u64 = 1 << 42;
 pub const NAV_NOSKY: u64 = 1 << 43; //     air-kind block whose name blocks the sky (/leaves|water|cobweb/)
 
+// --- route / stack (44..48): the walking kinds src/skills/world.js `kindOf` gives a state (the routers read cells by kind), and its INTERACTIVE rule
+pub const R_PASS: u64 = 1 << 44; //        kind 'air' or 'climb': a body passes through
+pub const R_SOLID: u64 = 1 << 45; //       kind 'solid'
+pub const R_WATER: u64 = 1 << 46; //       kind 'water'
+pub const R_INTERACTIVE: u64 = 1 << 47; // isInteractive(name)
+
 // --- physics / dig (48..56): src/native/physics/blocks.js describe (contributor src/native/physics/core.js)
 pub const PH_CLIMBABLE: u64 = 1 << 48; //  CLIMBABLE
 pub const PH_FENCE_LIKE: u64 = 1 << 49; // fenceLike (getOnPos keeps the cell)
@@ -45,14 +51,7 @@ pub const PH_FLUID: u64 = 1 << 52; //      holds a fluid (water, lava, bubble co
 pub const PH_LAVA: u64 = 1 << 53; //       that fluid is lava
 pub const PH_FALLING: u64 = 1 << 54; //    that fluid is falling (level >= 8)
 pub const PH_SPEED_WATER: u64 = 1 << 55; // name water or bubble_column (getBlockSpeedFactor stops at the feet)
-                                         // --- spare (56..64)
-// --- route / stack (44..48): the walking kinds src/skills/world.js `kindOf` gives a state (the routers read cells by kind), and its INTERACTIVE rule
-pub const R_PASS: u64 = 1 << 44; //        kind 'air' or 'climb': a body passes through
-pub const R_SOLID: u64 = 1 << 45; //       kind 'solid'
-pub const R_WATER: u64 = 1 << 46; //       kind 'water'
-pub const R_INTERACTIVE: u64 = 1 << 47; // isInteractive(name)
 
-// --- physics / dig (48..56)
 // --- spare (56..64)
 
 /// Every named bit with its JS name, for the agreement test.

@@ -60,6 +60,17 @@ function shapesOf(block) {
     return [];
 }
 
+/**
+ * The Rust core's per-state bits for the planner (src/core/table.js contribute): the kind of a state is `kindOf`'s own answer, so the name rules stay here; air is the absence of a bit
+ * (with the common EMPTY_BOX), a vine also marks N.WALK0 for `bot.__noVines` (vines are air for that bot).
+ */
+function coreBits(b, set, num) {
+    const { BIT, N } = require('../core/flags');
+    const bit = { danger: 'W_DANGER', water: 'W_WATER', climb: 'W_CLIMB', liquid: 'W_LIQUID', solid: 'W_SOLID', partial: 'W_PARTIAL' }[kindOf(b)];
+    if (bit) set(BIT[bit]);
+    if (b.name === 'vine') num(N.WALK0, 1);
+}
+
 const isInteractive = (name) => INTERACTIVE.test(name || '');
 
 /**
@@ -107,7 +118,7 @@ function fromBot(bot) {
             lp.x = x & 15; lp.y = y; lp.z = z & 15;
             return col.getBlockStateId(lp);
         };
-        w = { blockAt, sid, info,
+        w = { blockAt, sid, info, bot, noVines,
             kindAt: (x, y, z) => { const s = sid(x, y, z); return s < 0 ? 'unknown' : info(s).kind; },
             shapesAt: (x, y, z) => { const s = sid(x, y, z); return s < 0 ? [] : info(s).shapes; },
             nameAt: (x, y, z) => { const s = sid(x, y, z); return s < 0 ? null : info(s).name; } };
@@ -177,4 +188,4 @@ function swimmable(w, x, y, z) {
 /** Feet in a ladder/vine cell with the head free: the player can hang there (holding jump climbs, nothing held slides down). */
 const climbable = (w, x, y, z) => w.kindAt(x, y, z) === 'climb' && passable(w.kindAt(x, y + 1, z));
 
-module.exports = { kindOf, shapesOf, isInteractive, fromBot, findStates, standable, swimmable, climbable, passable, DANGER, WATER, CLIMB };
+module.exports = { kindOf, shapesOf, isInteractive, coreBits, fromBot, findStates, standable, swimmable, climbable, passable, DANGER, WATER, CLIMB };

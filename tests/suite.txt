@@ -112,3 +112,4 @@ tests/test_core_physics_pure.js
 tests/test_core_nav_pure.js
 tests/test_core_route_pure.js
 tests/test_core_stack_pure.js
+tests/test_core_walk_pure.js
