@@ -13,7 +13,7 @@ const onceOr = (em, ev, ms) => Promise.race([once(em, ev), sleep(ms)]);
 
 function install(bot, opts = {}) {
     if (bot.__nativeInventory) return bot.__nativeInventory;
-    const nw = bot.__nativeWindows || new W.Windows(bot.registry, (name, params) => bot._client.write(name, params), opts).attach(bot._client);
+    const nw = bot.__nativeWindows || new W.Windows(bot.registry, (name, params) => bot._client.write(name, params), { bot, ...opts }).attach(bot._client);
     bot.__nativeWindows = nw;
     const orig = { clickWindow: bot.clickWindow, transfer: bot.transfer, putAway: bot.putAway, moveSlotItem: bot.moveSlotItem, putSelectedItemRange: bot.putSelectedItemRange, openBlock: bot.openBlock };
     const toItem = (s) => nw.items.toWire(s);
