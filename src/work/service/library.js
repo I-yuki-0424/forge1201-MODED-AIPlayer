@@ -57,15 +57,22 @@ class LibraryPart {
     }
     /** A box of cells as `{palette, runs}` (region.js: the host's `blocks`); each cell from the first online bot that has it. */
     async blocks(box, o = {}) {
-        const R = require('./region'), b = R.checkBox(box), bots = this._worldBots(R.checkScope(o)), { Vec3 } = require('vec3'), v = new Vec3(0, 0, 0), cell = { key: undefined, name: '', blk: null };
+        const R = require('./region'), b = R.checkBox(box), bots = this._worldBots(R.checkScope(o)), { Vec3 } = require('vec3'), v = new Vec3(0, 0, 0), cell = { key: undefined, name: '', blk: null, sid: -1, reg: null };
+        const fast = bots.map((rec) => R.fastWorld(rec.bot));          // a bot with a real world is read by state id (see region.js fastWorld), any other (a test's fake) through blockAt
         return R.encodeBlocks(b, (x, y, z) => {
-            v.x = x; v.y = y; v.z = z;
-            for (const rec of bots) {
-                let blk = null; try { blk = rec.bot.blockAt(v, false); } catch (_) { /* not loaded for this bot */ }
+            for (let i = 0; i < bots.length; i++) {
+                const f = fast[i];
+                if (f) {
+                    const sid = f.sid(x, y, z); if (sid < 0) continue;
+                    const def = f.reg.blocksByStateId[sid];
+                    if (def) { cell.key = sid; cell.name = def.name; cell.blk = null; cell.sid = sid; cell.reg = f.reg; return cell; }
+                }
+                v.x = x; v.y = y; v.z = z;
+                let blk = null; try { blk = bots[i].bot.blockAt(v, false); } catch (_) { /* not loaded for this bot */ }
                 if (blk) { cell.key = typeof blk.stateId === 'number' ? blk.stateId : undefined; cell.name = blk.name; cell.blk = blk; return cell; }
             }
             return null;
-        }, (c) => !!(c.blk.getProperties && c.blk.getProperties().waterlogged === true));
+        }, (c) => (c.blk ? !!(c.blk.getProperties && c.blk.getProperties().waterlogged === true) : R.waterloggedState(c.reg, c.sid)));
     }
 
     _loadScripts() {

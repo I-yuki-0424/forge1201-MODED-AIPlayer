@@ -63,6 +63,34 @@ function encodeBlocks(b, cellAt, wlOf = (c) => !!c.waterlogged) {
     return { palette, runs };
 }
 
+/**
+ * A fast reader of one JS bot's chunks (a column looked up once per run of cells, the state id read from it: 27 ns a cell where `bot.blockAt` builds a Block, 1.5 us): `sid(x, y, z)` -> the block
+ * state id, -1 when the chunk is not loaded (`bot.blockAt` says null there, `world.getBlockStateId` says 0, so the column is asked). null when the bot has no usable world or registry:
+ * the caller falls back to `blockAt`. The answers equal `blockAt`'s (tests/test_t26_reads_pure.js; the live cross-check, READS_CROSSCHECK=1).
+ */
+function fastWorld(bot) {
+    const w = bot && bot.world, reg = bot && bot.registry;
+    if (!w || typeof w.getColumnAt !== 'function' || !reg || !reg.blocksByStateId) return null;
+    const { Vec3 } = require('vec3'), p = new Vec3(0, 0, 0), q = new Vec3(0, 0, 0);
+    let cx = NaN, cz = NaN, col = null;
+    return {
+        reg,
+        sid(x, y, z) {
+            if ((x >> 4) !== cx || (z >> 4) !== cz) { cx = x >> 4; cz = z >> 4; p.x = x; p.y = y; p.z = z; col = w.getColumnAt(p) || null; }
+            if (!col) return -1;
+            q.x = x & 15; q.y = y; q.z = z & 15;
+            return col.getBlockStateId(q);
+        },
+    };
+}
+const BLOCKS = new WeakMap();
+/** Is the state waterlogged (prismarine-block's property read, by registry)? */
+function waterloggedState(reg, sid) {
+    let B = BLOCKS.get(reg); if (!B) { B = require('prismarine-block')(reg); BLOCKS.set(reg, B); }
+    const b = B.fromStateId(sid, 0);
+    return !!(b && b.getProperties && b.getProperties().waterlogged === true);
+}
+
 /** A block as the tests read it from a Region: name, boundingBox ('block' | 'empty', by name, as prismarine's registry says) and getProperties() (waterlogged only). */
 class RegionBlock {
     constructor(text, boundingOf) {
@@ -144,4 +172,4 @@ async function readRegion(svc, box, opts = {}) {
     return new Region(b, slabs, wx, wz);
 }
 
-module.exports = { MAX_CELLS, MAX_Y, DIMS, checkBox, checkDim, checkScope, scopeArgs, encodeBlocks, readRegion, Region, RegionBlock, Slab, slabWidths };
+module.exports = { fastWorld, waterloggedState, MAX_CELLS, MAX_Y, DIMS, checkBox, checkDim, checkScope, scopeArgs, encodeBlocks, readRegion, Region, RegionBlock, Slab, slabWidths };

@@ -150,6 +150,31 @@ function fakeHost(sock, world, dimOfWorld = 'overworld') {
         await rsvc.stop(); H.server.close();
     });
 
+    await test('the fast read (a column once, the state id) = bot.blockAt on a REAL chunk world: names, waterlogged, unloaded columns, above and below the sections, two bots', async () => {
+        const reg = require('prismarine-registry')('1.21.1'), Chunk = require('prismarine-chunk')(reg), World = require('prismarine-world')('1.21.1'), PBlock = require('prismarine-block')(reg);
+        const world = new World(null), names = ['stone', 'dirt', 'water', 'lava', 'glass', 'cave_air', 'pumpkin', 'oak_stairs', 'oak_slab'], states = [];
+        for (const n of names) states.push(reg.blocksByName[n].defaultState);
+        states.push(PBlock.fromProperties('oak_slab', { type: 'bottom', waterlogged: true }, 0).stateId, PBlock.fromProperties('oak_stairs', { facing: 'north', waterlogged: true }, 0).stateId, PBlock.fromProperties('oak_slab', { type: 'top', waterlogged: false }, 0).stateId);
+        for (const [cx, cz] of [[0, 0], [1, 0], [-1, -1], [0, 1]]) {
+            const col = new Chunk(); for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) for (let y = -64; y < 100; y++) col.setBlockStateId(new Vec3(x, y, z), states[(x * 7 + y * 3 + z * 5 + cx + cz * 2 + 100) % states.length]);
+            await world.setColumn(cx, cz, col);
+        }
+        const mk = (name, withWorld) => ({ username: name, game: { dimension: 'minecraft:overworld' }, ...(withWorld ? { world: world.sync, registry: reg } : {}), blockAt(v) { return world.sync.getBlock(v); } });
+        const fastSvc = jsService([mk('Fastbot', true)]), slowSvc = jsService([mk('Slowbot', false)]);
+        const box = { x0: -20, x1: 40, y0: -70, y1: 110, z0: -20, z1: 30 };          // loaded and unloaded columns, under and above the sections
+        const F = await region(fastSvc, box, { boundingOf: bbOf }), Sl = await region(slowSvc, box, { boundingOf: bbOf });
+        let n = 0, unl = 0, wl = 0;
+        for (let x = box.x0; x <= box.x1; x++) for (let z = box.z0; z <= box.z1; z++) for (let y = box.y0; y <= box.y1; y++) {
+            const a = F.at(x, y, z), b = Sl.at(x, y, z); n++; assert.strictEqual(a && a.name, b && b.name, `${x},${y},${z}`); assert.strictEqual(!!a && a.getProperties().waterlogged === true, !!b && b.getProperties().waterlogged === true, `wl ${x},${y},${z}`);
+            const blk = world.sync.getBlock(new Vec3(x, y, z)); assert.strictEqual(a && a.name, blk && blk.name, 'the bot blockAt'); if (!a) unl++; else if (a.getProperties().waterlogged) wl++;
+        }
+        assert.ok(unl > 0 && wl > 0 && n > 100000, `${n} cells, ${unl} unloaded, ${wl} waterlogged`);
+        const sub = { x0: -10, x1: 20, y0: -70, y1: 110, z0: -5, z1: 10 }; assert.deepStrictEqual(await fastSvc.blocks(sub), await slowSvc.blocks(sub), 'the same replies, run for run');
+        // two bots: the second's column answers where the first has none; scoped by name
+        const two = jsService([mk('Firstbot', false), mk('Fastbot2', true)]); assert.deepStrictEqual(await two.blocks({ x0: 0, x1: 3, y0: 0, y1: 3, z0: 0, z1: 3 }), await fastSvc.blocks({ x0: 0, x1: 3, y0: 0, y1: 3, z0: 0, z1: 3 }));
+        assert.deepStrictEqual(await two.blocks({ x0: 0, x1: 3, y0: 0, y1: 3, z0: 0, z1: 3 }, { bot: 'Fastbot2' }), await fastSvc.blocks({ x0: 0, x1: 3, y0: 0, y1: 3, z0: 0, z1: 3 }));
+    });
+
     await test('findCave: the awaiting finder returns the very cave the bot.blockAt version found, on generated worlds (and finds one on most)', async () => {
         // the finder as it was in move_b.js before TASK-20261201-087: bot.blockAt, no awaits (kept here as the reference)
         const AIRY = (b) => !!b && (b.name === 'air' || b.name === 'cave_air');
