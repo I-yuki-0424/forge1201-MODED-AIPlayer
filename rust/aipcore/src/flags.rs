@@ -31,7 +31,17 @@ pub const W_INTERACTIVE: u64 = 1 << 38;
 pub const NAV_FALLING: u64 = 1 << 39;
 
 // --- physics / dig (48..56)
-// --- spare (56..64)
+// --- dig (56..64): the block's material and harvest-tool set as small indices assigned per registry in JS (src/core/dig.js): 4 bits each, 15 = did not fit.
+pub const DIG_MAT0: u64 = 1 << 56;
+pub const DIG_MAT1: u64 = 1 << 57;
+pub const DIG_MAT2: u64 = 1 << 58;
+pub const DIG_MAT3: u64 = 1 << 59;
+pub const DIG_MAT_SHIFT: u32 = 56;
+pub const DIG_HAR0: u64 = 1 << 60;
+pub const DIG_HAR1: u64 = 1 << 61;
+pub const DIG_HAR2: u64 = 1 << 62;
+pub const DIG_HAR3: u64 = 1 << 63;
+pub const DIG_HAR_SHIFT: u32 = 60;
 
 /// Every named bit with its JS name, for the agreement test.
 pub const NAMES: &[(&str, u64)] = &[
@@ -56,6 +66,14 @@ pub const NAMES: &[(&str, u64)] = &[
     ("W_PARTIAL", W_PARTIAL),
     ("W_INTERACTIVE", W_INTERACTIVE),
     ("NAV_FALLING", NAV_FALLING),
+    ("DIG_MAT0", DIG_MAT0),
+    ("DIG_MAT1", DIG_MAT1),
+    ("DIG_MAT2", DIG_MAT2),
+    ("DIG_MAT3", DIG_MAT3),
+    ("DIG_HAR0", DIG_HAR0),
+    ("DIG_HAR1", DIG_HAR1),
+    ("DIG_HAR2", DIG_HAR2),
+    ("DIG_HAR3", DIG_HAR3),
 ];
 
 /// Number columns per state (f64). 0 and 1 are common; each module owns two.
