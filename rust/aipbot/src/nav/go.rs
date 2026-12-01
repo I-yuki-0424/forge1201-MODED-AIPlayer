@@ -143,13 +143,17 @@ impl DigCost {
     pub fn of(bot: &crate::bot::Bot) -> DigCost {
         let items: Vec<(i32, String)> = bot
             .inv
-            .active()
+            .inventory
             .items()
             .iter()
             .map(|(_, i)| (i.id, i.name.to_string()))
             .collect();
+        DigCost::new(bot.kit.reg.clone(), items)
+    }
+    /// Over a registry and the pack's stacks (item id, name), in `bot.inventory.items()` order.
+    pub fn new(reg: std::sync::Arc<crate::data::Registry>, items: Vec<(i32, String)>) -> DigCost {
         DigCost {
-            reg: bot.kit.reg.clone(),
+            reg,
             tools: items.iter().map(|i| i.0).collect(),
             items: items.into_iter().map(|i| i.1).collect(),
             memo: HashMap::new(),
