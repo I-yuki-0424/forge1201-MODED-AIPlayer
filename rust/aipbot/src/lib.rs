@@ -1,0 +1,13 @@
+//! aipbot: the whole bot in Rust (docs/proposed/BOT-RUST-v1.md, TASK-20261201-087). std only.
+//!
+//! Layering is one way: `proto` <- `net` <- `client` <- `act` <- logic <- `host`; `data` and `world` are used by everything above `proto`.
+//! Nothing above `proto`/`net`/`data` knows a protocol version or a mod: versions are tables, mods are data and registered channels.
+
+pub mod act; // the per-tick loop: physics, controls, dig, place, use; input frames -> packets
+pub mod client; // per-bot state from packets (player, entities, inventory, windows, time)
+pub mod data; // generated vanilla tables + the Registry built from them and the server's registry data
+pub mod host; // many bots, scheduler, control socket (the src/work/service API), metrics
+pub mod net; // one connection: framing, compression, login/configuration/play, keep-alive, channels and the login-plugin hook
+pub mod proto; // codec of protocol 767 (Fabric 1.21.1), generated packet table, raw passthrough of unknown packets
+pub mod rec;
+pub mod world; // THE world store: one World per (server, dimension), shared by all bots of the host // the parity corpus: reader and replayers (L1 codec, L2 client state, L4 command)

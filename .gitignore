@@ -90,3 +90,5 @@ aux_console/libs/*.jar
 # stuck snapshots (src/debug/stuck.js): pictures never go into git
 data/work/stuck/
 stuck/
+rust/aipbot/bin/
+rust/aipbot/target/

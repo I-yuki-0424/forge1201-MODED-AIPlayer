@@ -1,0 +1,26 @@
+[package]
+name = "aipbot"
+version = "0.1.0"
+edition = "2021"
+description = "The whole bot in Rust (docs/proposed/BOT-RUST-v1.md): protocol client, shared world store, client state, action layer, planners, jobs; many bots per process; std only"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "aipbot"
+path = "src/main.rs"
+
+[dependencies]
+aipcore = { path = "../aipcore" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"
+
+[profile.test]
+opt-level = 2

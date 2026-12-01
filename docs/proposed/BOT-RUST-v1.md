@@ -1,0 +1,106 @@
+# BOT-RUST-v1: the whole bot in Rust (protocol client, world, client state, action layer, planners, jobs), one process for many bots
+
+`TASK-20261201-087` (owner 2026-12-01). CORE-RUST-v1 moved the planners and the physics into WebAssembly inside the Node bot. The profile after it
+(`/mnt/data/forgeaip-play/t26/out/prof086/`, LLM-records 2026-12-01 "bottleneck analysis") shows what is left: mineflayer's tick (36.5 % of the 8-bot iron
+farm's CPU, half of it `new PlayerState` re-parsing the version), 36.6 M calls from Rust back into JS rules (14-28 %), `require()` in hot paths, prismarine
+`Block` objects for every read, and one world copy per bot in JS plus one in Rust (RSS 243 -> 631 MB in 4.5 min, still rising). The owner's order:
+port mineflayer and everything above it to Rust, one world store per world, keep the JS behaviour as the oracle, and structure it so mods (Forge/FML)
+plug in later without rework.
+
+## 0. Targets (owner, 2026-12-01)
+
+| Target | Measured how |
+| :-- | :-- |
+| Existing tests stay consistent (pure randomness excepted, e.g. flint from gravel) | the T26 tests and the simulated CI give the same verdicts with `BOT_RUNTIME=rust`; every ported module has a parity test against its JS original |
+| Memory per bot at most half of today's | RSS of the 8-bot iron farm (today 631 MB at 260 s) and of N idle bots, Rust host vs Node |
+| Tests 3x faster or more | wall time of `scripts/sim/ci.sh` and of the iron farm on the simulator, same seeds |
+| 50 bots on this server | 50 bots in one host on the simulator and on a test world, CPU and RSS recorded |
+| Same input from a real Fabric server gives the same result in JS and Rust, without rerunning JS each time | the corpus (section 4): recorded once from the JS bot on a real server, replayed into Rust as often as needed |
+
+## 1. Decisions
+
+| Question | Decision | Why |
+| :-- | :-- | :-- |
+| Process model | **one Rust host process (`aipbot`) runs many bots**; the JS console and the JS tests talk to it through `src/work/service` as a thin proxy over a loopback/unix socket (JSON lines) | the console stays JS (owner 2026-12-01); `svc` is already the seam every test and the console use, so the tests keep their code |
+| Versions | **Fabric 1.21.1 (protocol 767) now**; the old Node runtime stays for Forge 1.20.1 and 26.x as history, not developed | owner 2026-12-01: full mod support is the end goal, postponed; no mod code now |
+| Mod readiness (no mod code) | registries are **data**: block states, items, entities, shapes come from generated tables plus what the server sends (configuration `registry_data`, tags); unknown packets and payload channels pass through as raw bytes to registered handlers; the login phase has a plugin-request hook (FML3 later); per-version code sits behind one `Protocol` table | adding Forge later = one more protocol table, one login hook, one registry source; nothing above `proto/` knows a version or a mod |
+| Dependencies | **std only** (as aipcore and tools/sim) | offline-mode servers: no encryption; zlib inflate exists in tools/sim, deflate can write stored blocks; no supply chain |
+| Reuse | aipcore (crew, walk, nav, route, stack, physics, table, menu, dig) is linked natively as a library; the wasm build stays until the Node runtime is retired | the parity work of CORE-RUST-v1 is kept; the JS rule callbacks become Rust state (section 3) |
+| JS after the port | **reference only**: the oracle of the parity tests and the recorder of the corpus; no runtime fallback in the Rust host | the owner: fallbacks keep the bottleneck; the JS code is the specification |
+| `src/rl` | **ported too** (the bot side of the RL environment: env, controls, observation, goal, the DPOD file-API runner keep their contract); the Python/JAX training (`rl3/`, `moe/`, DPOD) stays Python | owner 2026-12-01: matrix work on one JS thread is slow; Python stays for its libraries |
+| Out of scope | the console's HTTP server and UI (stays JS), the legacy LLM path (`agent_manager`, `bot_actuator`, `skills_bot`) | owner 2026-12-01 |
+
+## 2. The crate (`rust/aipbot`, std only, depends on `../aipcore`)
+
+```
+proto/   codec of 767: varint/types, ItemStack with components, NBT, text; packets generated from minecraft-data 1.21.1 protocol.json (scripts/bot/gen_proto.js);
+         states handshake/status/login/configuration/play; an unknown packet stays Raw{id, bytes}
+net/     one TCP connection: framing, compression, login, configuration (registry_data, tags, known packs, custom payload), keep-alive, teleport confirm,
+         chunk batch acks; Channel trait for plugin channels (Syncmatica, later FML) and a login-plugin hook
+data/    generated tables of 1.21.1 (blocks, states, properties, shapes, items, materials, enchantments, foods, recipes, entities, effects) and the Registry built from them plus the server's data
+world/   THE world store: one World per (server, dimension) shared by all bots of the host (section 3); implements aipcore's World trait
+client/  per-bot state from packets: player (position, velocity, abilities, health, food, xp, effects), entities, inventory and windows, time, game mode, chat
+act/     the per-tick loop: physics (aipcore), controls, look, dig, place, use, attack, swing; the body that turns input frames into packets
+skills/ stack/ nav/ build/ experts/ work/ rl/    ports of src/skills, src/stack, src/nav, src/build, src/experts, src/work (bot, jobs, builder, service logic), src/rl
+host/    N bots, the scheduler, the control socket (the service API of src/work/service), metrics
+rec/     corpus reader, replayers (section 4)
+```
+
+Layering is one way: `proto` <- `net` <- `client` <- `act` <- logic <- `host`; `data` and `world` are used by all above `proto`. A module never reaches into another's internals.
+
+## 3. Shared state
+
+**One world per world.** `Worlds` maps (server address, dimension key) to `Arc<World>`; a dimension's height and min y come from its dimension type in the
+server's registry. A column is held while at least one bot tracks it (reference count per bot). Sections are copy-on-write (`Arc<Section>` in the
+palette + packed-bits format prismarine and mirror.rs use), so a search reads a consistent section without a lock held across the search.
+
+**Read/write conflicts between bots.** Every bot's connection receives the same history of a column, each at its own position in its own stream. Applying
+every bot's updates would replay old states over newer ones (A applies t2, t3; B's t2 arrives later and reverts the cell). Rule: **each column has one
+primary tracker; only the primary's chunk data and block updates write it**; the other trackers' copies of the same packets are dropped (counted). When
+the primary unloads the column or leaves the dimension, the next tracker becomes primary and its next full chunk or updates write. A bot's own actions
+(dig, place) are not predicted into the shared store; the server's packets are the truth (as in mineflayer). Block entities, light and biomes follow the same rule.
+
+**Caches.** Kept only when they are reused and their validity is checkable: a plan cache keyed by (start, goal, rule set) and stamped with the versions of the
+sections it read (a section's version changes on every write), the per-state table (one per registry, built once), dig times per (state, tool). Leftovers
+that nobody reads again are not kept (example: `plan.last`'s maps of a finished search, 22 MB in the iron farm's heap at exit).
+
+**The rules the planners asked JS for** (canDig, own temp, doomed, occupied, fixture, mine box, protected cells, lava regions) become Rust state the planners
+read directly: the build ledger, the temp-block registry, the fixtures and sites, the bots' feet cells.
+
+## 4. Parity: the corpus
+
+Recorded once from the JS bot on a real Fabric 1.21.1 server (the T26 test worlds; the nine tests of `scripts/ci/plan.txt` on their fixed seeds, plus the
+iron farm), kept in `/mnt/data/forgeaip-play/corpus/<run>/`, reused by every Rust build. One file per bot connection, one sequential event stream in the
+order the Node process handled it:
+
+- `in` a play/config/login packet: state, id, the decompressed bytes, and minecraft-protocol's decoded object;
+- `out` a packet the bot wrote: the object and the bytes;
+- `tick` one physics tick: the controls and look the bot ticked with, and the state after it (position, velocity, onGround, flags, health, food,
+  held slot, inventory hash, open window);
+- `cmd` / `res` a command given to the bot (service / action layer) with its arguments and its result;
+- `rand` / `now` values of Math.random and the clock where the ported code needs them.
+
+Levels, each a test of its own: **L1 codec** (Rust decode of every `in` equals the object; Rust encode of every `out` equals the bytes); **L2 client state**
+(feed every `in` and every `tick`'s inputs in order; the state after every tick equals the recorded one, field by field); **L3 module** (each ported module
+against its JS original on generated and recorded inputs, exactly, as CORE-RUST-v1); **L4 command** (each recorded command on the recorded world from the
+recorded start: the same result and the same packets until the first divergence, which is reported with its context); **L5 verdict** (the T26 tests and the
+simulated CI with `BOT_RUNTIME=rust`). L1, L2, L4 run in seconds from the files; JS is not rerun.
+
+## 5. Stages
+
+1. **Foundation** (parallel): corpus recorder + first corpus (JS); `proto` + `net` (connects to a test world, stays online, L1 on the corpus); `data`
+   tables + Registry; `world` store (shared, primary tracker, CoW sections, aipcore World). Crate skeleton and conventions first (this doc).
+2. **Client**: `client` + `act` (physics loop, dig, place, use, windows): L2 on the corpus; a Rust bot walks, digs and places on a test world.
+3. **Logic**: skills, stack, nav, build (crew, drive, job), experts, work (bot, jobs, builder, service logic), rl (env, observation, DPOD runner): L3 per module, L4 on the corpus.
+4. **Host**: N bots, control socket, `src/work/service` proxy, `BOT_RUNTIME=rust` for the T26 harness and the consoles; the simulator linked in-process
+   for tests (no packet front end); L5; the targets of section 0 measured.
+5. **Switch**: Rust default on Fabric 1.21.1 for the consoles and the tests; the Node runtime stays as the reference and for other versions.
+
+## 6. Rules carried over (LESSONS, past tasks)
+
+- Success is what the server sends back, never the bot's prediction (SKILLS-v1). Atomic instructions check preconditions only; remedies live in the router (COMMAND-STACK-v1).
+- Waits count game ticks, not wall milliseconds (L16).
+- Survival without cheats in bot builds (no creative flight, items, air placement).
+- Test containers and jobs are named and killed by name; long jobs wait on their PIDs, logs in files, no interim reports.
+- Build caches go to temporary target dirs under `/mnt/data/forgeaip-play/tmp` and are deleted (`KEEP_TARGET=1` keeps one).
+- Rates are stated with the world they were measured on; simulator results are smoke tests unless the doc of the test says otherwise.
