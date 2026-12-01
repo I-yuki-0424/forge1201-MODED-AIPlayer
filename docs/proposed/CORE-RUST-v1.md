@@ -97,6 +97,8 @@ the same verdicts (6/9: move_b 0/1, place_a 3/4, place_c 0/1 fail either way, as
 7 294 / 7 299, wrong cells at the end 8 924 / 8 894), **wall time 972 s -> 270 s (3.6x)**, bot event-loop lag at minute 19 p99 4 196 -> 457 ms, max 9 680 -> 2 250 ms.
 `ACCEPTED` = crew, walk, nav, route, stack, physics, mirror on `fabric 1.21.1`; menu and dig stay JS by default (exact, but 2-6x slower than JS per call: the
 slot objects live in JS and every call marshals them; worth it only once the inventory state lives in Rust). Forge 1.20.1 and 26.x: not compared, JS.
+**Real server (T26, Fabric 1.21.1, Rust default on).** place_a on three new random worlds (place_a-login086-1201-1822, after the harness's new-world login fix
+26c124be): 11/12 = 92 %, WIP; the one failure (w3 BrW3 stuck at a bridge edge, 12/30) did not come back on its seed: Rust on 4/4 twice, Rust off 4/4 (pa086w3-*).
 
 
 - **physics** (`rust/aipcore/src/physics.rs` + `physics/{mth,shapes,view}.rs`; JS side `src/native/physics/core.js`, switch in `src/native/physics/index.js`, `CORE_RUST_PHYSICS`).
