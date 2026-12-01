@@ -1,39 +1,13 @@
 //! L1 codec parity on the recorded corpus (docs/proposed/BOT-RUST-v1.md section 4, format: docs/proposed/bot-rust/corpus.md): every `in`
 //! body decodes to its recorded object, every `out` object encodes to its recorded bytes. Reads AIPBOT_CORPUS (scripts/bot/test.sh mounts
-//! /mnt/data/forgeaip-play/corpus at /corpus); skips when it is absent. Self-contained (its own member walk and tag conversion) so it does
-//! not wait for the `rec` module; `rec::corpus` replaces the reader here once it lands.
+//! /mnt/data/forgeaip-play/corpus at /corpus); skips when it is absent. Files are read with `rec::corpus::Reader`.
 
-use aipbot::proto::json::{b64_decode, Json};
+use aipbot::proto::json::Json;
 use aipbot::proto::v767::V767;
 use aipbot::proto::{Dir, Protocol, State};
+use aipbot::rec::corpus::{Event, Packet, Reader};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-/// The members of a corpus file (gzip members with the `AB` size subfield; a plain gzip file is one member).
-fn members(d: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-    let mut out = Vec::new();
-    let mut p = 0;
-    while p < d.len() {
-        let m = &d[p..];
-        let mut size = None;
-        if m.len() > 12 && m[3] & 4 != 0 {
-            let xlen = u16::from_le_bytes([m[10], m[11]]) as usize;
-            let mut q = 12;
-            while q + 4 <= 12 + xlen && q + 4 <= m.len() {
-                let len = u16::from_le_bytes([m[q + 2], m[q + 3]]) as usize;
-                if m[q] == 0x41 && m[q + 1] == 0x42 && len == 4 && q + 8 <= m.len() {
-                    size =
-                        Some(u32::from_le_bytes([m[q + 4], m[q + 5], m[q + 6], m[q + 7]]) as usize);
-                }
-                q += 4 + len;
-            }
-        }
-        let n = size.unwrap_or(m.len()).min(m.len());
-        out.push(aipbot::zlib::gunzip(&m[..n])?);
-        p += n;
-    }
-    Ok(out)
-}
 
 /// The recorder's tags to proto::json's shape: {"$b"} -> base64 string, {"$i"} -> decimal string, {"$f":"-0"} (FORMAT 2) -> the number -0.
 fn untag(j: Json) -> Json {
@@ -90,42 +64,37 @@ impl Tally {
     }
 }
 
-fn check_line(j: &Json, t: &mut Tally) -> Result<(), String> {
-    let e = j.get("e").string().unwrap_or_default();
-    if e != "in" && e != "out" && e != "bad" {
-        return Ok(());
-    }
-    let st = State::from_name(&j.get("s").string().map_err(|e| e.0)?).ok_or("state")?;
+fn check_packet(e: &str, pk: &Packet, t: &mut Tally) -> Result<(), String> {
+    let st = State::from_name(&pk.state).ok_or("state")?;
     let dir = if e == "out" {
         Dir::ToServer
     } else {
         Dir::ToClient
     };
-    if j.get("raw").j_bool().unwrap_or(false) {
+    if e == "out" && pk.id == -1 && pk.name.is_empty() {
+        // a writeRaw: no packet object to compare
         return Ok(());
     }
-    let id = j.get("id").j_i32().map_err(|e| e.0)?;
-    let body = b64_decode(&j.get("b").string().map_err(|e| e.0)?).map_err(|e| e.0)?;
-    let name = j.get("n").string().unwrap_or_default();
+    let (id, body, name) = (pk.id, &pk.body, pk.name.as_str());
     let key = format!("{e} {}.{name}", st.name());
     if e == "bad" {
         // minecraft-protocol could not parse it; record whether Rust can
-        let r = V767::decode(st, dir, id, &body)
+        let r = V767::decode(st, dir, id, body)
             .map(|_| "rust decodes it".to_string())
             .unwrap_or_else(|x| format!("rust: {x}"));
-        let msg = format!("{} | {r}", j.get("msg").string().unwrap_or_default());
+        let msg = format!("{} | {r}", pk.msg);
         t.bad_js
             .entry(format!("{}.{id}", st.name()))
             .or_insert((0, msg))
             .0 += 1;
         return Ok(());
     }
-    if !j.get("rest").absent() {
+    if !pk.rest.is_empty() {
         t.skipped_rest += 1;
         return Ok(());
     }
-    let obj = untag(j.get("o").clone());
-    let p = match V767::decode(st, dir, id, &body) {
+    let obj = untag(pk.obj.clone());
+    let p = match V767::decode(st, dir, id, body) {
         Ok(p) => p,
         Err(x) => {
             t.fail(key, format!("decode: {x}"));
@@ -144,16 +113,16 @@ fn check_line(j: &Json, t: &mut Tally) -> Result<(), String> {
     }
     let mut w = Vec::new();
     V767::write(&p, &mut w);
-    if w != body {
+    if w != *body {
         t.fail(key, "re-encode of the decoded packet differs".into());
         return Ok(());
     }
     if e == "out" {
-        match V767::from_json(st, dir, &name, &obj) {
+        match V767::from_json(st, dir, name, &obj) {
             Ok(q) => {
                 let mut w = Vec::new();
                 V767::write(&q, &mut w);
-                if w != body
+                if w != *body
                     && V767::decode(st, dir, id, &w)
                         .map(|x| V767::to_json(&x).same(&mine))
                         .unwrap_or(false)
@@ -161,7 +130,7 @@ fn check_line(j: &Json, t: &mut Tally) -> Result<(), String> {
                     t.minus_zero += 1;
                     return Ok(());
                 }
-                if w != body {
+                if w != *body {
                     t.fail(
                         key,
                         format!(
@@ -219,25 +188,25 @@ fn corpus_l1_codec() {
     let mut t = Tally::default();
     let mut lines = 0u64;
     for f in &fs {
-        let d = std::fs::read(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
-        let ms = match members(&d) {
-            Ok(m) => m,
-            Err(e) => {
-                // a file cut by a killed process: its complete members count, the rest is reported
-                eprintln!("{}: {e}", f.display());
-                continue;
-            }
-        };
-        for m in ms {
-            for l in String::from_utf8_lossy(&m).lines() {
-                if l.is_empty() {
-                    continue;
+        let rd = Reader::open(f).unwrap_or_else(|e| panic!("{e}"));
+        for ev in rd {
+            let ev = match ev {
+                Ok(ev) => ev,
+                Err(e) => {
+                    // a file cut by a killed process: its complete members count, the rest is reported
+                    eprintln!("{}: {e}", f.display());
+                    break;
                 }
-                lines += 1;
-                let j = Json::parse(l).unwrap_or_else(|e| panic!("{}: bad line: {e}", f.display()));
-                if let Err(e) = check_line(&j, &mut t) {
-                    t.fail("malformed".into(), e);
-                }
+            };
+            lines += 1;
+            let r = match &ev {
+                Event::In(p) => check_packet("in", p, &mut t),
+                Event::Out(p) => check_packet("out", p, &mut t),
+                Event::Bad(p) => check_packet("bad", p, &mut t),
+                _ => Ok(()),
+            };
+            if let Err(e) = r {
+                t.fail("malformed".into(), e);
             }
         }
     }

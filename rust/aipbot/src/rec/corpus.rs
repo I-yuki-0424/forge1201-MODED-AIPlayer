@@ -3,7 +3,7 @@
 //! A file is a chain of gzip members, each carrying its total size in the FEXTRA subfield "AB" (u32 LE), so the reader inflates one
 //! member (~256 KB of JSON lines) at a time with `crate::zlib::gunzip`; a plain one-member gzip file (no "AB") is read whole. Each line is
 //! one event; `Reader` yields them in file order as typed [`Event`]s.
-use super::json::{self, Json};
+use crate::proto::json::{b64_decode, Json};
 use crate::zlib::gunzip;
 use std::collections::VecDeque;
 use std::fs::File;
@@ -175,7 +175,7 @@ fn opt_s(j: &Json, k: &str) -> Option<String> {
 fn b64(j: &Json, k: &str) -> Result<Vec<u8>, String> {
     match j.get(k) {
         Json::Null => Ok(Vec::new()),
-        Json::Str(x) => json::base64(x),
+        Json::Str(x) => b64_decode(x).map_err(|e| e.0),
         _ => Err(format!("field {k} is not base64")),
     }
 }
@@ -245,7 +245,7 @@ fn tick(j: &Json) -> Tick {
             },
             effects: st
                 .get("effects")
-                .arr()
+                .items()
                 .iter()
                 .map(|e| {
                     (
@@ -259,7 +259,7 @@ fn tick(j: &Json) -> Tick {
         rows: if j.has("rows") {
             Some(
                 j.get("rows")
-                    .arr()
+                    .items()
                     .iter()
                     .map(|r| {
                         (
@@ -278,7 +278,7 @@ fn tick(j: &Json) -> Tick {
 
 /// One line of a corpus file as a typed event.
 pub fn event(line: &str) -> Result<Event, String> {
-    let j = json::parse(line)?;
+    let j = Json::parse(line).map_err(|e| e.0)?;
     let kind = j.get("e").str().ok_or("event without \"e\"")?.to_string();
     Ok(match kind.as_str() {
         "hello" => Event::Hello(Hello {
@@ -317,7 +317,7 @@ pub fn event(line: &str) -> Result<Event, String> {
         }),
         "rand" => Event::Rand {
             t: f(&j, "t"),
-            v: j.get("v").arr().iter().filter_map(Json::num).collect(),
+            v: j.get("v").items().iter().filter_map(Json::num).collect(),
         },
         _ => Event::Other { kind, obj: j },
     })
