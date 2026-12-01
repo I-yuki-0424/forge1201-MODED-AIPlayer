@@ -265,6 +265,8 @@ async function one(file, out, every, max) {
             ticks++;
             dmg.tick++;
             if (j.rows) rows = j.rows;
+            // the body follows the recording at every tick (physics is off here): what the damage log reads between samples
+            if (bot.entity) bot.entity.position = new Vec3(j.st.pos[0], j.st.pos[1], j.st.pos[2]);
             if (ticks % every !== 0 || !bot.entity) continue;
             const st = j.st;
             const e = bot.entity;

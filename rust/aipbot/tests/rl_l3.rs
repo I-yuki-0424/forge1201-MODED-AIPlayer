@@ -482,6 +482,11 @@ static TOTAL: std::sync::Mutex<(f64, f64, f64, f64, u64, u64)> =
     std::sync::Mutex::new((0.0, 0.0, 0.0, 0.0, 0, 0));
 
 thread_local! {
+    /// negative controls caught / run on this thread
+    static CONTROL: std::cell::RefCell<(u64, u64)> = const { std::cell::RefCell::new((0, 0)) };
+}
+
+thread_local! {
     /// (observe ms, SkillSpace.observe ms, samples) of this thread
     static BENCH: std::cell::RefCell<(f64, f64, u64)> = const { std::cell::RefCell::new((0.0, 0.0, 0)) };
 }
@@ -664,6 +669,18 @@ fn corpus() {
         bad.extend(diffs.iter().map(|d| format!("{name}: {d}")));
     }
     eprintln!("rl corpus L3: {} files, {n} sampled ticks (each recorded + generated), {cands} candidates, {skipped} skipped, {} differences", rs.len(), bad.len());
+    if let Ok(t) = TOTAL.lock() {
+        eprintln!(
+            "time per observation (same states; rust {} build, 8 threads; js node 20, 4 processes, while writing the fixtures): observation.js rust {:.3} ms js {:.3} ms; SkillSpace.observe rust {:.3} ms js {:.3} ms ({} / {} calls)",
+            if cfg!(debug_assertions) { "debug" } else { "release" },
+            t.0 / t.4.max(1) as f64,
+            t.2 / t.5.max(1) as f64,
+            t.1 / t.4.max(1) as f64,
+            t.3 / t.5.max(1) as f64,
+            t.4,
+            t.5
+        );
+    }
     assert!(
         bad.is_empty(),
         "{} differences, first: {:?}",
@@ -766,6 +783,18 @@ fn one(root: &Path, fixture: &Path, kit: &Arc<Kit>) -> (String, usize, usize, us
         let rec = s.get("rec");
         let mut d = check(&fl.bot, &mut sp, rec, &format!("k{}", t.k));
         cands += rec.get("cands").items().len();
+        // negative control: the recorded state with the body 1 cm east must not compare equal (not timed)
+        {
+            let mut nc = fl.bot.fork();
+            nc.act.body.entity.pos[0] += 0.01;
+            let mut sp_nc = SkillSpace::new(sp.voc.clone());
+            let saved = BENCH.with(|b| *b.borrow());
+            if !check(&nc, &mut sp_nc, rec, "nc").is_empty() {
+                CONTROL.with(|c| c.borrow_mut().0 += 1);
+            }
+            CONTROL.with(|c| c.borrow_mut().1 += 1);
+            BENCH.with(|b| *b.borrow_mut() = saved);
+        }
         let g = s.get("gen");
         let f = generated(&fl.bot, g, at);
         d.extend(check(&f, &mut sp_gen, g, &format!("k{}.gen", t.k)));
@@ -807,6 +836,10 @@ fn one(root: &Path, fixture: &Path, kit: &Arc<Kit>) -> (String, usize, usize, us
     }
     if dmg_rows > 0 {
         eprintln!("{name}: {dmg_rows} damage rows compared");
+    }
+    let (caught, runs) = CONTROL.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    if caught != runs {
+        diffs.push(format!("negative control caught {caught} of {runs}"));
     }
     let (ro, rs, rn) = BENCH.with(|b| std::mem::take(&mut *b.borrow_mut()));
     let jb = lines
