@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/sim/ci.sh [REF=origin/main] [TESTS="tags place_a ..."] [LABEL=word] [NAME=..] [WHY=commit|nightly|manual] [JOBS=3] [SIM_SPEED=20] [RECORD=1]
+# scripts/sim/ci.sh [REF=origin/main] [TESTS="tags place_a ..."] [CI_ENV="CORE_RUST=1 ..."] [LABEL=word] [NAME=..] [WHY=commit|nightly|manual] [JOBS=3] [SIM_SPEED=20] [RECORD=1]
 # The regression suite of scripts/ci/plan.txt on the Rust server instead of test world 9 (TASK-20261130-085, docs/proposed/SIM-SERVER-v1.md): every test on its fixed seed's
 # pristine region files (scripts/sim/regions.sh caches them in /mnt/data/forgeaip-play/sim/worlds/<seed>/), the real bot code on the packet front end (scripts/sim/front.js ->
 # forgeaip-sim serve), JOBS tests at a time on one core each, graded by the tests themselves through the server's own RCON answers. Output in the CI-v1 format, in its own history
@@ -13,6 +13,8 @@ REF=${REF:-origin/main}; LABEL=${LABEL:-}; JOBS=${JOBS:-3}; SPEED=${SIM_SPEED:-2
 [[ $LABEL =~ ^[a-z0-9-]{0,24}$ ]] || { echo "bad LABEL" >&2; exit 2; }
 [[ $NAME =~ ^[A-Za-z0-9\ ._:/,+\'-]{0,60}$ ]] || { echo "bad NAME" >&2; exit 2; }
 [[ $WHY =~ ^(commit|nightly|manual)$ ]] || { echo "bad WHY" >&2; exit 2; }
+# extra NAME=value settings for every test of the run (A/B runs of a switch, e.g. CORE_RUST=1 / =0: CORE-RUST-v1)
+CI_ENV=${CI_ENV:-}; for a in $CI_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0-9._-]{0,40}$ ]] || { echo "bad CI_ENV entry" >&2; exit 2; }; done
 [[ $JOBS =~ ^[1-6]$ && $SPEED =~ ^[0-9]{1,2}$ ]] || { echo "bad JOBS or SIM_SPEED" >&2; exit 2; }
 mkdir -p "$CI_HOME/runs"
 exec 9>"$CI_HOME/lock"; flock -n 9 || { echo "a simulated CI run is already going" >&2; exit 75; }
@@ -26,7 +28,7 @@ mkdir -p "$SRC/node_modules"
 "$SRC/tools/sim/build.sh" || { echo "forgeaip-sim did not build" >&2; exit 1; }
 SHA=$(git -C "$SRC" rev-parse HEAD); ID=$(TZ=Asia/Tokyo date +%m%d-%H%M)-${SHA:0:8}${LABEL:+-$LABEL}; OUT=$OUTROOT/simci-$ID; mkdir -p "$OUT"
 . "$SRC/scripts/t26/profile.sh"
-{ echo "id=$ID"; echo "sha=$SHA"; echo "ref=$REF"; echo "label=$LABEL"; echo "name=$NAME"; echo "why=$WHY"; echo "profile=$TW_PROFILE"; echo "backend=sim x$SPEED"; echo "started=$(date +%s)"; git -C "$SRC" log -1 --format='subject=%s%ncommitted=%ct' HEAD; } > "$OUT/run.env"
+{ echo "id=$ID"; echo "sha=$SHA"; echo "ref=$REF"; echo "label=$LABEL"; echo "name=$NAME"; echo "why=$WHY"; echo "profile=$TW_PROFILE"; echo "backend=sim x$SPEED"; echo "env=$CI_ENV"; echo "started=$(date +%s)"; git -C "$SRC" log -1 --format='subject=%s%ncommitted=%ct' HEAD; } > "$OUT/run.env"
 echo "simulated CI run $ID: $REF = ${SHA:0:8} ($(git -C "$SRC" log -1 --format=%s HEAD | cut -c1-100))"
 
 one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its seed's cached world, in its own container (sim-ci-<id>-<name>)
@@ -39,7 +41,7 @@ one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its 
              -e REGIONS=/world/region -e "SIM_SPAWN=$spawn" -e "SIM_SEED=$seed" -e "SIM_SPEED=$SPEED" -e "SIM_R=$rad" -e SIM_BIN=/app/tools/sim/target/bookworm/release/forgeaip-sim
              -e CAPTURE=/out/simrec/capture-1.21.1.jsonl -e "RUN=ci-$ID-fixed" -e REPLAY=0 -e "RUN_SHA=$SHA")
   local req="--require ./scripts/sim/front.js"; [ "${RECORD:-0}" = 1 ] && { req="--require ./scripts/sim/record.js $req"; env+=(-e "SIMREC_DIR=/out/simrec/simci-$ID-$name"); }
-  local a; for a in "$@"; do env+=(-e "$a"); done
+  local a; for a in $CI_ENV "$@"; do env+=(-e "$a"); done
   # shellcheck disable=SC2086
   timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "sim-ci-$ID-$name" --network none --cpus 1 --memory 2g \
     -v "$SRC":/app:ro -v "$HERE/node_modules":/app/node_modules:ro -v "$w":/world:ro -v "$OUTROOT":/out -w /app "${env[@]}" \
