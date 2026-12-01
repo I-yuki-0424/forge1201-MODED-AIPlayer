@@ -100,12 +100,7 @@ class View {
         // a block another bot has claimed to dig is gone in a moment: no route stands on it (bots walked over terrain the crew was clearing and fell 25-32 blocks into the
         // dug box, live 2026-11-23 ha6 w4)
         if (doomedToo && this.rules.doomed && this.rules.doomed(x, y, z)) return false;
-        const b = this.raw(x, y, z);
-        if (!b || b.boundingBox !== 'block' || NO_STAND.test(b.name)) return false;
-        const shapes = b.shapes || [], top = Math.max(...shapes.map((s) => s[4]));
-        // a full top, or nearly (soul sand, mud, a dirt path, farmland, a chest), under the middle of the cell where the body stands: an open trapdoor is a plate along one
-        // side with its top at 1, and four bots stepped onto one and fell through (live 2026-11-25 hb3 w1)
-        return top >= 0.85 && top <= 1 + 1e-6 && shapes.some((s) => s[4] >= 0.85 && s[0] < 0.8 && s[3] > 0.2 && s[2] < 0.8 && s[5] > 0.2);
+        return standsOn(this.raw(x, y, z));
     }
     /**
      * The top of a partial block a body stands on (a slab 0.5, a bed 0.5625, a repeater 0.125: under the middle of the cell, lower than a full top), else null. The planner's
@@ -114,12 +109,7 @@ class View {
      */
     partialTop(x, y, z) {
         if (this.stands(x, y, z)) return null;
-        const b = this.raw(x, y, z);
-        if (!b || b.boundingBox !== 'block' || NO_STAND.test(b.name)) return null;
-        const mid = (b.shapes || []).filter((s) => s[0] < 0.8 && s[3] > 0.2 && s[2] < 0.8 && s[5] > 0.2);
-        if (!mid.length) return null;
-        const top = Math.max(...mid.map((s) => s[4]));
-        return top > 0 && top < 0.85 ? top : null;
+        return partialOn(this.raw(x, y, z));
     }
     /** Lava beside the body's two cells (a slip or a flow takes the bot) or under the feet (one or two down: a fall). Lava next to the floor block is no danger. */
     nearLava(x, y, z) {
@@ -171,23 +161,7 @@ class View {
     _lavaRegions(x0, y0, z0, x1, y1, z1) {
         const R = 8, reg = lavaCache(this.bot);
         for (let rx = Math.floor(x0 / R); rx <= Math.floor(x1 / R); rx++) for (let ry = Math.floor(y0 / R); ry <= Math.floor(y1 / R); ry++) for (let rz = Math.floor(z0 / R); rz <= Math.floor(z1 / R); rz++) {
-            const k = `${rx},${ry},${rz}`;
-            let has = reg.get(k);
-            if (has === undefined) {
-                has = false; let unknown = false;
-                const w = this.bot.world, hot = w && this.bot.registry ? hotStates(this.bot) : null, p = new Vec3(0, 0, 0);
-                for (let x = rx * R; x < rx * R + R && !has; x++) for (let y = ry * R; y < ry * R + R && !has; y++) for (let z = rz * R; z < rz * R + R; z++) {
-                    p.x = x; p.y = y; p.z = z;
-                    if (!hot) { const b = this.bot.blockAt(p, false); if (b && (b.name === 'lava' || b.name === 'fire')) { has = true; break; } continue; }
-                    // a cell whose chunk is not loaded is no proof of no lava: the region counts as hot and is not kept (a region read before its chunk came was kept as
-                    // lava-free and all eight bots walked into the lava beside the chest, live 2026-11-23 fy2 w4)
-                    if (!w.getColumnAt(p)) { unknown = true; has = true; break; }
-                    let id; try { id = w.getBlockStateId(p); } catch (_) { id = undefined; }
-                    if (id !== undefined && hot.has(id)) { has = true; break; }
-                }
-                if (!unknown) reg.set(k, has);
-            }
-            if (has) return true;
+            if (lavaRegion(this.bot, rx, ry, rz, reg)) return true;
         }
         return false;
     }
@@ -201,9 +175,50 @@ class View {
     // with the tool the dig will use, not what the hand holds now (priced with a held bed or dirt, stone cost 150 ticks and a 9-block tunnel lost to searching 30 000 surface cells, live 2026-11-22)
     digTicks(x, y, z) {
         const b = this.raw(x, y, z); if (!b) return Infinity;
-        const tool = toolFor(this.bot, b);
-        try { return Math.ceil(b.digTime(tool ? tool.type : null, false, false, false, [], {}) / 50) + 2; } catch (_) { return 40; }
+        return digTicksOf(this.bot, b);
     }
+}
+
+/** Can a body stand on block b (its top at the cell's top)? The block's part of View.stands (per state: the Rust core's CREW_STANDS bit). */
+function standsOn(b) {
+    if (!b || b.boundingBox !== 'block' || NO_STAND.test(b.name)) return false;
+    const shapes = b.shapes || [], top = Math.max(...shapes.map((s) => s[4]));
+    // a full top, or nearly (soul sand, mud, a dirt path, farmland, a chest), under the middle of the cell where the body stands: an open trapdoor is a plate along one
+    // side with its top at 1, and four bots stepped onto one and fell through (live 2026-11-25 hb3 w1)
+    return top >= 0.85 && top <= 1 + 1e-6 && shapes.some((s) => s[4] >= 0.85 && s[0] < 0.8 && s[3] > 0.2 && s[2] < 0.8 && s[5] > 0.2);
+}
+/** The top of partial block b under the cell's middle, else null: the block's part of View.partialTop (per state: the core's N_CREW0). */
+function partialOn(b) {
+    if (!b || b.boundingBox !== 'block' || NO_STAND.test(b.name)) return null;
+    const mid = (b.shapes || []).filter((s) => s[0] < 0.8 && s[3] > 0.2 && s[2] < 0.8 && s[5] > 0.2);
+    if (!mid.length) return null;
+    const top = Math.max(...mid.map((s) => s[4]));
+    return top > 0 && top < 0.85 ? top : null;
+}
+/** Ticks to dig block b with the tool the dig will use. */
+function digTicksOf(bot, b) {
+    const tool = toolFor(bot, b);
+    try { return Math.ceil(b.digTime(tool ? tool.type : null, false, false, false, [], {}) / 50) + 2; } catch (_) { return 40; }
+}
+/** Lava (or fire) in the 8x8x8 region (rx, ry, rz)? From the bot's region cache `reg` (lavaCache), scanned by state ids, kept when every chunk of it was loaded. */
+function lavaRegion(bot, rx, ry, rz, reg) {
+    const R = 8, k = `${rx},${ry},${rz}`;
+    let has = reg.get(k);
+    if (has === undefined) {
+        has = false; let unknown = false;
+        const w = bot.world, hot = w && bot.registry ? hotStates(bot) : null, p = new Vec3(0, 0, 0);
+        for (let x = rx * R; x < rx * R + R && !has; x++) for (let y = ry * R; y < ry * R + R && !has; y++) for (let z = rz * R; z < rz * R + R; z++) {
+            p.x = x; p.y = y; p.z = z;
+            if (!hot) { const b = bot.blockAt(p, false); if (b && (b.name === 'lava' || b.name === 'fire')) { has = true; break; } continue; }
+            // a cell whose chunk is not loaded is no proof of no lava: the region counts as hot and is not kept (a region read before its chunk came was kept as
+            // lava-free and all eight bots walked into the lava beside the chest, live 2026-11-23 fy2 w4)
+            if (!w.getColumnAt(p)) { unknown = true; has = true; break; }
+            let id; try { id = w.getBlockStateId(p); } catch (_) { id = undefined; }
+            if (id !== undefined && hot.has(id)) { has = true; break; }
+        }
+        if (!unknown) reg.set(k, has);
+    }
+    return has;
 }
 
 /** The state ids of lava and fire (any level) for a bot's registry. */
@@ -229,7 +244,161 @@ function lavaCache(bot) {
 /** Searches of the process, for the progress line: count, wall ms, failed, and walks that took the flood's route instead (PLANS). */
 const PLANS = { n: 0, ms: 0, failed: 0, flood: 0, sinks: 0, sinkFailed: 0 };
 function plan(view, start, goal, h, o = {}) { const t0 = Date.now(); PLANS.n++; return PZ.within(o.flood ? "cpu: flood (the claim's reach)" : 'cpu: plan (a walk)', () => plan0(view, start, goal, h, o)).then((r) => { PLANS.ms += Date.now() - t0; if (!r && !o.flood) PLANS.failed++; return r; }); }
-async function plan0(view, start, goal, h, { maxNodes = 40000, temps = 0, box = null, budgetMs = 4000, lavaCost = 0, maxDrop = 4, flood = false, out = null, leanDepth = LEAN_DEPTH } = {}) {
+/** The search: in the Rust core when it is on for this bot (core.enabled('crew')), else in JS; a trap in Rust runs the JS search for that call. */
+async function plan0(view, start, goal, h, o = {}) {
+    if (rustFor(view, start, h)) {
+        try { PLANS.rust = (PLANS.rust || 0) + 1; return await planRust(view, start, goal, h, o); } catch (e) {
+            if (!(e instanceof WebAssembly.RuntimeError) && !/^core[ :]/.test(String(e && e.message))) throw e;          // a rule's own error is the caller's, as in JS
+            PLANS.rustTraps = (PLANS.rustTraps || 0) + 1;
+        }
+    }
+    return planJs(view, start, goal, h, o);
+}
+
+// ---- the Rust search (rust/aipcore/src/crew.rs, docs/proposed/CORE-RUST-v1.md). The block-name rules travel as flag bits (crewFlags, from the regexes above), the
+// job's rules as host rules (numbered as crew.rs `rule`), the plan's overlay (view.over) as cells. Its results are rebuilt here in the shapes plan0 has always had.
+const core = require('../core');
+const CBIT = require('../core/flags').BIT, CN = require('../core/flags').N;
+const MOVES = ['start', 'walk', 'up', 'drop', 'swim', 'bridge', 'pillar', 'down', 'sink'];
+const OVER = { free: 1, solid: 2, avoid: 3, water: 4, unknown: 5 };
+const RK = { canDig: 1, ownTemp: 2, occupied: 3, othersMove: 4, columnBusy: 5, buildBlock: 6, tempCost: 7, noPillar: 8, noTemp: 9, doomed: 10, othersTemp: 11, goal: 12, digTicks: 13, lavaRegion: 14, noBridge: 15 };
+/** The crew's bits of a state (src/core/table.js contributor): the names move.js tests, and the block parts of stands / partialTop. */
+function crewFlags(b, set, num) {
+    const n = b.name;
+    if (AVOID_IN.test(n)) set(CBIT.CREW_AVOID_IN);
+    if (CLIMB.test(n)) set(CBIT.CREW_CLIMB);
+    if (NO_STAND.test(n)) set(CBIT.CREW_NO_STAND);
+    if (PLACEABLE.test(n)) set(CBIT.CREW_PLACEABLE);
+    if (OFFSET.test(n)) set(CBIT.CREW_OFFSET);
+    if (n === 'powder_snow') set(CBIT.CREW_POWDER);
+    if (n === 'fire') set(CBIT.CREW_FIRE);
+    if (n === 'water' && Number((b.getProperties() || {}).level || 0) >= 8) set(CBIT.CREW_FALLING);
+    if (standsOn(b)) set(CBIT.CREW_STANDS);
+    const p = partialOn(b);
+    num(CN.CREW0, p === null ? -1 : p);
+}
+let contributed = false;
+/** The Rust search applies: on for this bot, a chunk world with a registry (the cells are read by state id), whole cells. */
+function rustFor(view, start, h) {
+    const bot = view.bot;
+    if (!bot || !bot.registry || !bot.world || typeof bot.world.getColumnAt !== 'function') return false;
+    if (![start.x, start.y, start.z, h.x, h.y, h.z].every(Number.isInteger)) return false;
+    return core.enabled('crew', bot);
+}
+/** A Map filled on first use (a 40 000-node search's `best` is read only when the search failed for want of cells): the rows stay a Float64Array until then. */
+class LazyMap extends Map {
+    constructor(fill) { super(); this._fill = fill; }
+    _f() { const f = this._fill; if (f) { this._fill = null; f((k, v) => super.set(k, v)); } }
+    get size() { this._f(); return super.size; }
+    get(k) { this._f(); return super.get(k); }
+    has(k) { this._f(); return super.has(k); }
+    set(k, v) { this._f(); return super.set(k, v); }
+    delete(k) { this._f(); return super.delete(k); }
+    clear() { this._fill = null; return super.clear(); }
+    forEach(f, t) { this._f(); return super.forEach(f, t); }
+    keys() { this._f(); return super.keys(); }
+    values() { this._f(); return super.values(); }
+    entries() { this._f(); return super.entries(); }
+    [Symbol.iterator]() { this._f(); return super[Symbol.iterator](); }
+}
+/** Read the cell lists of one node at o[i]: dig (-1 | n cells), place, sink. Returns [i, fields]. */
+function cellsAt(o, i) {
+    const r = {}; const nd = o[i++];
+    if (nd < 0) r.dig = null; else { r.dig = []; for (let k = 0; k < nd; k++, i += 3) r.dig.push({ x: o[i], y: o[i + 1], z: o[i + 2] }); }
+    r.place = o[i++] ? { x: o[i], y: o[i + 1], z: o[i + 2] } : null; if (r.place) i += 3;
+    r.sink = o[i++] ? { x: o[i], y: o[i + 1], z: o[i + 2] } : null; if (r.sink) i += 3;
+    return [i, r];
+}
+function decodePath(o) {
+    const out = []; let i = 1;
+    for (let k = 0; k < o[0]; k++) {
+        const x = o[i], y = o[i + 1], z = o[i + 2], move = MOVES[o[i + 3]], off = !!o[i + 4], tempOnly = !!o[i + 5];
+        const [j, c] = cellsAt(o, i + 6); i = j;
+        out.push({ x, y, z, move, dig: c.dig, place: c.place, off, tempOnly, ...(c.sink ? { sink: c.sink } : {}) });
+    }
+    return out;
+}
+const WHY = { 2: 'nodes', 3: 'no more cells', 4: 'time' };
+/** plan.last from the out buffer (crew.rs out::last). */
+function decodeLast(o, flood) {
+    const why = WHY[o[0]], nodes = o[1]; let i = 2, closest = null;
+    if (o[i++]) { closest = { x: o[i], y: o[i + 1], z: o[i + 2], d: o[i + 3], t: o[i + 4], g: Math.round(o[i + 5]) }; i += 6; }
+    const nb = o[i++], b0 = i; i += nb * 6;
+    const best = new LazyMap((set) => { for (let k = 0, j = b0; k < nb; k++, j += 6) set(key(o[j], o[j + 1], o[j + 2]), o[j + 3]); });
+    const placed = flood ? new LazyMap((set) => { for (let k = 0, j = b0; k < nb; k++, j += 6) if (o[j + 5]) set(key(o[j], o[j + 1], o[j + 2]), o[j + 4]); }) : null;
+    if (why === 'time') return { why, nodes, best, placed, closest };
+    let all = null;
+    if (flood) {
+        const n = o[i++], recs = [];
+        for (let k = 0; k < n; k++) {
+            const x = o[i], y = o[i + 1], z = o[i + 2], g = o[i + 3], f = o[i + 4], t = o[i + 5], p = o[i + 6], move = MOVES[o[i + 7]], col = o[i + 8], off = !!o[i + 9], tempOnly = !!o[i + 10];
+            const [j, c] = cellsAt(o, i + 11); i = j;
+            recs.push({ x, y, z, g, f, t, p, move, col, off, tempOnly, c });
+        }
+        const nk = o[i++], ks = o.subarray(i, i + nk);
+        all = new LazyMap((set) => {
+            const objs = [];
+            for (const r of recs) {
+                const nd = { x: r.x, y: r.y, z: r.z, g: r.g, f: r.f, t: r.t, p: r.p < 0 ? null : objs[r.p], move: r.move, col: r.col, off: r.off, ...(r.tempOnly ? { tempOnly: true } : {}) };
+                if (r.c.place) nd.place = r.c.place;
+                if (r.c.dig) nd.dig = r.c.dig; else if (r.move === 'pillar') nd.dig = null;
+                if (r.c.sink) nd.sink = r.c.sink;
+                objs.push(nd);
+            }
+            for (const q of ks) { const nd = objs[q]; set(nd.off ? `${key(nd.x, nd.y, nd.z)}|o` : key(nd.x, nd.y, nd.z), nd); }
+        });
+    }
+    return { why, nodes, region: why === 'nodes' ? null : best, best, placed, closest, all };
+}
+async function planRust(view, start, goal, h, { maxNodes = 40000, temps = 0, box = null, budgetMs = 4000, lavaCost = 0, maxDrop = 4, flood = false, out = null, leanDepth = LEAN_DEPTH } = {}) {
+    const bot = view.bot, R = view.rules;
+    if (!contributed) { require('../core/table').contribute(crewFlags); contributed = true; }
+    const tbl = core.table(bot.registry), wid = core.worldOf(bot);
+    const yes = (f) => (x, y, z) => !!f(x, y, z);
+    const fns = {
+        // (JS View.diggable keeps canDig per view: the same Map, so a view searched twice answers alike in both)
+        [RK.canDig]: (x, y, z) => { const k = key(x, y, z), c = view.digC || (view.digC = new Map()); let v = c.get(k); if (v === undefined) { const b = view.raw(x, y, z); v = !!b && R.canDig(x, y, z, b, view); c.set(k, v); } return !!v; },
+        [RK.goal]: yes(goal),
+        [RK.digTicks]: (s) => digTicksOf(bot, FB.entry(bot, s).block),
+        [RK.lavaRegion]: (rx, ry, rz) => (lavaRegion(bot, rx, ry, rz, lavaCache(bot)) ? 1 : 0),
+    };
+    for (const n of ['ownTemp', 'occupied', 'othersMove', 'buildBlock', 'noPillar', 'noTemp', 'doomed', 'othersTemp']) if (R[n]) fns[RK[n]] = yes(R[n]);
+    if (R.columnBusy) fns[RK.columnBusy] = (x, y, z) => !!R.columnBusy(x, z);
+    if (R.tempCost) fns[RK.tempCost] = (x, y, z) => { const v = R.tempCost(x, y, z, view); return typeof v === 'number' ? v : NaN; };
+    if (R.noBridge) H.slice(0, 4).forEach(([dx, dz], i) => { fns[RK.noBridge + i] = (x, y, z) => !!R.noBridge(x, y, z, x + dx, z + dz); });
+    let mask = 0; for (const k of Object.keys(fns)) mask |= 1 << Number(k);
+    const ov = [];
+    for (const [k, v] of view.over) {
+        if (!v) continue;
+        const c = k.split(',').map(Number); if (c.length !== 3 || !c.every(Number.isInteger)) throw new Error('core crew: an overlay key that is not a cell');
+        ov.push(c[0], c[1], c[2], OVER[v] || 6);
+    }
+    const bx = box || {};
+    const params = [start.x, start.y, start.z, h.x, h.y, h.z, +maxNodes, +temps, box ? 1 : 0, +bx.x0, +bx.y0, +bx.z0, +bx.x1, +bx.y1, +bx.z1, +lavaCost, +maxDrop, flood ? 1 : 0, +leanDepth];
+    const ctx = core.rules(fns);
+    let hd = 0;
+    try {
+        const a = core.f64in(params), b = core.f64in(ov);
+        try { hd = core.call('crew_begin', tbl, wid, ctx, mask, a[0], a[1], b[0], b[1]); } finally { core.free(a[0], a[2]); core.free(b[0], b[2]); }
+        let spent = 0, slice = Date.now(), pzs = PZ.now();
+        for (;;) {
+            const st = core.call('crew_run', hd, slice);
+            if (st === 0) {
+                PZ.slice('plan', pzs); spent += Date.now() - slice;
+                if (spent > budgetMs) { core.call('crew_stop', hd); plan.last = decodeLast(core.out(), flood); if (out) Object.assign(out, plan.last); return null; }
+                await new Promise((r) => setImmediate(r)); slice = Date.now(); pzs = PZ.now();
+                continue;
+            }
+            PZ.slice('plan', pzs);
+            if (st === 1) return decodePath(core.out());
+            plan.last = decodeLast(core.out(), flood);
+            if (out) Object.assign(out, plan.last);
+            return null;
+        }
+    } finally { if (hd > 0) core.wasm().crew_drop(hd); core.release(ctx); }
+}
+
+async function planJs(view, start, goal, h, { maxNodes = 40000, temps = 0, box = null, budgetMs = 4000, lavaCost = 0, maxDrop = 4, flood = false, out = null, leanDepth = LEAN_DEPTH } = {}) {
     const open = new Heap(), best = new Map(), placed = flood ? new Map() : null, nodes = flood ? new Map() : null;          // (flood: every node, a route to any cell of it without a new search)          // (flood: the temporary blocks the best way to each cell places)
     // height to gain costs about a pillar step each (a weaker estimate searched whole hillsides before climbing 17 blocks to a tree top, live 2026-11-22)
     // weighted (a quicker search, a little longer way): a goal in the air is reached over a bridge at ten times a walk's cost, which an estimate at walking cost hid: the search
@@ -1032,4 +1201,4 @@ class Mover {
     }
 }
 
-module.exports = { PLANS, Mover, View, plan, feet, COST, LEAN, LEAN_DEPTH, bridgeLean, leaveColumn };
+module.exports = { PLANS, Mover, View, plan, plan0, planJs, feet, COST, LEAN, LEAN_DEPTH, bridgeLean, leaveColumn, CLIMB, AVOID_IN, NO_STAND, PLACEABLE, OFFSET, standsOn, partialOn, crewFlags };

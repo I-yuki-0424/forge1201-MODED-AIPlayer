@@ -67,3 +67,15 @@ Rust in the format prismarine already holds them (palette + packed bit array: a 
 ## 6. Results
 
 (filled in as modules land)
+
+**crew** (`rust/aipcore/src/crew.rs`, switch inside `src/build/move.js` `plan0`, JS original `planJs`). Flag bits `CREW_*` (16-24) and `N_CREW0` (partialTop's block test) from
+move.js's own regexes and its `standsOn` / `partialOn` (contributor `crewFlags`); the job's rules are host rule kinds 1-18 (`crew.rs` `rule`): canDig through the view's own
+`digC` (kept for the view's life, as in JS), the goal asked at every pop (as in JS), every other rule kept for one slice (no other JS runs inside a slice, so the ledger, the
+bot's position and its pack cannot change in it), digTicks per state id with the bot's tools, the lava regions through move.js `lavaRegion` and the bot's 5 s cache. The search
+is a handle resumed per slice (`crew_begin` / `crew_run` / `crew_stop` / `crew_drop`): it yields at the same node counts as JS, the caller keeps budgetMs, setImmediate and
+the pause accounting. `plan.last`'s Maps are rebuilt on first use (`LazyMap`): a failed 40 000-node walk's `best` is read only when the search ran out of cells.
+`tests/test_core_crew_pure.js`: 1 500 generated searches (2 000 and 200 also run) on 1.21.1 worlds with every rule random or absent, overlays, boxes, flood, the time budget
+on the search's own clock: path and `plan.last` identical in every one. Speed on the same 30 long searches (fake chunk store, node 20): JS 13-15 k nodes/s, Rust 81-82 k
+nodes/s (5.6-6.3x; the rest of the Rust time is the host's cell reads and rules). Known difference: a View searched twice reads the world again in Rust (JS keeps the cells
+it read for the view's life; only `surface` searches one view twice, and only a change of the world between the two searches tells them apart).
+Foundation change it needed: `fx.rs` `finish` rotates the hash (cell keys with x in the top bits all fell into one probe chain per (y, z): 2.2x on the whole search).
