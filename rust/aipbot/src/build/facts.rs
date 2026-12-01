@@ -542,3 +542,14 @@ impl<W: World, P: Rules> Rules for CrewRules<'_, W, P> {
         }
     }
 }
+
+/// world.js `eyeOf(p, sneak)`: the eye of a standing body with its feet at `p` (the body's centre).
+pub fn eye_of(p: [f64; 3], sneak: bool) -> [f64; 3] {
+    [p[0], p[1] + if sneak { 1.27 } else { 1.62 }, p[2]]
+}
+
+/// world.js `boxDist(eye, c)`: the distance from an eye to the nearest point of cell c's box (`Math.hypot` of the three gaps).
+pub fn box_dist(eye: [f64; 3], c: Cell) -> f64 {
+    let gap = |e: f64, v: i32| (v as f64 - e).max(0.0).max(e - (v as f64 + 1.0));
+    crate::work::js::hypot3(gap(eye[0], c.0), gap(eye[1], c.1), gap(eye[2], c.2))
+}
