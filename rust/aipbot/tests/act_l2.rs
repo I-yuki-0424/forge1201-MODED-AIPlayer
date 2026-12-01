@@ -1078,6 +1078,10 @@ fn resolve_update(rp: &mut Replay, ev: &Event) {
         rp.pending_update = None;
         return;
     }
+    // FORMAT 5's records of the work layer and the walkers write nothing
+    if aipbot::rec::follow::info_only(ev) {
+        return;
+    }
     let before = match ev {
         Event::Other { kind, .. } if rp.f3 && matches!(kind.as_str(), "ctl" | "look" | "call") => {
             let mut b = rp.body.clone();

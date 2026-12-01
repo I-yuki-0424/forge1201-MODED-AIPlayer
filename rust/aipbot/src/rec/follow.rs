@@ -36,6 +36,17 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
+/// FORMAT 5 lines that record what the work layer and the walkers did without writing anything (`temps`, `bot`, `fact`, a `sleep` timer).
+pub fn info_only(ev: &Event) -> bool {
+    match ev {
+        Event::Other { kind, obj } => {
+            matches!(kind.as_str(), "temps" | "bot" | "fact")
+                || (kind == "timer" && obj.get("kind").str() == Some("sleep"))
+        }
+        _ => false,
+    }
+}
+
 /// The comparison group of a packet the bot owns (None: logic output or net's).
 pub fn group(name: &str, obj: Option<&Json>) -> Option<&'static str> {
     match name {
@@ -1045,6 +1056,10 @@ impl Follow {
         // the connection ended inside the tick (a listener quit): updatePosition writes to a closed client, nothing is sent
         if matches!(ev, Event::Other { kind, .. } if kind == "end") {
             self.pending_update = None;
+            return;
+        }
+        // FORMAT 5's records of the work layer (registry, rules, facts) and a walker's wait write nothing: they say nothing about the update
+        if info_only(ev) {
             return;
         }
         // an event of the command under test (L4) is the command's own continuation, which JS runs after the tick's update (the runner
