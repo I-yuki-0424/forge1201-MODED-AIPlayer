@@ -492,3 +492,18 @@ impl Inventory {
         self.inventory.update_slot(45, a);
     }
 }
+
+/// The Session's inventory hook (docs/proposed/bot-rust/client.md section 2): every packet [`crate::client::hooks::route`] gives the
+/// inventory, in arrival order; the held_item_slot echo mineflayer writes goes into `out` at that place.
+impl crate::client::InvHook for Inventory {
+    fn packet(
+        &mut self,
+        p: &play_c::Packet,
+        _v: &crate::client::hooks::View<'_>,
+        out: &mut Vec<play_s::Packet>,
+    ) {
+        if let Some(r) = Inventory::packet(self, p) {
+            out.push(r);
+        }
+    }
+}

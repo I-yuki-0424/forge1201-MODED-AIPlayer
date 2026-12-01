@@ -28,8 +28,9 @@ tick, and the commands' arguments and results; Math.random returns the same valu
 
 ## 2. The file
 
-`FORMAT = 3` (history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
-the FORMAT 1 runs differed from the Rust encoder only by the sign of a zero; 3 = 2 plus the body's input events, section 2.1. The reader reads all three). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
+`FORMAT = 4` (history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
+the FORMAT 1 runs differed from the Rust encoder only by the sign of a zero; 3 = 2 plus the body's input events, section 2.1; 4 = 3 plus read boundaries
+and command attribution, section 2.2. The reader reads all four; every field FORMAT 4 adds is optional, older files read as before). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
 member's total size in bytes (u32 LE), so a reader steps from member to member without inflating to find the end (BGZF's idea; `zcat` reads the file as one
 stream). A member holds about 256 KB of JSON lines; the recorder compresses on the thread pool and writes members strictly in order, flushes at least every 5 s,
 and compresses whatever is left synchronously at process exit. A killed process (SIGKILL by `timeout`) loses at most the last 5 s; such a file has no closing
@@ -102,6 +103,18 @@ The `tick` line gains `now` (the `performance.now()` value the physics loop tick
 {on, maxFall, allow: [["x,z", depth], ...]}, or null = not installed) whenever the guard changed (and on the first tick). The helpers are wrapped at their first
 assignment (an accessor installed on the bot before mineflayer's plugins load), so the native physics' and other later wrappers go around the recording one.
 
+### 2.2 FORMAT 4: read boundaries and the command of each input (the whole-bot L2 and the L4 replay, docs/proposed/bot-rust/bot.md)
+
+| Field | On | What | Why |
+| :-- | :-- | :-- | :-- |
+| `r` | `in` | the connection's socket reads so far (`'data'` events of the client's socket, counted by a listener prepended at `setSocket`) | the read a packet came in |
+| `m` | `in` | the synchronous run that emitted it, per connection from 1: a new run starts at the first packet after a microtask checkpoint (`queueMicrotask` closes the run) | an awaiting command (a craft's `await` for slot 0) resumes at the next microtask checkpoint, i.e. after the LAST packet of the run. A socket read alone is not that boundary: minecraft-protocol inflates compressed packets asynchronously (zlib on the thread pool), so the packets of one read arrive in several runs, and one run can follow another without a read between them |
+| `c` | `out`, `ctl`, `look`, `call`, `frame`, `timer` | the id of the innermost recorded command of the SAME connection whose async context wrote it (an `AsyncLocalStorage` entered in the `cmd` wrapper; propagates through awaits, timers and the runner's `physicsTick` continuations); absent for reflexes, the crew's own calls, the service, net housekeeping and other bots' commands | the L4 replay gives a command's own inputs to the command's actor and replays everything else as the environment; FORMAT 3 has to attribute every input between `cmd` and `res` to the command |
+
+Cost: the `in` line grows by ~16 bytes; `AsyncLocalStorage` puts a hook on every promise of the process (Node 20). No A/B control was run for
+FORMAT 4 (section 4.2 is FORMAT 2's); process CPU per run is in `README.txt` (`cpuMs`). The microtask that closes a run is queued from the packet
+hook and runs at the same checkpoint as the bot's own microtasks; the verdicts of the FORMAT 4 runs equal the CI history of the same seeds.
+
 ### Order and timing notes for the replayers
 
 - `in` order is minecraft-protocol's emit order. Bundles (`bundle_delimiter` ... `bundle_delimiter`) are emitted together when the closing delimiter arrives,
@@ -111,13 +124,18 @@ assignment (an accessor installed on the bot before mineflayer's plugins load), 
 - The physics poll runs at the server's tick rate (`set_ticking_state`, src/transport/time_scale.js): `t` between ticks is 50 ms / speed. Ticks are not
   emitted while mineflayer skips physics (not in play, no position yet, chunk not loaded); `k` counts emitted ticks only.
 - Cross-file order (bots of one process, and `@process`) is by `t0 + t` only.
+- mineflayer's tickPhysics is step, `physicsTick`, updatePosition: the synchronous `physicsTick` listeners (reflexes that look or press keys at once)
+  run BEFORE the tick's position packet, their `look` / `ctl` / `call` lines come between the `tick` line and that packet; the action layer's frames
+  run after it (the runner resumes in a microtask). The replays split the tick (`Body::tick_step` / `tick_update`) and run the update when its packet
+  or any other event comes (rust/aipbot/src/rec/follow.rs `resolve_update`); a `ctl` / `look` / `call` before the packet goes first. A connection
+  that ends inside the tick writes no position packet.
 
 ## 3. The Rust reader (`rust/aipbot/src/rec/`)
 
 `corpus::Reader::open(path)` is an iterator of `Result<Event, String>`, one member in memory at a time (inflated with `crate::zlib::gunzip`). `Event` is
 `Hello`, `In(Packet)`, `Out(Packet)`, `Bad(Packet)`, `Tick`, `Cmd`, `Res`, `Rand {t, v}`, or `Other {kind, obj}` (state, end, err, stats). `Packet` = {t, state,
 id, name, body: Vec<u8>, obj: Json, rest, msg}; `Tick` = {t, k, controls, yaw, pitch, st: TickState, rows}. `corpus::run_files(dir)` lists a run's files,
-`corpus::count(path)` counts events by kind and returns what the file's `stats` line states (it accepts `corpus::FORMATS` = 1, 2 and 3; `corpus::FORMAT` = 3 is what the recorder writes now). FORMAT 3's input events are `Other {kind, obj}`; `Tick` carries `now` and `guard`. `json::Json` keeps key order and reads the tags (`bytes()`,
+`corpus::count(path)` counts events by kind and returns what the file's `stats` line states (it accepts `corpus::FORMATS` = 1 to 4; `corpus::FORMAT` = 4 is what the recorder writes now). FORMAT 3's input events are `Other {kind, obj}`; `Tick` carries `now` and `guard`; FORMAT 4's `r`, `m`, `c` are `Packet::read`, `batch`, `cmd` (and `c` in the input events' JSON). `json::Json` keeps key order and reads the tags (`bytes()`,
 `bigint()`, `float()`). Damaged input (cut member, bad gzip, bad JSON or base64) is an `Err`, never a panic.
 
 Tests: `rec::json` (values, tags, bad input), `rec::corpus` on `fixture.evl.gz` (written by `test_record.js`: 2009 lines in 5 members), and
@@ -152,6 +170,21 @@ per process, all in the first second (module start-up); none during the tests. I
 
 Expected failures, matching the live CI history on the same seeds (scripts/ci/history: move_a 1-3/4, place_c 0/1 on every run of 2026-11-28): they are
 recordings of what the JS bot does, failures included.
+
+### 4.1b The FORMAT 4 runs (2026-12-02, test worlds 7, 8, 9, commit 1efc3bb7's recorder; `README.txt` has every line)
+
+| Run | Test | Speed | Verdict | Conns | gz MB |
+| :-- | :-- | --: | :-- | --: | --: |
+| corpus-1201-2357-tags | tags | 1 | 2/2 | 1 | 3.5 |
+| corpus-1202-0000-mine_b | mine_b DEPTH=8 | 3 | 1/1 | 1 | 5.2 |
+| corpus-1202-0005-move_b | move_b | 3 | 1/1 | 1 | 6.1 |
+| corpus-1202-0000-move_a | move_a DIST=500 | 1 | 3/4 (MvW8 failed) | 4 | 94 |
+| corpus-1202-0014-place_a | place_a | 4 | 4/4 | 4 | 16 |
+| corpus-1202-0033-place_b | place_b | 3 | 1/1 | 1 | 2.6 |
+| corpus-1202-0013-place_c | place_c BOTS=3 | 1 | 0/1 (as every CI run on this seed) | 4 | 92 |
+| corpus-1202-0017-build_t | build_t sorter-cell BOTS=2 | 1 | 1/1 | 2 | 7.8 |
+| corpus-1202-0022-container_b | container_b (ironfarm nether side) | 1 | 1/1 | 1 | 7.0 |
+| corpus-1202-0000-ironfarm | build_t iron-farm-34 BOTS=8 LIMIT_MIN=20 | 1 | 0/1 (timeout by design) | 8 | 199 |
 
 ### 4.2 The recorder's cost
 

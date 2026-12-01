@@ -15,7 +15,8 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = 3;                             // 3: the body's inputs (ctl, look, call, frame, timer) and the tick's clock (now, g); 2: negative zero as {"$f":"-0"} (1 wrote it as 0)
+const FORMAT = 4;                             // 4: read boundaries of `in` (r, m) and the command an input or out belongs to (c); 3: the body's inputs (ctl, look, call, frame, timer) and
+                                              // the tick's clock (now, g); 2: negative zero as {"$f":"-0"} (1 wrote it as 0)
 const BLOCK = 256 * 1024;                     // raw bytes per gzip member
 const CAP = 64 * 1024;                        // largest encoded cmd args / result kept whole
 const hr = () => Number(process.hrtime.bigint()) / 1e6;
@@ -26,6 +27,11 @@ const ROOT = path.join(__dirname, '..', '..', '..');
  *  emitters (bots, clients, services) become {"$class": name} and a cycle {"$cycle":1}. */
 const CUT = new Error('cut');
 const EventEmitter = require('events');
+const { AsyncLocalStorage } = require('async_hooks');
+/** FORMAT 4: the innermost recorded command of the same connection whose async context an input, a frame, a timer or an out packet runs in (field `c`, its
+ *  cmd id; absent: reflexes, the crew's own calls, the service, net housekeeping, or another bot's command). */
+const CMD = new AsyncLocalStorage();
+const cmdOf = (conn) => { const x = CMD.getStore(); return x && x.conn === conn ? `"c":${x.id},` : ''; };
 function enc(v, b, depth = 0, seen = null) {
     switch (typeof v) {
         case 'number': return Number.isFinite(v) ? (v === 0 && 1 / v < 0 ? '{"$f":"-0"}' : JSON.stringify(v)) : `{"$f":"${v}"}`;
@@ -149,6 +155,9 @@ class Conn {
     constructor(client, username) {
         const k = (S.conns.get(username) || 0) + 1; S.conns.set(username, k);
         this.username = username; this.client = client; this.k = 0; this.cmdSeq = 0; this.invHash = null;
+        // FORMAT 4 read boundaries: `reads` counts the socket's 'data' events (hookClient), `batch` the synchronous runs that emitted packets: a new run starts at
+        // the first packet after a microtask checkpoint (an awaiting command resumes at that checkpoint, after every packet of the run)
+        this.reads = 0; this.batch = 0; this.batchOpen = false;
         this.sink = new Sink(path.join(S.dir, k === 1 ? `${username}.evl.gz` : `${username}.${k}.evl.gz`));
         S.sinks.push(this);
         this.ev('hello', `{"e":"hello","format":${FORMAT},"version":${enc(client.version)},"username":${enc(username)},"run":${enc(S.run)},"sha":${enc(S.sha)},"t0":${S.t0},"conn":${k},` +
@@ -159,7 +168,8 @@ class Conn {
         const h = hr();
         try {
             const [id, n] = readVarInt(buffer);
-            let s = `{"e":"in","t":${now()},"s":"${meta.state}","id":${id},"n":${JSON.stringify(meta.name)},"b":"${buffer.subarray(n).toString('base64')}","o":${enc(data)}`;
+            if (!this.batchOpen) { this.batchOpen = true; this.batch++; queueMicrotask(() => { this.batchOpen = false; }); }
+            let s = `{"e":"in","t":${now()},"r":${this.reads},"m":${this.batch},"s":"${meta.state}","id":${id},"n":${JSON.stringify(meta.name)},"b":"${buffer.subarray(n).toString('base64')}","o":${enc(data)}`;
             if (full && full.length > buffer.length) s += `,"rest":"${full.subarray(buffer.length).toString('base64')}"`;          // bytes the parser did not read
             this.ev('in', s + '}');
         } catch (e) { this.ev('err', `{"e":"err","t":${now()},"where":"in","msg":${enc(String(e && e.message))}}`); }
@@ -169,7 +179,7 @@ class Conn {
         const h = hr();
         try {
             const [id, n] = readVarInt(buf);
-            this.ev('out', `{"e":"out","t":${now()},"s":"${state}","id":${id},"n":${JSON.stringify(name)},"b":"${buf.subarray(n).toString('base64')}","o":${enc(params)}}`);
+            this.ev('out', `{"e":"out","t":${now()},${cmdOf(this)}"s":"${state}","id":${id},"n":${JSON.stringify(name)},"b":"${buf.subarray(n).toString('base64')}","o":${enc(params)}}`);
             if (name === 'block_dig' && params && params.status === 0 && params.sequence === undefined) S.digConn = this;       // mineflayer's bot.dig (FORMAT 3 timers)
         } catch (e) { this.ev('err', `{"e":"err","t":${now()},"where":"out","msg":${enc(String(e && e.message))}}`); }
         this.sink.ms += hr() - h;
@@ -245,6 +255,11 @@ function hookClient(client, username) {
         return r;
     };
     patch(client.serializer, client.state); parsers.set(client.deserializer, { c, state: client.state });
+    // FORMAT 4: the socket's reads (prepended: counted before minecraft-protocol's pipeline sees the bytes)
+    const onSocket = (sock) => { if (sock && !sock.__corpus) { sock.__corpus = true; sock.prependListener('data', () => { c.reads++; }); } };
+    onSocket(client.socket);
+    const setSocket = client.setSocket;
+    if (typeof setSocket === 'function') client.setSocket = function corpusSetSocket(sock) { onSocket(sock); return setSocket.apply(this, arguments); };
     const raw = client.writeRaw;
     client.writeRaw = function corpusWriteRaw(buffer) {
         if (!c.sink.closed) c.ev('out', `{"e":"out","t":${now()},"s":"${client.state}","raw":true,"b":"${Buffer.from(buffer).toString('base64')}"}`);
@@ -308,7 +323,7 @@ function hookInputs(bot) {
                     const st = (new Error().stack || '').split('\n').slice(2).join('\n');
                     if (!OWNED_BY.test(st)) {
                         const ev = name === 'setControlState' ? 'ctl' : name === 'look' ? 'look' : 'call';
-                        try { k.ev(ev, `{"e":"${ev}","t":${now()},"k":${k.k},${ev === 'call' ? `"n":"${name}",` : ''}"a":${encCap(callArgs(bot, name, a))}}`); } catch (_) { /* never stop the call */ }
+                        try { k.ev(ev, `{"e":"${ev}","t":${now()},"k":${k.k},${cmdOf(k)}${ev === 'call' ? `"n":"${name}",` : ''}"a":${encCap(callArgs(bot, name, a))}}`); } catch (_) { /* never stop the call */ }
                     }
                 }
                 return fn.apply(this, a);
@@ -321,7 +336,7 @@ function hookTimers() {
     const st = global.setTimeout, si = global.setInterval;
     // the dig's connection: the one that serialized the start packet just before (digging.js writes block_dig status 0, then arms both timers synchronously)
     const mark = (fn, kind, k) => function corpusTimer(...a) {
-        if (k && !k.sink.closed) k.ev('timer', `{"e":"timer","t":${now()},"k":${k.k},"kind":"${kind}"}`);
+        if (k && !k.sink.closed) k.ev('timer', `{"e":"timer","t":${now()},"k":${k.k},${cmdOf(k)}"kind":"${kind}"}`);
         return fn.apply(this, a);
     };
     global.setTimeout = function corpusSetTimeout(fn, ms, ...a) {
@@ -351,7 +366,7 @@ function hookBody(Body) {
         const hits = body.__corpusHits || [];
         body.__corpusHits = null;
         if (!body.__corpusId) body.__corpusId = ++seq;
-        try { k.ev('frame', `{"e":"frame","t":${now()},"k":${k.k},"b":${body.__corpusId},${rel ? '"rel":1,' : ''}"f":${encCap(frame)},"x":${enc(hits)},"held":${enc(held)}}`); } catch (_) { /* never stop the frame */ }
+        try { k.ev('frame', `{"e":"frame","t":${now()},"k":${k.k},${cmdOf(k)}"b":${body.__corpusId},${rel ? '"rel":1,' : ''}"f":${encCap(frame)},"x":${enc(hits)},"held":${enc(held)}}`); } catch (_) { /* never stop the frame */ }
     };
     const apply = P.apply;
     P.apply = function corpusApply(frame) {
@@ -389,7 +404,8 @@ function wrapCmd(layer, inner, nameOf) {
             c.sink.ms += hr() - h2;
         };
         let p;
-        try { p = inner.apply(this, arguments); } catch (e) { done(null, e); throw e; }
+        const self = this, argv = arguments;
+        try { p = CMD.run({ conn: c, id }, () => inner.apply(self, argv)); } catch (e) { done(null, e); throw e; }
         if (p && typeof p.then === 'function') return p.then((r) => { done(r, null); return r; }, (e) => { done(null, e); throw e; });
         done(p, null);
         return p;

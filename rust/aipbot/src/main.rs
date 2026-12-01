@@ -1,7 +1,10 @@
-//! The bot host binary (stage 4 of docs/proposed/BOT-RUST-v1.md). Until then: the version, and `probe` (docs/proposed/bot-rust/proto-net.md).
+//! The bot host binary (stage 4 of docs/proposed/BOT-RUST-v1.md). Until then: the version, `probe` (docs/proposed/bot-rust/proto-net.md) and the
+//! live checks of the assembled bot (docs/proposed/bot-rust/bot.md).
 //!
 //! `aipbot probe <host:port> <name> <seconds> [connections]`: connects (offline mode), stays online for the given time draining every
 //! connection once per 50 ms tick like a host would, prints packet counts and bytes by name, process RSS and CPU, and disconnects.
+//! `aipbot live <host:port> <name> <seconds> <rcon host:port>`: one bot through the scripted scenario, verified over RCON (password in
+//! AIPBOT_RCON_PASSWORD). `aipbot swarm <host:port> <prefix> <n> <seconds> walk|idle [workers] [rcon host:port]`: n bots in this process.
 
 use aipbot::net::{Channels, Config, Conn, Incoming, NotUnderstood, Stats};
 use aipbot::proto::v767::V767;
@@ -10,10 +13,44 @@ use std::time::{Duration, Instant};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("probe") {
-        std::process::exit(probe(&args[2..]));
+    match args.get(1).map(String::as_str) {
+        Some("probe") => std::process::exit(probe(&args[2..])),
+        Some("live") => std::process::exit(live(&args[2..])),
+        Some("swarm") => std::process::exit(swarm(&args[2..])),
+        _ => {}
     }
     println!("aipbot {}", env!("CARGO_PKG_VERSION"));
+}
+
+fn live(a: &[String]) -> i32 {
+    let (Some(addr), Some(name), Some(secs), Some(rcon)) = (
+        a.first(),
+        a.get(1),
+        a.get(2).and_then(|s| s.parse().ok()),
+        a.get(3),
+    ) else {
+        eprintln!("usage: aipbot live <host:port> <name> <seconds> <rcon host:port>   (AIPBOT_RCON_PASSWORD)");
+        return 2;
+    };
+    let pw = std::env::var("AIPBOT_RCON_PASSWORD").unwrap_or_default();
+    aipbot::host::live::live(addr, name, secs, rcon, &pw)
+}
+
+fn swarm(a: &[String]) -> i32 {
+    let (Some(addr), Some(prefix), Some(n), Some(secs), Some(mode)) = (
+        a.first(),
+        a.get(1),
+        a.get(2).and_then(|s| s.parse().ok()),
+        a.get(3).and_then(|s| s.parse().ok()),
+        a.get(4),
+    ) else {
+        eprintln!("usage: aipbot swarm <host:port> <prefix> <n> <seconds> walk|idle [workers] [rcon host:port]");
+        return 2;
+    };
+    let workers = a.get(5).and_then(|s| s.parse().ok()).unwrap_or(1);
+    let pw = std::env::var("AIPBOT_RCON_PASSWORD").unwrap_or_default();
+    let rcon = a.get(6).map(|r| (r.as_str(), pw.as_str()));
+    aipbot::host::live::swarm(addr, prefix, n, secs, mode == "walk", workers, rcon)
 }
 
 /// (RSS kB, CPU seconds user+system) of this process from /proc.
