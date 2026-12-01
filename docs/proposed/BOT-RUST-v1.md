@@ -108,3 +108,12 @@ simulated CI with `BOT_RUNTIME=rust`). L1, L2, L4 run in seconds from the files;
 - Test containers and jobs are named and killed by name; long jobs wait on their PIDs, logs in files, no interim reports.
 - Build caches go to temporary target dirs under `/mnt/data/forgeaip-play/tmp` and are deleted (`KEEP_TARGET=1` keeps one).
 - Rates are stated with the world they were measured on; simulator results are smoke tests unless the doc of the test says otherwise.
+
+## 7. JS defects found by the port (kept bit-for-bit for parity; each fixed in BOTH runtimes as one deliberate change, after the switch unless noted)
+
+| Defect (JS today, Fabric 1.21.1) | Found by | Plan |
+| :-- | :-- | :-- |
+| minecraft-data's 1.21.1 recipe-type list has the removed `crafting_special_banneraddpattern`: minecraft-protocol fails on every `declare_recipes`, the JS bot never has the server's recipes | proto (stage 1) | Rust decodes it (scripts/bot/proto_patches.js); the JS keeps dropping it until the switch |
+| the native cursor correction never applies: `set_slot` window -1 arrives as 255 (unsigned byte), windows.js compares with -1 | inv (stage 2) | **fixed now in both** (owner's standard: a wrong cursor corrupts the next click); L2 keeps the old behaviour for recordings made before the fix |
+| the physics never sees the server's attribute values: it looks up `minecraft:generic.movement_speed`, the server sends `generic.movement_speed` | client (stage 2) | after the switch, with a live A/B of movement |
+| `bot.game.difficulty` undefined and `hardcore` always false on 1.21.1; `bot.oxygenLevel` follows any entity's air; `bot.vehicle` not cleared when the vehicle is destroyed | client (stage 2) | after the switch; the readers in src/ checked first |
