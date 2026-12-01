@@ -446,6 +446,8 @@ pub struct Front {
     /// keep a hash of every client's outbound packet stream (the determinism check)
     pub hash: bool,
     hashes: BTreeMap<String, (u64, u64)>,
+    /// SIM_TRACE=1: every packet's name both ways to stderr (diagnosis)
+    trace: bool,
 }
 
 const ITEM_META: i64 = 8; // EntityType.ITEM's DATA_ITEM (minecraft-data metadataIxOfItem)
@@ -566,6 +568,7 @@ impl Front {
             now: 0,
             hash: false,
             hashes: BTreeMap::new(),
+            trace: std::env::var("SIM_TRACE").is_ok_and(|v| v == "1"),
         }
     }
 
@@ -591,6 +594,11 @@ impl Front {
     /// Sends one packet to a client (by index).
     fn send(&mut self, ci: usize, p: &Packet) {
         self.stats.packets_out += 1;
+        if self.trace {
+            if let Some(c) = self.clients.get(ci) {
+                eprintln!("[sim] t{} {} < {}", self.now, c.name, p.name());
+            }
+        }
         let b = body(p);
         if let Some(c) = self.clients.get(ci) {
             c.peer.send(&b);
@@ -644,7 +652,18 @@ impl Front {
                 let Ok(id) = r.varint() else { continue };
                 let st = self.clients[ci].state;
                 match V767::decode(st, Dir::ToServer, id, &f[r.pos()..]) {
-                    Ok(p) => self.client_packet(ci, p),
+                    Ok(p) => {
+                        if self.trace {
+                            eprintln!(
+                                "[sim] t{} {} > {} {}",
+                                self.now,
+                                self.clients[ci].name,
+                                p.name(),
+                                V767::to_json(&p)
+                            );
+                        }
+                        self.client_packet(ci, p)
+                    }
                     Err(e) => self.log_once(format!("client packet {st:?} {id:#x}: {}", e.0)),
                 }
             }
@@ -719,8 +738,19 @@ impl Front {
                 self.join(ci);
             }
             Packet::PlayS(p) => {
+                use crate::proto::v767::play_s;
                 let name = p.name();
-                let a = V767::to_json(&Packet::PlayS(p));
+                // the codec's JSON names mapped values ("stop_sprinting"); the requests take the protocol's numbers (mineflayer writes those)
+                let action = match &p {
+                    play_s::Packet::EntityAction(e) => Some(e.action_id.0),
+                    play_s::Packet::ClientCommand(c) => Some(c.action_id.0),
+                    _ => None,
+                };
+                let mut a = V767::to_json(&Packet::PlayS(p));
+                if let (Some(v), Json::Obj(o)) = (action, &mut a) {
+                    o.retain(|(k, _)| k != "actionId");
+                    o.push(("actionId".into(), num(v.into())));
+                }
                 self.play_packet(ci, name, &a);
             }
             _ => {} // settings, known packs, custom payloads (brand) in configuration, ...

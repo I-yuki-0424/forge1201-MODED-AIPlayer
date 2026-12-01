@@ -341,7 +341,8 @@ pub fn run(a: &[String]) -> i32 {
     }
 }
 
-fn run_scenario(a: &[String]) -> Result<Json, String> {
+/// The scenario of [`run`] from its arguments: the measurements as one JSON object (tests/host_sim.rs runs it twice for the determinism check).
+pub fn run_scenario(a: &[String]) -> Result<Json, String> {
     let (wo, rest) = WorldOpts::parse(a)?;
     let (mut n, mut ticks, mut mode, mut pace, mut hash) =
         (1usize, 1200u64, Mode::Idle, Pace::Max, false);
