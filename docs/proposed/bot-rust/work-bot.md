@@ -48,11 +48,17 @@ The 110 bridges left are all place_c's Fm7 and Fm7b (Fm7a's 34 are exact): the f
 stack into the hotbar). The build job holds materials back from temporary use (`bot.__reserve`, builder/run.js) and FORMAT 5 does not record it; FORMAT 6
 does (section 3). Report: /mnt/data/forgeaip-play/tmp/work_bot_l4-1202-1.txt.
 
+On the FORMAT 6 recordings (corpus-1202-0638-tags, corpus-1202-0641-place_c, same seeds, the hold-back recorded): **300 of 300 moves exact**
+(bridge 126/126, pillar 74/74, descend 46/46, takeMany 45/45, depositMany 8/8, takeUsable 1/1). The hold-back was the whole cause.
+Report: /mnt/data/forgeaip-play/tmp/work_bot_l4-1202-f6.txt.
+
 ### 2.2 nav L4 with the Rust moves
 
 With the walker's pillar, bridge and descend run as Rust moves (no longer applied as recorded): 543 / 616 walker commands exact. Every ironfarm walk with
 its pillars and descents is exact as before; the 70 new divergences are place_c's walks that call one of the bridges above (Fm7 53/89, Fm7b 33/67), plus
 the three known walks. `AIPBOT_NAV_MOVES=recorded` restores the old replay. Report: /mnt/data/forgeaip-play/tmp/nav_l4-1202-workmoves-1.txt.
+On the FORMAT 6 place_c recording, with the Rust moves and the recorded hold-back: **214 of 214 walks exact** (Fm7 78/78, Fm7a 71/71, Fm7b 65/65;
+report /mnt/data/forgeaip-play/tmp/nav_l4-1202-f6-place_c.txt); the FORMAT 6 tags run's walks, which run inside its scripts: 5 of 5.
 
 ### 2.3 L3 (generated cases, exact)
 
@@ -113,6 +119,5 @@ borrowed world, so it is not `Send`; aipcore (not this part's to change) needs `
 - **Service wiring**: the host's `run_script` / `envFactory` paths still answer `not_ported` (they need the env above). For the tags A/B the JS side
   needs a change outside this part: tags.js calls `scriptLib.runScript(.., svc.envFactory(bot))` in the harness process; under `BOT_RUNTIME=rust`
   either remote.js's `envFactory` returns an env whose scripts run in the host (a `run_script` method), or tags.js calls `svc.runScript`.
-- **place_c with `__reserve`**: the FORMAT 6 recording of place_c checks whether the hold-back explains all 110 bridges (section 2.1).
 - **The three walks**: section 4 (aipcore change + re-recording of move_a and ironfarm with FORMAT 6's turn markers).
 - **L4 of scripts**: the FORMAT 6 tags run holds both scripts and the upkeep as `work` commands; their L4 needs the env above.
