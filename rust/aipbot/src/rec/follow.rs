@@ -36,12 +36,13 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
-/// FORMAT 5 lines that record what the work layer and the walkers did without writing anything (`temps`, `bot`, `fact`, a `sleep` timer).
+/// FORMAT 5 lines that record what the work layer did outside any command (`temps`, `bot`, `fact` without `c`: a reflex inside the tick's
+/// listeners, the service): they write nothing and say nothing about the tick's position update. With `c` they come from a command's code,
+/// which runs after the update.
 pub fn info_only(ev: &Event) -> bool {
     match ev {
         Event::Other { kind, obj } => {
-            matches!(kind.as_str(), "temps" | "bot" | "fact")
-                || (kind == "timer" && obj.get("kind").str() == Some("sleep"))
+            matches!(kind.as_str(), "temps" | "bot" | "fact") && !obj.has("c")
         }
         _ => false,
     }
