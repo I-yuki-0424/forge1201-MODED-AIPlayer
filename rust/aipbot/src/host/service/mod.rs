@@ -899,17 +899,61 @@ impl Service {
 
     /// library.js `_blockName`: the block at a cell from any online bot's world (null when nobody has the chunk).
     fn block_name(&self, x: i32, y: i32, z: i32) -> Option<String> {
-        let worlds: Vec<_> = lock(&self.roster)
+        self.block_name_in(x, y, z, None)
+    }
+
+    /// The worlds of the online bots (each once), only those of bots in `dim` ("overworld", "nether", "end") when given.
+    fn worlds_in(&self, dim: Option<&str>) -> Vec<Arc<crate::world::World>> {
+        let mut out: Vec<Arc<crate::world::World>> = Vec::new();
+        for c in lock(&self.roster)
             .iter()
             .filter(|c| !c.gone.load(Ordering::SeqCst))
-            .filter_map(|c| c.world())
-            .collect();
-        for w in worlds {
+        {
+            if let Some(d) = dim {
+                if crate::skills::options::dim_of(c.snap().dim.as_deref()) != d {
+                    continue;
+                }
+            }
+            if let Some(w) = c.world() {
+                if !out.iter().any(|o| Arc::ptr_eq(o, &w)) {
+                    out.push(w);
+                }
+            }
+        }
+        out
+    }
+
+    /// `block_name` for the bots of one dimension (a test that builds in the Nether must not read the Overworld's cell at the same coordinates).
+    fn block_name_in(&self, x: i32, y: i32, z: i32, dim: Option<&str>) -> Option<String> {
+        for w in self.worlds_in(dim) {
             if let Some(s) = w.state(x, y, z) {
                 return Some(self.kit.reg.state_name(s).to_string());
             }
         }
         None
+    }
+
+    /// `blocks {x0..z1, dim?}`: the box x outer, z middle, y inner (ascending) as runs `[palette index, length, ...]`; -1 = no bot has the chunk.
+    /// The palette holds the block names; a waterlogged state is its own entry, `name[waterlogged=true]` (the one property tests read).
+    /// Each cell comes from the first world that holds it, as `block_name` does.
+    fn blocks(&self, a: proto::Area, dim: Option<&str>) -> Json {
+        let worlds = self.worlds_in(dim);
+        let mut snaps: Vec<_> = worlds.iter().map(|w| w.snapshot()).collect();
+        let reg = &self.kit.reg;
+        proto::encode_blocks(
+            &a,
+            |x, y, z| snaps.iter_mut().find_map(|s| s.state(x, y, z)),
+            |st| {
+                let mut name = reg.state_name(st).to_string();
+                if matches!(
+                    reg.state_property(st, "waterlogged"),
+                    Some(crate::data::PropValue::Bool(true))
+                ) {
+                    name.push_str("[waterlogged=true]");
+                }
+                name
+            },
+        )
     }
 
     fn list_sites(&self) -> Json {
@@ -1287,9 +1331,10 @@ impl Service {
                 Ok(j::a(g.log.iter().skip(k).cloned().collect()))
             }
             Method::Problems => Ok(j::o(vec![("list", j::a(vec![]))])),
-            Method::BlockAt { x, y, z } => {
-                Ok(self.block_name(x, y, z).map_or(Json::Null, |b| j::s(&b)))
-            }
+            Method::BlockAt { x, y, z, dim } => Ok(self
+                .block_name_in(x, y, z, dim.as_deref())
+                .map_or(Json::Null, |b| j::s(&b))),
+            Method::Blocks { area, dim } => Ok(self.blocks(area, dim.as_deref())),
             Method::Metrics => Ok(self.metrics()),
             Method::Save => self.save().map(|_| j::o(vec![("ok", j::b(true))])),
             Method::Restore => self.restore(),

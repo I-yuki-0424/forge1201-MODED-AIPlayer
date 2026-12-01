@@ -35,13 +35,37 @@ class LibraryPart {
         let gone; try { gone = this.sites.remove(String(name)); } catch (e) { throw new Problem(e.message, 409); }
         need(gone, `no site ${String(name).slice(0, 24)}`, 404); this._dirty(); return { ok: true };
     }
-    /** Block name at x, y, z from the chunks of any online bot (best effort: null when nobody has the chunk). */
-    _blockName(x, y, z) {
-        for (const rec of this.bots.values()) {
-            if (rec.state !== 'online' || !rec.bot || !rec.bot.blockAt) continue;
+    /** Block name at x, y, z from the chunks of any online bot (best effort: null when nobody has the chunk); `dim`: only bots in that dimension ('overworld' | 'nether' | 'end'). */
+    _blockName(x, y, z, dim = null) {
+        for (const rec of this._worldBots(dim)) {
             try { const b = rec.bot.blockAt(new (require('vec3').Vec3)(x, y, z)); if (b) return b.name; } catch (_) { /* not loaded for this bot */ }
         }
         return null;
+    }
+    /** The online bots whose chunks can answer a world read (in `dim` when given). */
+    _worldBots(dim = null) {
+        const fx = dim ? require('../../skills/fixtures') : null;
+        return [...this.bots.values()].filter((rec) => rec.state === 'online' && rec.bot && rec.bot.blockAt && (!dim || fx.dimOf(rec.bot) === dim));
+    }
+    /**
+     * The block at a cell as the bots' loaded chunks hold it, null when no bot has the chunk (async on both runtimes, the same answer as the Rust host's `block_at`: a name without namespace).
+     * For a test harness that chooses a target or waits for setup (docs/proposed/bot-rust/test-reads.md); a test GRADES from the server (RCON), never from this.
+     */
+    async blockAt(x, y, z, o = {}) {
+        const R = require('./region'); R.checkBox({ x0: x, x1: x, y0: y, y1: y, z0: z, z1: z });
+        return this._blockName(x, y, z, R.checkDim(o.dim));
+    }
+    /** A box of cells as `{palette, runs}` (region.js: the host's `blocks`); each cell from the first online bot that has it. */
+    async blocks(box, o = {}) {
+        const R = require('./region'), b = R.checkBox(box), bots = this._worldBots(R.checkDim(o.dim)), { Vec3 } = require('vec3'), v = new Vec3(0, 0, 0);
+        return R.encodeBlocks(b, (x, y, z) => {
+            v.x = x; v.y = y; v.z = z;
+            for (const rec of bots) {
+                let blk = null; try { blk = rec.bot.blockAt(v, false); } catch (_) { /* not loaded for this bot */ }
+                if (blk) return { key: typeof blk.stateId === 'number' ? blk.stateId : undefined, name: blk.name, waterlogged: !!(blk.getProperties && blk.getProperties().waterlogged === true) };
+            }
+            return null;
+        });
     }
 
     _loadScripts() {

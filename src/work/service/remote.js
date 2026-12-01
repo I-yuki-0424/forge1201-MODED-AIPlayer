@@ -51,7 +51,7 @@ class RemoteBot extends EventEmitter {
         if (raw.deaths > this._deaths) { this._deaths = raw.deaths; this.emit('death'); }
         if (!was && this.isAlive && raw.state === 'online') this.emit('spawn');
     }
-    blockAt() { throw notPorted('bot.blockAt (the world stays in the host; await svc.blockAt(x, y, z))'); }
+    blockAt() { throw notPorted('bot.blockAt (the world stays in the host; await svc.blockAt(x, y, z) / svc.blocks(box) / readRegion(svc, box), docs/proposed/bot-rust/test-reads.md)'); }
     findBlocks() { throw notPorted('bot.findBlocks'); }
     chat() { throw notPorted('bot.chat'); }
     quit() { /* the host owns the connection: svc.removeBot */ }
@@ -270,8 +270,10 @@ class RemoteWorkService extends EventEmitter {
     }
     isFixture(name, x, y, z) { const fx = require('../../skills/fixtures'); return fx.isBox(name) || fx.isBed(name) || !!this.sites.at(x, y, z); }
 
-    /** The block at a cell from the host's world store (null when no bot has the chunk). */
-    blockAt(x, y, z) { return this._call('block_at', { x, y, z }); }
+    /** The block at a cell from the host's world store (null when no bot has the chunk); `o.dim`: only bots in that dimension. Same shape as the JS service (library.js). */
+    async blockAt(x, y, z, o = {}) { const R = require('./region'); R.checkBox({ x0: x, x1: x, y0: y, y1: y, z0: z, z1: z }); const dim = R.checkDim(o.dim); return this._call('block_at', dim ? { x, y, z, dim } : { x, y, z }); }
+    /** A box as `{palette, runs}` (region.js; at most MAX_CELLS cells: `readRegion(svc, box)` asks in slabs), from the host's world store. Same shape as the JS service. */
+    async blocks(box, o = {}) { const R = require('./region'), b = R.checkBox(box), dim = R.checkDim(o.dim); return this._call('blocks', dim ? { ...b, dim } : b); }
     metrics() { return this._call('metrics', {}); }
     problemsView() { return this._call('problems', {}); }
 
