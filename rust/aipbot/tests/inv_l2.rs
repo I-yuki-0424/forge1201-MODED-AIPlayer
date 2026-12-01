@@ -89,6 +89,29 @@ impl CraftSession {
     }
 }
 
+/// FORMAT 4: the line numbers of the last inbound packet of each synchronous run (`m`), where an awaiting craft resumes.
+fn run_ends(path: &Path) -> Result<std::collections::HashSet<u64>, String> {
+    let mut ends = std::collections::HashSet::new();
+    let mut rd = corpus::Reader::open(path)?;
+    let mut last: Option<(u64, u64)> = None;
+    while let Some(ev) = rd.next() {
+        if let Event::In(p) | Event::Bad(p) = ev? {
+            if let Some(m) = p.batch {
+                if let Some((line, lm)) = last {
+                    if lm != m {
+                        ends.insert(line);
+                    }
+                }
+                last = Some((rd.line_no, m));
+            }
+        }
+    }
+    if let Some((line, _)) = last {
+        ends.insert(line);
+    }
+    Ok(ends)
+}
+
 fn ev_t(e: &Event) -> Option<f64> {
     match e {
         Event::In(p) | Event::Out(p) => Some(p.t),
@@ -120,6 +143,8 @@ fn event_file(p: &Path) -> String {
 
 #[derive(Default, Debug, Clone)]
 struct Tally {
+    /// FORMAT 4: crafts resumed at the recorded read boundaries (else inferred)
+    recorded_boundaries: bool,
     unsigned: Vec<String>,
     crafts: u64,
     craft_packets: u64,
@@ -284,291 +309,316 @@ fn replay(path: &Path, items: Arc<ItemTable>, perturb: u8) -> Result<Option<Tall
     };
     let mut rd = corpus::Reader::open(path)?;
     let mut format = 0;
+    let mut ends: Option<std::collections::HashSet<u64>> = None;
     while let Some(ev) = rd.next() {
         let ev = ev?;
         let line = rd.line_no;
-        // A craft resumes in a microtask after the handlers of the packet that ended its wait: after every packet of the same socket read,
-        // i.e. before the next event that is not an inbound packet (an out, a tick, a frame, a command), or at its 1 s timer.
-        if let (Some(cs), Some(t)) = (craft.as_mut(), ev_t(&ev)) {
-            if matches!(ev, Event::In(_)) {
+        // A craft resumes in a microtask after the handlers of the packet that ended its wait: after every packet of the same synchronous run
+        // (socket read or inflate callback). FORMAT 4 records the run (`m`): the craft is polled right after the run's last packet (below).
+        // Older files: inferred as the next event that is not an inbound packet (an out, a tick, a frame, a command). And at its 1 s timer.
+        let t_ev = ev_t(&ev);
+        let run_end = matches!(ev, Event::In(_) | Event::Bad(_))
+            && ends.as_ref().is_some_and(|e| e.contains(&line));
+        if let (Some(cs), Some(t)) = (craft.as_mut(), t_ev) {
+            if matches!(ev, Event::In(_)) || ends.is_some() {
                 cs.poll_due(&mut inv, t);
             } else {
                 cs.poll(&mut inv, t);
             }
         }
-        match ev {
-            Event::Cmd(c) if c.layer == "run" && c.depth == 0 && c.name == "craft" => {
-                tl.crafts += 1;
-                craft = Some(CraftSession::start(&inv, c.id, &c.args));
-            }
-            Event::Res(r) if craft.as_ref().is_some_and(|cs| cs.cmd == r.id) => {
-                craft = None;
-            }
-            Event::Hello(h) => {
-                format = h.format;
-                if format < 2 {
-                    return Ok(None);
+        'ev: {
+            match ev {
+                Event::Cmd(c) if c.layer == "run" && c.depth == 0 && c.name == "craft" => {
+                    tl.crafts += 1;
+                    craft = Some(CraftSession::start(&inv, c.id, &c.args));
                 }
-            }
-            Event::In(p) if p.state == "play" => {
-                let interesting = matches!(
-                    p.name.as_str(),
-                    "login"
-                        | "respawn"
-                        | "open_window"
-                        | "close_window"
-                        | "window_items"
-                        | "set_slot"
-                        | "held_item_slot"
-                        | "craft_progress_bar"
-                );
-                if !interesting {
-                    continue;
+                Event::Res(r) if craft.as_ref().is_some_and(|cs| cs.cmd == r.id) => {
+                    craft = None;
                 }
-                tl.in_seen += 1;
-                let pk = match V767::decode(State::Play, Dir::ToClient, p.id, &p.body) {
-                    Ok(aipbot::proto::v767::Packet::PlayC(x)) => x,
-                    _ => {
-                        tl.decode_err += 1;
-                        continue;
+                Event::Hello(h) => {
+                    format = h.format;
+                    if format < 2 {
+                        return Ok(None);
                     }
-                };
-                ctx.note(format!(
-                    "{line} in {} {}",
-                    p.name,
-                    short(&pk.to_json().to_string())
-                ));
-                match &pk {
-                    play_c::Packet::SetSlot(s) => {
-                        if s.window_id >= 254 {
-                            tl.cursor_255 += 1;
+                    if format >= 4 {
+                        ends = Some(run_ends(path)?);
+                        tl.recorded_boundaries = true;
+                    }
+                }
+                Event::In(p) if p.state == "play" => {
+                    let interesting = matches!(
+                        p.name.as_str(),
+                        "login"
+                            | "respawn"
+                            | "open_window"
+                            | "close_window"
+                            | "window_items"
+                            | "set_slot"
+                            | "held_item_slot"
+                            | "craft_progress_bar"
+                    );
+                    if !interesting {
+                        break 'ev;
+                    }
+                    tl.in_seen += 1;
+                    let pk = match V767::decode(State::Play, Dir::ToClient, p.id, &p.body) {
+                        Ok(aipbot::proto::v767::Packet::PlayC(x)) => x,
+                        _ => {
+                            tl.decode_err += 1;
+                            break 'ev;
                         }
-                        if s.item
-                            .anon1
-                            .as_ref()
-                            .is_some_and(|a| !a.components.is_empty())
-                        {
-                            tl.with_components += 1;
-                        }
-                    }
-                    play_c::Packet::WindowItems(w) => {
-                        tl.with_components += w
-                            .items
-                            .iter()
-                            .filter(|s| s.anon1.as_ref().is_some_and(|a| !a.components.is_empty()))
-                            .count() as u64;
-                    }
-                    _ => {}
-                }
-                if matches!(pk, play_c::Packet::SetSlot(_)) {
-                    n_set_slot += 1;
-                    if perturb == 1 && n_set_slot == 5 {
-                        continue;
-                    }
-                }
-                if matches!(pk, play_c::Packet::OpenWindow(_)) {
-                    n_open += 1;
-                    if perturb == 2 && n_open == 2 {
-                        continue;
-                    }
-                }
-                // window 255 / 254: windows.js reads them as -1 / -2 since TASK-20261201-087; the recordings made before that fix are replayed
-                // with the old reading, for exactly the events listed in PRE_FIX_UNSIGNED (an allow-list, docs/proposed/bot-rust/inv.md section 4)
-                let unsigned = matches!(&pk, play_c::Packet::SetSlot(s) if s.window_id >= 254);
-                if unsigned {
-                    let key = format!("{}:{line}", event_file(path));
-                    let legacy = PRE_FIX_UNSIGNED.contains(&key.as_str());
-                    tl.unsigned.push(format!(
-                        "{key}{}",
-                        if legacy { " (pre-fix reading)" } else { "" }
+                    };
+                    ctx.note(format!(
+                        "{line} in {} {}",
+                        p.name,
+                        short(&pk.to_json().to_string())
                     ));
-                    inv.native.legacy_unsigned = legacy;
-                }
-                if let Some(r) = inv.packet(&pk) {
-                    echo = Some(enc(&r));
-                }
-                inv.native.legacy_unsigned = false;
-            }
-            Event::Out(p) if p.state == "play" => {
-                if !matches!(
-                    p.name.as_str(),
-                    "window_click" | "held_item_slot" | "close_window" | "block_dig"
-                ) {
-                    continue;
-                }
-                let Ok(aipbot::proto::v767::Packet::PlayS(pk)) =
-                    V767::decode(State::Play, Dir::ToServer, p.id, &p.body)
-                else {
-                    tl.decode_err += 1;
-                    continue;
-                };
-                ctx.note(format!(
-                    "{line} out {} {}",
-                    p.name,
-                    short(&pk.to_json().to_string())
-                ));
-                if let Some(cs) = craft.as_mut() {
-                    if matches!(
-                        pk,
-                        play_s::Packet::WindowClick(_) | play_s::Packet::CloseWindow(_)
-                    ) {
-                        match cs.next_out(
-                            &mut inv,
-                            p.t,
-                            matches!(pk, play_s::Packet::WindowClick(_)),
-                        ) {
-                            Some(m) => {
-                                tl.craft_packets += 1;
-                                if enc(&m) != p.body {
-                                    tl.click_bad += 1;
-                                    first_err(&mut tl, &ctx, line, format!("craft packet differs\n      mine     {}\n      recorded {}", short(&m.to_json().to_string()), short(&pk.to_json().to_string())));
-                                }
-                                continue;
+                    match &pk {
+                        play_c::Packet::SetSlot(s) => {
+                            if s.window_id >= 254 {
+                                tl.cursor_255 += 1;
                             }
-                            None if cs.machine.is_some() => {
-                                tl.click_bad += 1;
-                                first_err(
-                                    &mut tl,
-                                    &ctx,
-                                    line,
-                                    format!(
-                                        "craft: JS sent {} while the craft waits ({:?})",
-                                        p.name, cs.state
-                                    ),
-                                );
-                            }
-                            None => {}
-                        }
-                    }
-                }
-                match &pk {
-                    play_s::Packet::WindowClick(c) => {
-                        let mine = if c.state_id == -1
-                            && c.slot == -999
-                            && c.mode == 5
-                            && c.mouse_button == 2
-                        {
-                            tl.syncs += 1;
-                            Ok(play_s::Packet::WindowClick(inv.sync()))
-                        } else {
-                            tl.clicks += 1;
-                            if perturb == 3 && tl.clicks == 3 {
-                                let mut copy = inv.clone();
-                                let r = copy.click(c.slot, c.mouse_button, c.mode);
-                                r.map(|r| play_s::Packet::WindowClick(r.packet))
-                            } else {
-                                inv.click(c.slot, c.mouse_button, c.mode)
-                                    .map(|r| play_s::Packet::WindowClick(r.packet))
-                            }
-                        };
-                        match mine {
-                            Ok(m) => {
-                                let b = enc(&m);
-                                if b != p.body {
-                                    tl.click_bad += 1;
-                                    let mj = m.to_json().to_string();
-                                    first_err(&mut tl, &ctx, line, format!("window_click differs\n      mine     {}\n      recorded {}", short(&mj), short(&pk.to_json().to_string())));
-                                }
-                            }
-                            Err(InvError::Unmodelled { window }) => {
-                                tl.unmodelled += 1;
-                                first_err(&mut tl, &ctx, line, format!("click on window {window}: not modelled by the native client (mineflayer's own click ran)"));
-                            }
-                            Err(e) => {
-                                first_err(&mut tl, &ctx, line, format!("click failed: {e:?}"))
+                            if s.item
+                                .anon1
+                                .as_ref()
+                                .is_some_and(|a| !a.components.is_empty())
+                            {
+                                tl.with_components += 1;
                             }
                         }
-                    }
-                    play_s::Packet::HeldItemSlot(h) => {
-                        if let Some(e) = echo.take() {
-                            tl.echoes += 1;
-                            if e != p.body {
-                                tl.select_bad += 1;
-                                first_err(
-                                    &mut tl,
-                                    &ctx,
-                                    line,
-                                    "held_item_slot echo differs".into(),
-                                );
-                            }
-                            continue;
-                        }
-                        tl.selects += 1;
-                        match inv.select(i64::from(h.slot_id)) {
-                            Some(m) => {
-                                if enc(&play_s::Packet::HeldItemSlot(m)) != p.body {
-                                    tl.select_bad += 1;
-                                    first_err(&mut tl, &ctx, line, "held_item_slot differs".into());
-                                }
-                            }
-                            None => {
-                                tl.select_bad += 1;
-                                first_err(
-                                    &mut tl,
-                                    &ctx,
-                                    line,
-                                    format!(
-                                        "held_item_slot {} sent while it was selected",
-                                        h.slot_id
-                                    ),
-                                );
-                            }
-                        }
-                    }
-                    play_s::Packet::CloseWindow(c) => {
-                        tl.closes += 1;
-                        let x = i32::from(c.window_id);
-                        let cur = inv.current.as_ref().map(|w| w.id);
-                        let mine = if cur.is_some_and(|i| i as u8 == c.window_id)
-                            || (x == 0 && cur.is_none())
-                        {
-                            Some(inv.close())
-                        } else if let Some(p) = inv.close_gone(x) {
-                            Some(p)
-                        } else {
-                            inv.close_native()
-                        };
-                        match mine {
-                            Some(m) if enc(&play_s::Packet::CloseWindow(m.clone())) == p.body => {}
-                            m => {
-                                tl.close_bad += 1;
-                                first_err(
-                                    &mut tl,
-                                    &ctx,
-                                    line,
-                                    format!("close_window {x}: mine {m:?}, open {cur:?}"),
-                                );
-                            }
-                        }
-                    }
-                    play_s::Packet::BlockDig(d) => match d.status {
-                        3 | 4 => {
-                            tl.keys += 1;
-                            inv.drop_held(d.status == 3);
-                        }
-                        6 => {
-                            tl.keys += 1;
-                            inv.swap_hands();
+                        play_c::Packet::WindowItems(w) => {
+                            tl.with_components += w
+                                .items
+                                .iter()
+                                .filter(|s| {
+                                    s.anon1.as_ref().is_some_and(|a| !a.components.is_empty())
+                                })
+                                .count() as u64;
                         }
                         _ => {}
-                    },
-                    _ => {}
+                    }
+                    if matches!(pk, play_c::Packet::SetSlot(_)) {
+                        n_set_slot += 1;
+                        if perturb == 1 && n_set_slot == 5 {
+                            break 'ev;
+                        }
+                    }
+                    if matches!(pk, play_c::Packet::OpenWindow(_)) {
+                        n_open += 1;
+                        if perturb == 2 && n_open == 2 {
+                            break 'ev;
+                        }
+                    }
+                    // window 255 / 254: windows.js reads them as -1 / -2 since TASK-20261201-087; the recordings made before that fix are replayed
+                    // with the old reading, for exactly the events listed in PRE_FIX_UNSIGNED (an allow-list, docs/proposed/bot-rust/inv.md section 4)
+                    let unsigned = matches!(&pk, play_c::Packet::SetSlot(s) if s.window_id >= 254);
+                    if unsigned {
+                        let key = format!("{}:{line}", event_file(path));
+                        let legacy = PRE_FIX_UNSIGNED.contains(&key.as_str());
+                        tl.unsigned.push(format!(
+                            "{key}{}",
+                            if legacy { " (pre-fix reading)" } else { "" }
+                        ));
+                        inv.native.legacy_unsigned = legacy;
+                    }
+                    if let Some(r) = inv.packet(&pk) {
+                        echo = Some(enc(&r));
+                    }
+                    inv.native.legacy_unsigned = false;
                 }
+                Event::Out(p) if p.state == "play" => {
+                    if !matches!(
+                        p.name.as_str(),
+                        "window_click" | "held_item_slot" | "close_window" | "block_dig"
+                    ) {
+                        break 'ev;
+                    }
+                    let Ok(aipbot::proto::v767::Packet::PlayS(pk)) =
+                        V767::decode(State::Play, Dir::ToServer, p.id, &p.body)
+                    else {
+                        tl.decode_err += 1;
+                        break 'ev;
+                    };
+                    ctx.note(format!(
+                        "{line} out {} {}",
+                        p.name,
+                        short(&pk.to_json().to_string())
+                    ));
+                    if let Some(cs) = craft.as_mut() {
+                        if matches!(
+                            pk,
+                            play_s::Packet::WindowClick(_) | play_s::Packet::CloseWindow(_)
+                        ) {
+                            match cs.next_out(
+                                &mut inv,
+                                p.t,
+                                matches!(pk, play_s::Packet::WindowClick(_)),
+                            ) {
+                                Some(m) => {
+                                    tl.craft_packets += 1;
+                                    if enc(&m) != p.body {
+                                        tl.click_bad += 1;
+                                        first_err(&mut tl, &ctx, line, format!("craft packet differs\n      mine     {}\n      recorded {}", short(&m.to_json().to_string()), short(&pk.to_json().to_string())));
+                                    }
+                                    break 'ev;
+                                }
+                                None if cs.machine.is_some() => {
+                                    tl.click_bad += 1;
+                                    first_err(
+                                        &mut tl,
+                                        &ctx,
+                                        line,
+                                        format!(
+                                            "craft: JS sent {} while the craft waits ({:?})",
+                                            p.name, cs.state
+                                        ),
+                                    );
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                    match &pk {
+                        play_s::Packet::WindowClick(c) => {
+                            let mine = if c.state_id == -1
+                                && c.slot == -999
+                                && c.mode == 5
+                                && c.mouse_button == 2
+                            {
+                                tl.syncs += 1;
+                                Ok(play_s::Packet::WindowClick(inv.sync()))
+                            } else {
+                                tl.clicks += 1;
+                                if perturb == 3 && tl.clicks == 3 {
+                                    let mut copy = inv.clone();
+                                    let r = copy.click(c.slot, c.mouse_button, c.mode);
+                                    r.map(|r| play_s::Packet::WindowClick(r.packet))
+                                } else {
+                                    inv.click(c.slot, c.mouse_button, c.mode)
+                                        .map(|r| play_s::Packet::WindowClick(r.packet))
+                                }
+                            };
+                            match mine {
+                                Ok(m) => {
+                                    let b = enc(&m);
+                                    if b != p.body {
+                                        tl.click_bad += 1;
+                                        let mj = m.to_json().to_string();
+                                        first_err(&mut tl, &ctx, line, format!("window_click differs\n      mine     {}\n      recorded {}", short(&mj), short(&pk.to_json().to_string())));
+                                    }
+                                }
+                                Err(InvError::Unmodelled { window }) => {
+                                    tl.unmodelled += 1;
+                                    first_err(&mut tl, &ctx, line, format!("click on window {window}: not modelled by the native client (mineflayer's own click ran)"));
+                                }
+                                Err(e) => {
+                                    first_err(&mut tl, &ctx, line, format!("click failed: {e:?}"))
+                                }
+                            }
+                        }
+                        play_s::Packet::HeldItemSlot(h) => {
+                            if let Some(e) = echo.take() {
+                                tl.echoes += 1;
+                                if e != p.body {
+                                    tl.select_bad += 1;
+                                    first_err(
+                                        &mut tl,
+                                        &ctx,
+                                        line,
+                                        "held_item_slot echo differs".into(),
+                                    );
+                                }
+                                break 'ev;
+                            }
+                            tl.selects += 1;
+                            match inv.select(i64::from(h.slot_id)) {
+                                Some(m) => {
+                                    if enc(&play_s::Packet::HeldItemSlot(m)) != p.body {
+                                        tl.select_bad += 1;
+                                        first_err(
+                                            &mut tl,
+                                            &ctx,
+                                            line,
+                                            "held_item_slot differs".into(),
+                                        );
+                                    }
+                                }
+                                None => {
+                                    tl.select_bad += 1;
+                                    first_err(
+                                        &mut tl,
+                                        &ctx,
+                                        line,
+                                        format!(
+                                            "held_item_slot {} sent while it was selected",
+                                            h.slot_id
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        play_s::Packet::CloseWindow(c) => {
+                            tl.closes += 1;
+                            let x = i32::from(c.window_id);
+                            let cur = inv.current.as_ref().map(|w| w.id);
+                            let mine = if cur.is_some_and(|i| i as u8 == c.window_id)
+                                || (x == 0 && cur.is_none())
+                            {
+                                Some(inv.close())
+                            } else if let Some(p) = inv.close_gone(x) {
+                                Some(p)
+                            } else {
+                                inv.close_native()
+                            };
+                            match mine {
+                                Some(m)
+                                    if enc(&play_s::Packet::CloseWindow(m.clone())) == p.body => {}
+                                m => {
+                                    tl.close_bad += 1;
+                                    first_err(
+                                        &mut tl,
+                                        &ctx,
+                                        line,
+                                        format!("close_window {x}: mine {m:?}, open {cur:?}"),
+                                    );
+                                }
+                            }
+                        }
+                        play_s::Packet::BlockDig(d) => match d.status {
+                            3 | 4 => {
+                                tl.keys += 1;
+                                inv.drop_held(d.status == 3);
+                            }
+                            6 => {
+                                tl.keys += 1;
+                                inv.swap_hands();
+                            }
+                            _ => {}
+                        },
+                        _ => {}
+                    }
+                }
+                Event::Tick(t) => {
+                    tl.ticks += 1;
+                    if perturb == 4 && tl.ticks == 50 {
+                        inv.quick_bar = Some(8);
+                    }
+                    if t.rows.is_some() {
+                        tl.rows += 1;
+                    }
+                    if let Some(e) = check_tick(&inv, &t) {
+                        tl.tick_bad += 1;
+                        first_err(&mut tl, &ctx, line, format!("tick k={}: {e}", t.k));
+                    }
+                }
+                _ => {}
             }
-            Event::Tick(t) => {
-                tl.ticks += 1;
-                if perturb == 4 && tl.ticks == 50 {
-                    inv.quick_bar = Some(8);
-                }
-                if t.rows.is_some() {
-                    tl.rows += 1;
-                }
-                if let Some(e) = check_tick(&inv, &t) {
-                    tl.tick_bad += 1;
-                    first_err(&mut tl, &ctx, line, format!("tick k={}: {e}", t.k));
-                }
+        }
+        // FORMAT 4: the run of packets that met the craft's wait ended with this one (recorded read boundaries)
+        if run_end {
+            if let (Some(cs), Some(t)) = (craft.as_mut(), t_ev) {
+                cs.poll(&mut inv, t);
             }
-            _ => {}
         }
     }
     let _ = format;
@@ -659,8 +709,8 @@ fn inv_l2_corpus() {
                     + t.decode_err;
                 bad += b;
                 eprintln!(
-                    "{name}: ticks {} (rows {}) bad {} | crafts {} ({} packets) | clicks {} bad {} unmodelled {} syncs {} | selects {} echoes {} bad {} | closes {} bad {} | Q/F {} | set_slot w255 {} | componented {} | in {} undecodable {}",
-                    t.ticks, t.rows, t.tick_bad, t.crafts, t.craft_packets, t.clicks, t.click_bad, t.unmodelled, t.syncs, t.selects, t.echoes, t.select_bad, t.closes, t.close_bad, t.keys, t.cursor_255, t.with_components, t.in_seen, t.decode_err
+                    "{name}: ticks {} (rows {}) bad {} | crafts {} ({} packets, read boundaries {}) | clicks {} bad {} unmodelled {} syncs {} | selects {} echoes {} bad {} | closes {} bad {} | Q/F {} | set_slot w255 {} | componented {} | in {} undecodable {}",
+                    t.ticks, t.rows, t.tick_bad, t.crafts, t.craft_packets, if t.recorded_boundaries { "recorded" } else { "inferred" }, t.clicks, t.click_bad, t.unmodelled, t.syncs, t.selects, t.echoes, t.select_bad, t.closes, t.close_bad, t.keys, t.cursor_255, t.with_components, t.in_seen, t.decode_err
                 );
                 for u in &t.unsigned {
                     eprintln!("  set_slot window 255/254 at {u}");
