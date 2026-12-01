@@ -86,6 +86,11 @@ pub struct Body {
     pub playing: bool,
     /// mineflayer's createBot option `respawn` (default true): ask to respawn on death
     pub auto_respawn: bool,
+    /// `bot.entity.eyeHeight`: 1.62, 1.27 while the server's metadata says the bot crouches (entities.js entityCrouch / entityUncrouch);
+    /// `bot.lookAt` (and so `bot.dig`) aims from it
+    pub eye_height: f64,
+    /// `bot.entity.crouching` (the last shared-flags metadata of the bot's own entity)
+    pub crouching: bool,
     should_use_physics: bool,
     last_sent: LastSent,
     last_sent_yaw: Option<f64>,
@@ -113,6 +118,8 @@ impl Body {
             using_held_item: false,
             playing: false,
             auto_respawn: true,
+            eye_height: 1.62,
+            crouching: false,
             should_use_physics: false,
             last_sent: LastSent::default(),
             last_sent_yaw: None,
@@ -141,6 +148,8 @@ impl Body {
     pub fn login(&mut self, entity_id: i32) {
         self.entity_id = entity_id;
         self.entity = Entity::default();
+        self.eye_height = 1.62;
+        self.crouching = false;
         self.playing = true;
         self.should_use_physics = false;
     }
@@ -186,6 +195,21 @@ impl Body {
             }
             P::HeldItemSlot(h) => self.set_quick_bar_slot(h.slot as i32, out),
             P::EntityStatus(_) => self.using_held_item = false,
+            P::EntityMetadata(m) if m.entity_id == self.entity_id => {
+                use crate::proto::v767::types::EntityMetadataEntryValue as V;
+                // shared flags (key 0): bit 2 = crouching; an uncrouch only after a crouch (entities.js)
+                if let Some(e) = m.metadata.iter().find(|e| e.key == 0) {
+                    if let V::Byte(f) = e.value {
+                        if f & 2 != 0 {
+                            self.crouching = true;
+                            self.eye_height = 1.27;
+                        } else if self.crouching {
+                            self.crouching = false;
+                            self.eye_height = 1.62;
+                        }
+                    }
+                }
+            }
             P::StartConfiguration(_) => self.start_configuration(),
             _ => {}
         }

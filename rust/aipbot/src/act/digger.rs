@@ -8,8 +8,6 @@ use super::body::{Body, Out};
 use super::inputs::swing_arm;
 use crate::proto::v767::{play_s, types};
 
-/// mineflayer's `PLAYER_EYEHEIGHT` (bot.entity.eyeHeight), which `lookAt` aims from.
-pub const EYE_HEIGHT: f64 = 1.62;
 const SWING_MS: f64 = 350.0;
 
 /// How a dig ended.
@@ -41,12 +39,12 @@ pub struct Digger {
     pub last_dig_time: Option<f64>,
 }
 
-/// mineflayer `bot.lookAt(point, force)`.
+/// mineflayer `bot.lookAt(point, force)`: from the eye at `bot.entity.eyeHeight`.
 pub fn look_at(body: &mut Body, point: [f64; 3], force: bool) -> bool {
     let p = body.entity.pos;
     let (dx, dy, dz) = (
         point[0] - p[0],
-        point[1] - (p[1] + EYE_HEIGHT),
+        point[1] - (p[1] + body.eye_height),
         point[2] - p[2],
     );
     let yaw = super::jsmath::atan2(-dx, -dz);

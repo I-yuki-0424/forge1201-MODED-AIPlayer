@@ -562,6 +562,16 @@ impl<'a> Replay<'a> {
                 });
             }
         }
+        // the held item as the frame or dig read it (the rows are the last tick's: an equip since then moved it)
+        hotbar[slot] = self.held.as_ref().and_then(|(n, e)| {
+            self.s.reg.item_id(n).map(|id| Held {
+                item: id,
+                efficiency: *e,
+            })
+        });
+        if hotbar[slot].is_some() && counts[slot] == 0 {
+            counts[slot] = 1;
+        }
         let off_name = self.offhand.clone();
         let offhand = off_name.as_ref().and_then(|n| {
             self.s.reg.item_id(n).map(|id| Held {
@@ -1074,11 +1084,18 @@ fn files(root: &Path) -> Vec<PathBuf> {
 
 /// FORMAT 3 files with a known divergence of the ORACLE (file, last tick it may span, why), docs/proposed/bot-rust/act.md section 3.2: the JS bot's
 /// physics world missed blocks the server had sent, the server corrected it with teleports; the Rust body follows the packets.
-const KNOWN: [(&str, u64, &str); 1] = [(
-    "corpus-1201-2234-place_b/Bld9",
-    3038,
-    "JS fell through the platform the test had just set (block updates 2712-2714 ms); 210 server teleports; Rust stands as the server says",
-)];
+const KNOWN: [(&str, u64, &str); 2] = [
+    (
+        "corpus-1201-2234-place_b/Bld9",
+        3038,
+        "JS fell through the platform the test had just set (block updates 2712-2714 ms); 210 server teleports; Rust stands as the server says",
+    ),
+    (
+        "corpus-1201-2300-ironfarm/Bd9b.evl",
+        156,
+        "the same at the first join: JS falls from its spawn platform at tick 2, the server teleports it back; Rust stands",
+    ),
+];
 
 #[test]
 fn body_replays_the_corpus() {
