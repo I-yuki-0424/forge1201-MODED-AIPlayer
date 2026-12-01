@@ -1,4 +1,4 @@
-//! L2 of `client::inv` on the recorded corpus (docs/proposed/bot-rust/inv.md, corpus format docs/proposed/bot-rust/corpus.md): every FORMAT 2
+//! L2 of `client::inv` on the recorded corpus (docs/proposed/bot-rust/inv.md, corpus format docs/proposed/bot-rust/corpus.md): every FORMAT >= 2
 //! connection file is replayed in order through `Inventory`: each inbound play packet the inventory reads goes to `Inventory::packet`, each
 //! outbound action is reconstructed from its packet (window_click from window, slot, button, mode; held_item_slot; close_window; the body's
 //! Q / F block_dig) and the predicted packet must be byte-equal to the recorded one; at every tick `quickBarSlot`, `held`, the open window and
@@ -183,7 +183,7 @@ fn replay(path: &Path, items: Arc<ItemTable>, perturb: u8) -> Result<Option<Tall
         match ev {
             Event::Hello(h) => {
                 format = h.format;
-                if format != 2 {
+                if format < 2 {
                     return Ok(None);
                 }
             }
@@ -503,14 +503,14 @@ fn inv_l2_corpus() {
         }
     }
     eprintln!(
-        "TOTAL {n} FORMAT 2 files: ticks {}, clicks {}, held_item_slot {}, closes {}; mismatches {bad}",
+        "TOTAL {n} files of FORMAT 2 and later: ticks {}, clicks {}, held_item_slot {}, closes {}; mismatches {bad}",
         sum.ticks, sum.clicks, sum.selects, sum.closes
     );
     assert_eq!(bad, 0, "client::inv L2 mismatches on the corpus");
     // negative controls on the container test: each perturbation must be caught
     if let Some((f, _)) = res
         .iter()
-        .find(|(f, _)| f.to_string_lossy().contains("container_b"))
+        .find(|(f, r)| f.to_string_lossy().contains("container_b") && matches!(r, Ok(Some(_))))
     {
         for k in 1..=4u8 {
             let t = replay(f, items.clone(), k)
