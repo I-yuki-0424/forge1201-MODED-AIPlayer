@@ -20,7 +20,7 @@ const PARTS = ['crew', 'walk', 'nav', 'route', 'stack', 'physics', 'menu', 'dig'
 // `<platform> <version>` where a part was compared with its JS original live and found not worse (CORE-RUST-v1 section "Rollout"); empty until then
 const ACCEPTED = {};
 
-const stats = { loaded: false, loadError: null, traps: 0, calls: 0 };
+const stats = { loaded: false, loadError: null, traps: 0, calls: 0, hostReads: 0, rules: 0 };
 let inst = null, tried = false;
 const worlds = [null], ctxs = [null];
 const hosts = new Map();           // mirror world id (high bit) -> the bot's stateAt: host_state's answer when the mirror is gone (src/core/mirror.js)
@@ -30,8 +30,8 @@ function load() {
     try {
         const mod = new WebAssembly.Module(fs.readFileSync(FILE));
         const env = {
-            host_state: (wid, x, y, z) => { const f = wid < 0 ? hosts.get(wid >>> 0) : worlds[wid]; const s = f ? f(x, y, z) : null; return s === null || s === undefined ? -1 : s; },
-            host_rule: (ctx, kind, x, y, z) => { const c = ctxs[ctx]; const f = c && c[kind]; if (!f) return 0; const v = f(x, y, z); return typeof v === 'boolean' ? (v ? 1 : 0) : (v === undefined || v === null ? 0 : v); },
+            host_state: (wid, x, y, z) => { stats.hostReads++; const f = wid < 0 ? hosts.get(wid >>> 0) : worlds[wid]; const s = f ? f(x, y, z) : null; return s === null || s === undefined ? -1 : s; },
+            host_rule: (ctx, kind, x, y, z) => { stats.rules++; const c = ctxs[ctx]; const f = c && c[kind]; if (!f) return 0; const v = f(x, y, z); return typeof v === 'boolean' ? (v ? 1 : 0) : (v === undefined || v === null ? 0 : v); },
             host_now: () => Date.now(),
         };
         const i = new WebAssembly.Instance(mod, { env });
@@ -40,6 +40,9 @@ function load() {
     } catch (e) { inst = null; stats.loadError = e.message; }
     return inst;
 }
+
+// CORE_REPORT=1: one line at exit, so an A/B run shows that Rust ran (a missing wasm falls back to JS silently)
+if (process.env.CORE_REPORT === '1') process.on('exit', () => console.log(`[core] ${JSON.stringify(stats)} parts ${PARTS.filter((p) => { try { return enabled(p, null); } catch (_) { return false; } }).join(',') || 'none'}`));
 
 function wasm() { if (!inst && !tried) load(); return inst ? inst.exports : null; }
 
