@@ -14,6 +14,7 @@
 
 pub mod flags;
 pub mod fx;
+pub mod jsmath;
 pub mod table;
 pub mod world;
 

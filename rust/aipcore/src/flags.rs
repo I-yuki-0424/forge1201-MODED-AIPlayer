@@ -46,6 +46,14 @@ pub const PH_LAVA: u64 = 1 << 53; //       that fluid is lava
 pub const PH_FALLING: u64 = 1 << 54; //    that fluid is falling (level >= 8)
 pub const PH_SPEED_WATER: u64 = 1 << 55; // name water or bubble_column (getBlockSpeedFactor stops at the feet)
                                          // --- spare (56..64)
+// --- route / stack (44..48): the walking kinds src/skills/world.js `kindOf` gives a state (the routers read cells by kind), and its INTERACTIVE rule
+pub const R_PASS: u64 = 1 << 44; //        kind 'air' or 'climb': a body passes through
+pub const R_SOLID: u64 = 1 << 45; //       kind 'solid'
+pub const R_WATER: u64 = 1 << 46; //       kind 'water'
+pub const R_INTERACTIVE: u64 = 1 << 47; // isInteractive(name)
+
+// --- physics / dig (48..56)
+// --- spare (56..64)
 
 /// Every named bit with its JS name, for the agreement test.
 pub const NAMES: &[(&str, u64)] = &[
@@ -82,6 +90,10 @@ pub const NAMES: &[(&str, u64)] = &[
     ("NAV_K1", NAV_K1),
     ("NAV_K2", NAV_K2),
     ("NAV_NOSKY", NAV_NOSKY),
+    ("R_PASS", R_PASS),
+    ("R_SOLID", R_SOLID),
+    ("R_WATER", R_WATER),
+    ("R_INTERACTIVE", R_INTERACTIVE),
 ];
 
 /// Number columns per state (f64). 0 and 1 are common; each module owns two.
