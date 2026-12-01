@@ -22,6 +22,7 @@ fn env() -> Option<(String, String, String)> {
     Some((format!("{w}/region"), spawn, c))
 }
 
+/// One scenario run. Runs are sequential on one address: the handshake carries it, so it is part of the bots' packets.
 fn run(addr: &str, extra: &[&str]) -> Json {
     let (region, spawn, cap) = env().expect("world");
     let mut a: Vec<String> = [
@@ -54,7 +55,7 @@ fn trials_pass_and_runs_are_byte_identical() {
         eprintln!("host_sim: no AIPBOT_SIM_WORLD / AIPBOT_SIM_CAPTURE: skipped");
         return;
     }
-    let a = run("sim-test:1", &[]);
+    let a = run("sim-test:25565", &[]);
     assert_eq!(a.get("joined").int(), Some(4));
     assert_eq!(a.get("bad").int(), Some(0));
     for t in a.get("trials").items() {
@@ -63,10 +64,10 @@ fn trials_pass_and_runs_are_byte_identical() {
         assert_eq!(t.get("air").bool(), Some(true), "{t}");
     }
     assert_eq!(a.get("trials").items().len(), 4);
-    let b = run("sim-test:2", &[]);
+    let b = run("sim-test:25565", &[]);
     assert_eq!(a.get("hashes"), b.get("hashes"));
     assert_eq!(a.get("ticks"), b.get("ticks"));
-    let c = run("sim-test:3", &["--speed", "200"]);
+    let c = run("sim-test:25565", &["--speed", "200"]);
     assert_eq!(a.get("hashes"), c.get("hashes"));
     assert!(a
         .get("hashes")
