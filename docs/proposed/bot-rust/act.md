@@ -108,4 +108,11 @@ looks, keys toggled between ticks), typically after 100-4 000 packets; that is w
   bookkeeping belongs with the client's chat state); `bot.placeBlock` and the crew's raw block_place writes are logic output, not the body's.
 - Not exercised by the corpus: death and the delayed respawn position_look (2 client_command in FORMAT 2, both equal), explosions, entity attack / use (13 use_entity in L3
   only), the RL environment's `physicsEnabled = false`, game speed changes mid-run, the 1.21.2+ protocol paths. 
-- Merge points for the orchestrator: section 2 (net's teleport confirm, `alive`, the overlay and `Digger::block_update`).
+- Merge points for the orchestrator: section 2 (net's teleport confirm, `alive`, the overlay and `Digger::block_update`). **Done in stage 2b**
+  (docs/proposed/bot-rust/bot.md section 2): `net::Config::confirm_teleport` off for bots, `State::is_alive` the source with `Body::alive` a checked
+  mirror, the act hook clears predictions and ends digs on this connection's updates, the inventory owns `quickBarSlot`.
+- **The tick is split** (`Body::tick_step` / `tick_update`, 2026-12-02): mineflayer emits `physicsTick` between the step and updatePosition, so a
+  synchronous listener's look or keys reach the same tick's position packet. The FORMAT 4 move_a recording showed it (a reflex's forced look before
+  the packet, MvS8 / MvW8); tests/act_l2.rs runs the update when its packet or another event comes (`resolve_update`), as rec::follow does.
+- A third case of the oracle defect above: FORMAT 4 move_a MvN8 tick 1304 (one tick, 2 ticks after a server teleport, no world change on the wire;
+  the server teleports it back at 80 001 ms). In `KNOWN` of both tests.

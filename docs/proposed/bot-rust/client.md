@@ -20,10 +20,15 @@ The JS bot is the oracle: mineflayer 4.39.0, prismarine-entity 2.6.0, minecraft-
 ## 2. The hooks (the contract with `client/inv` and `act`)
 
 ```rust
-pub trait InvHook: Send { fn packet(&mut self, p: &aipbot::proto::v767::play_c::Packet); }
-pub trait ActHook: Send { fn packet(&mut self, p: &aipbot::proto::v767::play_c::Packet); }
-session.set_hooks(Box::new(my_inv), Box::new(my_act));   // NoHook for neither
+pub trait InvHook: Send { fn packet(&mut self, p: &play_c::Packet, v: &View<'_>, out: &mut Vec<play_s::Packet>); }   // client::inv::Inventory implements it
+pub trait ActHook: Send { fn packet(&mut self, p: &play_c::Packet, v: &View<'_>, out: &mut Vec<play_s::Packet>); }   // host::bot::Act implements it
+session.set_hooks(Box::new(my_inv), Box::new(my_act));   // NoHook for neither; answers are sent at once
+session.feed_with(incoming, &mut inv, &mut act, &mut out);   // hooks the caller holds (host::Bot); answers appended to `out` in order
 ```
+
+(Stage 2b, docs/proposed/bot-rust/bot.md: `View` = the State, Registry and world after the packet; every world packet also reaches act after the
+store; act also gets `update_health`, `entity_status`, `set_ticking_state` and the bot's own metadata, effects and attributes. `Session::fork` is a
+read-only follower of the same world for the L4 replay.)
 
 Every play packet is decoded once (by `net`) and dispatched in arrival order. For one packet the order is: **world store, State, inventory hook, act
 hook**, so a hook sees the State and the world as they are after the packet. `hooks::route(p, me)` decides (`me` = the bot's entity id from `login`):

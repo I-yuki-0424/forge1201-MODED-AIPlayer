@@ -1070,6 +1070,11 @@ fn tick(
 /// (the same rule as rust/aipbot/src/rec/follow.rs).
 fn resolve_update(rp: &mut Replay, ev: &Event) {
     let Some(c) = rp.pending_update else { return };
+    // the connection ended inside the tick (a listener quit): updatePosition writes to a closed client, nothing is sent
+    if matches!(ev, Event::Other { kind, .. } if kind == "end") {
+        rp.pending_update = None;
+        return;
+    }
     let before = match ev {
         Event::Other { kind, .. } if rp.f3 && matches!(kind.as_str(), "ctl" | "look" | "call") => {
             let mut b = rp.body.clone();

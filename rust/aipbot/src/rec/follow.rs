@@ -414,7 +414,7 @@ pub struct Follow {
     last_tick: String,
     t0: f64,
     /// negative controls of the L2 test (0 none): 1 drops the 5th to 15th set_slot, 3 does not apply the 3rd click to the bot's state, 4
-    /// sets the quick bar to slot 8 at the 50th tick, 5 skips the 10th body.js frame
+    /// sets the quick bar to slot 8 at the 50th tick, 5 skips the 10th to 40th body.js frames
     pub perturb: u8,
     /// FORMAT 4: the lines that end a run of inbound packets
     ends: Option<Arc<HashSet<u64>>>,
@@ -1016,6 +1016,11 @@ impl Follow {
         let Some(at) = self.pending_update else {
             return;
         };
+        // the connection ended inside the tick (a listener quit): updatePosition writes to a closed client, nothing is sent
+        if matches!(ev, Event::Other { kind, .. } if kind == "end") {
+            self.pending_update = None;
+            return;
+        }
         let before = match ev {
             Event::Other { kind, .. } if matches!(kind.as_str(), "ctl" | "look" | "call") => {
                 let mut b = self.bot.act.body.clone();
@@ -1106,7 +1111,7 @@ impl Follow {
             {
                 if kind == "frame" {
                     self.n_frames += 1;
-                    if self.perturb == 5 && self.n_frames == 10 {
+                    if self.perturb == 5 && (10..=40).contains(&self.n_frames) {
                         return;
                     }
                 }

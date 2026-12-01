@@ -120,8 +120,9 @@ a changed-slot item: each fails its test.
 
 - mineflayer's own `clickWindow` (the fallback for unmodelled windows) is not ported (owner 2026-12-01: not until needed); `InvError::Unmodelled` marks it.
   The corpus never needed it.
-- **Read boundaries are not recorded.** When a craft resumes depends on which inbound packets came in the same socket read (section 2); L2 infers the
-  end of a read as the next event that is not an `in`. Exact would be a read counter in each `in` event of the recorder (one more field, FORMAT 4); asked.
+- **Read boundaries: recorded since FORMAT 4** (corpus.md section 2.2, 2026-12-02): every `in` carries `m`, the synchronous run that emitted it; L2
+  resumes a craft right after the run's last packet (`run_ends` in tests/inv_l2.rs and rust/aipbot/src/rec/follow.rs). FORMAT 2 and 3 files keep
+  the inference (the next event that is not an `in`). Both crafts of the FORMAT 4 mine_b run (33 packets) are exact with the recorded boundaries.
 - No table craft is in the corpus yet (L3 covers it).
 - No Q / F (block_dig 3, 4, 6) in the corpus: `drop_held` / `swap_hands` are ports of src/skills/body.js without a recorded check.
 - `contents.js` `fromBlockEntity` / `blueprintContainers` (blueprint NBT) belong with the build port.

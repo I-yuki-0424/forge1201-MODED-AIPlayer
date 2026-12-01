@@ -298,31 +298,62 @@ pub fn live(addr: &str, name: &str, secs: u64, rcon_addr: &str, password: &str) 
         p0.get(2).map_or(0.0, |v| v.floor()) as i32,
     );
     let y = 200;
+    // the stage's chunks loaded on the server before the fills (a fresh world may still be generating around the bot)
+    let fl = rc(
+        &mut r,
+        &format!("forceload add {} {} {} {}", x - 16, z - 16, x + 16, z + 16),
+    );
+    println!("live: rcon forceload -> {fl}");
+    let mut staged = false;
+    for _ in 0..60 {
+        let a = rc(
+            &mut r,
+            &format!(
+                "fill {} {} {} {} {} {} minecraft:stone",
+                x - 16,
+                y - 2,
+                z - 16,
+                x + 16,
+                y - 1,
+                z + 16
+            ),
+        );
+        if a.contains("filled") || a.contains("No blocks were filled") {
+            println!("live: rcon fill platform -> {a}");
+            staged = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    ck.add(
+        "stage",
+        staged,
+        format!(
+            "stone platform {}..{} x {}..{} at y {}..{}",
+            x - 16,
+            x + 16,
+            z - 16,
+            z + 16,
+            y - 2,
+            y - 1
+        ),
+    );
     for c in [
         format!("gamemode survival {name}"),
         format!(
-            "fill {} {} {} {} {} {} minecraft:stone",
-            x - 10,
-            y - 2,
-            z - 10,
-            x + 10,
-            y - 1,
-            z + 10
-        ),
-        format!(
             "fill {} {} {} {} {} {} minecraft:air",
-            x - 10,
+            x - 16,
             y,
-            z - 10,
-            x + 10,
+            z - 16,
+            x + 16,
             y + 4,
-            z + 10
+            z + 16
         ),
         format!("clear {name}"),
         format!("give {name} minecraft:diamond_pickaxe 1"),
         format!("give {name} minecraft:cobblestone 16"),
         format!("effect clear {name}"),
-        format!("tp {name} {}.5 {y} {}.5 0 0", x, z),
+        format!("tp {name} {} {y} {} 0 0", x as f64 + 0.5, z as f64 + 0.5),
     ] {
         let a = rc(&mut r, &c);
         println!("live: rcon {c} -> {a}");
@@ -416,6 +447,13 @@ pub fn live(addr: &str, name: &str, secs: u64, rcon_addr: &str, password: &str) 
         y - 1,
         pos.get(2).map_or(0.0, |v| v.floor()) as i32,
     ];
+    let stone = rc(
+        &mut r,
+        &format!(
+            "execute if block {} {} {} minecraft:stone",
+            cell[0], cell[1], cell[2]
+        ),
+    );
     push(&s, Step::Select(0));
     push(&s, Step::DigToAir(cell, 200));
     wait_idle(&s, Duration::from_secs(20));
@@ -431,8 +469,11 @@ pub fn live(addr: &str, name: &str, secs: u64, rcon_addr: &str, password: &str) 
     let held = rc(&mut r, &format!("data get entity {name} SelectedItem.id"));
     ck.add(
         "dig with the right tool",
-        air.contains("passed") && dt.is_some_and(|d| d < 40) && held.contains("diamond_pickaxe"),
-        format!("{cell:?}: server '{air}', {dt:?} ticks (stone by hand takes 150), held: {held}"),
+        stone.contains("passed")
+            && air.contains("passed")
+            && dt.is_some_and(|d| d > 0 && d < 40)
+            && held.contains("diamond_pickaxe"),
+        format!("{cell:?}: stone before '{stone}', air after '{air}', {dt:?} ticks (stone by hand takes 150), held: {held}"),
     );
     std::thread::sleep(Duration::from_secs(1));
     let pos = server_pos(&mut r, name);
@@ -442,6 +483,17 @@ pub fn live(addr: &str, name: &str, secs: u64, rcon_addr: &str, password: &str) 
         pos.get(2).map_or(0.0, |v| v.floor()) as i32,
     );
     let target = [bx + 2, y, bz];
+    let count_of = |r: &mut Rcon| {
+        let a = rc(
+            r,
+            &format!("data get entity {name} Inventory[{{Slot:1b}}].count"),
+        );
+        a.rsplit(' ')
+            .next()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+    };
+    let before = count_of(&mut r);
+    let mode = rc(&mut r, &format!("data get entity {name} playerGameType"));
     push(&s, Step::Select(1));
     push(
         &s,
@@ -466,14 +518,11 @@ pub fn live(addr: &str, name: &str, secs: u64, rcon_addr: &str, password: &str) 
             target[0], target[1], target[2]
         ),
     );
-    let count = rc(
-        &mut r,
-        &format!("data get entity {name} Inventory[{{Slot:1b}}].count"),
-    );
+    let after = count_of(&mut r);
     ck.add(
         "place from the hotbar",
-        placed.contains("passed"),
-        format!("{target:?}: server '{placed}' (bot at {pos:?}); hotbar slot 1 count now: {count}"),
+        placed.contains("passed") && before.is_some_and(|b| after == Some(b - 1)),
+        format!("{target:?}: server '{placed}' (bot at {pos:?}); hotbar slot 1 count {before:?} -> {after:?}; game mode: {mode}"),
     );
     // 6. the inventory: the cobblestone stack from hotbar slot 1 (window slot 37) to inventory slot 9, then closeWindow
     push(&s, Step::Clicks(vec![(37, 0, 0), (9, 0, 0)]));
@@ -641,6 +690,22 @@ pub fn swarm(
     let bots = host.stop();
     let drift: u64 = bots.iter().map(|b| b.alive_drift()).sum();
     let send_err: u64 = bots.iter().map(|b| b.stats.send_errors).sum();
+    // memory the process can name: the shared world (each distinct world the bots are in, once) and the sessions' own heap
+    let mut worlds: Vec<Arc<crate::world::World>> = Vec::new();
+    for w in bots.iter().filter_map(|b| b.session.world()) {
+        if !worlds.iter().any(|x| Arc::ptr_eq(x, w)) {
+            worlds.push(w.clone());
+        }
+    }
+    let world: usize = worlds.iter().map(|w| w.bytes()).sum();
+    let sessions: usize = bots.iter().map(|b| b.session.heap_bytes()).sum();
+    println!(
+        "swarm: world store {} kB ({} worlds), sessions' own heap {} kB ({:.0} kB/bot)",
+        world / 1024,
+        worlds.len(),
+        sessions / 1024,
+        sessions as f64 / 1024.0 / bots.len().max(1) as f64
+    );
     println!(
         "swarm: done after {:.0} s: {online}/{n} online at the end, rss {rss0} -> {rss1} kB ({:.0} kB/bot), cpu {:.2} s total, steady {steady}; alive drift {drift}, send errors {send_err}",
         t0.elapsed().as_secs_f64(),

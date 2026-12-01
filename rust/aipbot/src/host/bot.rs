@@ -786,3 +786,93 @@ impl Bot {
         self.session.close();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::v767::{play_c, Packet};
+
+    fn at(ms: f64) -> At {
+        At {
+            real: ms,
+            wall: ms,
+            now: ms,
+        }
+    }
+
+    fn feed(b: &mut Bot, p: play_c::Packet, ms: f64) {
+        b.feed(Incoming::Packet(Packet::PlayC(p)), at(ms));
+        b.flush();
+    }
+
+    fn sent(b: &mut Bot) -> Vec<&'static str> {
+        let v = b.sent.iter().map(|p| p.name()).collect();
+        b.sent.clear();
+        v
+    }
+
+    /// One alive flag (the State's) with the body's mirror, one respawn request per death (the body's; the State's duty is off), the
+    /// teleport after a respawn confirmed by the body at once and its position_look held back 1500 ms, the quick bar the inventory's.
+    #[test]
+    fn death_respawn_and_the_mirrors() {
+        let reg = Arc::new(Registry::vanilla());
+        let kit = Arc::new(Kit::new(reg.clone()).expect("kit"));
+        let shared = Arc::new(Shared::with_vanilla(reg));
+        let mut b = Bot::offline(shared, kit, 1, "T", Options::default(), 0.0);
+        let mut login = play_c::Login {
+            entity_id: 7,
+            ..Default::default()
+        };
+        login.world_state.name = "minecraft:overworld".into();
+        feed(&mut b, play_c::Packet::Login(login), 1000.0);
+        let health = |h: f32| {
+            play_c::Packet::UpdateHealth(play_c::UpdateHealth {
+                health: h,
+                food: 20,
+                food_saturation: 5.0,
+            })
+        };
+        feed(&mut b, health(20.0), 1000.0);
+        assert!(b.alive() && b.act.body.alive);
+        assert!(b.act.body.guard.is_some(), "fall guard at spawn");
+        feed(&mut b, health(0.0), 2000.0);
+        assert!(!b.alive() && !b.act.body.alive);
+        assert_eq!(sent(&mut b), ["client_command"], "one respawn request");
+        let mut r = play_c::Respawn::default();
+        r.world_state.name = "minecraft:overworld".into();
+        feed(&mut b, play_c::Packet::Respawn(r), 2100.0);
+        let tp = play_c::Position {
+            x: 1.5,
+            y: 70.0,
+            z: 2.5,
+            teleport_id: 3,
+            ..Default::default()
+        };
+        feed(&mut b, play_c::Packet::Position(tp), 2200.0);
+        assert_eq!(
+            sent(&mut b),
+            ["teleport_confirm"],
+            "the position_look waits after a death"
+        );
+        assert_eq!(b.next_timer(), Some(3700.0));
+        b.timers(at(3700.0));
+        b.flush();
+        assert_eq!(sent(&mut b), ["position_look"]);
+        feed(&mut b, health(20.0), 3800.0);
+        assert!(b.alive() && b.act.body.alive);
+        assert_eq!(b.alive_drift(), 0);
+        // the server's held_item_slot: the inventory answers once, the body follows
+        let h = play_c::HeldItemSlot { slot: 4 };
+        feed(&mut b, play_c::Packet::HeldItemSlot(h), 3900.0);
+        assert_eq!(
+            (b.inv.quick_bar, b.act.body.quick_bar_slot),
+            (Some(4), Some(4))
+        );
+        assert_eq!(sent(&mut b), ["held_item_slot"], "one echo");
+        b.select(2);
+        assert_eq!(
+            (b.inv.quick_bar, b.act.body.quick_bar_slot),
+            (Some(2), Some(2))
+        );
+    }
+}
