@@ -426,6 +426,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if !std::path::Path::new(&data).exists() { data = "tools/sim/data/data-1.21.1.json".into(); }
     let d = Rc::new(Data::from_file(&data)?);
+    let srv = open(d, &regions, &trace, cx, cz, r)?;
+    let loaded = srv.s.tile.chunks.iter().filter(|c| c.is_some()).count();
+    let out = std::io::stdout();
+    let mut o = std::io::BufWriter::new(out.lock());
+    serve_lines(srv, loaded, &mut o)
+}
+
+/// The 1.21.1 per-state tables built into the library (data/data-1.21.1.json): what an in-process server loads without a file path.
+pub const DATA_1211: &str = include_str!("../../data/data-1.21.1.json");
+
+/// The server of `serve` without its pipe (the bot host links it in-process, docs/proposed/bot-rust/sim.md): the world from region files
+/// within `r` chunks of (cx, cz), or (`trace` not empty) the first snapshot of every chunk of a recorded run; the world spawn at the centre
+/// chunk's middle until a `spawn` request.
+pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -> Result<Server, String> {
     if !d.states { return Err("serve needs the per-state tables (gen_data.js SIM_MC_VERSION)".into()); }
     // the world: region files around a centre, or the first snapshot of every chunk of a recorded run (`--trace DIR`)
     let (tile, vine) = if !trace.is_empty() {
@@ -439,15 +453,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let t = all.ok_or("no traces")?;
         let w = crate::replay::world(&t, &d);
         (w.tile, w.vine)
-    } else { (Rc::new(load_regions(&regions, &d, cx, cz, r)?), HashMap::new()) };
-    let loaded = tile.chunks.iter().filter(|c| c.is_some()).count();
+    } else { (Rc::new(load_regions(regions, &d, cx, cz, r)?), HashMap::new()) };
     let mut s = Sim::new(d.clone(), tile, 1);
     s.vine = vine;
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);
     srv.spawn = [cx as f64 * 16.0 + 8.0, f64::NAN, cz as f64 * 16.0 + 8.0];
-    let out = std::io::stdout();
-    let mut o = std::io::BufWriter::new(out.lock());
+    Ok(srv)
+}
+
+/// The pipe of `serve`: one JSON request per line in, one answer per line out (module doc).
+fn serve_lines(mut srv: Server, loaded: usize, o: &mut impl Write) -> Result<(), String> {
     writeln!(o, "{}", J::o(vec![("ready", J::Bool(true)), ("chunks", J::n(loaded as f64))]).dump()).map_err(|e| e.to_string())?;
     o.flush().ok();
     for line in std::io::stdin().lock().lines() {
