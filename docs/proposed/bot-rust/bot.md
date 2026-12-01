@@ -179,7 +179,9 @@ only), on a NEW world each, 600 s. The server's tick time from RCON `tick query`
 | process CPU | 121.7 s in 600 s; **0.201 core** steady (from 60 s on) | 46.2 s; **0.067 core** steady |
 | server (2 CPUs, 4 GB) | `tick query` average 8-13 ms per tick after the first 100 s (P95 11-24 ms, P99 12-29 ms); 20.0 ticks / s throughout; the first minute 19-28 ms (world generation for 50 joins) | 9-19 ms average (P99 15-45 ms) |
 
-What the RSS holds: SESSIONS_LINE Per bot that is ~5 MB of the whole process, against 79 MB per bot of the JS iron farm (631 MB for 8 bots,
+What the RSS holds (a third run, 50 idle bots for 180 s on world 9, RSS 239.5 MB at the end, 0.063 core): the shared world store 163 MB (one world,
+every column any of the 50 bots tracks, held once: `World::bytes`), the 50 sessions' own heap 17 MB (339 kB per bot: State, entities, buffers);
+the rest (~60 MB) is the vanilla tables, net's 50 reader threads with their buffers and stacks, and the allocator's high-water mark of the join burst. Per bot that is ~5 MB of the whole process, against 79 MB per bot of the JS iron farm (631 MB for 8 bots,
 BOT-RUST-v1 section 0; a different load, so only the order of magnitude compares). The walk costs 0.13 core more than idle for 50 bots: about
 2.7 ms of CPU per bot-second, the physics step and frame of 20 ticks.
 
