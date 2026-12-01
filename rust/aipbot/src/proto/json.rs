@@ -1,5 +1,7 @@
-//! A small JSON value (std only) in minecraft-protocol's object shape: 64-bit integers as decimal strings, buffers as base64, UUIDs as
-//! hyphenated hex, mapped values as their names. Used by the parity fixtures, the corpus (L1) and debug output; not on the hot path.
+//! The crate's one JSON value and parser (std only), in minecraft-protocol's object shape: 64-bit integers as decimal strings, buffers as
+//! base64, UUIDs as hyphenated hex, mapped values as their names. Used by the codec's from/to-JSON, the parity fixtures, the corpus reader
+//! (`rec`, with the recorder's tags `{"$b"}`, `{"$i"}`, `{"$f"}`: [`Json::tag_bytes`], [`Json::bigint`], [`Json::float`]) and debug
+//! output; not on the hot path. The parser never panics on any input; object key order is kept.
 
 use super::codec::{Error, Res};
 use std::cell::Cell;
@@ -80,6 +82,87 @@ impl Json {
     /// undefined/null in minecraft-protocol's objects
     pub fn absent(&self) -> bool {
         matches!(self, Json::Null)
+    }
+    pub fn is_null(&self) -> bool {
+        matches!(self, Json::Null)
+    }
+    /// Element `i` of an array (Null when absent or not an array).
+    pub fn at(&self, i: usize) -> &Json {
+        match self {
+            Json::Arr(v) => v.get(i).unwrap_or(&NULL),
+            _ => &NULL,
+        }
+    }
+    pub fn has(&self, k: &str) -> bool {
+        matches!(self, Json::Obj(v) if v.iter().any(|(a, _)| a == k))
+    }
+    pub fn num(&self) -> Option<f64> {
+        match self {
+            Json::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
+    /// An integer-valued number.
+    pub fn int(&self) -> Option<i64> {
+        self.num()
+            .filter(|n| n.fract() == 0.0 && n.abs() < 9.3e18)
+            .map(|n| n as i64)
+    }
+    pub fn str(&self) -> Option<&str> {
+        match self {
+            Json::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+    pub fn bool(&self) -> Option<bool> {
+        match self {
+            Json::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+    /// The elements of an array (empty when not an array).
+    pub fn items(&self) -> &[Json] {
+        match self {
+            Json::Arr(v) => v,
+            _ => &[],
+        }
+    }
+    /// The fields of an object in file order (empty when not an object).
+    pub fn obj(&self) -> &[(String, Json)] {
+        match self {
+            Json::Obj(v) => v,
+            _ => &[],
+        }
+    }
+    /// The corpus' `{"$b": base64}` as bytes.
+    pub fn tag_bytes(&self) -> Option<Vec<u8>> {
+        match self.obj() {
+            [(k, Json::Str(s))] if k == "$b" => b64_decode(s).ok(),
+            _ => None,
+        }
+    }
+    /// The corpus' `{"$i": "decimal"}` (a JS BigInt) as i128.
+    pub fn bigint(&self) -> Option<i128> {
+        match self.obj() {
+            [(k, Json::Str(s))] if k == "$i" => s.parse().ok(),
+            _ => None,
+        }
+    }
+    /// A number, or the corpus' `{"$f": "NaN" | "Infinity" | "-Infinity" | "-0"}` (negative zero since FORMAT 2; FORMAT 1 wrote it as 0).
+    pub fn float(&self) -> Option<f64> {
+        match self {
+            Json::Num(n) => Some(*n),
+            _ => match self.obj() {
+                [(k, Json::Str(s))] if k == "$f" => match s.as_str() {
+                    "NaN" => Some(f64::NAN),
+                    "Infinity" => Some(f64::INFINITY),
+                    "-Infinity" => Some(f64::NEG_INFINITY),
+                    "-0" => Some(-0.0),
+                    _ => None,
+                },
+                _ => None,
+            },
+        }
     }
     jint!(j_u8, u8);
     jint!(j_i8, i8);
@@ -482,21 +565,21 @@ impl Parser<'_> {
                         b'r' => '\r',
                         b't' => '\t',
                         b'u' => {
-                            let a = self.hex4()?;
+                            let mut a = self.hex4()?;
+                            // a high surrogate pairs with a following low one; a lone surrogate becomes U+FFFD
                             if (0xd800..0xdc00).contains(&a)
                                 && self.s.get(self.i..self.i + 2) == Some(b"\\u")
                             {
+                                let save = self.i;
                                 self.i += 2;
                                 let b = self.hex4()?;
-                                char::from_u32(
-                                    0x10000
-                                        + ((a - 0xd800) << 10)
-                                        + (b.wrapping_sub(0xdc00) & 0x3ff),
-                                )
-                                .unwrap_or('\u{fffd}')
-                            } else {
-                                char::from_u32(a).unwrap_or('\u{fffd}')
+                                if (0xdc00..0xe000).contains(&b) {
+                                    a = 0x10000 + ((a - 0xd800) << 10) + (b - 0xdc00);
+                                } else {
+                                    self.i = save;
+                                }
                             }
+                            char::from_u32(a).unwrap_or('\u{fffd}')
                         }
                         _ => return self.err("bad escape"),
                     };
@@ -616,20 +699,21 @@ pub fn b64_encode(d: &[u8]) -> String {
     }
     o
 }
+/// Standard base64, with or without padding (padding only at the end).
 pub fn b64_decode(s: &str) -> Res<Vec<u8>> {
     let mut o = Vec::with_capacity(s.len() / 4 * 3);
     let (mut acc, mut n) = (0u32, 0);
-    for c in s.bytes() {
+    for (i, c) in s.bytes().enumerate() {
         let v = match c {
             b'A'..=b'Z' => c - b'A',
             b'a'..=b'z' => c - b'a' + 26,
             b'0'..=b'9' => c - b'0' + 52,
             b'+' => 62,
             b'/' => 63,
-            b'=' => break,
+            b'=' if s.as_bytes()[i..].iter().all(|&x| x == b'=') => break,
             _ => return Err(Error::new("bad base64")),
         };
-        acc = acc << 6 | v as u32;
+        acc = (acc << 6 | v as u32) & 0xffff;
         n += 6;
         if n >= 8 {
             n -= 8;
@@ -656,5 +740,72 @@ mod tests {
             uuid_str(0x0123456789abcdef0123456789abcdef),
             "01234567-89ab-cdef-0123-456789abcdef"
         );
+    }
+
+    #[test]
+    fn values_order_and_accessors() {
+        let j = Json::parse(
+            r#" {"b":1,"a":[1.5,-2e3,true,null],"s":"x\"y\u00e9\ud83d\ude00","l":"\ud800\u0041"} "#,
+        )
+        .unwrap_or(Json::Null);
+        assert_eq!(
+            j.obj().iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+            ["b", "a", "s", "l"]
+        );
+        assert_eq!(j.get("a").at(1).num(), Some(-2000.0));
+        assert_eq!(j.get("a").items().len(), 4);
+        assert_eq!(j.get("b").int(), Some(1));
+        assert_eq!(j.get("a").at(2).bool(), Some(true));
+        assert!(j.get("a").at(3).is_null() && j.get("zz").is_null() && j.has("s"));
+        assert_eq!(j.get("s").str(), Some("x\"y\u{e9}\u{1f600}"));
+        // a lone high surrogate is U+FFFD and the escape after it stays itself
+        assert_eq!(j.get("l").str(), Some("\u{fffd}A"));
+        assert_eq!(
+            Json::parse("0.30000000000000004")
+                .ok()
+                .and_then(|j| j.num()),
+            Some(0.1 + 0.2)
+        );
+    }
+
+    #[test]
+    fn corpus_tags() {
+        let j = Json::parse(
+            r#"[{"$b":"AQL/"},{"$i":"-9007199254740993"},{"$f":"NaN"},{"$b":"AQ=="},{"$f":"-0"},{"$f":"Infinity"}]"#,
+        )
+        .unwrap_or(Json::Null);
+        assert_eq!(j.at(0).tag_bytes(), Some(vec![1, 2, 255]));
+        assert_eq!(j.at(1).bigint(), Some(-9007199254740993));
+        assert!(j.at(2).float().is_some_and(f64::is_nan));
+        assert_eq!(j.at(3).tag_bytes(), Some(vec![1]));
+        assert!(j
+            .at(4)
+            .float()
+            .is_some_and(|x| x == 0.0 && x.is_sign_negative()));
+        assert_eq!(j.at(5).float(), Some(f64::INFINITY));
+        assert_eq!(j.at(0).float(), None);
+    }
+
+    #[test]
+    fn bad_input_is_an_error_not_a_panic() {
+        for s in [
+            "",
+            "{",
+            "[1,",
+            "\"abc",
+            "{\"a\" 1}",
+            "{1:2}",
+            "tru",
+            "-",
+            "\"\\u12\"",
+            "\"\\ud800\\u",
+            "[".repeat(2000).as_str(),
+            "1 2",
+        ] {
+            assert!(Json::parse(s).is_err(), "{s:?}");
+        }
+        assert!(b64_decode("AQ=x").is_err());
+        assert!(b64_decode("A!").is_err());
+        assert_eq!(b64_decode("AQ==").ok(), Some(vec![1]));
     }
 }

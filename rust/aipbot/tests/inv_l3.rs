@@ -9,9 +9,13 @@ use aipbot::client::inv::ops::{Transfer, Win};
 use aipbot::client::inv::{contents, item, InvError, Inventory, Item, ItemTable};
 use aipbot::data::Registry;
 use aipbot::proto::json::b64_decode;
+use aipbot::proto::json::Json;
 use aipbot::proto::v767::{play_c, play_s, V767};
 use aipbot::proto::{Dir, Protocol, State};
-use aipbot::rec::json::{parse, Json};
+
+fn parse(s: &str) -> Result<Json, String> {
+    Json::parse(s).map_err(|e| format!("{e:?}"))
+}
 use std::sync::Arc;
 
 const FIXTURE: &str = concat!(
@@ -38,7 +42,7 @@ fn table() -> Arc<ItemTable> {
 fn facts_of_every_item_name() {
     let mut n = 0;
     for l in lines().iter().filter(|l| l.get("e").str() == Some("facts")) {
-        for r in l.get("rows").arr() {
+        for r in l.get("rows").items() {
             let name = r.at(0).str().unwrap_or("");
             let want = r.at(1).int().unwrap_or(-1);
             assert_eq!(i64::from(item::facts_of(name)), want, "facts of {name:?}");
@@ -81,12 +85,17 @@ fn menu_clicks_equal_menu_js() {
     for l in lines().iter().filter(|l| l.get("e").str() == Some("menu")) {
         let ty = l.get("type").str().unwrap_or("");
         let mut m = Menu::new(ty).unwrap_or_else(|| panic!("layout {ty}"));
-        assert_eq!(m.size(), l.get("slots").arr().len(), "{ty} size");
-        m.slots = l.get("slots").arr().iter().map(|j| stack(j, &t)).collect();
+        assert_eq!(m.size(), l.get("slots").items().len(), "{ty} size");
+        m.slots = l
+            .get("slots")
+            .items()
+            .iter()
+            .map(|j| stack(j, &t))
+            .collect();
         m.carried = stack(l.get("carried"), &t);
         m.offhand = stack(l.get("offhand"), &t);
         menus += 1;
-        for (k, st) in l.get("steps").arr().iter().enumerate() {
+        for (k, st) in l.get("steps").items().iter().enumerate() {
             let c = st.get("c");
             let (s, b, md) = (
                 c.at(0).int().unwrap_or(0),
@@ -97,26 +106,26 @@ fn menu_clicks_equal_menu_js() {
             let drops = m.click(s, b, md, &t);
             let changed = diff(&before, &m.slots);
             let ctx = format!("menu {menus} {ty} step {k} click ({s},{b},{md})");
-            let want: Vec<String> = st.get("slots").arr().iter().map(encj).collect();
+            let want: Vec<String> = st.get("slots").items().iter().map(encj).collect();
             let mine: Vec<String> = m.slots.iter().map(enc).collect();
             assert_eq!(mine, want, "{ctx}: slots");
             assert_eq!(enc(&m.carried), encj(st.get("carried")), "{ctx}: carried");
             assert_eq!(enc(&m.offhand), encj(st.get("offhand")), "{ctx}: off hand");
             let qc: Vec<i64> = st
                 .get("qc")
-                .arr()
+                .items()
                 .iter()
                 .map(|x| x.int().unwrap_or(-9))
                 .collect();
             let mut mq = vec![m.qc_status, m.qc_type];
             mq.extend(&m.qc_slots);
             assert_eq!(mq, qc, "{ctx}: drag state");
-            let dw: Vec<String> = st.get("drops").arr().iter().map(encj).collect();
+            let dw: Vec<String> = st.get("drops").items().iter().map(encj).collect();
             let dm: Vec<String> = drops.iter().map(|d| enc(&Some(d.clone()))).collect();
             assert_eq!(dm, dw, "{ctx}: drops");
             let cw: Vec<usize> = st
                 .get("changed")
-                .arr()
+                .items()
                 .iter()
                 .map(|x| x.int().unwrap_or(-1) as usize)
                 .collect();
@@ -187,7 +196,7 @@ fn strategies_equal_mineflayer_on_the_native_click() {
     let mut by_op: std::collections::BTreeMap<String, u32> = Default::default();
     for l in lines().iter().filter(|l| l.get("e").str() == Some("op")) {
         let mut inv = Inventory::with_table(t.clone());
-        for p in l.get("pre").arr() {
+        for p in l.get("pre").items() {
             let body = b64_decode(p.at(1).str().unwrap_or("")).expect("b64");
             let _ = inv.packet(&decode_c(p.at(0).str().unwrap_or(""), &body));
         }
@@ -210,7 +219,7 @@ fn strategies_equal_mineflayer_on_the_native_click() {
             }
             _ => panic!("{ctx}: result {r:?}, JS error {werr:?}"),
         }
-        let want = l.get("out").arr();
+        let want = l.get("out").items();
         let mine: Vec<(String, String)> = out
             .iter()
             .map(|p| {
@@ -233,7 +242,7 @@ fn strategies_equal_mineflayer_on_the_native_click() {
         let after = l.get("after");
         let rows: Vec<(i64, String, i64)> = after
             .get("rows")
-            .arr()
+            .items()
             .iter()
             .map(|r| {
                 (
@@ -285,7 +294,7 @@ fn strategies_equal_mineflayer_on_the_native_click() {
 }
 
 fn goals(j: &Json) -> Vec<contents::Goal> {
-    j.arr()
+    j.items()
         .iter()
         .map(|g| contents::Goal {
             slot: g.get("slot").int().unwrap_or(-1),
@@ -307,7 +316,12 @@ fn contents_plans_equal_contents_js() {
     {
         let ty = l.get("type").str().unwrap_or("");
         let mut m = Menu::new(ty).unwrap_or_else(|| panic!("layout {ty}"));
-        m.slots = l.get("slots").arr().iter().map(|j| stack(j, &t)).collect();
+        m.slots = l
+            .get("slots")
+            .items()
+            .iter()
+            .map(|j| stack(j, &t))
+            .collect();
         m.carried = stack(l.get("carried"), &t);
         let goal = goals(l.get("goal"));
         let exact = l.get("exact").bool().unwrap_or(false);
@@ -315,7 +329,7 @@ fn contents_plans_equal_contents_js() {
         let ctx = format!("contents #{n} {ty} goal {goal:?} exact {exact}");
         let wc: Vec<(i64, i64, i64)> = l
             .get("clicks")
-            .arr()
+            .items()
             .iter()
             .map(|c| {
                 (
@@ -326,7 +340,7 @@ fn contents_plans_equal_contents_js() {
             })
             .collect();
         assert_eq!(p.clicks, wc, "{ctx}: clicks");
-        let we: Vec<String> = l.get("end").arr().iter().map(encj).collect();
+        let we: Vec<String> = l.get("end").items().iter().map(encj).collect();
         assert_eq!(
             p.menu.slots.iter().map(enc).collect::<Vec<_>>(),
             we,
@@ -344,7 +358,7 @@ fn contents_plans_equal_contents_js() {
         );
         let wm: Vec<(String, i64, Option<String>)> = l
             .get("missing")
-            .arr()
+            .items()
             .iter()
             .map(|x| {
                 (
@@ -362,7 +376,7 @@ fn contents_plans_equal_contents_js() {
         assert_eq!(mm, wm, "{ctx}: missing");
         let wcmp: Vec<contents::Diff> = l
             .get("compare")
-            .arr()
+            .items()
             .iter()
             .map(|d| {
                 let w = d.get("want");
@@ -402,10 +416,10 @@ fn signals_equal_contents_js() {
         .find(|l| l.get("e").str() == Some("signal"))
         .expect("signal record");
     let mut n = 0;
-    for s in l.get("sig").arr() {
+    for s in l.get("sig").items() {
         let rows: Vec<(String, i64)> = s
             .at(0)
-            .arr()
+            .items()
             .iter()
             .map(|r| {
                 (
@@ -423,7 +437,7 @@ fn signals_equal_contents_js() {
         );
         n += 1;
     }
-    for c in l.get("cfs").arr() {
+    for c in l.get("cfs").items() {
         let (size, ms, st) = (
             c.at(0).int().unwrap_or(0) as usize,
             c.at(1).int().unwrap_or(0),
@@ -435,7 +449,7 @@ fn signals_equal_contents_js() {
             (None, Ok(v)) => {
                 let w: Vec<(i64, i64)> = c
                     .at(3)
-                    .arr()
+                    .items()
                     .iter()
                     .map(|x| (x.at(0).int().unwrap_or(-1), x.at(1).int().unwrap_or(-1)))
                     .collect();
