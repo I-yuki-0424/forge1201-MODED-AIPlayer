@@ -1342,7 +1342,7 @@ pub fn l4(path: &Path, kit: &Arc<Kit>, actors: &Actors<'_>) -> Result<L4Report, 
         }
         match &ev {
             Event::Cmd(c)
-                if matches!(c.layer.as_str(), "execute" | "run" | "nav") && forks.is_empty() =>
+                if matches!(c.layer.as_str(), "execute" | "run" | "nav" | "work") && forks.is_empty() =>
             {
                 if let Some(a) = actors(c) {
                     let k = fl.r.ticks;

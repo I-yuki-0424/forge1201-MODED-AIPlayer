@@ -217,7 +217,8 @@ impl Actor for MoveActor {
             body: self.known.body,
             cancel_at: cancel_at_of(self.known.result.as_ref()),
         };
-        let pk = corpus_pack();
+        let mut pk = corpus_pack();
+        pk.reserve = self.known.rules.reserve.clone();
         let mut t: Task<Outcome> = Task::new(bot, move |io| {
             Box::pin(async move { run_move(io, rules, &pk, &name, &args, o).await })
         });

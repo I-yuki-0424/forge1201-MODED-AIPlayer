@@ -45,6 +45,8 @@ pub struct BotRules {
     pub max_drop: f64,
     pub no_vines: bool,
     pub mine_box: Option<MineBox>,
+    /// FORMAT 6 `__reserve`: what a build job holds back from temporary use (item -> count)
+    pub reserve: Vec<(String, f64)>,
 }
 
 impl BotRules {
@@ -56,6 +58,13 @@ impl BotRules {
             "__noCollect" => self.no_collect = set,
             "__maxDrop" => self.max_drop = v.num().unwrap_or(0.0),
             "__noVines" => self.no_vines = set,
+            "__reserve" => {
+                self.reserve = v
+                    .obj()
+                    .iter()
+                    .map(|(k, n)| (k.clone(), n.num().unwrap_or(0.0)))
+                    .collect()
+            }
             "__mineBox" => {
                 self.mine_box = if v.has("x0") {
                     let n = |k: &str| v.get(k).num().unwrap_or(0.0) as i32;
@@ -133,7 +142,8 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
             Event::Cmd(c) => {
                 let parent = open.last().cloned();
                 let top = parent.as_ref().and_then(|p| p.2);
-                if c.layer == "nav" && open.is_empty() {
+                // (FORMAT 6: a walk inside a work script is a top-level walk: the script is not the walker's caller in the replay)
+                if c.layer == "nav" && open.iter().all(|o| o.1 == "work") {
                     out.navs.insert(
                         c.id,
                         Known {
@@ -800,6 +810,8 @@ impl Actor for NavActor {
         );
         let (name, args, opts) = (cmd.name.clone(), cmd.args.clone(), cmd.opts.clone());
         let rust_moves = self.rust_moves;
+        let mut pack = crate::work::bot::l4::corpus_pack();
+        pack.reserve = r.reserve.clone();
         let t: Task<Json> = Task::new(bot, move |io| {
             Box::pin(async move {
                 let mut env = ReplayEnv {
@@ -814,7 +826,7 @@ impl Actor for NavActor {
                     cancel,
                     dig_structure: None,
                     rust_moves,
-                    pack: crate::work::bot::l4::corpus_pack(),
+                    pack,
                 };
                 match name.as_str() {
                     "go" => go(&mut env, target_of(&args), opts_of(&opts)).await,

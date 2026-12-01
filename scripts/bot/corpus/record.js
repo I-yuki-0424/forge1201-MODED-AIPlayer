@@ -15,7 +15,9 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = 5;                             // 5: the layers above the action layer as commands (layer `nav`: go, sweep, shelter, walk3, route, drive; layer `expert`: the
+const FORMAT = 6;                             // 6: the work layer's scripts as commands (layer `work`: script, maintain; opts: the sites, the policy) and the job's
+                                              // hold-back of materials (`bot` __reserve, a Map as an object);
+                                              // 5: the layers above the action layer as commands (layer `nav`: go, sweep, shelter, walk3, route, drive; layer `expert`: the
                                               // learned policies' decisions), the temporary-block registry's changes in every connection file (`temps`), the work layer's
                                               // per-bot rules (`bot`: __avoidFloor, __keep, __noCollect, __maxDrop, __noVines, __mineBox, __preempt) and the facts the walkers
                                               // read from it (`fact`), and the walkers' own waits (`timer` kind sleep);
@@ -481,13 +483,13 @@ function hookTemps(Temps) {
     P.load = function corpusTempsLoad() { const id = idOf(this), r = load.apply(this, arguments); allConns((c) => c.ev('temps', tempsSnap(id, this))); return r; };
 }
 
-const BOT_RULES = ['__avoidFloor', '__keep', '__noCollect', '__maxDrop', '__noVines', '__mineBox', '__preempt'];
+const BOT_RULES = ['__avoidFloor', '__keep', '__noCollect', '__maxDrop', '__noVines', '__mineBox', '__preempt', '__reserve'];
 /** The work layer's per-bot rules: every assignment (`bot` event; a function as {fn: id}); the structure's cells (`__keep`) answer once per cell and function (`fact` keep). */
 function hookBotRules(bot) {
     for (const name of BOT_RULES) {
         let cur = bot[name];
         Object.defineProperty(bot, name, { configurable: true, enumerable: true, get() { return cur; }, set(v) {
-            let rec = v;
+            let rec = v instanceof Map ? Object.fromEntries(v) : v;          // FORMAT 6: __reserve is a Map (name -> count)
             if (typeof v === 'function') {
                 if (!v.__corpusId) {
                     const id = ++S.fnSeq, inner = v, seen = new Map();
@@ -529,21 +531,44 @@ function factEnv(env) {
     return e;
 }
 /** A walker (layer nav): its call as a command of its bot's connection (`args` the target, `opts` its options), its env with the facts recorded. */
-function wrapNav(name, inner, botOf, envAt) {
+function wrapNav(name, inner, botOf, envAt) { return wrapLayer('nav', name, inner, botOf, envAt, (a) => a[1], (a) => a[2]); }
+/** A command of `layer` (nav: the walkers; work, FORMAT 6: the scripts and the upkeep) in its bot's connection file. */
+function wrapLayer(layer, name, inner, botOf, envAt, argsOf, optsOf) {
     return function corpusNav(...a) {
         const bot = botOf(a), c = connOf(bot);
         if (!c || c.sink.closed) return inner.apply(this, a);
         if (envAt >= 0) a[envAt] = factEnv(a[envAt]);
         const x = CMD.getStore(), d = x && x.conn === c ? 1 : 0, id = ++c.cmdSeq;
-        try { c.ev('cmd', `{"e":"cmd","t":${now()},"id":${id},"layer":"nav","d":${d},"k":${c.k},"name":"${name}","args":${encCap(a[1])},"opts":${encCap(a[2])}}`); } catch (_) { /* never stop the walk */ }
+        try { c.ev('cmd', `{"e":"cmd","t":${now()},"id":${id},"layer":"${layer}","d":${d},"k":${c.k},"name":"${name}","args":${encCap(argsOf(a))},"opts":${encCap(optsOf(a))}}`); } catch (_) { /* never stop the walk */ }
         const done = (res, err) => { if (c.sink.closed) return; try { c.ev('res', `{"e":"res","t":${now()},"id":${id},"k":${c.k},${err ? `"throw":${enc(String(err && err.stack || err).slice(0, 1500))}` : `"r":${encCap(res)}`}}`); } catch (_) { /* ditto */ } };
         let p;
         const self = this;
-        try { p = CMD.run({ conn: c, id, layer: 'nav' }, () => inner.apply(self, a)); } catch (e) { done(null, e); throw e; }
+        try { p = CMD.run({ conn: c, id, layer }, () => inner.apply(self, a)); } catch (e) { done(null, e); throw e; }
         if (p && typeof p.then === 'function') return p.then((r) => { done(r, null); return r; }, (e) => { done(null, e); throw e; });
         done(p, null);
         return p;
     };
+}
+/** FORMAT 6: a janitor policy as data (its functions resolved, the sites apart). */
+function policyOf(p) {
+    if (!p || typeof p !== 'object') return null;
+    const out = {};
+    for (const [k, v] of Object.entries(p)) { if (k === 'sites') continue; out[k] = typeof v === 'function' ? v() : v; }
+    return out;
+}
+/** FORMAT 6: the sites a script or the upkeep reads (the registry's reach and list). */
+function sitesOf(s) {
+    const x = typeof s === 'function' ? s() : s;
+    return x && typeof x.list === 'function' ? { reach: x.reach, list: x.list() } : null;
+}
+/** FORMAT 6: the work layer's scripts (script.js runScript) and the upkeep (janitor.js maintain) as commands of layer `work`. */
+function hookWork() {
+    const req = (p) => require(path.join(ROOT, p));
+    const sc = req('src/work/bot/script.js');
+    sc.runScript = wrapLayer('work', 'script', sc.runScript, (a) => a[1] && a[1].bot, -1, (a) => a[0],
+        (a) => ({ sites: sitesOf(a[1] && a[1].sites), policy: policyOf(a[1] && a[1].policy), box: (a[1] && a[1].box) || null, within: (a[1] && a[1].within) || null }));
+    const jn = req('src/work/bot/janitor.js');
+    jn.maintain = wrapLayer('work', 'maintain', jn.maintain, (a) => a[0] && a[0].bot, -1, (a) => policyOf(a[1]), (a) => ({ sites: sitesOf(a[1] && a[1].sites) }));
 }
 const f32b64 = (v) => (v && ArrayBuffer.isView(v) ? { $b: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64') } : v);
 /** A learned policy's decision (layer expert): its inputs and its answer, in the file of the running command's bot (else the process file). Synchronous. */
@@ -651,6 +676,7 @@ function install({ dir = process.env.CORPUS_DIR || path.join('/out/corpus', proc
     hookTimers();
     try { wrapService(require(path.join(ROOT, 'src/work/service/index.js')).WorkService); } catch (e) { console.error(`[corpus] work service not hooked: ${e.message}`); }
     try { hookWalkers(); } catch (e) { console.error(`[corpus] walkers not hooked: ${e.message}`); }
+    try { hookWork(); } catch (e) { console.error(`[corpus] work scripts not hooked: ${e.message}`); }
     // Math.random: the draws, batched per millisecond (the values are passed through unchanged)
     if (rand) {
         const random = Math.random;
