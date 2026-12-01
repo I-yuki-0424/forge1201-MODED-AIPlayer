@@ -7,5 +7,6 @@
 pub mod live;
 pub mod rcon;
 pub mod sched;
+pub mod service;
 
 pub use crate::bot::{At, Bot, Kit, Note, Options};

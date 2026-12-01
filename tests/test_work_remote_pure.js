@@ -1,0 +1,148 @@
+'use strict';
+// The work service over the Rust bot host (src/work/service/remote.js, BOT_RUNTIME=rust; docs/proposed/bot-rust/service.md) against a FAKE host on a unix socket:
+// the protocol (v, ids, answers, events), the mirror the harness reads synchronously (svc.bots records, rec.bot.entity.position, inventory, rec.cmd, deaths),
+// cancel through `rec.cmd.cancel.cancelled = true`, settings writes, sites checked locally and rolled back on the host's refusal, temps, not-ported members (501),
+// stop, and the runtime switch in service/index.js.
+const assert = require('assert');
+const fs = require('fs'), os = require('os'), path = require('path'), net = require('net');
+const { execFileSync } = require('child_process');
+const { RemoteWorkService } = require('../src/work/service/remote');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(f, ms = 3000) { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await sleep(10); } }
+
+function fakeHost(sock) {
+    const seen = [], clients = [];
+    const raw = (name, o = {}) => ({ name, state: 'online', alive: true, pos: [10.5, 64, -3.25], vel: [0, -0.08, 0], yaw: 1, pitch: 0, onGround: true, health: 20, food: 18, foodSaturation: 5, dim: 'minecraft:overworld', dimension: 'overworld', gameMode: 'survival', minY: -64, height: 384, age: 1200, timeOfDay: 6000, quickBar: 0, items: [[36, 'diamond_pickaxe', 1, 5, 1561], [10, 'pumpkin', 64, 0, null]], ticks: 40, deaths: 0, ...o });
+    const view = (name, o = {}) => ({ name, state: 'online', dim: 'overworld', job: null, working: false, retired: null, error: null, cmd: null, pos: { x: 10.5, y: 64, z: -3.3 }, health: 20, food: 18, pickaxes: 1, free: 35, tools: [], script: null, routine: null, phase: null, act: null, problem: null, inPit: false, reflex: null, moved: null, ...o });
+    const push = (ev, d) => { for (const c of clients) c.write(JSON.stringify({ ev, d }) + '\n'); };
+    const H = { seen, push, raw, view, refuseSite: null };
+    H.server = net.createServer((c) => {
+        clients.push(c); let buf = '';
+        c.write('this is not json\n');                                      // a broken line from the host is ignored
+        c.on('data', (d) => {
+            buf += d; let k;
+            while ((k = buf.indexOf('\n')) >= 0) {
+                const q = JSON.parse(buf.slice(0, k)); buf = buf.slice(k + 1); seen.push(q);
+                assert.strictEqual(q.v, 1, 'every request carries the protocol version'); assert.ok(Number.isInteger(q.id) && q.id > 0);
+                const ok = (r) => c.write(JSON.stringify({ id: q.id, ok: true, r }) + '\n');
+                const no = (code, msg, status) => c.write(JSON.stringify({ id: q.id, ok: false, err: { code, msg, status } }) + '\n');
+                const a = q.a || {};
+                if (q.m === 'hello') ok({ v: 1, runtime: 'rust', settings: { teleport: 'off', tempBlock: '' }, sites: [{ name: 'home', x: 1, y: 2, z: 3, purpose: 'tools', tags: ['tools'] }], notPorted: ['create_pit'] });
+                else if (q.m === 'add_bot') { ok(view(a.name, { state: 'connecting', pos: null })); setTimeout(() => push('views', { t: Date.now(), bots: [{ view: view(a.name), raw: raw(a.name) }] }), 30); }
+                else if (q.m === 'run_command') {
+                    if (a.command === 'journey') { no('not_ported', 'journey is not ported', 501); continue; }
+                    const cmd = { id: 7, name: a.command, status: 'running', since: Date.now(), result: null, progress: null };
+                    ok({ started: a.bots, refused: [], cmds: Object.fromEntries(a.bots.map((n) => [n, cmd])) });
+                    setTimeout(() => push('cmd', { name: a.bots[0], cmd: { ...cmd, status: 'ok', result: { ok: true, reason: null, detail: '{}', ms: 120 } }, ticks: 3 }), 80);
+                } else if (q.m === 'cancel') ok({ cancelled: true });
+                else if (q.m === 'set_settings') { if (a.teleport === 'anywhere') no('invalid', 'teleport: one of off, near, any', 400); else { ok({ teleport: 'off', ...a }); push('settings', { teleport: 'off', tempBlock: '', ...a }); } }
+                else if (q.m === 'add_site') { if (H.refuseSite === a.site.name) no('invalid', 'there is nothing at 5 64 5 (air)', 400); else ok(a.site); }
+                else if (q.m === 'remove_site' || q.m === 'remove_bot') ok({ ok: true });
+                else if (q.m === 'list_sites') ok({ sites: [] });
+                else if (q.m === 'temps') ok({ size: 1, converted: 0, list: [{ dim: 'overworld', x: 1, y: 2, z: 3, item: 'pumpkin', kind: 'pillar', by: 'Rem_1', at: 1 }] });
+                else if (q.m === 'temps_sample') ok({ seconds: 0, samples: 1, by: {}, how: {}, cellBound: 0 });
+                else if (q.m === 'block_at') ok(a.y < 0 ? null : 'stone');
+                else if (q.m === 'bot_detail') ok({ ...view(a.name), held: { id: 'diamond_pickaxe', count: 1 } });
+                else if (q.m === 'stop') { ok({ ok: true }); setTimeout(() => c.end(), 10); }
+                else no('bad_request', `unknown method ${q.m}`, 400);
+            }
+        });
+    });
+    return new Promise((r) => H.server.listen(sock, () => r(H)));
+}
+
+(async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-')), sock = path.join(dir, 'h.sock');
+    const H = await fakeHost(sock);
+    const svc = new RemoteWorkService({ dataDir: path.join(dir, 'data'), socket: sock, host: 'mc', port: 25565, maxBots: 4 });
+
+    // addBot is synchronous as in JS (checked here first), then the host's view arrives
+    const v0 = svc.addBot('Rem_1');
+    assert.strictEqual(v0.state, 'connecting');
+    assert.throws(() => svc.addBot('x'), /3-16/); assert.throws(() => svc.addBot('Rem_1'), /exists/);
+    await svc.ready;
+    assert.strictEqual(svc.settings.teleport, 'off', 'settings from hello');
+    assert.ok(svc.sites.get('home'), 'sites from hello');
+    await until(() => svc.status().bots.every((b) => b.state === 'online'));
+    const rec = svc.bots.get('Rem_1'), bot = rec.bot;
+    assert.deepStrictEqual([bot.entity.position.x, bot.entity.position.y, bot.entity.position.z], [10.5, 64, -3.25]);
+    assert.ok(typeof bot.entity.position.floored === 'function', 'a Vec3');
+    assert.strictEqual(bot.game.dimension, 'minecraft:overworld'); assert.strictEqual(bot.time.age, 1200); assert.strictEqual(bot.health, 20);
+    assert.strictEqual(bot.heldItem.name, 'diamond_pickaxe'); assert.strictEqual(bot.heldItem.durabilityUsed, 5);
+    assert.deepStrictEqual(bot.inventory.items().map((i) => i.name), ['pumpkin', 'diamond_pickaxe'], 'items() is slots 9..44 in slot order');
+    assert.strictEqual(bot.inventory.emptySlotCount(), 34);
+    assert.throws(() => bot.blockAt({ x: 0, y: 0, z: 0 }), (e) => e.status === 501 && /blockAt/.test(e.message));
+    // a held position keeps its values (a new object per snapshot, as prismarine-physics)
+    const held = bot.entity.position;
+    let deaths = 0; bot.on('death', () => deaths++);
+    H.push('views', { bots: [{ view: H.view('Rem_1'), raw: H.raw('Rem_1', { pos: [11, 64, -3], deaths: 1 }) }] });
+    await until(() => bot.entity.position.x === 11);
+    assert.strictEqual(held.x, 10.5); assert.strictEqual(deaths, 1, 'a death in the snapshot is the bot\'s death event');
+
+    // runCommand: the command is in the mirror (running) when it resolves; the host's cmd event ends it
+    const r = await svc.runCommand({ bots: ['Rem_1'], command: 'mine', args: { x: 1, y: 2, z: 3 } });
+    assert.deepStrictEqual(r, { started: ['Rem_1'], refused: [] });
+    assert.strictEqual(rec.cmd.status, 'running'); assert.deepStrictEqual(rec.cmd.args, { x: 1, y: 2, z: 3 });
+    await until(() => rec.cmd.status === 'ok');
+    assert.deepStrictEqual(rec.cmd.result, { ok: true, reason: null, detail: '{}', ms: 120 });
+    await assert.rejects(svc.runCommand({ bots: ['Rem_1'], command: 'journey', args: { x: 1, z: 2 } }), (e) => e.status === 501 && e.code === 'not_ported');
+    // cancel as the harness does it
+    await svc.runCommand({ bots: ['Rem_1'], command: 'move_to', args: { x: 1, y: 2, z: 3 } });
+    rec.cmd.cancel.cancelled = true; rec.cmd.cancel.cancelled = true;
+    await until(() => H.seen.some((q) => q.m === 'cancel'));
+    await sleep(50);
+    assert.strictEqual(H.seen.filter((q) => q.m === 'cancel').length, 1, 'one cancel request');
+    assert.deepStrictEqual(H.seen.find((q) => q.m === 'cancel').a, { name: 'Rem_1', id: 7 });
+
+    // settings: a write to a key is sent; a refusal becomes a note
+    svc.settings.tempBlock = 'pumpkin';
+    await until(() => H.seen.some((q) => q.m === 'set_settings' && q.a.tempBlock === 'pumpkin'));
+    svc.settings.teleport = 'anywhere';
+    await until(() => svc.log.some((e) => /teleport refused/.test(e.msg)));
+    const s = await svc.setSettings({ reflex: false }); assert.strictEqual(s.reflex, false);
+
+    // sites: the same rules here at once (sync, as JS), the host's refusal takes it back
+    assert.throws(() => svc.addSite({ name: 'Bad Name', x: 1, y: 2, z: 3, purpose: 'tools' }), /site name/);
+    svc.addSite({ name: 'ci-free', x: 4, y: 64, z: 4, purpose: 'free' });
+    assert.ok(svc.sites.get('ci-free'));
+    H.refuseSite = 'ci-air';
+    svc.addSite({ name: 'ci-air', x: 5, y: 64, z: 5, purpose: 'free' });
+    await until(() => !svc.sites.get('ci-air'));
+    assert.ok(svc.log.some((e) => /nothing at/.test(e.msg)));
+    assert.deepStrictEqual(svc.removeSite('ci-free'), { ok: true });
+
+    // temps mirror, sample, block reads, detail
+    await svc.temps.refresh();
+    assert.strictEqual(svc.temps.size, 1); assert.strictEqual(svc.temps.list((q) => q.by === 'Rem_1').length, 1); assert.deepStrictEqual(svc.temps.counts(), { pillar: 1 });
+    svc.temps.sample(1); await until(() => svc.temps.over && svc.temps.over.samples === 1);
+    assert.strictEqual(await svc.blockAt(0, 64, 0), 'stone'); assert.strictEqual(await svc.blockAt(0, -70, 0), null);
+    assert.strictEqual((await svc.botDetail('Rem_1')).held.id, 'diamond_pickaxe');
+
+    // the work layer is not ported: every such member says so (501), the jobs map is empty
+    for (const m of ['createPit', 'createConstruct', 'envFactory', '_pitPolicy', '_buildFrom', 'pauseJob', 'jobDetail', 'runScript', 'stageMaterials']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
+    assert.strictEqual(svc.jobs.size, 0);
+    assert.strictEqual(svc.status().runtime, 'rust');
+    assert.ok(svc.catalog().some((c) => c.name === 'mine'));
+
+    // the harness wraps _moved and stop (scripts/t26/lib.js): both exist
+    assert.strictEqual(typeof svc._moved, 'function');
+    svc.removeBot('Rem_1'); assert.ok(!svc.bots.has('Rem_1'));
+    await svc.stop();
+    assert.ok(H.seen.some((q) => q.m === 'stop'));
+    await assert.rejects(svc._call('status'), (e) => e.status === 503);
+    H.server.close();
+
+    // the switch: BOT_RUNTIME=rust selects the proxy, anything else the JS service
+    const probe = "const s = require('./src/work/service'); console.log(s.WorkService === s.RemoteWorkService ? 'rust' : s.WorkService === s.JsWorkService ? 'js' : '?')";
+    const run = (env) => execFileSync(process.execPath, ['-e', probe], { cwd: path.join(__dirname, '..'), env: { ...process.env, BOT_RUNTIME: env } }).toString().trim();
+    assert.strictEqual(run('rust'), 'rust'); assert.strictEqual(run('js'), 'js'); assert.strictEqual(run(''), 'js');
+
+    // without a socket or a binary the proxy says what it needs
+    const bad = new RemoteWorkService({ dataDir: path.join(dir, 'data2') });
+    await assert.rejects(bad.ready, /AIPBOT_SOCKET/);
+    clearInterval(bad._tempsTimer);
+    fs.rmSync(dir, { recursive: true, force: true });
+    console.log('test_work_remote_pure: ok');
+    process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

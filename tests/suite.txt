@@ -117,3 +117,4 @@ tests/test_core_walk_pure.js
 tests/test_core_crew_pure.js
 tests/test_core_menu_pure.js
 tests/test_core_dig_pure.js
+tests/test_work_remote_pure.js

@@ -1,0 +1,891 @@
+//! The control protocol between the JS console / harness (src/work/service/remote.js) and the host (docs/proposed/bot-rust/service.md
+//! section 3): JSON lines over a unix socket. Pure: parsing, closed validation, the wire forms of answers and events. Nothing here
+//! touches a bot, a file or the network.
+//!
+//! - a request is one line `{"v":1,"id":N,"m":"<method>","a":{...}}`, at most [`MAX_LINE`] bytes; `v` must be [`VERSION`]; `id` an
+//!   integer 1..2^53 the caller picks; `m` one of [`METHODS`]; `a` an object whose keys are the method's closed list, each value of its type;
+//! - every request is answered exactly once: `{"id":N,"ok":true,"r":...}` or `{"id":N,"ok":false,"err":{"code","msg","status"}}`; a line
+//!   that is not a request at all is answered with id 0;
+//! - the host pushes events `{"ev":"<name>","d":...}` (hello, views, note, cmd, state) without an id.
+
+use crate::proto::json::Json;
+use crate::skills::runner::j;
+
+/// The protocol's version: a request with another `v` is refused (both sides change together).
+pub const VERSION: i64 = 1;
+/// The longest request line (bytes, newline excluded); a longer line closes the connection.
+pub const MAX_LINE: usize = 64 * 1024;
+/// The largest `args` of a command, as JSON text.
+pub const MAX_ARGS: usize = 4096;
+/// The most bots one host serves (the console's `maxBots` is lower; this is the protocol's own bound).
+pub const MAX_BOTS: usize = 64;
+/// Highest id (JS's safe integers).
+pub const MAX_ID: f64 = 9_007_199_254_740_991.0;
+/// Coordinates (common.js COORD) and heights.
+pub const COORD: i64 = 29_999_000;
+pub const MAX_Y: i64 = 4096;
+
+/// Every method the host knows (closed). `not_ported` ones are answered with that error and say where they will plug in.
+pub const METHODS: [&str; 35] = [
+    "hello",
+    "restore",
+    "status",
+    "add_bot",
+    "remove_bot",
+    "bot_detail",
+    "run_command",
+    "cancel",
+    "set_settings",
+    "list_sites",
+    "add_site",
+    "remove_site",
+    "temps",
+    "temps_sample",
+    "notes",
+    "problems",
+    "block_at",
+    "metrics",
+    "save",
+    "stop",
+    // jobs and the work layer: not ported yet (docs/proposed/bot-rust/service.md section 6)
+    "create_pit",
+    "create_construct",
+    "create_build",
+    "build_from",
+    "create_layout",
+    "start_job",
+    "pause_job",
+    "cancel_job",
+    "wrap_job",
+    "job_detail",
+    "stage_materials",
+    "run_script",
+    "start_routine",
+    "leave_pit",
+    "kit_bot",
+];
+
+/// The methods of the work layer that are not ported, each with the module of src/ the port replaces (and where it plugs in on the host).
+pub const NOT_PORTED: [(&str, &str); 15] = [
+    (
+        "create_pit",
+        "src/work/jobs/pit.js + service/jobs.js (host: service::jobs, a Brain per worker)",
+    ),
+    (
+        "create_construct",
+        "src/build/ + service/construct.js (host: service::jobs)",
+    ),
+    (
+        "create_build",
+        "src/work/jobs/build.js + builder/ (host: service::jobs)",
+    ),
+    (
+        "build_from",
+        "service/jobs.js _buildFrom (host: service::jobs)",
+    ),
+    (
+        "create_layout",
+        "src/work/jobs/layout.js + service/jobs.js (host: service::jobs)",
+    ),
+    ("start_job", "service/jobs.js (host: service::jobs)"),
+    ("pause_job", "service/jobs.js (host: service::jobs)"),
+    ("cancel_job", "service/jobs.js (host: service::jobs)"),
+    ("wrap_job", "service/jobs.js (host: service::jobs)"),
+    (
+        "job_detail",
+        "service/views.js _jobView (host: service::jobs)",
+    ),
+    (
+        "stage_materials",
+        "service/litematic.js (host: service::jobs)",
+    ),
+    (
+        "run_script",
+        "src/work/bot/script.js + env.js (host: the work bot, service::brain)",
+    ),
+    (
+        "start_routine",
+        "src/work/bot/script.js runLoop (host: the work bot)",
+    ),
+    ("leave_pit", "src/work/bot/exit.js (host: the work bot)"),
+    (
+        "kit_bot",
+        "service/operator.js (RCON stays with the console; host: not needed)",
+    ),
+];
+
+/// The console's command catalog (src/work/operator/catalog.js names, closed).
+pub const CATALOG: [&str; 33] = [
+    "activate",
+    "bridge",
+    "build_bridge",
+    "gather",
+    "mine",
+    "place",
+    "pour",
+    "tunnel",
+    "say",
+    "attack",
+    "craft",
+    "deposit",
+    "eat",
+    "equip",
+    "obtain",
+    "pickup",
+    "set_contents",
+    "smelt",
+    "toss",
+    "trade",
+    "trades",
+    "withdraw",
+    "come",
+    "expert_escape",
+    "expert_walk",
+    "journey",
+    "look_at",
+    "move_to",
+    "stop",
+    "surface",
+    "break_bedrock",
+    "set_spawn",
+    "teleport",
+];
+
+/// The settings keys the host accepts (service/world.js setSettings plus what the harness assigns directly), with their type.
+pub const SETTINGS: [(&str, Kind); 34] = [
+    ("autoKit", Kind::Bool),
+    ("retireWorn", Kind::Bool),
+    ("scripts", Kind::Bool),
+    ("resumeJobs", Kind::Bool),
+    ("defend", Kind::Bool),
+    ("glow", Kind::Bool),
+    ("directPickup", Kind::Bool),
+    ("discardWorn", Kind::Bool),
+    ("reflex", Kind::Bool),
+    ("forceFall", Kind::Bool),
+    ("forceKill", Kind::Bool),
+    ("autoRepair", Kind::Bool),
+    ("endDump", Kind::Bool),
+    ("bedrockExploit", Kind::Bool),
+    ("rawCommands", Kind::Bool),
+    ("stackJobs", Kind::Bool),
+    ("unpackBoxes", Kind::Bool),
+    ("experts", Kind::Bool),
+    ("router", Kind::Bool),
+    ("move3", Kind::Bool),
+    ("voidnav", Kind::Bool),
+    ("pitExpert", Kind::Bool),
+    ("fallGuard", Kind::Bool),
+    ("teleport", Kind::OneOf(&["off", "near", "any"])),
+    ("navigator", Kind::OneOf(&["nav", "legacy"])),
+    ("tempBlock", Kind::Text(200)),
+    ("reachChunks", Kind::Int(1, 200)),
+    ("chestSlots", Kind::Int(1, 6)),
+    ("mapSave", Kind::Int(0, 300)),
+    ("toolPolicy", Kind::ToolPolicy),
+    ("display", Kind::Flags(&["on", "paths", "lanes", "tags"])),
+    ("endDumpEnder", Kind::Ender),
+    ("stuckSnapshots", Kind::Bool),
+    ("speed", Kind::Int(1, 20)),
+];
+
+/// The type of a settings value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Bool,
+    OneOf(&'static [&'static str]),
+    Text(usize),
+    Int(i64, i64),
+    ToolPolicy,
+    Flags(&'static [&'static str]),
+    Ender,
+}
+
+/// A refusal: a code from the closed list, a message for the operator and the HTTP status the console answers with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Error {
+    pub code: &'static str,
+    pub msg: String,
+    pub status: u16,
+}
+
+/// The error codes (closed).
+pub const CODES: [&str; 8] = [
+    "bad_request",
+    "invalid",
+    "not_found",
+    "conflict",
+    "not_ported",
+    "unavailable",
+    "version",
+    "internal",
+];
+
+impl Error {
+    pub fn new(code: &'static str, msg: impl Into<String>) -> Error {
+        let status = match code {
+            "not_found" => 404,
+            "conflict" => 409,
+            "not_ported" => 501,
+            "unavailable" => 503,
+            "internal" => 500,
+            _ => 400,
+        };
+        let mut msg: String = msg.into();
+        if msg.len() > 300 {
+            let mut k = 300;
+            while !msg.is_char_boundary(k) {
+                k -= 1;
+            }
+            msg.truncate(k);
+        }
+        Error { code, msg, status }
+    }
+    pub fn invalid(msg: impl Into<String>) -> Error {
+        Error::new("invalid", msg)
+    }
+    pub fn to_json(&self) -> Json {
+        j::o(vec![
+            ("code", j::s(self.code)),
+            ("msg", j::s(&self.msg)),
+            ("status", j::i(self.status.into())),
+        ])
+    }
+}
+
+/// Which bots a command goes to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Bots {
+    All,
+    Names(Vec<String>),
+}
+
+/// A pit box / scan box filter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    pub x0: i32,
+    pub x1: i32,
+    pub y0: i32,
+    pub y1: i32,
+    pub z0: i32,
+    pub z1: i32,
+}
+
+/// A validated request.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Method {
+    Hello,
+    Status,
+    AddBot {
+        name: String,
+        job: Option<String>,
+    },
+    RemoveBot {
+        name: String,
+    },
+    BotDetail {
+        name: String,
+    },
+    RunCommand {
+        bots: Bots,
+        command: String,
+        args: Json,
+    },
+    Cancel {
+        name: String,
+        id: Option<u64>,
+    },
+    SetSettings {
+        patch: Vec<(String, Json)>,
+    },
+    ListSites,
+    AddSite {
+        site: Json,
+    },
+    RemoveSite {
+        name: String,
+    },
+    Temps {
+        by: Option<String>,
+        area: Option<Area>,
+    },
+    TempsSample {
+        dt: f64,
+    },
+    Notes {
+        n: usize,
+    },
+    Problems,
+    BlockAt {
+        x: i32,
+        y: i32,
+        z: i32,
+    },
+    Metrics,
+    Save,
+    Restore,
+    Stop,
+    NotPorted {
+        method: &'static str,
+        port: &'static str,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    pub id: u64,
+    pub m: Method,
+}
+
+/// common.js BOT_NAME: 3-16 letters, digits or _.
+pub fn bot_name_ok(s: &str) -> bool {
+    (3..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+/// A job id (the JS service's `j<seq>`), a site name, an item: short, plain.
+fn plain_ok(s: &str, max: usize) -> bool {
+    !s.is_empty()
+        && s.len() <= max
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-:.".contains(&b))
+}
+
+fn need(c: bool, msg: &str) -> Result<(), Error> {
+    if c {
+        Ok(())
+    } else {
+        Err(Error::invalid(msg))
+    }
+}
+
+/// The argument object of a method: only `keys` may appear.
+fn args_of<'a>(a: &'a Json, keys: &[&str]) -> Result<&'a [(String, Json)], Error> {
+    let o = match a {
+        Json::Null => return Ok(&[]),
+        Json::Obj(o) => o.as_slice(),
+        _ => return Err(Error::invalid("a: an object")),
+    };
+    for (k, _) in o {
+        if !keys.contains(&k.as_str()) {
+            return Err(Error::invalid(format!(
+                "unknown argument {}",
+                k.chars().take(24).collect::<String>()
+            )));
+        }
+    }
+    Ok(o)
+}
+
+fn get<'a>(o: &'a [(String, Json)], k: &str) -> &'a Json {
+    static NULL: Json = Json::Null;
+    o.iter().find(|(x, _)| x == k).map_or(&NULL, |(_, v)| v)
+}
+
+fn name_arg(o: &[(String, Json)]) -> Result<String, Error> {
+    match get(o, "name").str() {
+        Some(s) if bot_name_ok(s) => Ok(s.to_string()),
+        _ => Err(Error::invalid("bot name: 3-16 letters, digits or _")),
+    }
+}
+
+/// An integer argument in [lo, hi].
+pub fn int_in(v: &Json, lo: i64, hi: i64, what: &str) -> Result<i64, Error> {
+    match v {
+        Json::Num(x) if x.fract() == 0.0 && *x >= lo as f64 && *x <= hi as f64 => Ok(*x as i64),
+        _ => Err(Error::invalid(format!(
+            "{what} must be an integer {lo}..{hi}"
+        ))),
+    }
+}
+
+/// The JSON text size of a value (the args cap).
+fn size(v: &Json) -> usize {
+    v.to_string().len()
+}
+
+/// One settings entry checked against [`SETTINGS`].
+pub fn check_setting(k: &str, v: &Json) -> Result<(), Error> {
+    let Some((_, kind)) = SETTINGS.iter().find(|(n, _)| *n == k) else {
+        return Err(Error::invalid(format!(
+            "unknown setting {}",
+            k.chars().take(24).collect::<String>()
+        )));
+    };
+    match *kind {
+        Kind::Bool => need(v.bool().is_some(), &format!("{k}: true or false")),
+        Kind::OneOf(l) => need(
+            v.str().is_some_and(|s| l.contains(&s)),
+            &format!("{k}: one of {}", l.join(", ")),
+        ),
+        Kind::Text(n) => need(
+            v.str().is_some_and(|s| {
+                s.len() <= n
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b",_: ".contains(&b))
+            }),
+            &format!("{k}: names separated by commas (at most {n} characters)"),
+        ),
+        Kind::Int(lo, hi) => int_in(v, lo, hi, k).map(|_| ()),
+        Kind::ToolPolicy => {
+            let Json::Obj(o) = v else {
+                return Err(Error::invalid("toolPolicy: an object {tier: use_up|keep}"));
+            };
+            for (t, p) in o {
+                need(
+                    crate::skills::options::TIERS.contains(&t.as_str()),
+                    "toolPolicy: unknown tier",
+                )?;
+                need(
+                    matches!(p.str(), Some("use_up" | "keep")),
+                    "toolPolicy: use_up or keep",
+                )?;
+            }
+            Ok(())
+        }
+        Kind::Flags(l) => {
+            let Json::Obj(o) = v else {
+                return Err(Error::invalid(format!("{k}: an object of booleans")));
+            };
+            for (f, b) in o {
+                need(
+                    l.contains(&f.as_str()) && b.bool().is_some(),
+                    &format!("{k}: booleans {}", l.join(", ")),
+                )?;
+            }
+            Ok(())
+        }
+        Kind::Ender => {
+            let Json::Obj(o) = v else {
+                return Err(Error::invalid("endDumpEnder: {left, middle, right}"));
+            };
+            for (f, c) in o {
+                need(
+                    ["left", "middle", "right"].contains(&f.as_str())
+                        && (c.str().is_some_and(|s| plain_ok(s, 24))
+                            || c.num()
+                                .is_some_and(|n| n.fract() == 0.0 && (0.0..16.0).contains(&n))),
+                    "endDumpEnder: three colours (left, middle, right), no owner",
+                )?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// A site as the console sends it (bot/sites.js `add`): the closed key list, short strings, numbers; Sites::add checks the rest.
+fn check_site(v: &Json) -> Result<(), Error> {
+    let Json::Obj(o) = v else {
+        return Err(Error::invalid("site: an object"));
+    };
+    const KEYS: [&str; 12] = [
+        "name", "x", "y", "z", "purpose", "tags", "dim", "twin", "leads", "ender", "label", "via",
+    ];
+    for (k, x) in o {
+        need(KEYS.contains(&k.as_str()), "site: unknown field")?;
+        let ok = match k.as_str() {
+            "x" | "z" => x.num().is_some_and(|n| n.abs() <= COORD as f64),
+            "y" => x.num().is_some_and(|n| n.abs() <= MAX_Y as f64),
+            "tags" => {
+                x.items().len() <= 8
+                    && x.items()
+                        .iter()
+                        .all(|t| t.str().is_some_and(|s| s.len() <= 24))
+            }
+            "ender" => {
+                matches!(x, Json::Obj(e) if e.len() <= 4 && e.iter().all(|(f, c)| ["left", "middle", "right", "owner"].contains(&f.as_str()) && (c.str().is_some_and(|s| s.len() <= 40) || c.num().is_some())))
+            }
+            _ => x.is_null() || x.str().is_some_and(|s| s.len() <= 80) || x.num().is_some(),
+        };
+        need(ok, &format!("site: bad {k}"))?;
+    }
+    Ok(())
+}
+
+/// Parses and validates one request line. Never panics; the error carries the id when one could be read.
+pub fn parse(line: &str) -> Result<Request, (u64, Error)> {
+    if line.len() > MAX_LINE {
+        return Err((0, Error::new("bad_request", "line too long")));
+    }
+    let v = Json::parse(line).map_err(|_| (0, Error::new("bad_request", "not JSON")))?;
+    let Json::Obj(top) = &v else {
+        return Err((0, Error::new("bad_request", "a request is an object")));
+    };
+    let id = match get(top, "id") {
+        Json::Num(x) if x.fract() == 0.0 && *x >= 1.0 && *x <= MAX_ID => *x as u64,
+        _ => return Err((0, Error::new("bad_request", "id: an integer 1..2^53"))),
+    };
+    let e = |err: Error| (id, err);
+    for (k, _) in top {
+        if !["v", "id", "m", "a"].contains(&k.as_str()) {
+            return Err(e(Error::new("bad_request", "unknown field in the request")));
+        }
+    }
+    if get(top, "v").int() != Some(VERSION) {
+        return Err(e(Error::new(
+            "version",
+            format!("protocol version {VERSION} expected"),
+        )));
+    }
+    let Some(m) = get(top, "m").str() else {
+        return Err(e(Error::new("bad_request", "m: the method name")));
+    };
+    let Some(&m) = METHODS.iter().find(|x| **x == m) else {
+        return Err(e(Error::new(
+            "bad_request",
+            format!("unknown method {}", m.chars().take(24).collect::<String>()),
+        )));
+    };
+    let a = get(top, "a");
+    method(m, a).map(|m| Request { id, m }).map_err(e)
+}
+
+fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
+    if let Some((_, port)) = NOT_PORTED.iter().find(|(n, _)| *n == m) {
+        // the shape is not checked: nothing runs
+        return Ok(Method::NotPorted { method: m, port });
+    }
+    Ok(match m {
+        "hello" => {
+            let o = args_of(a, &["v", "client"])?;
+            need(
+                get(o, "v").int() == Some(VERSION),
+                "hello: v must be the protocol version",
+            )?;
+            need(
+                get(o, "client").is_null() || get(o, "client").str().is_some_and(|s| s.len() <= 40),
+                "client: a short name",
+            )?;
+            Method::Hello
+        }
+        "status" => {
+            args_of(a, &[])?;
+            Method::Status
+        }
+        "add_bot" => {
+            let o = args_of(a, &["name", "job"])?;
+            let job = match get(o, "job") {
+                Json::Null => None,
+                Json::Str(s) if plain_ok(s, 24) => Some(s.clone()),
+                _ => return Err(Error::invalid("job: a job id")),
+            };
+            Method::AddBot {
+                name: name_arg(o)?,
+                job,
+            }
+        }
+        "remove_bot" => Method::RemoveBot {
+            name: name_arg(args_of(a, &["name"])?)?,
+        },
+        "bot_detail" => Method::BotDetail {
+            name: name_arg(args_of(a, &["name"])?)?,
+        },
+        "run_command" => {
+            let o = args_of(a, &["bots", "command", "args"])?;
+            let bots = match get(o, "bots") {
+                Json::Str(s) if s == "all" => Bots::All,
+                Json::Arr(l) if !l.is_empty() && l.len() <= MAX_BOTS => {
+                    let mut v = Vec::new();
+                    for n in l {
+                        match n.str() {
+                            Some(s) if bot_name_ok(s) => v.push(s.to_string()),
+                            _ => {
+                                return Err(Error::invalid("bots: a list of bot names or \"all\""))
+                            }
+                        }
+                    }
+                    Bots::Names(v)
+                }
+                _ => return Err(Error::invalid("bots: a list of bot names or \"all\"")),
+            };
+            let command = match get(o, "command").str() {
+                Some(c) if CATALOG.contains(&c) => c.to_string(),
+                Some(c) => {
+                    return Err(Error::invalid(format!(
+                        "unknown command {}",
+                        c.chars().take(40).collect::<String>()
+                    )))
+                }
+                None => return Err(Error::invalid("command: a name from the catalog")),
+            };
+            let args = match get(o, "args") {
+                Json::Null => Json::Obj(Vec::new()),
+                x @ Json::Obj(_) => x.clone(),
+                _ => return Err(Error::invalid("args must be an object")),
+            };
+            need(size(&args) <= MAX_ARGS, "args: too large")?;
+            Method::RunCommand {
+                bots,
+                command,
+                args,
+            }
+        }
+        "cancel" => {
+            let o = args_of(a, &["name", "id"])?;
+            let id = match get(o, "id") {
+                Json::Null => None,
+                v => Some(int_in(v, 1, MAX_ID as i64, "id")? as u64),
+            };
+            Method::Cancel {
+                name: name_arg(o)?,
+                id,
+            }
+        }
+        "set_settings" => {
+            let Json::Obj(o) = a else {
+                return Err(Error::invalid("settings: an object"));
+            };
+            need(o.len() <= SETTINGS.len(), "settings: too many")?;
+            for (k, v) in o {
+                check_setting(k, v)?;
+            }
+            Method::SetSettings { patch: o.clone() }
+        }
+        "list_sites" => {
+            args_of(a, &[])?;
+            Method::ListSites
+        }
+        "add_site" => {
+            let o = args_of(a, &["site"])?;
+            check_site(get(o, "site"))?;
+            Method::AddSite {
+                site: get(o, "site").clone(),
+            }
+        }
+        "remove_site" => {
+            let o = args_of(a, &["name"])?;
+            match get(o, "name").str() {
+                Some(s) if plain_ok(s, 24) => Method::RemoveSite {
+                    name: s.to_string(),
+                },
+                _ => return Err(Error::invalid("name: a site name")),
+            }
+        }
+        "temps" => {
+            let o = args_of(a, &["by", "area"])?;
+            let by = match get(o, "by") {
+                Json::Null => None,
+                Json::Str(s) if bot_name_ok(s) => Some(s.clone()),
+                _ => return Err(Error::invalid("by: a bot name")),
+            };
+            let area = match get(o, "area") {
+                Json::Null => None,
+                x @ Json::Obj(_) => {
+                    args_of(x, &["x0", "x1", "y0", "y1", "z0", "z1"])?;
+                    let c = |k: &str, lim: i64| int_in(x.get(k), -lim, lim, k).map(|v| v as i32);
+                    Some(Area {
+                        x0: c("x0", COORD)?,
+                        x1: c("x1", COORD)?,
+                        y0: c("y0", MAX_Y)?,
+                        y1: c("y1", MAX_Y)?,
+                        z0: c("z0", COORD)?,
+                        z1: c("z1", COORD)?,
+                    })
+                }
+                _ => return Err(Error::invalid("area: {x0, x1, y0, y1, z0, z1}")),
+            };
+            Method::Temps { by, area }
+        }
+        "temps_sample" => {
+            let o = args_of(a, &["dt"])?;
+            let dt = match get(o, "dt") {
+                Json::Null => 1.0,
+                Json::Num(x) if x.is_finite() && *x > 0.0 && *x <= 60.0 => *x,
+                _ => return Err(Error::invalid("dt: seconds, 0..60")),
+            };
+            Method::TempsSample { dt }
+        }
+        "notes" => {
+            let o = args_of(a, &["n"])?;
+            let n = match get(o, "n") {
+                Json::Null => 60,
+                v => int_in(v, 1, 400, "n")? as usize,
+            };
+            Method::Notes { n }
+        }
+        "problems" => {
+            args_of(a, &[])?;
+            Method::Problems
+        }
+        "block_at" => {
+            let o = args_of(a, &["x", "y", "z"])?;
+            Method::BlockAt {
+                x: int_in(get(o, "x"), -COORD, COORD, "x")? as i32,
+                y: int_in(get(o, "y"), -MAX_Y, MAX_Y, "y")? as i32,
+                z: int_in(get(o, "z"), -COORD, COORD, "z")? as i32,
+            }
+        }
+        "metrics" => {
+            args_of(a, &[])?;
+            Method::Metrics
+        }
+        "save" => {
+            args_of(a, &[])?;
+            Method::Save
+        }
+        "restore" => {
+            args_of(a, &[])?;
+            Method::Restore
+        }
+        "stop" => {
+            args_of(a, &[])?;
+            Method::Stop
+        }
+        _ => return Err(Error::new("bad_request", "unknown method")),
+    })
+}
+
+/// `{"id":N,"ok":true,"r":...}`
+pub fn answer(id: u64, r: Json) -> String {
+    j::o(vec![("id", j::n(id as f64)), ("ok", j::b(true)), ("r", r)]).to_string()
+}
+/// `{"id":N,"ok":false,"err":{...}}`
+pub fn refuse(id: u64, e: &Error) -> String {
+    j::o(vec![
+        ("id", j::n(id as f64)),
+        ("ok", j::b(false)),
+        ("err", e.to_json()),
+    ])
+    .to_string()
+}
+/// `{"ev":name,"d":...}`
+pub fn event(name: &str, d: Json) -> String {
+    j::o(vec![("ev", j::s(name)), ("d", d)]).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(m: &str, a: &str) -> String {
+        format!(r#"{{"v":1,"id":7,"m":"{m}","a":{a}}}"#)
+    }
+
+    #[test]
+    fn every_method_parses_and_the_rest_is_refused() {
+        let ok = [
+            ("hello", r#"{"v":1,"client":"remote.js"}"#),
+            ("status", "{}"),
+            ("add_bot", r#"{"name":"Bot_1"}"#),
+            ("remove_bot", r#"{"name":"Bot_1"}"#),
+            ("bot_detail", r#"{"name":"Bot_1"}"#),
+            (
+                "run_command",
+                r#"{"bots":["Bot_1"],"command":"mine","args":{"x":1,"y":2,"z":3}}"#,
+            ),
+            ("cancel", r#"{"name":"Bot_1","id":3}"#),
+            (
+                "set_settings",
+                r#"{"teleport":"off","tempBlock":"pumpkin","fallGuard":false}"#,
+            ),
+            ("list_sites", "{}"),
+            (
+                "add_site",
+                r#"{"site":{"name":"ci-tools","x":1,"y":2,"z":3,"purpose":"tools"}}"#,
+            ),
+            ("remove_site", r#"{"name":"ci-tools"}"#),
+            (
+                "temps",
+                r#"{"by":"Bot_1","area":{"x0":0,"x1":1,"y0":0,"y1":1,"z0":0,"z1":1}}"#,
+            ),
+            ("temps_sample", r#"{"dt":1}"#),
+            ("notes", r#"{"n":10}"#),
+            ("problems", "{}"),
+            ("block_at", r#"{"x":1,"y":-64,"z":3}"#),
+            ("metrics", "{}"),
+            ("save", "{}"),
+            ("restore", "{}"),
+            ("stop", "{}"),
+        ];
+        for (m, a) in ok {
+            let r = parse(&req(m, a));
+            assert!(r.is_ok(), "{m}: {r:?}");
+            assert_eq!(r.map(|r| r.id).ok(), Some(7));
+        }
+        for (m, _) in NOT_PORTED {
+            assert!(
+                matches!(
+                    parse(&req(m, "{}")),
+                    Ok(Request {
+                        m: Method::NotPorted { .. },
+                        ..
+                    })
+                ),
+                "{m}"
+            );
+        }
+        assert_eq!(ok.len() + NOT_PORTED.len(), METHODS.len());
+        let bad = [
+            ("add_bot", r#"{"name":"x"}"#),
+            ("add_bot", r#"{"name":"Bot1","host":"evil:25565"}"#),
+            ("run_command", r#"{"bots":["Bot1"],"command":"rm"}"#),
+            ("run_command", r#"{"bots":[],"command":"mine"}"#),
+            ("run_command", r#"{"bots":"some","command":"mine"}"#),
+            (
+                "run_command",
+                r#"{"bots":["Bot1"],"command":"mine","args":[1]}"#,
+            ),
+            ("set_settings", r#"{"teleport":"anywhere"}"#),
+            ("set_settings", r#"{"shell":"true"}"#),
+            ("set_settings", r#"{"reachChunks":1000}"#),
+            ("set_settings", r#"{"toolPolicy":{"wood":"keep"}}"#),
+            ("add_site", r#"{"site":{"name":"a","cmd":"x"}}"#),
+            ("block_at", r#"{"x":1.5,"y":0,"z":0}"#),
+            ("block_at", r#"{"x":1,"y":99999,"z":0}"#),
+            ("temps_sample", r#"{"dt":-1}"#),
+            ("notes", r#"{"n":100000}"#),
+            ("status", r#"{"x":1}"#),
+            ("cancel", r#"{"name":"Bot1","id":0}"#),
+        ];
+        for (m, a) in bad {
+            let r = parse(&req(m, a));
+            assert!(
+                matches!(&r, Err((7, e)) if e.code == "invalid"),
+                "{m} {a}: {r:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_envelope_is_closed() {
+        let cases = [
+            (r#"{"v":1,"m":"status"}"#, 0, "bad_request"),
+            (r#"{"v":1,"id":0,"m":"status"}"#, 0, "bad_request"),
+            (r#"{"v":1,"id":1.5,"m":"status"}"#, 0, "bad_request"),
+            (r#"{"v":2,"id":3,"m":"status"}"#, 3, "version"),
+            (r#"{"id":3,"m":"status"}"#, 3, "version"),
+            (r#"{"v":1,"id":3,"m":"exec"}"#, 3, "bad_request"),
+            (r#"{"v":1,"id":3,"m":"status","x":1}"#, 3, "bad_request"),
+            (r#"[1,2]"#, 0, "bad_request"),
+            ("", 0, "bad_request"),
+            ("{", 0, "bad_request"),
+        ];
+        for (l, id, code) in cases {
+            match parse(l) {
+                Err((i, e)) => assert!(i == id && e.code == code, "{l}: {i} {e:?}"),
+                Ok(r) => panic!("{l}: accepted {r:?}"),
+            }
+        }
+        let long = format!(
+            r#"{{"v":1,"id":1,"m":"status","a":{{"p":"{}"}}}}"#,
+            "x".repeat(MAX_LINE)
+        );
+        assert!(parse(&long).is_err());
+        let big = format!(
+            r#"{{"v":1,"id":1,"m":"run_command","a":{{"bots":"all","command":"mine","args":{{"p":"{}"}}}}}}"#,
+            "x".repeat(MAX_ARGS)
+        );
+        assert!(matches!(parse(&big), Err((1, e)) if e.code == "invalid"));
+    }
+
+    #[test]
+    fn wire_forms() {
+        assert_eq!(answer(5, Json::Null), r#"{"id":5,"ok":true,"r":null}"#);
+        let e = Error::new("not_ported", "x".repeat(400));
+        assert_eq!(e.status, 501);
+        assert_eq!(e.msg.len(), 300);
+        assert!(refuse(5, &e).starts_with(r#"{"id":5,"ok":false,"err":{"code":"not_ported""#));
+        assert_eq!(event("note", j::s("a")), r#"{"ev":"note","d":"a"}"#);
+        for c in CODES {
+            assert!(Error::new(c, "m").status >= 400);
+        }
+    }
+}
