@@ -2,3 +2,6 @@
 
 pub mod dimensions;
 pub mod enderstorage;
+pub mod maps;
+pub mod mca;
+pub mod snbt;

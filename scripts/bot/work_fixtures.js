@@ -2,7 +2,8 @@
 // Parity fixtures of rust/aipbot/src/{work,build} (TASK-20261201-087 stage 3, docs/proposed/bot-rust/work-data.md): the JS originals of the work layer's
 // data model run over generated and real inputs, their outputs written as gzip JSON that rust/aipbot/tests/work_l3.rs reads and compares exactly.
 //
-//   docker run --rm --network none -v "$PWD":/w -v <main checkout>/node_modules:/w/node_modules:ro -w /w node:20-slim node scripts/bot/work_fixtures.js [--out rust/aipbot/tests/fixtures]
+//   docker run --rm --network none -v "$PWD":/w -v <main checkout>/node_modules:/w/node_modules:ro [-v /mnt/data/forgeaip-play/sim/worlds:/sw:ro] -w /w node:20-slim \
+//       node scripts/bot/work_fixtures.js [--out rust/aipbot/tests/fixtures] [--only patterns|states|blueprints|registries|world]
 //
 // Long outputs are compared through FNV-1a 32 digests of canonical lines (the same canonical form is written by the Rust test): a mismatch names the
 // block, state or layer it is in. The litematic files are rust/aipbot/tests/fixtures/litematic/*.litematic (copies of tests/fixtures/*.litematic and
@@ -14,6 +15,7 @@
 //                           vanilla.js predict, litematic itemCount, over every block state of 1.21.1
 //   work_registries.json.gz the ledger, the temporary-block registry, tempblocks (three TEMP_BLOCK modes), sites, Ender Storage, and the crew planner's
 //                           facts (drive.js rules + the Mover's) over generated job states, bots and worlds on the iron farm's target
+//   work_world.json.gz      mca readRegion (real 1.21.1 region files + a synthetic one with every error branch), column topAt, SNBT, the map index
 //   work_blueprints.json.gz litematic parse / toBlueprint / place (4 rotations x 3 mirrors x keepAir) of the real files, blueprint operations, Target
 //                           (palette, cells, recipes, items, portals, contents, pistons, cycles, supports, machines, other phases), layout, dimensions
 const fs = require('fs');
@@ -133,8 +135,8 @@ if (!only || only === 'patterns') {
     const DRV = src('src/build/drive.js');
     const UNBREAKABLE = eval(/const UNBREAKABLE = (\/.*\/);/.exec(DRV)[1]), DCONTAINER = eval(/const CONTAINER = (\/.*\/);/.exec(DRV)[1]);   // eslint-disable-line no-eval
     Object.assign(out.regex, { fx_box: FX.BOX, fx_bed: FX.BED, fx_container_top: FX.CONTAINER_TOP, j_tool: J.TOOL, j_food: J.FOOD, tb_gravity: TB.GRAVITY, tb_shape: TB.SHAPE,
-        job_full: FULL, drive_unbreakable: UNBREAKABLE, drive_container: DCONTAINER });
-    for (const k of ['fx_box', 'fx_bed', 'fx_container_top', 'j_tool', 'j_food', 'tb_gravity', 'tb_shape', 'job_full', 'drive_unbreakable', 'drive_container']) out.regex[k] = NAMES.map((n) => (out.regex[k].test(n) ? '1' : '0')).join('');
+        job_full: FULL, drive_unbreakable: UNBREAKABLE, drive_container: DCONTAINER, col_not_ground: require(path.join(ROOT, 'src/work/world/column')).NOT_GROUND, mca_air: reOf('src/work/world/mca.js', 'AIR') });
+    for (const k of ['fx_box', 'fx_bed', 'fx_container_top', 'j_tool', 'j_food', 'tb_gravity', 'tb_shape', 'job_full', 'drive_unbreakable', 'drive_container', 'col_not_ground', 'mca_air']) out.regex[k] = NAMES.map((n) => (out.regex[k].test(n) ? '1' : '0')).join('');
     out.fn.value_of = NAMES.map((n) => num(J.valueOf(n, {})));
     out.fn.classify = NAMES.map((n) => SI.classify(n, {}));
     out.fn.dim_of = NAMES.map((n) => FX.dimOf({ game: { dimension: n } }));
@@ -598,6 +600,104 @@ if (!only || only === 'registries') {
         out.ender.store = st && { file: st.file ? path.basename(st.file) : null, frequencies: st.frequencies.map((f) => [f.key, f.type, f.left, f.middle, f.right, f.owner ?? '~', f.size, f.used, f.items.map((i) => [i.item, i.count]), f.slots.map((s) => [s.slot, s.id, s.count, s.tag ? 1 : 0])]) };
         write('work_registries.json.gz', out); console.log(written.join('\n')); };
     finish().catch((e) => { console.error(e); process.exit(1); });
+}
+
+// ---------------------------------------------------------------------------------------------------------------- world: region files, columns, SNBT, map index
+if (!only || only === 'world') {
+    const MCA = require(path.join(ROOT, 'src/work/world/mca'));
+    const COL = require(path.join(ROOT, 'src/work/world/column'));
+    const SN = require(path.join(ROOT, 'src/work/world/snbt'));
+    const { MapStore } = require(path.join(ROOT, 'src/work/world/maps'));
+    const nbtw = require('prismarine-nbt');
+    const W = path.join(ROOT, 'rust/aipbot/tests/fixtures/mca');
+    // a synthetic region r.5.5.mca: chunks that exercise every branch (gzip, raw, external flag, a bad length, bad NBT, missing yPos, not full,
+    // no heightmap, an all-air section, a palette of one, data too short, a heightmap too short), beside the real files of a 1.21.1 world
+    {
+        const L = (v) => [Number(BigInt.asIntN(32, v >> 32n)), Number(BigInt.asIntN(32, v & 0xffffffffn))];
+        const pack = (vals, bits) => { const per = Math.floor(64 / bits), n = Math.ceil(vals.length / per), out = []; for (let k = 0; k < n; k++) { let w = 0n; for (let j = 0; j < per; j++) { const i = k * per + j; if (i < vals.length) w |= BigInt(vals[i]) << BigInt(j * bits); } out.push(L(w)); } return out; };
+        const sec = (Y, palette, fill) => {
+            const o = { Y: { type: 'byte', value: Y }, block_states: { type: 'compound', value: { palette: { type: 'list', value: { type: 'compound', value: palette.map((n) => ({ Name: { type: 'string', value: n } })) } } } } };
+            if (fill) { const bits = Math.max(4, Math.ceil(Math.log2(palette.length))); o.block_states.value.data = { type: 'longArray', value: pack(Array.from({ length: 4096 }, (_, i) => fill(i)), bits) }; }
+            return o;
+        };
+        const hm = (h) => ({ type: 'longArray', value: pack(Array.from({ length: 256 }, (_, i) => h(i)), 9) });
+        const chunk = (o) => {
+            const v = { sections: { type: 'list', value: { type: 'compound', value: o.secs } } };
+            if (o.yPos !== undefined) v.yPos = { type: 'int', value: o.yPos };
+            if (o.status) v.Status = { type: 'string', value: o.status };
+            if (o.hm) v.Heightmaps = { type: 'compound', value: { MOTION_BLOCKING: o.hm } };
+            return nbtw.writeUncompressed({ type: 'compound', name: '', value: v }, 'big');
+        };
+        const P = ['minecraft:air', 'minecraft:stone', 'minecraft:grass_block', 'minecraft:water', 'minecraft:oak_leaves', 'minecraft:dirt', 'minecraft:oak_log', 'minecraft:torch', 'minecraft:sand'];
+        const good = (seed) => ({ yPos: -4, status: 'minecraft:full', hm: hm((i) => 64 + 64 + ((i * 7 + seed) % 20)), secs: [sec(-4, ['minecraft:bedrock']), sec(3, P, (i) => (i * 13 + seed) % P.length), sec(4, P, (i) => ((i >> 8) > 8 ? 0 : (i * 5 + seed) % P.length)), sec(5, ['minecraft:air'])] });
+        const chunks = new Map();
+        const put = (i, comp, body, extra = {}) => chunks.set(i, { comp, body, ...extra });
+        put(0, 2, zlib.deflateSync(chunk(good(1))));
+        put(1, 1, zlib.gzipSync(chunk(good(2))));
+        put(2, 3, chunk(good(3)));                                                   // raw bytes under the id 3 (LZ4 in 24w04a+): parsed as they are
+        put(3, 130, zlib.deflateSync(chunk(good(4))));                               // external chunk flag
+        put(4, 2, zlib.deflateSync(chunk(good(5))), { len: 1 });                     // a length under 2
+        put(5, 2, Buffer.from('not zlib at all'));
+        put(6, 2, zlib.deflateSync(chunk({ ...good(6), yPos: undefined })));
+        put(7, 2, zlib.deflateSync(chunk({ ...good(7), status: 'minecraft:features' })));
+        put(8, 2, zlib.deflateSync(chunk({ ...good(8), hm: undefined })));
+        put(9, 2, zlib.deflateSync(chunk({ ...good(9), secs: [sec(3, P, (i) => i % 3), { Y: { type: 'byte', value: 4 }, block_states: { type: 'compound', value: { palette: { type: 'list', value: { type: 'compound', value: [{ Name: { type: 'string', value: 'minecraft:stone' } }, { Name: { type: 'string', value: 'minecraft:dirt' } }] } }, data: { type: 'longArray', value: [[0, 1]] } } } }] })));
+        put(10, 2, zlib.deflateSync(chunk({ ...good(10), hm: { type: 'longArray', value: [[0, 5]] } })));
+        put(11, 2, zlib.deflateSync(chunk({ ...good(11), status: 'full', secs: [sec(4, ['minecraft:air', 'minecraft:cave_air']), sec(3, ['minecraft:air', 'minecraft:stone', 'x:air', 'minecraft:void_air'], (i) => (i * 3) % 4)] })));
+        put(40, 2, zlib.deflateSync(chunk(good(12))));
+        put(1023, 2, zlib.deflateSync(chunk(good(13))));
+        // lay out: sectors from 2
+        const sectors = []; let at = 2; const hdr = Buffer.alloc(8192);
+        for (const [i, c] of chunks) {
+            const len = c.len !== undefined ? c.len : c.body.length + 1;
+            const raw = Buffer.alloc(5 + c.body.length); raw.writeInt32BE(len, 0); raw[4] = c.comp; c.body.copy(raw, 5);
+            const n = Math.ceil(raw.length / 4096), pad = Buffer.alloc(n * 4096); raw.copy(pad);
+            hdr.writeUIntBE(at, i * 4, 3); hdr[i * 4 + 3] = n; sectors.push(pad); at += n;
+        }
+        hdr.writeUIntBE(9999, 50 * 4, 3); hdr[50 * 4 + 3] = 1;                       // a chunk past the end of the file
+        fs.writeFileSync(path.join(W, 'region', 'r.5.5.mca'), Buffer.concat([hdr, ...sectors]));
+    }
+    // real chunks of a 1.21.1 world (the simulator's seed -3948922381433624433, region r.1.1): ten full chunks and two that are not, their stored bytes
+    // copied as they are into r.0.0.mca (when the source is mounted at /sw; the copy is kept in the repo)
+    {
+        const srcf = '/sw/-3948922381433624433/region/r.1.1.mca';
+        if (fs.existsSync(srcf)) {
+            const b = fs.readFileSync(srcf), hdr = Buffer.alloc(8192), parts = []; let at = 2, full = 0, other = 0;
+            for (let i = 0; i < 1024 && (full < 10 || other < 2); i++) {
+                const off = b.readUIntBE(i * 4, 3), n = b[i * 4 + 3]; if (!off || !n) continue;
+                const len = b.readInt32BE(off * 4096), v = nbtw.parseUncompressed(zlib.inflateSync(b.subarray(off * 4096 + 5, off * 4096 + 4 + len)), 'big').value;
+                const isFull = v.Status && v.Status.value === 'minecraft:full';
+                if (isFull ? full >= 10 : other >= 2) continue;
+                if (isFull) full++; else other++;
+                const chunk = b.subarray(off * 4096, (off + n) * 4096);
+                hdr.writeUIntBE(at, i * 4, 3); hdr[i * 4 + 3] = n; parts.push(chunk); at += n;
+            }
+            fs.writeFileSync(path.join(W, 'region', 'r.0.0.mca'), Buffer.concat([hdr, ...parts]));
+        }
+    }
+    const out = { regions: [], tops: [], snbt: [], replies: [], index: null };
+    const digest = (a) => { let h = FNV0; for (let i = 0; i < a.length; i += 4096) h = fnv(h, Buffer.from(a.buffer, a.byteOffset + i, Math.min(4096, a.length - i)).toString('hex')); return h; };
+    for (const f of ['r.0.0.mca', 'r.5.5.mca']) for (const top of [null, -10, 40, 63, 70, 200, 319]) {
+        const r = MCA.readRegion(path.join(W, 'region', f), top);
+        out.regions.push([f, top, r.names.map((n) => (n === undefined ? null : n)), digest(r.idx), digest(r.h), r.chunks, r.skipped]);
+    }
+    let seed = 5; const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    for (let i = 0; i < 400; i++) {
+        const x = i < 300 ? rnd(512) : 5 * 512 + rnd(512), z = i < 300 ? rnd(64) : 5 * 512 + rnd(64);
+        let r; try { const t = COL.topAt(path.join(W, 'region'), x, z); r = t ? `${t.y}|${t.block}` : 'null'; } catch (e) { r = 'ERR'; }
+        let r2; try { const t = COL.topAt(path.join(W, 'region'), x, z, (n) => n !== 'minecraft:air'); r2 = t ? `${t.y}|${t.block}` : 'null'; } catch (e) { r2 = 'ERR'; }
+        out.tops.push([x, z, r, r2]);
+    }
+    const texts = ['{a: 1b, s: "x", l: [1, 2], arr: [I; 1, 2]}', '{}', '[]', '[B;]', '{"quoted key": \'v\\\'q\', n: -1.5e3f, b: true, c: false, w: word}', '{a:1,}', '{a:1', '"unterminated', '"esc\\', '1 2', '',
+        '  {x: {y: {z: [ {}, [1b,2s,3L], "s" ]}}}  ', '{2: a, 1: b, x: c, 1: d}', '{a: .5, b: 1., c: 1e, d: -0, e: 007, f: 1.5D, g: +1}', 'x'.repeat(300), '[' .repeat(45) + ']'.repeat(45), '{a: [1, 2,]}',
+        '{a=1}', '{"a":1}', "{'k': 'v'}", '[L; 1L, -2L]', '{a: "\\u00e9"}', '{ä: 1}', '{a: 1}{', '{Inventory: [{Slot: 0b, id: "minecraft:stone", count: 64}]}'];
+    for (const t of texts) { let r; try { r = JSON.stringify(SN.parse(t)); } catch (e) { r = `ERR ${e.message}`; } out.snbt.push([t, r]); }
+    const replies = ['Bot1 has the following entity data: {Health: 20.0f}', '\x1b[0mThe block at 1, 2, 3 has the following block data: {Items: []}', 'No entity was found', '', 'Storage x has the following storage data: [1, 2]',
+        'data: 5b and more', 'Found data: entity data: {a: 1}'];
+    for (const t of replies) { let r; try { r = JSON.stringify(SN.fromReply(t)); } catch (e) { r = `ERR ${e.message}`; } out.replies.push([t, r]); }
+    const st = new MapStore(W);
+    out.index = { available: st.available, overworld: st.index('overworld').map((r) => [r.rx, r.rz, r.bytes]), nether: st.index('nether').map((r) => [r.rx, r.rz]) };
+    write('work_world.json.gz', out);
 }
 
 if (only !== 'registries') console.log(written.join('\n'));
