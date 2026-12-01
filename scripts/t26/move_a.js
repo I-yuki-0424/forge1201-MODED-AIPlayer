@@ -28,6 +28,7 @@ const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIR
         if (watch) await watch.flush();
         const scan = T.scanTemps(await T.region(svc, area, { bot: n }), area), wild = !kinds.size ? [] : scan.cells.filter((c) => !placed.has(`${c.x},${c.y},${c.z}`)), tempScan = kinds.size ? { ...scan, cells: scan.cells.filter((c) => placed.has(`${c.x},${c.y},${c.z}`)) } : scan, tempsRegistered = svc.temps.list((r0) => r0.by === n).length;
         if (deaths.read) await deaths.read();
+        if (process.env.READS_CROSSCHECK === '1') await T.crossCheckBox(svc, n, area, `${n} end area`);
         if (watch && process.env.READS_CROSSCHECK === '1') { const w = (k) => { const [x, y, z] = k.split(',').map(Number); return x >= area.x0 && x <= area.x1 && y >= area.y0 && y <= area.y1 && z >= area.z0 && z <= area.z1; }; console.log(`[reads] ${n} placement sets, polled vs listener, inside the end area: ${JSON.stringify(watch.compare(w))}; all: ${watch.placed.size} polled, ${watch.legacy.size} listener, ${JSON.stringify(watch.stats)}`); }
         rep.trial(n, off !== null && off <= 4 && deaths[n] === 0 && !moves[n], { tempScanLeft: tempScan.cells.length, wildTempKinds: wild.length, tempScanCells: tempScan.cells.slice(0, 20), tempsRegistered, dir: d, target: t, at: p && [p.x, p.y, p.z].map(Math.round), off, deaths: deaths[n], serverMoves: moves[n] || 0, sec: r.sec, timeout: r.timeout, said: r.result });
     })());

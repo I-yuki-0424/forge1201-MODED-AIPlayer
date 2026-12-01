@@ -57,15 +57,15 @@ class LibraryPart {
     }
     /** A box of cells as `{palette, runs}` (region.js: the host's `blocks`); each cell from the first online bot that has it. */
     async blocks(box, o = {}) {
-        const R = require('./region'), b = R.checkBox(box), bots = this._worldBots(R.checkScope(o)), { Vec3 } = require('vec3'), v = new Vec3(0, 0, 0);
+        const R = require('./region'), b = R.checkBox(box), bots = this._worldBots(R.checkScope(o)), { Vec3 } = require('vec3'), v = new Vec3(0, 0, 0), cell = { key: undefined, name: '', blk: null };
         return R.encodeBlocks(b, (x, y, z) => {
             v.x = x; v.y = y; v.z = z;
             for (const rec of bots) {
                 let blk = null; try { blk = rec.bot.blockAt(v, false); } catch (_) { /* not loaded for this bot */ }
-                if (blk) return { key: typeof blk.stateId === 'number' ? blk.stateId : undefined, name: blk.name, waterlogged: !!(blk.getProperties && blk.getProperties().waterlogged === true) };
+                if (blk) { cell.key = typeof blk.stateId === 'number' ? blk.stateId : undefined; cell.name = blk.name; cell.blk = blk; return cell; }
             }
             return null;
-        });
+        }, (c) => !!(c.blk.getProperties && c.blk.getProperties().waterlogged === true));
     }
 
     _loadScripts() {

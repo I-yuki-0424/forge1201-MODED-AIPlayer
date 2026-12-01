@@ -51,4 +51,39 @@ async function findCave(at, c, R = 56) {
     return null;
 }
 
-module.exports = { findCave, AIRY };
+/** The finder as it was before TASK-20261201-087: `bot.blockAt`, no awaits. Kept for READS_CROSSCHECK=1 (JS runtime): the same cave from the bot's chunks and from the service's, at the same moment. */
+function findCaveBot(bot, c, R = 56) {
+    const { Vec3 } = require('vec3'), at = (x, y, z) => bot.blockAt(new Vec3(x, y, z)), tops = new Map();
+    const top = (x, z) => { const k = `${x},${z}`; if (tops.has(k)) return tops.get(k); let t = null; for (let y = 200; y >= -60; y--) { const b = at(x, y, z); if (!b) break; if (!AIRY(b) && b.boundingBox === 'block' && !/leaves|water/.test(b.name)) { t = y; break; } } tops.set(k, t); return t; };
+    const roofed = (x, y, z) => { const t = top(x, z); return t !== null && y < t - 2; };
+    const seen = new Set(), key = (x, y, z) => `${x},${y},${z}`, cols = [];
+    for (let dx = -R; dx <= R; dx += 3) for (let dz = -R; dz <= R; dz += 3) cols.push([c.x + dx, c.z + dz, Math.hypot(dx, dz)]);
+    cols.sort((a, b) => a[2] - b[2]);
+    for (const [x, z] of cols) {
+        const t = top(x, z); if (t === null) continue;
+        for (let y = t - 3; y >= -58; y--) {
+            const b = at(x, y, z); if (!b) break;
+            if (!AIRY(b) || seen.has(key(x, y, z))) continue;
+            const q = [[x, y, z]], body = []; seen.add(key(x, y, z));
+            while (q.length && body.length < 20000) {
+                const [a, bb, d] = q.pop(); body.push([a, bb, d]);
+                for (const [ox, oy, oz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+                    const nx = a + ox, ny = bb + oy, nz = d + oz, k = key(nx, ny, nz); if (seen.has(k)) continue;
+                    if (Math.abs(nx - c.x) > R + 24 || Math.abs(nz - c.z) > R + 24) continue;
+                    const n = at(nx, ny, nz); if (!n || !AIRY(n) || !roofed(nx, ny, nz)) continue;
+                    seen.add(k); q.push([nx, ny, nz]);
+                }
+            }
+            if (body.length < 200) continue;
+            const stand = body.filter(([a, bb, d]) => { const f = at(a, bb - 1, d), h = at(a, bb + 1, d); return f && f.boundingBox === 'block' && !/lava|water|magma/.test(f.name) && AIRY(h); })
+                .filter(([a, bb, d]) => ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ox, oz]) => /lava|water/.test((at(a + ox, bb, d + oz) || {}).name || '')));
+            if (!stand.length) continue;
+            stand.sort((p, q2) => p[1] - q2[1]);
+            const [sx, sy, sz] = stand[0];
+            return { x: sx, y: sy, z: sz, cells: body.length, surface: top(sx, sz), depth: top(sx, sz) - sy };
+        }
+    }
+    return null;
+}
+
+module.exports = { findCave, findCaveBot, AIRY };

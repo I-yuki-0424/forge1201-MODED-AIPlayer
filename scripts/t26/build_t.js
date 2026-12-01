@@ -132,6 +132,8 @@ async function main() {
     else { const g = await groundY(cx, cz, 200); if (g === null) throw new Error('no ground under the site'); y0 = g + Math.floor(rnd() * 4) - 2; }
     const M = { x: cx - Math.floor(sx / 2), y: y0, z: cz - Math.floor(sz / 2) }; M0 = { x: M.x + sx / 2, z: M.z + sz / 2 };
     const pos = { x: M.x - placed0.origin.x, y: M.y - placed0.origin.y, z: M.z - placed0.origin.z };
+    // READS_CROSSCHECK=1 (JS runtime): every cell the site and chest choices read (the footprint and the ring round it, y -60..200) from the bot's own chunks and from the service, at this quiet moment
+    if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, names[0], { x0: M.x - 26, x1: M.x + sx + 25, y0: NETHER ? 0 : -60, y1: NETHER ? 200 : 200, z0: M.z - 26, z1: M.z + sz + 25 }, 'the site columns');
     const target = new Target(lit.place(parsed, { pos, rotation: 'NONE', mirror: 'NONE' }, { keepAir: true }).bp, M);
     console.log(`[build_t] seed ${seed} ${NETHER ? 'nether' : 'overworld'} box ${M.x} ${M.y} ${M.z} size ${sx}x${sy}x${sz}; ${[...target.items.values()].reduce((a, b) => a + b, 0)} items, ${target.portals.length} portals`);
     // JUDGE_ONLY=1 with SITE_BOX: the server's judge of what stands there now (a finished run's world, again), nothing built
@@ -224,6 +226,7 @@ async function main() {
     const lag = require('perf_hooks').monitorEventLoopDelay({ resolution: 20 }); lag.enable();
     // temporary blocks around the site before the build (TASK-20261125-075): the end scan counts only cells that hold one now and did not before (natural dirt, pumpkins stay out)
     const scan0 = await scanTemps(svc, names[0], target, M, [sx, sy, sz], tempNames(target, null));
+    if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, names[0], { x0: M.x - 24, x1: M.x + sx + 23, y0: M.y - 16, y1: M.y + sy + 15, z0: M.z - 24, z1: M.z + sz + 23 }, 'the temp scan area before');
     console.log(`[build_t] temp scan before: ${scan0.cells.length} cells of ${[...scan0.names].join(',')} around the site (${scan0.unloaded} not loaded)`);
     const t0 = Date.now(); let state = 'control', job = null, err = null;
     if (!T.CONTROL) {

@@ -4,7 +4,7 @@
 // with no server move. A death fails the trial (mobs may kill it: the owner counts 80 % as a success for this test). Starting point: test/harness only (a spectator scan of the loaded chunks).
 //   scripts/t26/run.sh N move_b.js [LIMIT_MIN=20] [CONTROL=noop]
 const T = require('./lib');
-const { findCave } = require('./cave');          // the finder reads the world through the work service (await), scripts/t26/reads.js
+const { findCave, findCaveBot } = require('./cave');          // the finder reads the world through the work service (await), scripts/t26/reads.js
 const LIMIT_MIN = Number(process.env.LIMIT_MIN || 20), name = `Cave${T.WORLD}`;
 
 (async () => {
@@ -16,6 +16,8 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 20), name = `Cave${T.WORLD}`;
     let cave = null;
     for (let i = 0; i < 30 && !cave; i++) { await T.sleep(2000); rd.fresh(); cave = await findCave((x, y, z) => rd.block(x, y, z), sp); }
     if (!cave) { rep.trial(name, false, { why: 'harness: no cave found within 56 blocks of the spawn', spawn: sp }); rep.write({ seed }); await svc.stop(); process.exit(3); }
+    // READS_CROSSCHECK=1 (JS runtime): the finder of the old code on the bot's own chunks, now, and every cell of the search area compared; a quiet moment (the bot is above, in spectator)
+    if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) { const old = findCaveBot(svc.bots.get(name).bot, sp); console.log(`[reads] cross-check cave: bot ${JSON.stringify(old)} service ${JSON.stringify(cave)} -> ${JSON.stringify(old) === JSON.stringify(cave) ? 'SAME' : 'DIFFERENT'}`); await T.crossCheckBox(svc, name, { x0: cave.x - 24, x1: cave.x + 24, y0: cave.y - 8, y1: cave.y + 60, z0: cave.z - 24, z1: cave.z + 24 }, 'around the cave'); }
     await S.must(`tp ${name} ${cave.x + 0.5} ${cave.y} ${cave.z + 0.5}`);
     await S.must(`gamemode survival ${name}`);
     await T.sleep(2500);
@@ -29,6 +31,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 20), name = `Cave${T.WORLD}`;
     const r = await T.command(svc, name, process.env.CMD || 'surface', {}, LIMIT_MIN);
     const p = await T.posOf(S, name), f = p && { x: Math.floor(p.x), y: Math.floor(p.y + 0.01), z: Math.floor(p.z) };
     const sky = !!f && await T.seesSky(S, f.x, f.y, f.z);
+    if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, name, area, 'the scan area at the end');
     const tempScan = T.scanTemps(await T.region(svc, area, { bot: name }), area, null, before0), tempsRegistered = svc.temps.list((q) => q.by === name).length;
     console.log(`[temps] ${tempScan.cells.length} temporary blocks left from the cave to the surface (${tempScan.unloaded} not loaded), ${tempsRegistered} still registered: ${JSON.stringify(tempScan.cells.slice(0, 20))}`);
     if (deaths.read) await deaths.read();

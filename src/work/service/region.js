@@ -36,8 +36,11 @@ function checkScope(o = {}) {
 /** The wire form of a scope: only the keys that are set. */
 const scopeArgs = (sc) => ({ ...(sc.dim ? { dim: sc.dim } : {}), ...(sc.bot ? { bot: sc.bot } : {}) });
 
-/** The `blocks` answer from `cellAt(x, y, z)` -> {key, name, waterlogged} | null (the JS service: a bot's block). `key` (a state id) lets equal states share the work. */
-function encodeBlocks(b, cellAt) {
+/**
+ * The `blocks` answer from `cellAt(x, y, z)` -> {key, name, ...} | null (the JS service: a bot's block; the object may be reused between calls). `key` (a state id) lets equal states share the work:
+ * `wlOf(cell)` (default `!!cell.waterlogged`) is asked only the first time a state is met, so the costly property read is made once per state, not once per cell.
+ */
+function encodeBlocks(b, cellAt, wlOf = (c) => !!c.waterlogged) {
     const palette = [], byName = new Map(), byKey = new Map(), runs = [];
     let cur = null, len = 0;
     const flush = () => { if (len > 0) runs.push(cur, len); };
@@ -48,7 +51,7 @@ function encodeBlocks(b, cellAt) {
             const k = c.key;
             idx = k !== undefined ? byKey.get(k) : undefined;
             if (idx === undefined) {
-                const text = c.waterlogged ? c.name + WATERLOGGED : c.name;
+                const text = wlOf(c) ? c.name + WATERLOGGED : c.name;
                 idx = byName.get(text);
                 if (idx === undefined) { idx = palette.length; palette.push(text); byName.set(text, idx); }
                 if (k !== undefined) byKey.set(k, idx);

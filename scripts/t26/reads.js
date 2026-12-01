@@ -53,8 +53,8 @@ function reader(svc, { dim = null, bot = null, y0 = -64, y1 = 319 } = {}) {
  * before reading `placed`. Placed and taken away between two polls is not seen (it is gone: the end scan would not count it either). `o.listener`: JS runtime only, also
  * records the bot's own block updates in `legacy`, so a run can show both agree (`compare()`).
  */
-function watchTemps(svc, names, kinds, { every = 500, r = 10, down = 6, up = 6, listener = false } = {}) {
-    const placed = new Set(), legacy = new Set(), seen = new Map(), stats = { polls: 0, errors: 0, cells: 0 };
+function watchTemps(svc, names, kinds, { every = 600, r = 9, down = 3, up = 4, listener = false } = {}) {
+    const placed = new Set(), legacy = new Set(), seen = new Map(), stats = { polls: 0, errors: 0, cells: 0, ms: 0 };
     let stopped = false;
     const mark = (x, y, z, isKind) => {
         const k = `${x >> 4},${y >> 4},${z >> 4}`; let s = seen.get(k); if (!s) { s = new Uint8Array(4096); seen.set(k, s); }
@@ -66,14 +66,14 @@ function watchTemps(svc, names, kinds, { every = 500, r = 10, down = 6, up = 6, 
     async function poll(n) {
         const rec = svc.bots.get(n), e = rec && rec.bot && rec.bot.entity;
         if (!e || !e.position) return;
-        const p = e.position, fx = Math.floor(p.x), fy = Math.floor(p.y), fz = Math.floor(p.z);
+        const t0 = Date.now(), p = e.position, fx = Math.floor(p.x), fy = Math.floor(p.y), fz = Math.floor(p.z);
         const box = { x0: fx - r, x1: fx + r, y0: fy - down, y1: fy + up, z0: fz - r, z1: fz + r };
         const reg = await readRegion(svc, box, { bot: n });
         for (let x = box.x0; x <= box.x1; x++) for (let z = box.z0; z <= box.z1; z++) for (let y = box.y0; y <= box.y1; y++) {
             const b = reg.at(x, y, z); if (!b) continue;
             mark(x, y, z, kinds.has(b.name)); stats.cells++;
         }
-        stats.polls++;
+        stats.polls++; stats.ms += Date.now() - t0;
     }
     if (listener && !isRust(svc)) {
         for (const n of names) { const b = svc.bots.get(n) && svc.bots.get(n).bot; if (b && b.on) b.on('blockUpdate', (o, nb) => { if (nb && nb.position && kinds.has(nb.name) && (!o || o.name !== nb.name)) legacy.add(`${nb.position.x},${nb.position.y},${nb.position.z}`); }); }
@@ -108,4 +108,25 @@ function spawnPoint(svc, name) {
     return null;
 }
 
-module.exports = { isRust, region, scanTemps, reader, watchTemps, spawnPoint, readRegion };
+
+/**
+ * READS_CROSSCHECK=1, JS runtime only: every cell of `box` through the work service (a Region of that bot's world) against the bot's own `blockAt`, the code the tests used before: name,
+ * waterlogged flag and boundingBox must agree, a cell one has and the other has not is a difference. Read at a quiet moment (the world changes between the two reads otherwise).
+ * Returns null when it cannot run (Rust proxy, no bot), else {cells, differ, unloaded, first: [up to 5 differences]}.
+ */
+async function crossCheckBox(svc, botName, box, label = 'box') {
+    const rec = svc.bots.get(botName), bot = rec && rec.bot;
+    if (isRust(svc) || !bot || typeof bot.blockAt !== 'function') return null;
+    const { Vec3 } = require('vec3'), v = new Vec3(0, 0, 0), reg = await readRegion(svc, box, { bot: botName });
+    const out = { label, cells: 0, differ: 0, unloaded: 0, first: [] };
+    for (let x = box.x0; x <= box.x1; x++) for (let z = box.z0; z <= box.z1; z++) for (let y = box.y0; y <= box.y1; y++) {
+        v.x = x; v.y = y; v.z = z; const b = bot.blockAt(v, false), r = reg.at(x, y, z);
+        out.cells++; if (!b && !r) { out.unloaded++; continue; }
+        const same = !!b && !!r && b.name === r.name && (!!(b.getProperties && b.getProperties().waterlogged === true)) === (r.getProperties().waterlogged === true) && b.boundingBox === r.boundingBox;
+        if (!same) { out.differ++; if (out.first.length < 5) out.first.push({ at: [x, y, z], bot: b && b.name, service: r && r.name }); }
+    }
+    console.log(`[reads] cross-check ${label}: ${out.cells} cells, ${out.differ} differ, ${out.unloaded} unloaded in both${out.differ ? ' ' + JSON.stringify(out.first) : ''}`);
+    return out;
+}
+
+module.exports = { crossCheckBox, isRust, region, scanTemps, reader, watchTemps, spawnPoint, readRegion };

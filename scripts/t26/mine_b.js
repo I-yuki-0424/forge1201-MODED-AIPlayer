@@ -36,6 +36,15 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     reg = await T.region(svc, colBox, { bot: name });
     for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) top = Math.max(top, colTop(x, z) ?? -64);
     if (top <= -64) throw new Error('mine_b: the box chunk never loaded');
+    // READS_CROSSCHECK=1 (JS runtime): the old reads of the bot's own chunks beside the service's, now and at the end: the box top, every cell of the columns, the fluid ring, the scan area, the fixtures grader
+    const CC = process.env.READS_CROSSCHECK === '1' && !T.isRust(svc);
+    if (CC) {
+        const bot0 = svc.bots.get(name).bot, { Vec3: V3 } = require('vec3'); let t2 = -64;
+        const lt = (x, z) => { let seen = false; for (let y = 319; y >= -64; y--) { const b = bot0.blockAt(new V3(x, y, z)); if (!b) continue; seen = true; if (b.name !== 'air' && b.name !== 'cave_air' && !TREE.test(b.name)) return y; } return seen ? -64 : null; };
+        for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) t2 = Math.max(t2, lt(x, z) ?? -64);
+        console.log(`[reads] cross-check box top: bot ${t2}, service ${top} -> ${t2 === top ? 'SAME' : 'DIFFERENT'}`);
+        await T.crossCheckBox(svc, name, colBox, 'the box columns');
+    }
     let bottom = DEPTH ? top - DEPTH + 1 : -59;
     const box = { x0, z0, x1, z1, top, bottom };
     let pond = null;
@@ -51,6 +60,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     // fluid in the box and in the one-cell ring around it (the water the pit has to deal with), read from the bot's own chunks through the work service (T.region)
     const fReg = await T.region(svc, { x0: x0 - 1, x1: x1 + 1, y0: bottom, y1: top, z0: z0 - 1, z1: z1 + 1 }, { bot: name });
     const fluidAt = (x, y, z) => { const b = fReg.at(x, y, z); return b ? (/water|lava|bubble_column|kelp|seagrass/.test(b.name) || b.getProperties().waterlogged === true ? b.name : null) : null; };
+    if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, name, { x0: x0 - 1, x1: x1 + 1, y0: bottom, y1: top, z0: z0 - 1, z1: z1 + 1 }, 'the fluid ring');
     const fluid = { box: 0, ring: 0, kinds: {} };
     for (let y = bottom; y <= top; y++) for (let x = x0 - 1; x <= x1 + 1; x++) for (let z = z0 - 1; z <= z1 + 1; z++) {
         const f = fluidAt(x, y, z); if (!f) continue;
@@ -78,6 +88,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     await T.say(S, `mine_b: ${name} strip-mines ${JSON.stringify(box)} (${W * W * (top - bottom + 1)} cells)`);
     // temporary blocks (pumpkins) around the box before the job: the end scan counts only new ones (TASK-20261125-075)
     const TB = require('../../src/work/bot/tempblocks'), scanArea = { x0: x0 - 12, x1: x1 + 12, z0: z0 - 12, z1: z1 + 12, y0: bottom - 4, y1: top + 24 };
+    if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, name, scanArea, 'the scan area before');
     const scan0 = T.scanTemps(await T.region(svc, scanArea, { bot: name }), scanArea), before0 = new Set(scan0.cells.map((c) => `${c.x},${c.y},${c.z}`));
     // The history of every cell that turned into a temporary-block kind during the run (TASK-075's cause table: placed by which command, registered or not, removed from the
     // registry by which code path): printed at the end for each block the scan still finds
@@ -122,8 +133,12 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     // nothing else is left in it, each such cell confirmed by the server and listed in the verdict
     // the names come from the SERVER (`execute if block`, fixtures_kept.serverNameAt), never from the bot's chunks: this decides whether a dirty layer is clean
     const FK = require('./fixtures_kept');
-    const fk = await FK.fixturesKept(await dirty(), box, FK.serverNameAt((c) => S.cmd(c)),
-        (c, n) => { const b = (svc.bots.get(name) || {}).bot; return !!(b && require('../../src/skills/commands/block').refusal(b, c, n)); });
+    const dl = await dirty(), refuseBot = (c, n) => { const b = (svc.bots.get(name) || {}).bot; return !!(b && require('../../src/skills/commands/block').refusal(b, c, n)); };
+    const fk = await FK.fixturesKept(dl, box, FK.serverNameAt((c) => S.cmd(c)), refuseBot);
+    if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) {          // the grader as it was (names from the bot's chunks) beside the server's names: the same layers, the same fixtures
+        const { Vec3: V3 } = require('vec3'), b0 = (svc.bots.get(name) || {}).bot, old = await FK.fixturesKept(dl, box, (x, y, z) => { const k = b0 && b0.blockAt(new V3(x, y, z)); return k ? k.name : null; }, refuseBot);
+        console.log(`[reads] cross-check fixtures grader over ${dl.length} dirty layers: bot ${JSON.stringify(old.dirty)} / ${old.fixtures.length} fixtures, server ${JSON.stringify(fk.dirty)} / ${fk.fixtures.length} -> ${JSON.stringify(old.dirty) === JSON.stringify(fk.dirty) && JSON.stringify(old.fixtures.map((f) => f.slice(0, 3))) === JSON.stringify(fk.fixtures.map((f) => f.slice(0, 3))) ? 'SAME' : 'DIFFERENT'}`);
+    }
     const fixtures = [];
     // each fixture confirmed by the server once more; 'other' = a block the name rules do not know (a tagged one): confirmed as not air
     for (const f of fk.fixtures) { if (/passed/i.test(T.strip(await S.cmd(f[3] === 'other' ? `execute unless block ${f[0]} ${f[1]} ${f[2]} #minecraft:air` : `execute if block ${f[0]} ${f[1]} ${f[2]} minecraft:${f[3]}`)))) fixtures.push(f); else fk.dirty.push(f[1]); }
@@ -132,6 +147,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     let jobEnd = null; try { const j = [...svc.jobs.values()][0]; if (j) { const v = svc.jobDetail(j.id); const jj = svc.jobs.get(j.id); jobEnd = { problems: (svc.problems && svc.problems.list || []).slice(-14).map((q) => JSON.stringify(q).slice(0, 420)), endReport: jj && jj.impl && jj.impl.plan && jj.impl.plan.endReport, progress: v.progress, stuck: v.stuck, report: JSON.stringify(v.report || {}).slice(0, 1200) }; } } catch (_) { /* informational */ }
     const tempsLeft = svc.temps.list((r) => r.x >= x0 - 2 && r.x <= x1 + 2 && r.z >= z0 - 2 && r.z <= z1 + 2).map((r) => [r.x, r.y, r.z, r.kind]);
     const tempScan = T.scanTemps(await T.region(svc, scanArea, { bot: name }), scanArea, null, before0);
+    if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, name, scanArea, 'the scan area at the end');
     console.log(`[temps] ${tempScan.cells.length} temporary blocks left around the box (${tempScan.unloaded} cells not loaded): ${JSON.stringify(tempScan.cells.slice(0, 20))}`);
     for (const c of tempScan.cells.slice(0, 20)) { const h = hist.get(kOf(c)); const still = svc.temps.list((r) => r.x === c.x && r.y === c.y && r.z === c.z)[0]; console.log(`[temps] left ${kOf(c)}: ${h ? JSON.stringify({ ago: Math.round((Date.now() - h.at) / 1000), tag: h.tag, last: h.last, reg: h.reg, rm: h.rm, stillRegistered: still ? still.kind : null }).slice(0, 600) : 'no block update seen (placed out of view, or a world block)'}`); }
     console.log(`[temps] registered anywhere at the end: ${svc.temps.size} (${JSON.stringify(svc.temps.counts())}); converted to terrain: ${svc.temps.converted || 0}`);
