@@ -71,6 +71,15 @@ pub trait PlanGoal {
     }
 }
 
+/// A boxed world as aipcore's searches take it.
+pub struct Dyn<'a>(pub Box<dyn aipcore::world::World + 'a>);
+impl aipcore::world::World for Dyn<'_> {
+    #[inline]
+    fn state(&mut self, x: i32, y: i32, z: i32) -> Option<u32> {
+        self.0.state(x, y, z)
+    }
+}
+
 thread_local! {
     // aipcore's searches take the table as an Rc: one copy per thread and kit
     static TABLES: RefCell<Vec<(usize, Rc<Table>)>> = const { RefCell::new(Vec::new()) };
@@ -129,8 +138,19 @@ pub fn plan(
 ) -> Option<PlanOut> {
     let t = table_rc(bot);
     let mut cbw = Wv::of(bot, rules);
-    let view = cbw.view(bot)?;
-    let o = opts(&cbw);
+    plan_in(&mut cbw, t, start, goal, max_nodes)
+}
+
+/// [`plan`] over any world view (the L3 fixtures).
+pub fn plan_in(
+    cbw: &mut Wv,
+    t: Rc<Table>,
+    start: [i32; 3],
+    goal: &mut dyn PlanGoal,
+    max_nodes: f64,
+) -> Option<PlanOut> {
+    let view = Dyn(cbw.view()?);
+    let o = opts(cbw);
     let g = match goal.native() {
         Some((c, swim)) => Goal::Cell {
             x: c[0],
@@ -141,7 +161,7 @@ pub fn plan(
         None => Goal::Rules,
     };
     let cb = Cb {
-        w: &mut cbw,
+        w: cbw,
         goal: Some(goal),
     };
     let env = Env::new(view, cb, t, o);
@@ -215,19 +235,27 @@ pub fn reachable(
 ) -> ReachSet {
     let t = table_rc(bot);
     let mut cbw = Wv::of(bot, rules);
+    reachable_in(&mut cbw, t, start, max_nodes, radius)
+}
+
+/// [`reachable`] over any world view (the L3 fixtures).
+pub fn reachable_in(
+    cbw: &mut Wv,
+    t: Rc<Table>,
+    start: [i32; 3],
+    max_nodes: f64,
+    radius: i32,
+) -> ReachSet {
     let mut out = ReachSet {
         start,
         radius,
         ..ReachSet::default()
     };
-    let Some(view) = cbw.view(bot) else {
+    let Some(view) = cbw.view().map(Dyn) else {
         return out;
     };
-    let o = opts(&cbw);
-    let cb = Cb {
-        w: &mut cbw,
-        goal: None,
-    };
+    let o = opts(cbw);
+    let cb = Cb { w: cbw, goal: None };
     let env = Env::new(view, cb, t, o);
     let mut r = Reach::new(
         env,

@@ -3,14 +3,11 @@
 //! is the table's W_* bits, which data::table computes with world.js's own `kindOf` (data::rules::kind_of), so the name rules exist once.
 
 use super::options::{dim_of, Rules, Site};
-use crate::act::overlay::View;
 use crate::bot::Bot;
 use crate::data::Registry;
-use crate::world::Snapshot;
 use aipcore::flags::{EMPTY_BOX, N_WALK0, W_CLIMB, W_DANGER, W_LIQUID, W_SOLID, W_WATER};
 use aipcore::table::{Box6, Table};
 pub use aipcore::walk::K;
-use aipcore::world::World as _;
 
 /// world.js `shapesAt.outline`: the outline a block without a collision box is aimed at by.
 pub const OUTLINE: Box6 = [0.125, 0.0, 0.125, 0.875, 0.8125, 0.875];
@@ -18,7 +15,9 @@ pub const OUTLINE: Box6 = [0.125, 0.0, 0.125, 0.875, 0.8125, 0.875];
 /// The world interface of world.js `fromBot` (`kindAt`, `shapesAt`, `nameAt`, `sid`, `avoidFloor`, `maxDrop`) for one synchronous piece of a
 /// command: built from the bot, read, dropped (never across an await).
 pub struct Wv<'a> {
-    w: Option<View<'a, Snapshot<'a>>>,
+    w: Option<Box<dyn aipcore::world::World + 'a>>,
+    /// makes another reader of the same world (aipcore's searches own theirs)
+    mk: Option<std::rc::Rc<dyn Fn() -> Box<dyn aipcore::world::World + 'a> + 'a>>,
     pub reg: &'a Registry,
     pub table: &'a Table,
     pub no_vines: bool,
@@ -35,12 +34,15 @@ pub struct Wv<'a> {
 impl<'a> Wv<'a> {
     pub fn of(bot: &'a Bot, rules: &'a Rules) -> Wv<'a> {
         let st = &bot.session.state;
-        let w = bot
-            .session
-            .world()
-            .map(|w| bot.act.overlay.over(w.snapshot_for(bot.session.bot)));
+        let mk = bot.session.world().map(|w| {
+            let (o, id) = (&bot.act.overlay, bot.session.bot);
+            std::rc::Rc::new(move || {
+                Box::new(o.over(w.snapshot_for(id))) as Box<dyn aipcore::world::World + 'a>
+            }) as std::rc::Rc<dyn Fn() -> Box<dyn aipcore::world::World + 'a> + 'a>
+        });
         Wv {
-            w,
+            w: mk.as_ref().map(|m| m()),
+            mk,
             reg: &bot.kit.reg,
             table: &bot.kit.table,
             no_vines: rules.no_vines,
@@ -104,10 +106,36 @@ impl<'a> Wv<'a> {
     }
 
     /// A world for aipcore's searches: the same view, read on its own (a second snapshot of the same store).
-    pub fn view(&self, bot: &'a Bot) -> Option<View<'a, Snapshot<'a>>> {
-        bot.session
-            .world()
-            .map(|w| bot.act.overlay.over(w.snapshot_for(bot.session.bot)))
+    pub fn view(&self) -> Option<Box<dyn aipcore::world::World + 'a>> {
+        self.mk.as_ref().map(|m| m())
+    }
+
+    /// A view over any world (tests, the L3 fixtures): `mk` makes a reader; the bot's facts as given.
+    #[allow(clippy::too_many_arguments)]
+    pub fn over(
+        mk: std::rc::Rc<dyn Fn() -> Box<dyn aipcore::world::World + 'a> + 'a>,
+        reg: &'a Registry,
+        table: &'a Table,
+        rules: &'a Rules,
+        me: &'a str,
+        dim: &str,
+        min_y: i32,
+        height: i32,
+    ) -> Wv<'a> {
+        Wv {
+            w: Some(mk()),
+            mk: Some(mk),
+            reg,
+            table,
+            no_vines: rules.no_vines,
+            avoid: rules.avoid_floor,
+            site: &*rules.site,
+            me,
+            dim: dim.to_string(),
+            max_drop: rules.max_drop,
+            min_y,
+            height,
+        }
     }
 }
 
