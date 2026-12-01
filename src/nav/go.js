@@ -290,7 +290,8 @@ async function walk(W, env0, target, o) {
             if (sh.ok && sh.waited) continue;                                      // the morning: plan again from the hole
         }
         // the plan: the goal, or (beyond the loaded chunks) the reachable cell nearest it, not deep under the start
-        const y0 = here.y, score = surface ? (n) => goal.h(n) : (n) => goal.h(n) + 0.6 * Math.max(0, y0 - n.y - 2);
+        // (`.nav` says the same to the Rust core: the goal's estimate, plus the depth penalty from y0 when it is a number)
+        const y0 = here.y, score = surface ? Object.assign((n) => goal.h(n), { nav: { y0: null } }) : Object.assign((n) => goal.h(n) + 0.6 * Math.max(0, y0 - n.y - 2), { nav: { y0 } });
         // under water (sunk in a lake or the sea, T26 move_a: "not standing anywhere the planner can start from" at the sea floor, a pillar tried from the bottom): up to the surface first
         if (bot && bot.entity && bot.entity.isInWater && !P.nodeKindOf(P.view(env.w), here.x, here.y, here.z, false)) {
             bot.setControlState('jump', true);

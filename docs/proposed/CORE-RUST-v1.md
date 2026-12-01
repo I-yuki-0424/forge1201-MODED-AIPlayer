@@ -67,3 +67,6 @@ Rust in the format prismarine already holds them (palette + packed bit array: a 
 ## 6. Results
 
 (filled in as modules land)
+
+- **nav** (2026-12-01): `rust/aipcore/src/nav.rs`, switch inside `src/nav/plan.js` `searchSteps` (details: docs/implemented/NAV-v1.md). Exactly the JS result on 1400 generated searches (1.3 million expansions); the same searches take
+  JS 75 s, Rust 11 s (6.9x, the Rust figure including the world reads through the JS chunk store).
