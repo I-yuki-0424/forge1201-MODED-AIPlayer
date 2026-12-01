@@ -171,6 +171,401 @@ pub fn goal_for(src: &GoalSource, rng: &mut Mulberry32, episode: u64) -> Result<
     }
 }
 
+/// The env's process environment (MC_HOST, MC_PORT, RCON_HOST, RCON_PORT, RCON_PASSWORD, RCON_TIMEOUT_MS) with run_env.js's defaults.
+pub struct Endpoints {
+    pub mc: String,
+    pub rcon_host: String,
+    pub rcon_port: u16,
+    pub rcon_password: String,
+    pub rcon_timeout_ms: u64,
+}
+
+impl Endpoints {
+    pub fn from_env() -> Endpoints {
+        let v = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
+        let mc_host = v("MC_HOST").unwrap_or_else(|| "localhost".into());
+        let mc_port = v("MC_PORT")
+            .and_then(|p| p.parse::<u16>().ok())
+            .unwrap_or(25565);
+        Endpoints {
+            mc: format!("{mc_host}:{mc_port}"),
+            rcon_host: v("RCON_HOST").unwrap_or_else(|| "localhost".into()),
+            rcon_port: v("RCON_PORT").and_then(|p| p.parse().ok()).unwrap_or(25575),
+            rcon_password: v("RCON_PASSWORD").unwrap_or_default(),
+            rcon_timeout_ms: v("RCON_TIMEOUT_MS")
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(5000),
+        }
+    }
+}
+
+/// `Math.round(Date.now()) / 1000`
+pub fn wall_t() -> f64 {
+    super::events::now_ms() / 1000.0
+}
+
+/// The envelope of every message (`{v, type, run_id, env_id, seq, t, ...fields}`).
+pub fn envelope(
+    ty: &str,
+    run_id: &str,
+    env_id: i64,
+    seq: i64,
+    fields: Vec<(String, Json)>,
+) -> Json {
+    let mut kv: Vec<(String, Json)> = vec![
+        ("v".into(), js::int(1)),
+        ("type".into(), js::s(ty)),
+        ("run_id".into(), js::s(run_id)),
+        ("env_id".into(), js::int(env_id)),
+        ("seq".into(), js::int(seq)),
+        ("t".into(), js::num(wall_t())),
+    ];
+    for (k, v) in fields {
+        match kv.iter_mut().find(|(x, _)| *x == k) {
+            Some(e) => e.1 = v,
+            None => kv.push((k, v)),
+        }
+    }
+    Json::Obj(kv)
+}
+
+/// Waits (passing the bot) for the first queued message matching `pred`, at most `ms`; the others stay queued.
+fn next_msg(
+    env: &mut super::env::McEnv,
+    inp: &mut super::channel::LineReader,
+    queue: &mut Vec<Json>,
+    pred: &dyn Fn(&Json) -> bool,
+    ms: f64,
+) -> Result<Option<Json>, super::env::EnvError> {
+    let t0 = super::events::now_ms();
+    loop {
+        queue.extend(inp.poll());
+        if let Some(i) = queue.iter().position(pred) {
+            return Ok(Some(queue.remove(i)));
+        }
+        if super::events::now_ms() - t0 > ms {
+            return Ok(None);
+        }
+        env.sleep(3.0)?;
+    }
+}
+
+/// run_env.js `main()`: the process exit code (0 done, 1 fatal, 3 hello refused, 4 kicked, 5 connection ended, 6 stopped).
+pub fn main(argv: &[String]) -> i32 {
+    use super::channel::{LineReader, LineWriter};
+    use super::env::{EnvError, McEnv};
+    use super::events::EventLog;
+    let o = match parse_args(argv) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("[rl-env] fatal: {e}");
+            return 1;
+        }
+    };
+    let dir = std::path::Path::new(&o.root).join(&o.run_id);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("[rl-env] fatal: {e}");
+        return 1;
+    }
+    let bot_name = std::env::var("RL_BOT_NAME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "RLBot0".into());
+    let (mut out, mut events) = match (
+        LineWriter::open(&dir.join("env_to_policy.jsonl")),
+        EventLog::open(
+            &dir.join("events.jsonl"),
+            &o.run_id,
+            js::s(&bot_name),
+            "rl_env",
+        ),
+    ) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => {
+            eprintln!("[rl-env] fatal: {e}");
+            return 1;
+        }
+    };
+    let mut inp = LineReader::new(
+        &dir.join("policy_to_env.jsonl"),
+        &o.run_id,
+        &["hello_ack", "act"],
+    );
+    let mut seq = 0i64;
+    let run_id = o.run_id.clone();
+    let mut send = |ty: &str, fields: Vec<(String, Json)>| -> Result<(), String> {
+        let m = envelope(ty, &run_id, 0, seq, fields);
+        seq += 1;
+        out.send(&m)
+    };
+    let spec = match spec::by_name(&o.spec, o.ticks as i64)
+        .ok_or_else(|| "spec".to_string())
+        .and_then(spec::check)
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[rl-env] fatal: {e}");
+            return 1;
+        }
+    };
+    let goal_source = match &o.goal {
+        GoalSource::Fixed(_) => "fixed".to_string(),
+        GoalSource::Sample(s) => format!("sample:{s}"),
+    };
+    events.emit(
+        "run_start",
+        js::obj(vec![
+            ("env_version", js::s(ENV_VERSION)),
+            ("spec", js::s(&spec.name)),
+            ("ticks_per_step", js::int(spec.ticks_per_step)),
+            ("spec_hash", js::s(&spec.hash())),
+            ("episodes", js::num(o.episodes)),
+            ("seed", js::num(o.seed)),
+            ("goal_source", js::s(&goal_source)),
+        ]),
+        "info",
+    );
+    let ep = Endpoints::from_env();
+    let mut run = || -> Result<Option<String>, EnvError> {
+        let mut rcon = super::rcon::Rcon::connect(
+            &ep.rcon_host,
+            ep.rcon_port,
+            &ep.rcon_password,
+            ep.rcon_timeout_ms,
+        )
+        .map_err(EnvError::Other)?;
+        for rule in [
+            "doDaylightCycle false",
+            "doMobSpawning false",
+            "doWeatherCycle false",
+            "doImmediateRespawn true",
+            "announceAdvancements false",
+            "sendCommandFeedback false",
+            "logAdminCommands false",
+            "randomTickSpeed 0",
+            "doTileDrops true",
+        ] {
+            rcon.command(&format!("gamerule {rule}"))
+                .map_err(EnvError::Other)?;
+        }
+        rcon.command("time set day").map_err(EnvError::Other)?;
+        let kit = std::sync::Arc::new(
+            crate::bot::Kit::new(std::sync::Arc::new(crate::data::Registry::vanilla()))
+                .map_err(EnvError::Other)?,
+        );
+        let drive = super::drive::Drive::connect(kit, &ep.mc, &bot_name, None, true)
+            .map_err(|e| EnvError::Other(e.to_string()))?;
+        let num_env = |k: &str, d: f64| std::env::var(k).ok().map_or(d, |v| js_number(&v));
+        let mut env = McEnv::new(
+            drive,
+            rcon,
+            spec.clone(),
+            num_env("RL_GROUND_Y", -61.0),
+            o.settle_ms,
+            num_env("RL_ORIGIN_X", 0.5),
+            num_env("RL_ORIGIN_Z", 0.5),
+        );
+        // connectBot: spawn within 60 s, then the chunk under the bot
+        let mut spawned = false;
+        let t0 = super::events::now_ms();
+        while !spawned {
+            let McEnv { drive, hooks, .. } = &mut env;
+            drive.pass(
+                &mut |b, e| {
+                    hooks.on(b, e);
+                    if matches!(
+                        e,
+                        super::drive::Ev::State(crate::client::state::Event::Spawn)
+                    ) {
+                        spawned = true;
+                    }
+                },
+                &mut |_, _, _| {},
+            );
+            if let Some(l) = env.hooks.lost.take() {
+                return Err(l);
+            }
+            if super::events::now_ms() - t0 > 60000.0 {
+                return Err(EnvError::Other("no spawn within 60 s".into()));
+            }
+            env.drive.wait();
+        }
+        let t0 = super::events::now_ms();
+        loop {
+            let b = &env.drive.bot;
+            let p = b.act.body.entity.pos;
+            let rules = crate::skills::options::Rules::default();
+            let loaded = crate::skills::world::Wv::of(b, &rules)
+                .sid(
+                    p[0].floor() as i32,
+                    p[1].floor() as i32,
+                    p[2].floor() as i32,
+                )
+                .is_some();
+            if loaded {
+                break;
+            }
+            if super::events::now_ms() - t0 > 30000.0 {
+                return Err(EnvError::Other("chunks did not load".into()));
+            }
+            env.sleep(50.0)?;
+        }
+        events.emit(
+            "connected",
+            js::obj(vec![
+                ("username", js::s(&bot_name)),
+                ("version", js::s("1.21.1")),
+                ("origin", js::nums(&[env.origin_x, env.origin_z])),
+            ]),
+            "info",
+        );
+        env.preflight(&mut events)?;
+        send(
+            "hello",
+            vec![
+                ("env_version".into(), js::s(ENV_VERSION)),
+                ("action_spec".into(), spec.to_json()),
+                ("obs_spec".into(), super::observation::obs_spec()),
+            ],
+        )
+        .map_err(EnvError::Other)?;
+        let mut queue: Vec<Json> = Vec::new();
+        let ack = next_msg(
+            &mut env,
+            &mut inp,
+            &mut queue,
+            &|m| m.get("type").str() == Some("hello_ack"),
+            60000.0,
+        )?;
+        let accepted = ack.as_ref().is_some_and(|a| truthy(a.get("accepted")));
+        if !accepted {
+            let reason = ack
+                .as_ref()
+                .map_or(js::s("no hello_ack in 60 s"), |a| a.get("reason").clone());
+            events.emit("hello_refused", js::obj(vec![("reason", reason)]), "error");
+            let _ = send("bye", vec![]);
+            return Ok(Some("refused".into()));
+        }
+        let theirs = ack
+            .as_ref()
+            .map(|a| a.get("action_spec_hash").clone())
+            .unwrap_or_default();
+        if theirs.str() != Some(spec.hash().as_str()) {
+            events.emit(
+                "spec_hash_mismatch",
+                js::obj(vec![("ours", js::s(&spec.hash())), ("theirs", theirs)]),
+                "error",
+            );
+            let _ = send("bye", vec![]);
+            return Ok(Some("refused".into()));
+        }
+        let mut stopped: Option<String> = None;
+        let mut episode = 0u64;
+        while (episode as f64) < o.episodes && stopped.is_none() {
+            let mut rng = Mulberry32::new(episode_seed(o.seed, episode));
+            let goal = goal_for(&o.goal, &mut rng, episode).map_err(EnvError::Other)?;
+            let mut msg = env.reset(&goal.to_json(), &mut rng, episode as i64, &mut events)?;
+            let mut step = 0i64;
+            loop {
+                let term = msg.iter().any(|(k, v)| {
+                    (k == "terminated" || k == "truncated") && v.bool() == Some(true)
+                });
+                let mut fields = vec![
+                    ("episode".to_string(), js::int(episode as i64)),
+                    ("step".to_string(), js::int(step)),
+                ];
+                fields.extend(msg.clone());
+                send("obs", fields).map_err(EnvError::Other)?;
+                if term {
+                    env.sleep(o.gap_ms)?;
+                    break;
+                }
+                let t0 = super::events::now_ms();
+                let (e, s) = (episode as f64, step as f64);
+                let act = next_msg(
+                    &mut env,
+                    &mut inp,
+                    &mut queue,
+                    &|m| {
+                        m.get("type").str() == Some("act")
+                            && m.get("episode").num() == Some(e)
+                            && m.get("step").num() == Some(s)
+                    },
+                    o.act_timeout * 1000.0,
+                )?;
+                let Some(act) = act else {
+                    stopped = Some("no act within timeout".into());
+                    break;
+                };
+                if let Err(reason) = spec::validate(&spec, act.get("action")) {
+                    events.emit(
+                        "invalid_act",
+                        js::obj(vec![
+                            ("episode", js::int(episode as i64)),
+                            ("step", js::int(step)),
+                            ("reason", js::s(&reason)),
+                        ]),
+                        "error",
+                    );
+                    stopped = Some("invalid act".into());
+                    break;
+                }
+                let policy_wait_ms = super::events::now_ms() - t0;
+                msg = env.step(act.get("action"), &mut events)?;
+                events.emit(
+                    "step_timing",
+                    js::obj(vec![
+                        ("episode", js::int(episode as i64)),
+                        ("step", js::int(step + 1)),
+                        ("policy_wait_ms", js::num(policy_wait_ms)),
+                    ]),
+                    "info",
+                );
+                step += 1;
+            }
+            episode += 1;
+        }
+        let level = if stopped.is_some() { "warn" } else { "info" };
+        events.emit(
+            "run_end",
+            js::obj(vec![(
+                "reason",
+                js::s(stopped.as_deref().unwrap_or("episodes done")),
+            )]),
+            level,
+        );
+        let _ = send("bye", vec![]);
+        let (c, b) = (&mut env.hooks.controls, &mut env.drive.bot);
+        c.release(b);
+        b.close();
+        Ok(stopped)
+    };
+    match run() {
+        Ok(None) => 0,
+        Ok(Some(r)) if r == "refused" => 3,
+        Ok(Some(_)) => 6,
+        Err(EnvError::Kicked(r)) => {
+            events.emit(
+                "kicked",
+                js::obj(vec![(
+                    "reason",
+                    js::s(&r.chars().take(200).collect::<String>()),
+                )]),
+                "error",
+            );
+            4
+        }
+        Err(EnvError::Ended(r)) => {
+            events.emit("bot_end", js::obj(vec![("reason", js::s(&r))]), "error");
+            5
+        }
+        Err(e) => {
+            eprintln!("[rl-env] fatal: {e}");
+            1
+        }
+    }
+}
+
 /// The seed of an episode's generator: `(seed * 1000003 + episode) >>> 0`.
 pub fn episode_seed(seed: f64, episode: u64) -> u32 {
     js::to_u32(seed * 1000003.0 + episode as f64)

@@ -111,6 +111,17 @@ impl Drive {
         on: &mut dyn FnMut(&mut Bot, &Ev),
         tick: &mut dyn FnMut(&mut Bot, At, bool),
     ) -> Pass {
+        self.pass_with(on, &mut |_| {}, tick)
+    }
+
+    /// [`Drive::pass`] with `between`, run after the packets and timers and before the tick (a command resumes there after a batch of
+    /// packets, as the JS event loop resumes it after the handlers).
+    pub fn pass_with(
+        &mut self,
+        on: &mut dyn FnMut(&mut Bot, &Ev),
+        between: &mut dyn FnMut(&mut Bot),
+        tick: &mut dyn FnMut(&mut Bot, At, bool),
+    ) -> Pass {
         let at = self.at();
         let mut out = Pass::default();
         while let Some(i) = self.bot.session.recv() {
@@ -128,6 +139,7 @@ impl Drive {
             }
         }
         self.bot.timers(at);
+        between(&mut self.bot);
         let dt = self.last_now.map_or(0.0, |l| at.now - l);
         self.last_now = Some(at.now);
         self.acc += dt;
