@@ -213,7 +213,9 @@ function cellGoal(t, label = 'cell', { swim = false } = {}) {
     // A cell of open water: the feet bob up and down by a cell while the bot holds jump (the path follower already matches a swim node by its column, `onNode`). With an exact match the bot reached the
     // column, bobbed to the other level, planned again and gave up after five replans: "end of partial path" (acceptance world 1, 2026-11-13: a sea crossing ended `stuck` in the first leg each time).
     const isGoal = swim ? (c) => same(c, t) || (c.x === t.x && c.z === t.z && Math.abs(c.y - t.y) <= 1) : (c) => same(c, t);
-    return { isGoal, h: (c) => Math.hypot(c.x - t.x, c.z - t.z) + 0.5 * Math.abs(c.y - t.y), label, settle: true };
+    const h = (c) => Math.hypot(c.x - t.x, c.z - t.z) + 0.5 * Math.abs(c.y - t.y);
+    isGoal.nativeCell = h.nativeCell = { x: t.x, y: t.y, z: t.z, swim };        // the Rust planner (core 'walk') searches for this goal without calling back
+    return { isGoal, h, label, settle: true };
 }
 
 /**

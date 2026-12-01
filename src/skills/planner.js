@@ -10,7 +10,8 @@
 //   climb     one cell up a ladder/vine (hold jump), descend one cell down it (nothing held: the client slides down)
 //   swim      one cell up or down inside the surface band of a water column
 // No digging, no placing, no diving, no parkour: a target that needs them is reported unreachable.
-const { standable, swimmable, climbable, passable } = require('./world');
+const { standable, swimmable, climbable, passable, coreBits } = require('./world');
+const core = require('../core');
 
 const MAX_DROP = 3, MAX_DROP_WATER = 8;
 const SWIM = 2.5, CLIMB = 1.5;      // costs per block relative to walking (water and ladders are 2-4 times slower)
@@ -94,7 +95,7 @@ function neighbours(w, n) {
  * not found within `maxNodes`, `path` leads to the expanded cell with the lowest h and `partial` is true.
  * Returns null when start itself is no node (not standing, swimming or climbing).
  */
-function* planSteps(w, start, isGoal, h, { maxNodes = 20000, slice = 600 } = {}) {
+function* planStepsJs(w, start, isGoal, h, { maxNodes = 20000, slice = 600 } = {}) {
     const k0 = nodeKind(w, start.x, start.y, start.z);
     if (!k0) return null;
     const key = (c) => `${c.x},${c.y},${c.z}`;
@@ -119,6 +120,88 @@ function* planSteps(w, start, isGoal, h, { maxNodes = 20000, slice = 600 } = {})
     return { path: unwind(best), partial: true, expanded };
 }
 
+
+// ---- the Rust version (rust/aipcore/src/walk.rs, CORE_RUST_WALK; docs/proposed/CORE-RUST-v1.md): the same searches, cell for cell, over the bot's chunk store. Only a real bot world
+// (fromBot: `w.bot`, `w.sid`) qualifies; a test world made of a plain `kindAt` keeps this file's JS. A trap, or an error of the core itself, falls back to the JS search for that call.
+const KINDS = ['stand', 'swim', 'climb'], MOVES = ['start', 'walk', 'up', 'drop', 'climb', 'descend', 'swim'];
+const FALLBACK = Symbol('fallback');
+
+function fellBack() { core.stats.walkFallbacks = (core.stats.walkFallbacks || 0) + 1; }
+
+/** The table handle when the Rust search can serve this world and start, else null. */
+function rustTable(w, start) {
+    const bot = w.bot;
+    if (!bot || typeof w.sid !== 'function' || !Number.isInteger(start.x) || !Number.isInteger(start.y) || !Number.isInteger(start.z) || !core.enabled('walk', bot)) return null;
+    try { require('../core/table').contribute(coreBits); return core.table(bot.registry); } catch (_) { fellBack(); return null; }
+}
+
+/** One search in Rust, in slices (yields between them): the decoded out buffer, null for "no result", or FALLBACK. `make` is the export that starts it, `fns` the rule callbacks. */
+function* rustRun(w, tbl, make, o, fns) {
+    let cbErr = null;
+    const wrapped = {};
+    for (const k of Object.keys(fns)) { const f = fns[k]; wrapped[k] = (x, y, z) => { try { return f(x, y, z); } catch (e) { cbErr = e; throw e; } }; }
+    const wid = core.world(w.sid), ctx = core.rules(wrapped);
+    let h = 0;
+    try {
+        const a = core.f64in(o);
+        try { h = core.call(make, tbl, wid, ctx, a[0], a[1]); } finally { core.free(a[0], a[2]); }
+        for (;;) {
+            const r = core.call('walk_step', h);
+            if (r === 0) { yield 0; continue; }
+            return r === 2 ? null : core.out();
+        }
+    } catch (e) {
+        if (e === cbErr) throw e;                   // the caller's own callback threw: the JS search would have thrown it too
+        fellBack(); return FALLBACK;
+    } finally { if (h > 0) core.wasm().walk_drop(h); core.dropWorld(wid); core.release(ctx); }
+}
+
+const worldOpts = (w) => [w.noVines ? 1 : 0, w.avoidFloor && w.bot.__avoidFloor ? 1 : 0, Number((w.maxDrop && w.maxDrop()) || 0) || 0];
+const avoidRule = (w) => (x, y, z) => (w.avoidFloor(x, y, z) ? 1 : 0);
+
+function* planStepsRust(tbl, w, start, isGoal, h, { maxNodes = 20000, slice = 600 } = {}) {
+    const c = isGoal.nativeCell;
+    const nc = c && c === h.nativeCell && Number.isInteger(c.x) && Number.isInteger(c.y) && Number.isInteger(c.z) ? c : null;     // a goal that is just a cell needs no callback
+    const fns = { 1: avoidRule(w) };
+    if (!nc) { fns[2] = (x, y, z) => (isGoal({ x, y, z }) ? 1 : 0); fns[3] = (x, y, z) => Number(h({ x, y, z })); }
+    const o = [...worldOpts(w), start.x, start.y, start.z, maxNodes, slice, nc ? 1 : 0, nc ? nc.x : 0, nc ? nc.y : 0, nc ? nc.z : 0, nc && nc.swim ? 1 : 0];
+    const r = yield* rustRun(w, tbl, 'walk_plan_new', o, fns);
+    if (r === FALLBACK || r === null) return r;
+    const n = r[2], path = new Array(n);
+    for (let i = 0; i < n; i++) { const b = 3 + 5 * i; path[i] = { x: r[b], y: r[b + 1], z: r[b + 2], kind: KINDS[r[b + 3]], move: MOVES[r[b + 4]] }; }
+    return { path, partial: r[0] === 1, expanded: r[1] };
+}
+
+function* reachableStepsRust(tbl, w, start, { maxNodes = 1500, radius = 20, slice = 600 } = {}) {
+    const r = yield* rustRun(w, tbl, 'walk_reach_new', [...worldOpts(w), start.x, start.y, start.z, maxNodes, radius, slice], { 1: avoidRule(w) });
+    if (r === FALLBACK) return r;
+    const n = r[0], cells = new Array(n), par = new Int32Array(n);
+    for (let i = 0; i < n; i++) { const b = 1 + 5 * i; cells[i] = [r[b], r[b + 1], r[b + 2], r[b + 3]]; par[i] = r[b + 4]; }
+    const R = radius, side = 2 * R + 1;
+    const key = (x, y, z) => ((x - start.x + R) * side + (z - start.z + R)) * 1024 + (y - start.y + 512);
+    const inside = (x, y, z) => Math.abs(x - start.x) <= R && Math.abs(z - start.z) <= R && Math.abs(y - start.y) < 512;
+    let idx = null;                                                              // cell key -> index in `cells`, built on the first has/path (many reaches are only counted)
+    const index = () => { if (!idx) { idx = new Map(); for (let i = 0; i < n; i++) idx.set(key(cells[i][0], cells[i][1], cells[i][2]), i); } return idx; };
+    const path = (x, y, z) => {
+        if (!inside(x, y, z) || !index().has(key(x, y, z))) return null;
+        const out = [];
+        for (let i = index().get(key(x, y, z)), g = 0; i >= 0 && g < 5000; g++, i = par[i]) out.push({ x: cells[i][0], y: cells[i][1], z: cells[i][2] });
+        return out.reverse();
+    };
+    return { has: (x, y, z) => inside(x, y, z) && index().has(key(x, y, z)), cells, path };
+}
+
+function* planSteps(w, start, isGoal, h, opts = {}) {
+    const tbl = rustTable(w, start);
+    if (tbl !== null) { const r = yield* planStepsRust(tbl, w, start, isGoal, h, opts); if (r !== FALLBACK) return r; }
+    return yield* planStepsJs(w, start, isGoal, h, opts);
+}
+
+function* reachableSteps(w, start, opts = {}) {
+    const tbl = rustTable(w, start);
+    if (tbl !== null) { const r = yield* reachableStepsRust(tbl, w, start, opts); if (r !== FALLBACK) return r; }
+    return yield* reachableStepsJs(w, start, opts);
+}
 
 /** The planner run to the end in one go (every caller that does not mind blocking: the RL candidate lists, tests). */
 function plan(w, start, isGoal, h, opts = {}) {
@@ -152,7 +235,7 @@ function reachable(w, start, opts = {}) {
 }
 
 /** The same search as a generator that yields every `slice` expansions (see planAsync): `reachableAsync` lets the other bots run in between. */
-function* reachableSteps(w, start, { maxNodes = 1500, radius = 20, slice = 600 } = {}) {
+function* reachableStepsJs(w, start, { maxNodes = 1500, radius = 20, slice = 600 } = {}) {
     const R = radius, side = 2 * R + 1;
     const key = (x, y, z) => ((x - start.x + R) * side + (z - start.z + R)) * 1024 + (y - start.y + 512);
     const inside = (x, y, z) => Math.abs(x - start.x) <= R && Math.abs(z - start.z) <= R && Math.abs(y - start.y) < 512;
