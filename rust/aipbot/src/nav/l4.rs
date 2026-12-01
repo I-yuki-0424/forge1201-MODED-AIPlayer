@@ -81,6 +81,9 @@ pub struct Known {
     pub inner: Vec<Inner>,
     pub rules: BotRules,
     pub result: Option<Json>,
+    /// the registry and the difficulty at its start (the events before it are not the fork's)
+    pub temps: Replica,
+    pub difficulty: Option<String>,
 }
 
 /// A prescan of one file: per top-level nav command, its inner commands and the rules at its start; the structure's answers.
@@ -107,6 +110,8 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
     // open commands: (id, layer, the top nav it belongs to)
     let mut open: Vec<(u64, String, Option<u64>)> = Vec::new();
     let mut rules = BotRules::default();
+    let mut temps = Replica::default();
+    let mut difficulty: Option<String> = None;
     // inner command id -> (top nav, index in its list)
     let mut where_: HashMap<u64, (u64, usize)> = HashMap::new();
     for ev in rd {
@@ -120,6 +125,8 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
                         c.id,
                         Known {
                             rules: rules.clone(),
+                            temps: temps.clone(),
+                            difficulty: difficulty.clone(),
                             ..Known::default()
                         },
                     );
@@ -159,6 +166,10 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
             }
             Event::Other { kind, obj } => match kind.as_str() {
                 "bot" => rules.apply(obj.get("n").str().unwrap_or(""), obj.get("v")),
+                "temps" => temps.apply(&obj),
+                "fact" if obj.get("k").str() == Some("difficulty") => {
+                    difficulty = obj.get("v").str().map(str::to_string)
+                }
                 "fact" if obj.get("k").str() == Some("keep") => {
                     if let (Some(f), Some(c)) = (obj.get("f").int(), c3(obj.get("c"))) {
                         keep.insert((f as u64, c), obj.get("v").bool() == Some(true));
@@ -194,7 +205,7 @@ fn clean_near(k: &str) -> bool {
 const MAX: usize = 4000;
 
 /// The temporary-block registry replayed from the `temps` events (one per registry instance; reads use the last one changed).
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Replica {
     regs: HashMap<i64, Vec<TempRec>>,
     current: i64,
@@ -272,6 +283,8 @@ pub struct Shared {
     pub sleeps_asked: u64,
     pub run_results: HashMap<u64, Json>,
     pub difficulty: Option<String>,
+    /// events that showed the JS walk went on past its event-loop turns (a nested command started, a wait fired)
+    pub go_on: u64,
     /// facts the walker asked that the recording did not have, exec mismatches: the first few
     pub misses: Vec<String>,
 }
@@ -539,6 +552,21 @@ impl Env for ReplayEnv {
             }
         })
     }
+    /// The turns of a sliced search: the JS walk went on when the recording shows its next event (a nested command, a fired wait).
+    fn plan_turns<'a>(&'a mut self, _n: usize) -> Step<'a, ()> {
+        let (io, sh) = (self.io.clone(), self.sh.clone());
+        let w0 = lock(&sh).go_on;
+        Box::pin(async move {
+            while lock(&sh).go_on == w0 {
+                let after = io.sig().turns;
+                crate::skills::exec::Turn {
+                    io: io.clone(),
+                    after,
+                }
+                .await;
+            }
+        })
+    }
     fn difficulty(&self) -> Option<String> {
         lock(&self.sh).difficulty.clone()
     }
@@ -592,6 +620,16 @@ impl NavActor {
             outcome: None,
             open: Vec::new(),
             recorded: HashSet::new(),
+        }
+    }
+    /// A nested command ended: the JS walk goes on synchronously up to its next event-loop turn (a sliced search yields there), and no
+    /// further: the turns are given at the next event that shows it continued.
+    fn poll(&mut self, bot: &mut Bot) {
+        if let Some(t) = self.task.as_mut() {
+            if t.resume(bot) {
+                self.outcome = t.take();
+                self.task = None;
+            }
         }
     }
     fn resume(&mut self, bot: &mut Bot) {
@@ -650,7 +688,12 @@ impl Actor for NavActor {
             me,
             avoid: r.avoid,
         });
-        lock(&self.sh).keep_fn = r.keep;
+        {
+            let mut g = lock(&self.sh);
+            g.keep_fn = r.keep;
+            g.temps = self.known.temps.clone();
+            g.difficulty = self.known.difficulty.clone();
+        }
         let mut rules = self.base.clone();
         rules.avoid_floor = r.avoid;
         rules.no_vines = r.no_vines;
@@ -680,7 +723,7 @@ impl Actor for NavActor {
             self.cancel.clone(),
         );
         let (name, args, opts) = (cmd.name.clone(), cmd.args.clone(), cmd.opts.clone());
-        let mut t: Task<Json> = Task::new(bot, move |io| {
+        let t: Task<Json> = Task::new(bot, move |io| {
             Box::pin(async move {
                 let mut env = ReplayEnv {
                     io,
@@ -713,11 +756,10 @@ impl Actor for NavActor {
                 }
             })
         });
-        if t.resume(bot) {
-            self.outcome = t.take();
-        } else {
-            self.task = Some(t);
-        }
+        // not polled yet: the facts the walk reads first follow its `cmd` line; it runs at the next event that shows the JS walk went on
+        // (a nested command, an input, a fired wait, a result), with every fact of its synchronous run queued by then
+        let _ = bot;
+        self.task = Some(t);
     }
 
     fn input_of(&mut self, kind: &str, ev: &Json, c: Option<u64>, bot: &mut Bot, _at: At) -> Use {
@@ -726,7 +768,11 @@ impl Actor for NavActor {
         }
         if kind == "timer" {
             if ev.get("kind").str() == Some("sleep") {
-                lock(&self.sh).sleeps_fired += 1;
+                {
+                    let mut g = lock(&self.sh);
+                    g.sleeps_fired += 1;
+                    g.go_on += 1;
+                }
                 self.resume(bot);
             }
             return Use::Recorded;
@@ -738,6 +784,7 @@ impl Actor for NavActor {
     fn event(&mut self, ev: &Event, bot: &mut Bot, _at: At) {
         match ev {
             Event::Cmd(c) => {
+                lock(&self.sh).go_on += 1;
                 let parent = self.open.last().cloned();
                 let rec = parent.as_ref().is_some_and(|p| p.2)
                     || (c.layer == "run" && parent.as_ref().is_none_or(|p| p.1 == "nav"));
@@ -760,14 +807,10 @@ impl Actor for NavActor {
                             .insert(r.id, r.result.clone().unwrap_or(Json::Null));
                     }
                     self.open.truncate(i);
-                    self.resume(bot);
+                    self.poll(bot);
                 }
             }
             Event::Other { kind, obj } => {
-                let mine = obj
-                    .get("c")
-                    .int()
-                    .is_some_and(|c| !self.recorded.contains(&(c as u64)));
                 match kind.as_str() {
                     "temps" => lock(&self.sh).temps.apply(obj),
                     "bot" => match obj.get("n").str() {
@@ -797,9 +840,7 @@ impl Actor for NavActor {
                     },
                     _ => {}
                 }
-                if mine && obj.has("c") {
-                    self.resume(bot);
-                }
+                // facts, rules and registry changes are read by the walk when it next runs (they come within its synchronous run)
             }
             _ => {}
         }

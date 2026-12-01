@@ -1145,12 +1145,8 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
         };
         // the turns the sliced searches gave back
         if let Some(p) = planned.as_ref() {
-            for _ in 0..p.yields {
-                crate::skills::exec::Turn {
-                    io: env.io().clone(),
-                    after: env.io().sig().turns,
-                }
-                .await;
+            if p.yields > 0 {
+                env.plan_turns(p.yields).await;
             }
         }
         info.add("segments", 1.0);

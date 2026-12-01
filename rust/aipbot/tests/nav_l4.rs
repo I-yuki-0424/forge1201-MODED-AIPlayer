@@ -13,7 +13,7 @@ use aipbot::experts::Models;
 use aipbot::host::Kit;
 use aipbot::nav::l4::{prescan, NavActor};
 use aipbot::proto::json::{b64_decode, Json};
-use aipbot::rec::corpus::{self, Event};
+use aipbot::rec::corpus;
 use aipbot::rec::follow::{l4, Actor};
 use aipbot::skills::options::Rules;
 use std::collections::{BTreeMap, VecDeque};
@@ -45,8 +45,9 @@ fn files(root: &Path) -> Vec<PathBuf> {
         if !filter.is_empty() && !filter.iter().any(|f| name.contains(f.as_str())) {
             continue;
         }
-        if let Ok((bots, _)) = corpus::run_files(&run) {
+        if let Ok((bots, proc_)) = corpus::run_files(&run) {
             out.extend(bots);
+            out.extend(proc_);
         }
     }
     out
@@ -84,88 +85,108 @@ type Tally = BTreeMap<String, (u64, u64, Option<String>)>;
 /// The recorded expert decisions of one file: (kind, total, equal, first difference).
 fn experts(path: &Path, models: &Models) -> Result<Tally, String> {
     let mut out: BTreeMap<String, (u64, u64, Option<String>)> = BTreeMap::new();
-    let mut pending: Option<(String, Json)> = None;
-    for ev in corpus::Reader::open(path)? {
-        match ev? {
-            Event::Cmd(c) if c.layer == "expert" => {
-                pending = Some((c.name.clone(), c.args.clone()))
-            }
-            Event::Res(r) => {
-                let Some((name, a)) = pending.take() else {
-                    continue;
-                };
-                let res = r.result.unwrap_or(Json::Null);
-                let mine: Option<i64> = match name.as_str() {
-                    "pit" => {
-                        let mut mask = [false; pm::K];
-                        for (k, v) in a.get("mask").items().iter().enumerate().take(pm::K) {
-                            mask[k] = v.num().is_some_and(|n| n != 0.0) || v.bool() == Some(true);
-                        }
-                        let ban: Vec<usize> = a
-                            .get("ban")
-                            .items()
-                            .iter()
-                            .filter_map(|v| v.num().map(|n| n as usize))
-                            .collect();
-                        let net = if a.get("model").is_null() {
-                            None
-                        } else {
-                            models.pit()
-                        };
-                        if !a.get("model").is_null() && net.is_none() {
-                            continue;
-                        }
-                        Some(i64::from(pp::choose_raw(
-                            net.as_deref(),
-                            &f32s(a.get("feats")),
-                            &f32s(a.get("glob")),
-                            &mask,
-                            &ban,
-                        )))
-                    }
-                    "move3" => {
-                        let Some(m) = models.move3() else { continue };
-                        if a.get("temperature").num().unwrap_or(0.0) > 0.0 {
-                            continue;
-                        }
-                        let mut mask = [false; spec::NA];
-                        for (k, v) in a.get("mask").items().iter().enumerate().take(spec::NA) {
-                            mask[k] = v.bool() == Some(true);
-                        }
-                        let mut ban = [false; spec::NA];
-                        for v in a.get("ban").items() {
-                            if let Some(n) = v.num() {
-                                if (n as usize) < spec::NA {
-                                    ban[n as usize] = true;
-                                }
-                            }
-                        }
-                        let mut d = aipbot::experts::jsx::Draws(VecDeque::new());
-                        Some(i64::from(
-                            m3p::act(&m, &f32s(a.get("x")), &mask, &ban, 0.0, &mut d).0,
-                        ))
-                    }
-                    _ => None,
-                };
-                let Some(mine) = mine else { continue };
-                let rec = if name == "move3" {
-                    res.get("action").int()
+    let mut rd = corpus::Reader::open(path)?;
+    let mut pending: Option<(String, Json, i64)> = None;
+    while let Some(line) = rd.next_line() {
+        let line = line?;
+        if !line.contains("expert") && pending.is_none() {
+            continue;
+        }
+        let Ok(o) = Json::parse(&line) else { continue };
+        let (name, a, res, id) = match o.get("e").str() {
+            Some("cmd") if o.get("layer").str() == Some("expert") => {
+                let name = o.get("name").str().unwrap_or("").to_string();
+                if o.has("r") {
+                    (
+                        name,
+                        o.get("args").clone(),
+                        o.get("r").clone(),
+                        o.get("id").int().unwrap_or(0),
+                    )
                 } else {
-                    res.int()
-                };
-                let e = out.entry(name.clone()).or_default();
-                e.0 += 1;
-                if rec == Some(mine) {
-                    e.1 += 1;
-                } else if e.2.is_none() {
-                    e.2 = Some(format!(
-                        "{} cmd {}: recorded {rec:?} | rust {mine}",
-                        path.display(),
-                        r.id
-                    ));
+                    pending = Some((name, o.get("args").clone(), o.get("id").int().unwrap_or(0)));
+                    continue;
                 }
             }
-            _ => {}
+            Some("res")
+                if pending
+                    .as_ref()
+                    .is_some_and(|p| Some(p.2) == o.get("id").int()) =>
+            {
+                let Some((name, a, id)) = pending.take() else {
+                    continue;
+                };
+                (name, a, o.get("r").clone(), id)
+            }
+            _ => continue,
+        };
+        let mine: Option<i64> = match name.as_str() {
+            "pit" => {
+                let mut mask = [false; pm::K];
+                for (k, v) in a.get("mask").items().iter().enumerate().take(pm::K) {
+                    mask[k] = v.num().is_some_and(|n| n != 0.0) || v.bool() == Some(true);
+                }
+                let ban: Vec<usize> = a
+                    .get("ban")
+                    .items()
+                    .iter()
+                    .filter_map(|v| v.num().map(|n| n as usize))
+                    .collect();
+                let net = if a.get("model").is_null() {
+                    None
+                } else {
+                    models.pit()
+                };
+                if !a.get("model").is_null() && net.is_none() {
+                    continue;
+                }
+                Some(i64::from(pp::choose_raw(
+                    net.as_deref(),
+                    &f32s(a.get("feats")),
+                    &f32s(a.get("glob")),
+                    &mask,
+                    &ban,
+                )))
+            }
+            "move3" => {
+                let Some(m) = models.move3() else { continue };
+                if a.get("temperature").num().unwrap_or(0.0) > 0.0 {
+                    continue;
+                }
+                let mut mask = [false; spec::NA];
+                for (k, v) in a.get("mask").items().iter().enumerate().take(spec::NA) {
+                    mask[k] = v.bool() == Some(true);
+                }
+                let mut ban = [false; spec::NA];
+                for v in a.get("ban").items() {
+                    if let Some(n) = v.num() {
+                        if (n as usize) < spec::NA {
+                            ban[n as usize] = true;
+                        }
+                    }
+                }
+                let mut d = aipbot::experts::jsx::Draws(VecDeque::new());
+                Some(i64::from(
+                    m3p::act(&m, &f32s(a.get("x")), &mask, &ban, 0.0, &mut d).0,
+                ))
+            }
+            _ => None,
+        };
+        let Some(mine) = mine else { continue };
+        let rec = if name == "move3" {
+            res.get("action").int()
+        } else {
+            res.int()
+        };
+        let e = out.entry(name.clone()).or_default();
+        e.0 += 1;
+        if rec == Some(mine) {
+            e.1 += 1;
+        } else if e.2.is_none() {
+            e.2 = Some(format!(
+                "{} cmd {id}: recorded {rec:?} | rust {mine}",
+                path.display()
+            ));
         }
     }
     Ok(out)

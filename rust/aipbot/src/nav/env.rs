@@ -145,6 +145,20 @@ pub trait Env: Send {
     fn sleep<'a>(&'a mut self, ms: f64) -> Step<'a, ()> {
         Box::pin(sleep_wall(self.io().clone(), ms))
     }
+    /// The event-loop turns a sliced search gave back (`await setImmediate` once per slice): by default `n` turns of the driver
+    fn plan_turns<'a>(&'a mut self, n: usize) -> Step<'a, ()> {
+        let io = self.io().clone();
+        Box::pin(async move {
+            for _ in 0..n {
+                let after = io.sig().turns;
+                crate::skills::exec::Turn {
+                    io: io.clone(),
+                    after,
+                }
+                .await;
+            }
+        })
+    }
     /// whether the env has its own `env.nav` (sweep walks through it then: the work layer's trace)
     fn has_nav(&self) -> bool {
         false
