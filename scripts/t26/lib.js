@@ -149,6 +149,23 @@ async function say(S, text) { try { await S.cmd(`tellraw @a ${JSON.stringify({ t
  * Difficulty (owner 2026-11-16): the movement tests (move_a, move_b) run on Normal, with the night's mobs; every other test runs PEACEFUL, so that a failure cannot be a hostile mob
  * (which the system cannot tell apart from a system fault). `open(names, settings, 'normal')` is how a movement test says so; DIFFICULTY=normal|easy|hard|peaceful overrides for one run.
  */
+/**
+ * Wait until the SERVER has every bot (its Pos answers) while the client calls each one online, the same for SETTLE_MS on end. A bot online on the client is not proof:
+ * on a new world the first login times out about 37 s in and the bot reconnects, so the test read null positions ('reading x of null') or drove bots the server had
+ * dropped (stuck at start: place_a 2026-12-01). A drop or reconnect inside the window starts it again. Throws after 240 s, naming the bots missing.
+ */
+async function serverHas(S, svc, names, { settleMs = Number(process.env.SETTLE_MS || 6000), limitMs = 240000 } = {}) {
+    const t0 = Date.now(); let since = null, missing = names;
+    for (;;) {
+        const online = new Set(svc.status().bots.filter((b) => b.state === 'online').map((b) => b.name));
+        missing = [];
+        for (const n of names) if (!online.has(n) || !(await L.posOf(S, n))) missing.push(n);
+        if (missing.length) since = null; else if (since === null) since = Date.now(); else if (Date.now() - since >= settleMs) return;
+        if (Date.now() - t0 > limitMs) throw new Error(`the server does not have ${missing.join(', ')} after ${Math.round(limitMs / 1000)} s`);
+        await sleep(1000);
+    }
+}
+
 async function open(names, settings = {}, difficulty = 'peaceful') {
     const { shared, S } = await L.connectRcon();
     ruleSpellings(shared);
@@ -160,6 +177,7 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
     CURRENT_DIFFICULTY = diff; console.log(`[t26] difficulty ${diff}, profile ${PROFILE}, temporary block ${TEMP_BLOCK}`);
     // FALL_GUARD=0: the work service's fall guard off for one run (an A/B of the guard; never evidence of a pass)
     const svc = await L.openService(shared, names, { teleport: 'off', tempBlock: TEMP_BLOCK, ...(process.env.FALL_GUARD === '0' ? { fallGuard: false } : process.env.FALL_GUARD === '1' ? { fallGuard: true } : {}), ...settings });
+    await serverHas(S, svc, names);
     // the console of this test world lists these bots as harness bots and shows their brain events (src/debug/harness_feed.js): a roster and an events file under /out/brain/w<N>/,
     // which scripts/t26/console.sh test N mounts read-only. BRAIN_OUT=<dir> writes elsewhere, BRAIN_OUT=0 not at all; without /out (not run by run.sh) nothing is written.
     const feedBase = process.env.BRAIN_OUT === '0' ? null : process.env.BRAIN_OUT || (WORLD && fs.existsSync('/out') ? `/out/brain/w${WORLD}` : null);
@@ -193,4 +211,4 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
     return { shared, S, svc, seed, difficulty: diff };
 }
 
-module.exports = { ...L, sleep, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems };
+module.exports = { ...L, serverHas, sleep, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems };

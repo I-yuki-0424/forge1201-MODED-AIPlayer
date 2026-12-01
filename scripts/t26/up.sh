@@ -54,4 +54,10 @@ elif [ -n "$TW_REPLAY_JARS" ]; then echo "(world $N: no ServerReplay config to s
 "$TW_REPO/scripts/t26/dev.sh" "$N" start >/dev/null
 # the world's own console (a process of 1 GB, idle most of the time) and its place in the registry: the one console lists it, the dashboard finds it (TW_CONSOLE=0: none)
 if [ "${TW_CONSOLE:-1}" = 1 ] && [ -x "$TW_REPO/scripts/t26/console.sh" ]; then "$TW_REPO/scripts/t26/console.sh" test "$N" --quiet >/dev/null 2>&1 || echo "(the console of world $N did not start: scripts/t26/console.sh test $N)" >&2; fi
+# a NEW world times out the first login made to it (about 37 s, the bot idle, the server "Timed out"): the bot reconnects, and a test that read its position at once
+# crashed ('reading x of null') or started bots the server had dropped (stuck at start; TASK-20261201-086 place_a runs). One throwaway login takes that hit here; it is
+# waited for by its own process exit (60 s limit inside login_probe.js), retried once, and only reported when both fail.
+if [ "$NEW" = 1 ] && [ "${WARM_LOGIN:-1}" = 1 ]; then
+  "$TW_REPO/scripts/t26/run.sh" "$N" login_probe.js PROBE_NAME="Warm$N" >/dev/null 2>&1 || "$TW_REPO/scripts/t26/run.sh" "$N" login_probe.js PROBE_NAME="Warm$N" >/dev/null 2>&1 || echo "(world $N: the warm-up login failed twice)" >&2
+fi
 echo "test world $N up ($TW_PROFILE, speed x$("$TW_REPO/scripts/t26/speed.sh" "$N")): $(R seed) | join 100.77.246.23:$TW_PORT (tailnet) | container $TW_SERVER"
