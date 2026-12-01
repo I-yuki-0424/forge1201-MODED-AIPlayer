@@ -283,8 +283,13 @@ pub struct Shared {
     pub sleeps_asked: u64,
     pub run_results: HashMap<u64, Json>,
     pub difficulty: Option<String>,
-    /// events that showed the JS walk went on past its event-loop turns (a nested command started, a wait fired)
-    pub go_on: u64,
+    /// the commands of the walk itself (execute, run) the recording started: more than `issued` shows the JS walk went on past its
+    /// event-loop turns
+    pub started: u64,
+    /// the commands of the walk the Rust walk started (exec, run)
+    pub issued: u64,
+    /// the recorded walk ended
+    pub ended: bool,
     /// facts the walker asked that the recording did not have, exec mismatches: the first few
     pub misses: Vec<String>,
 }
@@ -411,6 +416,7 @@ impl Env for ReplayEnv {
         &self.cancel
     }
     fn exec<'a>(&'a mut self, name: &'a str, args: Json, o: ExecO) -> Step<'a, Outcome> {
+        lock(&self.sh).issued += 1;
         let rec = self.execs.pop_front();
         match rec.as_ref() {
             Some(r)
@@ -441,6 +447,7 @@ impl Env for ReplayEnv {
         Box::pin(async move { crate::skills::execute(io, rules, name, &args, opts).await })
     }
     fn run<'a>(&'a mut self, name: &'a str, args: Json) -> Option<Step<'a, Outcome>> {
+        lock(&self.sh).issued += 1;
         let rec = self.moves.pop_front();
         let Some(rec) = rec else {
             miss(&self.sh, format!("run {name} {args}: none recorded"));
@@ -555,9 +562,11 @@ impl Env for ReplayEnv {
     /// The turns of a sliced search: the JS walk went on when the recording shows its next event (a nested command, a fired wait).
     fn plan_turns<'a>(&'a mut self, _n: usize) -> Step<'a, ()> {
         let (io, sh) = (self.io.clone(), self.sh.clone());
-        let w0 = lock(&sh).go_on;
         Box::pin(async move {
-            while lock(&sh).go_on == w0 {
+            while {
+                let g = lock(&sh);
+                g.started <= g.issued && !g.ended
+            } {
                 let after = io.sig().turns;
                 crate::skills::exec::Turn {
                     io: io.clone(),
@@ -771,7 +780,6 @@ impl Actor for NavActor {
                 {
                     let mut g = lock(&self.sh);
                     g.sleeps_fired += 1;
-                    g.go_on += 1;
                 }
                 self.resume(bot);
             }
@@ -784,8 +792,10 @@ impl Actor for NavActor {
     fn event(&mut self, ev: &Event, bot: &mut Bot, _at: At) {
         match ev {
             Event::Cmd(c) => {
-                lock(&self.sh).go_on += 1;
                 let parent = self.open.last().cloned();
+                if c.layer != "nav" && parent.as_ref().is_none_or(|p| p.1 == "nav") {
+                    lock(&self.sh).started += 1;
+                }
                 let rec = parent.as_ref().is_some_and(|p| p.2)
                     || (c.layer == "run" && parent.as_ref().is_none_or(|p| p.1 == "nav"));
                 if rec {
@@ -853,6 +863,7 @@ impl Actor for NavActor {
     }
 
     fn end(&mut self, res: &Res, bot: &mut Bot) -> Option<String> {
+        lock(&self.sh).ended = true;
         self.resume(bot);
         let Some(mine) = self.outcome.as_ref() else {
             return Some("rust: the walk is still running at the recorded result".into());
@@ -866,7 +877,12 @@ impl Actor for NavActor {
                 || k.get("reason").str() != mine.get("reason").str())
             .then(|| format!("result: recorded {k} | rust {mine}"));
         }
-        crate::skills::l4::diff(&strip_times(rec), &strip_times(mine), "r")
-            .map(|d| format!("{d}; rust {}", strip_times(mine)))
+        crate::skills::l4::diff(&strip_times(rec), &strip_times(mine), "r").map(|d| {
+            format!(
+                "{d}; rust {}; misses {:?}",
+                strip_times(mine),
+                lock(&self.sh).misses
+            )
+        })
     }
 }
