@@ -211,4 +211,4 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
     return { shared, S, svc, seed, difficulty: diff };
 }
 
-module.exports = { ...L, serverHas, sleep, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems };
+module.exports = { ...L, ...require('./reads'), serverHas, sleep, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems };

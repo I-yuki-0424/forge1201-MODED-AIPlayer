@@ -268,6 +268,33 @@ fn every_method_over_the_socket() {
     assert_eq!(c.ok("problems", "{}").get("list").items().len(), 0);
     assert!(c.ok("block_at", r#"{"x":0,"y":64,"z":0}"#).is_null());
     assert!(c
+        .ok("block_at", r#"{"x":0,"y":64,"z":0,"dim":"nether"}"#)
+        .is_null());
+    assert!(c
+        .ok("block_at", r#"{"x":0,"y":64,"z":0,"bot":"Nobody_1"}"#)
+        .is_null());
+    c.err("block_at", r#"{"x":0,"y":64,"z":0,"bot":"a"}"#, "invalid");
+    // no bot has a chunk: one run of "not loaded" over the whole box, an empty palette
+    let b = c.ok("blocks", r#"{"x0":0,"x1":3,"y0":60,"y1":69,"z0":0,"z1":1}"#);
+    assert_eq!(b.get("palette").items().len(), 0);
+    let runs: Vec<f64> = b
+        .get("runs")
+        .items()
+        .iter()
+        .filter_map(|v| v.num())
+        .collect();
+    assert_eq!(runs, [-1.0, 80.0]);
+    c.err(
+        "blocks",
+        r#"{"x0":0,"x1":99,"y0":0,"y1":99,"z0":0,"z1":99}"#,
+        "invalid",
+    );
+    c.err(
+        "blocks",
+        r#"{"x0":0,"x1":1,"y0":0,"y1":1,"z0":0,"z1":1,"dim":"x"}"#,
+        "invalid",
+    );
+    assert!(c
         .ok("metrics", "{}")
         .get("rssKb")
         .num()
