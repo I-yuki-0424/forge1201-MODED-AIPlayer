@@ -28,8 +28,8 @@ tick, and the commands' arguments and results; Math.random returns the same valu
 
 ## 2. The file
 
-`FORMAT = 2` (history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
-the FORMAT 1 runs differed from the Rust encoder only by the sign of a zero. The reader reads both). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
+`FORMAT = 3` (history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
+the FORMAT 1 runs differed from the Rust encoder only by the sign of a zero; 3 = 2 plus the body's input events, section 2.1. The reader reads all three). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
 member's total size in bytes (u32 LE), so a reader steps from member to member without inflating to find the end (BGZF's idea; `zcat` reads the file as one
 stream). A member holds about 256 KB of JSON lines; the recorder compresses on the thread pool and writes members strictly in order, flushes at least every 5 s,
 and compresses whatever is left synchronously at process exit. A killed process (SIGKILL by `timeout`) loses at most the last 5 s; such a file has no closing
@@ -84,6 +84,24 @@ null, `effects` [[id, amplifier, duration], ...]. `rows` = [[slot, name, count],
 | `cmd` / `res` | as above with `layer` `svc`: `name` the WorkService method, `args` the argument list | a work-service method is called (every public method except the read-only views the console polls and `rcon`: see `SVC_SKIP` in record.js) |
 | `stats` | `counts`, `raw`, `conns`, `recMsAll` (recorder main-thread ms over all files), `cpuMs` (process CPU, all threads), `wallMs` | at process exit |
 
+### 2.1 FORMAT 3: the body's inputs (the act L2 replay, docs/proposed/bot-rust/act.md)
+
+FORMAT 2 records what the body did, not what drove it: a key pressed and released between two ticks, an unforced look, mineflayer's dig timers and the
+clock of the one-second position update leave no trace a replay could use. FORMAT 3 adds (record.js `hookInputs`, `hookTimers`, `hookBody`; a call made inside
+src/skills/body.js or inside mineflayer's digging.js belongs to that frame or dig and is not recorded again, decided from the call stack):
+
+| `e` | Fields | Written when |
+| :-- | :-- | :-- |
+| `ctl` | `t`, `k` (the tick count), `a` {k: key, v} | `bot.setControlState` changes a key (any caller outside body.js: the crew, reflexes, clearControlStates) |
+| `look` | `t`, `k`, `a` {yaw, pitch, force} | `bot.look` (also through `bot.lookAt`) outside body.js and digging.js |
+| `call` | `t`, `k`, `n` (swingArm, attack, useOn, activateItem, deactivateItem, setQuickBarSlot, dig, stopDigging, _updateBlockState), `a` (attack / useOn: {id}; dig: {p, force, face, wt = bot.digTime(block), h = [held name, efficiency], aq}; _updateBlockState: {p, s}; else {a: args}) | the helper is called outside body.js and digging.js |
+| `frame` | `t`, `k`, `b` (the Body object's number), `f` (the frame), `rel` (1: `release()`), `x` (the crosshair hits it computed: {e, d} or {c, f, p, d} or null), `held` {h, aq} as read before the frame | after `Body.apply` / `Body.release` returned (its packets come before this line) |
+| `timer` | `t`, `k`, `kind` (`dig`: finishDigging, `swing`: the 350 ms swing interval) | mineflayer's dig timer callback runs (before it writes) |
+
+The `tick` line gains `now` (the `performance.now()` value the physics loop ticked with: mineflayer's one-second update compares it) and `g` (the fall guard
+{on, maxFall, allow: [["x,z", depth], ...]}, or null = not installed) whenever the guard changed (and on the first tick). The helpers are wrapped at their first
+assignment (an accessor installed on the bot before mineflayer's plugins load), so the native physics' and other later wrappers go around the recording one.
+
 ### Order and timing notes for the replayers
 
 - `in` order is minecraft-protocol's emit order. Bundles (`bundle_delimiter` ... `bundle_delimiter`) are emitted together when the closing delimiter arrives,
@@ -99,7 +117,7 @@ null, `effects` [[id, amplifier, duration], ...]. `rows` = [[slot, name, count],
 `corpus::Reader::open(path)` is an iterator of `Result<Event, String>`, one member in memory at a time (inflated with `crate::zlib::gunzip`). `Event` is
 `Hello`, `In(Packet)`, `Out(Packet)`, `Bad(Packet)`, `Tick`, `Cmd`, `Res`, `Rand {t, v}`, or `Other {kind, obj}` (state, end, err, stats). `Packet` = {t, state,
 id, name, body: Vec<u8>, obj: Json, rest, msg}; `Tick` = {t, k, controls, yaw, pitch, st: TickState, rows}. `corpus::run_files(dir)` lists a run's files,
-`corpus::count(path)` counts events by kind and returns what the file's `stats` line states (it accepts `corpus::FORMATS` = 1 and 2; `corpus::FORMAT` = 2 is what the recorder writes now). `json::Json` keeps key order and reads the tags (`bytes()`,
+`corpus::count(path)` counts events by kind and returns what the file's `stats` line states (it accepts `corpus::FORMATS` = 1, 2 and 3; `corpus::FORMAT` = 3 is what the recorder writes now). FORMAT 3's input events are `Other {kind, obj}`; `Tick` carries `now` and `guard`. `json::Json` keeps key order and reads the tags (`bytes()`,
 `bigint()`, `float()`). Damaged input (cut member, bad gzip, bad JSON or base64) is an `Err`, never a panic.
 
 Tests: `rec::json` (values, tags, bad input), `rec::corpus` on `fixture.evl.gz` (written by `test_record.js`: 2009 lines in 5 members), and

@@ -11,8 +11,9 @@ use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 /// The format version the recorder writes now (`hello.format`); this reader reads [`FORMATS`].
-pub const FORMAT: i64 = 2;
-/// The formats this reader reads: 1 (negative zero written as 0) and 2 (as `{"$f":"-0"}`, decoded by `Json::float`).
+pub const FORMAT: i64 = 3;
+/// The formats this reader reads: 1 (negative zero written as 0), 2 (as `{"$f":"-0"}`, decoded by `Json::float`) and 3 (2 plus the body's input events
+/// `ctl`, `look`, `call`, `frame`, `timer`, read as [`Event::Other`], and the tick's `now` and `g`).
 pub const FORMATS: [i64; 3] = [1, 2, 3];
 
 /// One packet: `in` (decoded by minecraft-protocol), `out` (serialized by it) or `bad` (inbound, the parser failed).
@@ -82,6 +83,10 @@ pub struct Tick {
     pub st: TickState,
     /// the inventory rows (slot, name, count), present whenever `st.inv` changed (and on the first tick)
     pub rows: Option<Vec<(i64, String, i64)>>,
+    /// FORMAT 3: mineflayer's `now` of this tick (performance.now() as time_scale.js scales it)
+    pub now: Option<f64>,
+    /// FORMAT 3: the fall guard ({on, maxFall, allow: [["x,z", depth], ...]} or null = not installed), present when it changed (and on the first tick)
+    pub guard: Option<Box<Json>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,6 +260,12 @@ fn tick(j: &Json) -> Tick {
                     )
                 })
                 .collect(),
+        },
+        now: j.get("now").float(),
+        guard: if j.has("g") {
+            Some(Box::new(j.get("g").clone()))
+        } else {
+            None
         },
         rows: if j.has("rows") {
             Some(

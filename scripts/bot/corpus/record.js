@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = 2;                             // 2: negative zero written as {"$f":"-0"} (1 wrote it as 0)
+const FORMAT = 3;                             // 3: the body's inputs (ctl, look, call, frame, timer) and the tick's clock (now, g); 2: negative zero as {"$f":"-0"} (1 wrote it as 0)
 const BLOCK = 256 * 1024;                     // raw bytes per gzip member
 const CAP = 64 * 1024;                        // largest encoded cmd args / result kept whole
 const hr = () => Number(process.hrtime.bigint()) / 1e6;
@@ -141,7 +141,7 @@ function readVarInt(buf) {
     return [-1, 0];
 }
 
-const S = { dir: null, sinks: [], conns: new Map(), proc: null, run: null, sha: null, t0: 0, h0: 0, rand: [], randT: 0 };
+const S = { dir: null, sinks: [], conns: new Map(), proc: null, run: null, sha: null, t0: 0, h0: 0, rand: [], randT: 0, perf: null, perfHooked: false, digConn: null };
 const now = () => Math.round((hr() - S.h0) * 100) / 100;
 
 /** The recorder of one bot connection (one minecraft-protocol client). */
@@ -170,6 +170,7 @@ class Conn {
         try {
             const [id, n] = readVarInt(buf);
             this.ev('out', `{"e":"out","t":${now()},"s":"${state}","id":${id},"n":${JSON.stringify(name)},"b":"${buf.subarray(n).toString('base64')}","o":${enc(params)}}`);
+            if (name === 'block_dig' && params && params.status === 0 && params.sequence === undefined) S.digConn = this;       // mineflayer's bot.dig (FORMAT 3 timers)
         } catch (e) { this.ev('err', `{"e":"err","t":${now()},"where":"out","msg":${enc(String(e && e.message))}}`); }
         this.sink.ms += hr() - h;
     }
@@ -193,8 +194,10 @@ class Conn {
             const st = { pos: [p.x, p.y, p.z], vel: [v.x, v.y, v.z], onGround: !!e.onGround, isInWater: !!e.isInWater, isInLava: !!e.isInLava,
                 isCollidedHorizontally: !!e.isCollidedHorizontally, isCollidedVertically: !!e.isCollidedVertically,
                 health: bot.health ?? null, food: bot.food ?? null, saturation: bot.foodSaturation ?? null, quickBarSlot: bot.quickBarSlot ?? null, held, inv, win: w, effects: eff };
-            let s = `{"e":"tick","t":${now()},"k":${++this.k},"c":${enc(c)},"yaw":${enc(e.yaw)},"pitch":${enc(e.pitch)},"st":${enc(st)}`;
+            let s = `{"e":"tick","t":${now()},"k":${++this.k},"c":${enc(c)},"yaw":${enc(e.yaw)},"pitch":${enc(e.pitch)},"now":${enc(S.perf)},"st":${enc(st)}`;
             if (inv !== this.invHash) { this.invHash = inv; s += `,"rows":${rs}`; }              // the rows whenever the hash changes (first tick included)
+            const g = bot.__fallGuard, gs = g ? enc({ on: !!g.on, maxFall: g.maxFall, allow: g.allow ? [...g.allow.entries()] : null }) : 'null';
+            if (gs !== this.guard) { this.guard = gs; s += `,"g":${gs}`; }                      // the fall guard (src/build/fallguard.js) whenever it changed: null = not installed
             this.ev('tick', s + '}');
         } catch (err) { this.ev('err', `{"e":"err","t":${now()},"where":"tick","msg":${enc(String(err && err.message))}}`); }
         this.sink.ms += hr() - h;
@@ -262,6 +265,107 @@ function hookTicks(bot) {
     if (!c || bot.__corpusTicks) return;
     bot.__corpusTicks = true;
     bot.prependListener('physicsTick', () => { if (!c.sink.closed) c.tick(bot); });          // first listener: the state right after mineflayer's step, before anyone reacts
+}
+
+// ---- FORMAT 3: the body's inputs. What drives the Rust body (rust/aipbot/src/act) that is not a packet: control changes, looks, the calls of mineflayer's
+// body helpers made outside src/skills/body.js, the body's frames, the timers of mineflayer's bot.dig, and performance.now() of each physics tick. A call
+// made inside a frame (body.js) or inside mineflayer's dig (digging.js) belongs to the frame or the dig and is not recorded again.
+const INPUTS = ['setControlState', 'look', 'swingArm', 'attack', 'useOn', 'activateItem', 'deactivateItem', 'setQuickBarSlot', 'dig', 'stopDigging', '_updateBlockState'];
+const OWNED_BY = /[/\\](src[/\\]skills[/\\]body\.js|mineflayer[/\\]lib[/\\]plugins[/\\]digging\.js):/;
+const v3 = (p) => (p && typeof p === 'object' ? [p.x, p.y, p.z] : null);
+let nativeDig;
+/** The held item as the dig time and the use key read it ([name, efficiency level] or null) and the helmet's aqua affinity. */
+function heldOf(bot) {
+    if (nativeDig === undefined) { try { nativeDig = require(path.join(ROOT, 'src/native/dig.js')); } catch (_) { nativeDig = null; } }
+    const h = bot.heldItem, helmet = bot.inventory && bot.inventory.slots ? bot.inventory.slots[5] : null;
+    const lv = (it, n) => { try { return nativeDig && it ? nativeDig.enchantLevel(it, n, bot.registry) : 0; } catch (_) { return 0; } };
+    return { h: h ? [h.name, lv(h, 'efficiency')] : null, aq: lv(helmet, 'aqua_affinity') > 0 };
+}
+function callArgs(bot, name, a) {
+    switch (name) {
+        case 'setControlState': return { k: a[0], v: !!a[1] };
+        case 'look': return { yaw: a[0], pitch: a[1], force: !!a[2] };
+        case 'attack': case 'useOn': return { id: a[0] && a[0].id, more: a.slice(1) };
+        case 'dig': {
+            const b = a[0];
+            let wt = null;
+            try { wt = bot.digTime(b); } catch (_) { /* recorded as null */ }
+            return { p: v3(b && b.position), force: a[1] ?? null, face: a[2] && typeof a[2] === 'object' ? v3(a[2]) : (a[2] ?? null), wt, ...heldOf(bot) };
+        }
+        case '_updateBlockState': return { p: v3(a[0]), s: a[1] };
+        default: return { a };
+    }
+}
+/** Wrap the first assignment of each input helper (mineflayer's plugin; the native physics' and any later wrapper go around it). */
+function hookInputs(bot) {
+    for (const name of INPUTS) {
+        let cur;
+        Object.defineProperty(bot, name, { configurable: true, enumerable: true, get() { return cur; }, set(fn) {
+            if (cur || typeof fn !== 'function') { cur = fn; return; }
+            cur = function corpusInput(...a) {
+                const k = connOf(bot);
+                if (k && !k.sink.closed && !(name === 'setControlState' && bot.getControlState && bot.getControlState(a[0]) === !!a[1])) {
+                    const st = (new Error().stack || '').split('\n').slice(2).join('\n');
+                    if (!OWNED_BY.test(st)) {
+                        const ev = name === 'setControlState' ? 'ctl' : name === 'look' ? 'look' : 'call';
+                        try { k.ev(ev, `{"e":"${ev}","t":${now()},"k":${k.k},${ev === 'call' ? `"n":"${name}",` : ''}"a":${encCap(callArgs(bot, name, a))}}`); } catch (_) { /* never stop the call */ }
+                    }
+                }
+                return fn.apply(this, a);
+            };
+        } });
+    }
+}
+/** mineflayer's dig timers (setTimeout finishDigging, the 350 ms swing interval): a `timer` event when each callback runs, in the dig's bot's file. */
+function hookTimers() {
+    const st = global.setTimeout, si = global.setInterval;
+    // the dig's connection: the one that serialized the start packet just before (digging.js writes block_dig status 0, then arms both timers synchronously)
+    const mark = (fn, kind, k) => function corpusTimer(...a) {
+        if (k && !k.sink.closed) k.ev('timer', `{"e":"timer","t":${now()},"k":${k.k},"kind":"${kind}"}`);
+        return fn.apply(this, a);
+    };
+    global.setTimeout = function corpusSetTimeout(fn, ms, ...a) {
+        if (typeof fn === 'function' && fn.name === 'finishDigging' && S.digConn) return st.call(this, mark(fn, 'dig', S.digConn), ms, ...a);
+        return st.call(this, fn, ms, ...a);
+    };
+    global.setInterval = function corpusSetInterval(fn, ms, ...a) {
+        if (typeof fn === 'function' && ms === 350 && S.digConn && /swingArm/.test(Function.prototype.toString.call(fn))) return si.call(this, mark(fn, 'swing', S.digConn), ms, ...a);
+        return si.call(this, fn, ms, ...a);
+    };
+}
+/** src/skills/body.js: each frame after it was applied, with the held item it read (before Q / F changed it) and the crosshair hits it computed. */
+function hookBody(Body) {
+    const P = Body.prototype;
+    if (P.__corpus) return;
+    P.__corpus = true;
+    let seq = 0;
+    const cross = P.crosshair;
+    P.crosshair = function corpusCrosshair() {
+        const r = cross.apply(this, arguments);
+        if (this.__corpusHits) this.__corpusHits.push(r ? (r.kind === 'entity' ? { e: r.entity && r.entity.id, d: r.dist } : { c: v3(r.block && r.block.position), f: r.face, p: v3(r.point), d: r.dist }) : null);
+        return r;
+    };
+    const record = (body, frame, rel, held) => {
+        const k = connOf(body.bot);
+        if (!k || k.sink.closed) return;
+        const hits = body.__corpusHits || [];
+        body.__corpusHits = null;
+        if (!body.__corpusId) body.__corpusId = ++seq;
+        try { k.ev('frame', `{"e":"frame","t":${now()},"k":${k.k},"b":${body.__corpusId},${rel ? '"rel":1,' : ''}"f":${encCap(frame)},"x":${enc(hits)},"held":${enc(held)}}`); } catch (_) { /* never stop the frame */ }
+    };
+    const apply = P.apply;
+    P.apply = function corpusApply(frame) {
+        if (this.__corpusRel) return apply.apply(this, arguments);
+        this.__corpusHits = [];
+        const held = heldOf(this.bot);
+        try { return apply.apply(this, arguments); } finally { record(this, frame || {}, false, held); }
+    };
+    const release = P.release;
+    P.release = function corpusRelease() {
+        this.__corpusHits = []; this.__corpusRel = true;
+        const held = heldOf(this.bot);
+        try { return release.apply(this, arguments); } finally { this.__corpusRel = false; record(this, {}, true, held); }
+    };
 }
 
 /** The connection a bot's command belongs to (its client's recorder). */
@@ -347,8 +451,15 @@ function install({ dir = process.env.CORPUS_DIR || path.join('/out/corpus', proc
     const mf = require(require.resolve('mineflayer', { paths: [ROOT] }));
     const createBot = mf.createBot;
     mf.createBot = function corpusCreateBot() {
+        // performance.now() as the physics loop reads it (src/transport/time_scale.js has replaced it by now): the last value is the tick's `now`
+        if (!S.perfHooked) {
+            S.perfHooked = true;
+            const { performance } = require('perf_hooks');
+            const pn = performance.now;
+            performance.now = function corpusNow() { const v = pn.call(this); S.perf = v; return v; };
+        }
         const bot = createBot.apply(this, arguments);
-        try { hookTicks(bot); } catch (e) { console.error(`[corpus] ${e.message}`); }
+        try { hookTicks(bot); hookInputs(bot); } catch (e) { console.error(`[corpus] ${e.message}`); }
         return bot;
     };
     // the action layer and the work service
@@ -356,6 +467,8 @@ function install({ dir = process.env.CORPUS_DIR || path.join('/out/corpus', proc
     runner.run = wrapCmd('run', runner.run, (fn) => (fn && fn.name) || 'anonymous');
     const index = require(skillsIndex);
     index.execute = wrapCmd('execute', index.execute, (n) => n);
+    hookBody(require(path.join(ROOT, 'src/skills/body.js')).Body);
+    hookTimers();
     try { wrapService(require(path.join(ROOT, 'src/work/service/index.js')).WorkService); } catch (e) { console.error(`[corpus] work service not hooked: ${e.message}`); }
     // Math.random: the draws, batched per millisecond (the values are passed through unchanged)
     if (rand) {
