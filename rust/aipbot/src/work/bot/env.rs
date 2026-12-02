@@ -139,6 +139,8 @@ pub struct PerBot {
     pub dead_ore: Arc<Mutex<HashMap<[i32; 3], f64>>>,
     /// `bot.__lastReflex`: when the reflex watcher last fired (the host's brain sets it)
     pub last_reflex: Arc<Mutex<f64>>,
+    /// the health readings guard.js's listener sees: (the last health, when it last dropped); the host's brain sets them every tick
+    pub hurt: Arc<Mutex<(Option<f64>, f64)>>,
 }
 
 /// How the env's children run: live, the action layer and the moves as they are; the L4 replay gives them the recorded bodies and
@@ -352,6 +354,11 @@ pub struct BotEnv {
     pub rcon: Option<Rcon>,
     /// `moved(m)`: a server move reported to the service
     pub moved: Option<Moved>,
+    /// guard.js `attach` (a worker's env: `guard: true`); hurts before `guard_since` are not counted
+    pub guard: Option<super::guard::Guard>,
+    pub guard_since: f64,
+    /// worker.js `act(name)`: what the bot is doing right now (the page's and the health row's name)
+    pub act: Option<String>,
     rnd: u64,
 }
 
@@ -389,6 +396,9 @@ impl BotEnv {
             upkeep: UpkeepState::default(),
             rcon: None,
             moved: None,
+            guard: None,
+            guard_since: f64::INFINITY,
+            act: None,
             rnd: seed | 1,
         }
     }
@@ -445,6 +455,16 @@ impl BotEnv {
         let d = self.io.bot().session.state.game.dimension.clone();
         let d = d.unwrap_or_else(|| "overworld".into());
         crate::work::world::dimensions::canon(Some(&d)).unwrap_or(d)
+    }
+
+    /// env.js `inWater()`: the body in water, or water (or another liquid) in the feet or head cell (water.js `inWater`).
+    pub fn in_water(&self) -> bool {
+        if self.io.bot().act.body.entity.in_water {
+            return true;
+        }
+        let f = feet_cell(self.io.bot().act.body.entity.pos);
+        let wet = |c: [i32; 3]| matches!(self.kind(c), K::Water | K::Liquid);
+        wet(f) || wet([f[0], f[1] + 1, f[2]])
     }
 
     /// `env.wrongDim()`

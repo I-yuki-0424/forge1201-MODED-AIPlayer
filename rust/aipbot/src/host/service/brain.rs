@@ -796,6 +796,17 @@ impl Brain for SvcBrain {
                 w.health(cx.bot, cx.now);
                 w.tick(cx);
             });
+            // guard.js's health listener (a worker env's guard reads it)
+            if let Some(w) = &self.work {
+                let hp = bot.session.state.health.map(f64::from);
+                let mut h = lock(&w.per_bot.hurt);
+                if let (Some(last), Some(cur)) = (h.0, hp) {
+                    if cur < last {
+                        h.1 = at.wall.floor();
+                    }
+                }
+                h.0 = hp;
+            }
             if let Some((_, t)) = self.task.as_mut() {
                 t.physics_tick(bot);
             }
