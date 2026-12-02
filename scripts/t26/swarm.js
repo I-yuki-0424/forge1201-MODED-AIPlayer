@@ -70,7 +70,7 @@ let seed = 12345; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 21474
         phase = 'pit';
         const box = { x0: c.x - 12, z0: c.z - 12, x1: c.x + 11, z1: c.z + 11, top: Y - 1, bottom: Y - 3 };
         let job = null;
-        try { job = await svc.createPit({ name: 'swarm pit', box, bots: names, start: true }); } catch (e) { console.log(`[swarm] pit not created: ${e.message}`); }
+        try { job = await svc.createPit({ name: 'swarm pit', box, bots: names, lanes: Math.min(32, N), start: true }); } catch (e) { console.log(`[swarm] pit not created: ${e.message}`); }
         const pEnd = Date.now() + PIT_MIN * 60000;
         while (job && Date.now() < pEnd) {
             const j = svc.jobs.get(job.id) || job;
