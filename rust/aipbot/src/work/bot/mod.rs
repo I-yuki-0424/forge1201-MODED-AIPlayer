@@ -10,8 +10,10 @@ pub mod bed;
 pub mod bridge;
 pub mod climb;
 pub mod drops;
+pub mod enddump;
 pub mod env;
 pub mod escape;
+pub mod exit;
 pub mod force;
 pub mod guard;
 pub mod janitor;
@@ -30,6 +32,7 @@ pub mod travel;
 pub mod upkeep;
 pub mod v8sort;
 pub mod watch;
+pub mod water;
 pub mod worker;
 
 use crate::bot::Bot;

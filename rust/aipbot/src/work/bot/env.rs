@@ -2032,8 +2032,15 @@ impl ScriptEnv for BotEnv {
         self.sites.as_ref()
     }
     fn in_pit(&self) -> bool {
-        // exit.js inPit (not ported): only asked with a pit's box, which no host script has yet
-        false
+        // exit.js inPit over the pit job's box (`within`, set for a pit worker); no box: not in a pit
+        let Some(b) = self
+            .within
+            .as_ref()
+            .and_then(|b| crate::work::jobs::pit::PitBox::of(b).ok())
+        else {
+            return false;
+        };
+        super::exit::in_pit(self, &b, self.feet())
     }
     fn name_at(&self, c: [i32; 3]) -> Option<String> {
         self.name(c)
@@ -2086,8 +2093,14 @@ impl ScriptEnv for BotEnv {
         }))
     }
     fn leave_pit<'a>(&'a mut self) -> Option<Step<'a, Res>> {
-        // exit.js is not ported; a host script has no pit's box ("not in a pit job")
-        None
+        // exit.js leavePit with the pit job's box (`within`); a script outside a pit job has none ("not in a pit job")
+        let b = self
+            .within
+            .as_ref()
+            .and_then(|b| crate::work::jobs::pit::PitBox::of(b).ok())?;
+        Some(Box::pin(async move {
+            Res::of(&super::exit::leave_pit(self, &b, 40).await)
+        }))
     }
     fn lift_out<'a>(&'a mut self) -> Option<Step<'a, Res>> {
         let h = self.feet();
