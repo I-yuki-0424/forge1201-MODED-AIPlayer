@@ -68,6 +68,26 @@ pub struct Core {
 }
 
 impl Core {
+    /// The job's state as a replay starts it (the unit L4: the recorded crew and supply memory, no clock of its own, no trace).
+    pub fn replay(
+        plan: Plan,
+        crew: Crew,
+        sup: SupplyMem,
+        temp_try: HashMap<String, f64>,
+        beds_own: HashSet<String>,
+    ) -> Core {
+        Core {
+            plan,
+            crew: Mutex::new(crew),
+            sup: Mutex::new(sup),
+            ctx: Mutex::new(None),
+            temp_try: Mutex::new(temp_try),
+            beds_own: Mutex::new(beds_own),
+            clock: Arc::new(|| 0.0),
+            trace: false,
+            t0: 0.0,
+        }
+    }
     /// A `BUILD_TRACE` line (the JS `console.log('[build] ...')`), on stderr.
     pub fn trace(&self, env: &BotEnv, m: &str) {
         if self.trace {

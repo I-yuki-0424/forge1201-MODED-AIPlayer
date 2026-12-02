@@ -12,6 +12,7 @@ pub mod costsim;
 pub mod gate;
 pub mod job;
 pub mod l4;
+pub mod l4_unit;
 pub mod order;
 pub mod plan;
 pub mod policy;
