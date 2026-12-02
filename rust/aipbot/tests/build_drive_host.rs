@@ -43,7 +43,7 @@ fn construct_target_from_the_data_dir() {
     let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_| {});
     let crew = crew_of(t, Arc::new(|| 0.0), log, Vec::new());
     assert!(!crew.items.is_empty());
-    let _run = run_of(crew, "Bd1".into(), Vec::new());
+    let _run = run_of(crew, "Bd1".into(), Vec::new(), None);
     std::fs::remove_dir_all(&dir).ok();
 }
 

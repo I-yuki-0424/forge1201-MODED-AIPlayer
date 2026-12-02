@@ -85,7 +85,7 @@ class RemoteWorkService extends EventEmitter {
         this.known = this.o.known || null;
         this.harness = this.o.harness || null;
         this.bots = new Map();
-        this.jobs = new Map();                       // jobs are not ported: always empty here (the host keeps restored ones in state.json)
+        this.jobs = new Map();                       // the host's jobs as views: pit jobs pushed with the views (`views.jobs`), construct jobs from their calls
         this.log = [];
         this.problems = { list: [] };
         this.health = { unit() {}, sample() {}, act() {}, sub() {} };
@@ -122,6 +122,9 @@ class RemoteWorkService extends EventEmitter {
             // the host then opens its own to the same server (RCON_HOST / RCON_PORT / RCON_PASSWORD, as the harness's own was opened)
             const rc = this.o.rcon, env = { ...process.env };
             delete env.AIPBOT_RCON_PASSWORD;
+            // the experts' models (models/experts: the pit's station network, the walks' policies) of this checkout: the host's default is a path of the
+            // tree it was compiled in, which a container does not have (the pit then plans greedy where the JS plans with the network)
+            if (!env.AIPBOT_MODELS) env.AIPBOT_MODELS = path.join(__dirname, '..', '..', '..', 'models', 'experts');
             const own = rc && typeof rc.command !== 'function' && rc.password ? { host: rc.host || this.o.host, port: rc.port || 25575, password: rc.password }
                 : rc && process.env.RCON_PASSWORD ? { host: process.env.RCON_HOST || this.o.host, port: Number(process.env.RCON_PORT) || 25575, password: process.env.RCON_PASSWORD } : null;
             if (own) { args.push('--rcon', `${own.host}:${own.port}`); env.AIPBOT_RCON_PASSWORD = String(own.password); }
@@ -200,6 +203,8 @@ class RemoteWorkService extends EventEmitter {
                 rec.bot._apply(raw);
                 if (was === 'online' && rec.state !== 'online') rec.bot.emit('end', 'host');
             }
+            // the pit jobs' views (host: service::pit), pushed whenever one changed
+            if (Array.isArray(d.jobs)) for (const v of d.jobs) if (v && v.id) this.jobs.set(v.id, v);
             this.emit('change');
         } else if (ev === 'cmd') {
             const rec = this.bots.get(d.name); if (rec) this._cmd(rec, d.cmd);
@@ -320,7 +325,27 @@ class RemoteWorkService extends EventEmitter {
         this.jobs.set(view.id, view);
         return view;
     }
-    /** `jobDetail(id)`: the host's view of the job (history, parked, stats). */
+
+    // ---- the pit job (jobs.js createPit, startJob, pauseJob; workers.js: through the host, rust/aipbot/src/host/service/pit.rs) ---------
+
+    /**
+     * jobs.js `createPit(spec)`: { name?, box: {x0, z0, x1, z1, top, bottom}, depot?, bots?, start?, force?, lanes?, method?, road?, plants?, dim? } (`range` is
+     * not ported: name the bots). Async (the JS one is sync): resolves with the job view, which is also in `jobs` and is pushed again on every change.
+     */
+    async createPit(spec) {
+        need(spec && typeof spec === 'object', 'spec missing');
+        need(spec.range === undefined, 'range is not ported to BOT_RUNTIME=rust: name the bots');
+        const a = {};
+        for (const k of ['name', 'box', 'depot', 'bots', 'start', 'force', 'lanes', 'method', 'road', 'plants', 'dim']) if (spec[k] !== undefined && spec[k] !== null) a[k] = spec[k];
+        const view = await this._call('create_pit', a);
+        this.jobs.set(view.id, view);
+        return view;
+    }
+    async startJob(id) { const v = await this._call('start_job', { id: String(id) }); this.jobs.set(v.id, v); return v; }
+    async pauseJob(id) { const v = await this._call('pause_job', { id: String(id) }); this.jobs.set(v.id, v); return v; }
+    /** views.js `_jobView(job)`: the host's view (the mirror is the view itself). */
+    _jobView(job) { return job; }
+    /** `jobDetail(id)`: the host's view of the job (construct: history, parked, stats; pit: report, recent units, regions, endReport). */
     async jobDetail(id) { const v = await this._call('job_detail', { id: String(id) }); this.jobs.set(v.id, v); return v; }
     /** `cancelJob(id)`: every bot's drive is cancelled (each takes its own temporary blocks away first). */
     async cancelJob(id) { const r = await this._call('cancel_job', { id: String(id) }); const j = this.jobs.get(id); if (j && j.state === 'running') j.state = 'cancelled'; return r; }
@@ -439,8 +464,8 @@ function siteWire(s) { const o = {}; for (const k of SITE_KEYS) if (s[k] !== und
 const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep', 'dumpAll', 'storeMin', 'discardWorn', 'food', 'foodItem', 'depot', 'tempReserve', 'value', 'stack'];
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
-for (const m of ['_envFor', '_command', '_jobView', '_actView', 'createPit', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
-    'startJob', 'pauseJob', 'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
+for (const m of ['_envFor', '_command', '_actView', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
+    'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
     'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
     'deleteStructure', 'generate', 'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {

@@ -521,8 +521,15 @@ async fn decide_live(
         unmet,
         st,
     );
-    // the JS reach search is sliced: the event loop gets its turn before the decision is used
-    if yields > 0 {
+    // the JS reach search is sliced (reachableAsync): the event loop gets a turn at every slice boundary before the decision is used. Live
+    // and replays with the slice markers: one slice wait per boundary (the driver's passes, or the recorded `turn` markers, come between
+    // them, so a boundary that spans a physics tick delays the step as in the JS: the pit's L4, pit-jobs.md section 5); `Slices::Whole`:
+    // one turn stands for all, as before. (The reach itself is still read on the world of the first slice.)
+    if io.slices() != crate::skills::exec::Slices::Whole {
+        for _ in 0..yields {
+            crate::skills::exec::Slice::next(&io).await;
+        }
+    } else if yields > 0 {
         let after = io.sig().turns;
         crate::skills::exec::Turn {
             io: io.clone(),

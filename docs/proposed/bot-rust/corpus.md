@@ -185,6 +185,20 @@ forks at it), the job's state it reads at its start, and the other bots' places 
 Older readers skip FORMAT 8 runs (`rec::corpus::FORMAT` checks); rec::follow treats `builder_*` as info only, and a `work` command it has no actor for is not
 forked. Readers: `rec::corpus::FORMAT` = 8; tests/builder_unit_l4.rs (`work::builder::l4_unit`).
 
+### 2.8 FORMAT 8, pit kinds: the pit's units (pit L4, docs/proposed/bot-rust/pit-jobs.md section 5)
+
+What a replay of one pit unit (pit.js createPitJob's `runUnit`: the unit, then `unitTidy`) needs besides FORMAT 7: the plan it was cut from and the plan's
+shared state when it starts (record.js `hookPit`). The other FORMAT 8 kinds (crews, builder) are their parts'; each part's kinds carry its prefix.
+
+| `e` | Fields | Written when |
+| :-- | :-- | :-- |
+| `pit_plan` | `id` (the pit job's number in the process), `box` {x0, z0, x1, z1, top, bottom} as createPitJob got it, `ledger` (the crew ledger's options), `opts` {lanes, method, tile, road, plants} as createPitJob reads them (its defaults filled in) | once per job and connection, before that job's first unit on it (a construct job's pit phases are jobs too) |
+| `cmd` / `res` layer `work` name `pit_unit` | `args` {plan: the `pit_plan` id, region, unit: the claim's unit object {unit, layer, row}}, `opts` {st: the plan's shared state at the unit's start {accepted, trees [[region, {busy, by, done, again, n, error}]], treeFailed, lakeFilled, floorPending (null when the plan has none yet), wrapping, clearPlants}, within: the env's `within`}; `r` the unit's result | each unit a worker runs (the job's `runUnit`) |
+
+`pit_plan` is info only (rec::follow `info_only`). A `pit_unit` is a `work` command: the commands it issues are its children (`d` 1, `c` attribution), which
+the other L4s still fork as before (they fork any command while no tested one runs). Readers: `rec::corpus::FORMAT` = 8. Recorded 2026-12-02 on test world 8
+(this branch's recorder, `corpus-pending/pits2`): see pit-jobs.md section 5.
+
 ### Order and timing notes for the replayers
 
 - `in` order is minecraft-protocol's emit order. Bundles (`bundle_delimiter` ... `bundle_delimiter`) are emitted together when the closing delimiter arrives,

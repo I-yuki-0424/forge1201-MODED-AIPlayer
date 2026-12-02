@@ -101,7 +101,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     const t0 = Date.now();
     let state = 'control';
     if (!T.CONTROL) {
-        const pit = svc.createPit({ box, bots: [name], start: true, plants: true, ...(process.env.METHOD ? { method: process.env.METHOD } : {}) });
+        const pit = await svc.createPit({ box, bots: [name], start: true, plants: true, ...(process.env.METHOD ? { method: process.env.METHOD } : {}) });
         let last = 0, killed = false;
         // KILL_AT_END=1 when the job ends by itself: armed from the worker's own end-pass event (worker.js 'work_end_pass'), so an end shorter than the 3 s poll is hit too
         // (mbc075k w3: the kill never fired); KILL_END_MS (default 300) after the event
@@ -144,7 +144,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     for (const f of fk.fixtures) { if (/passed/i.test(T.strip(await S.cmd(f[3] === 'other' ? `execute unless block ${f[0]} ${f[1]} ${f[2]} #minecraft:air` : `execute if block ${f[0]} ${f[1]} ${f[2]} minecraft:${f[3]}`)))) fixtures.push(f); else fk.dirty.push(f[1]); }
     const left = [...new Set(fk.dirty)].sort((a, b) => a - b);
     if (fixtures.length) console.log(`[mine_b w${T.WORLD}] fixtures kept: ${JSON.stringify(fixtures.slice(0, 20))}`);
-    let jobEnd = null; try { const j = [...svc.jobs.values()][0]; if (j) { const v = svc.jobDetail(j.id); const jj = svc.jobs.get(j.id); jobEnd = { problems: (svc.problems && svc.problems.list || []).slice(-14).map((q) => JSON.stringify(q).slice(0, 420)), endReport: jj && jj.impl && jj.impl.plan && jj.impl.plan.endReport, progress: v.progress, stuck: v.stuck, report: JSON.stringify(v.report || {}).slice(0, 1200) }; } } catch (_) { /* informational */ }
+    let jobEnd = null; try { const j = [...svc.jobs.values()][0]; if (j) { const v = await svc.jobDetail(j.id); const jj = svc.jobs.get(j.id); jobEnd = { problems: (svc.problems && svc.problems.list || []).slice(-14).map((q) => JSON.stringify(q).slice(0, 420)), endReport: jj && jj.impl && jj.impl.plan && jj.impl.plan.endReport, progress: v.progress, stuck: v.stuck, report: JSON.stringify(v.report || {}).slice(0, 1200) }; } } catch (_) { /* informational */ }
     const tempsLeft = svc.temps.list((r) => r.x >= x0 - 2 && r.x <= x1 + 2 && r.z >= z0 - 2 && r.z <= z1 + 2).map((r) => [r.x, r.y, r.z, r.kind]);
     const tempScan = T.scanTemps(await T.region(svc, scanArea, { bot: name }), scanArea, null, before0);
     if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) await T.crossCheckBox(svc, name, scanArea, 'the scan area at the end');

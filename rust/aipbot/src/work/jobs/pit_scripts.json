@@ -1,0 +1,2751 @@
+{
+ "replace-tool": {
+  "name": "replace-tool",
+  "steps": [
+   {
+    "if": {
+     "tool": "pickaxe"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "take_tool": {
+     "class": "pickaxe",
+     "from": "tools"
+    },
+    "optional": true
+   },
+   {
+    "if": {
+     "tool": "pickaxe"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "site": "tools"
+      },
+      {
+       "not": {
+        "all": [
+         {
+          "has": {
+           "item": "stick",
+           "min": 2
+          }
+         },
+         {
+          "any": [
+           {
+            "has": {
+             "item": "iron_ingot",
+             "min": 3
+            }
+           },
+           {
+            "all": [
+             {
+              "has": {
+               "item": "raw_iron",
+               "min": 3
+              }
+             },
+             {
+              "any": [
+               {
+                "has": {
+                 "item": "coal",
+                 "min": 1
+                }
+               },
+               {
+                "has": {
+                 "item": "charcoal",
+                 "min": 1
+                }
+               },
+               {
+                "planks": 3
+               },
+               {
+                "logs": 2
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "all": [
+             {
+              "harvests": "stone_pickaxe"
+             },
+             {
+              "any": [
+               {
+                "has": {
+                 "item": "cobblestone",
+                 "min": 3
+                }
+               },
+               {
+                "has": {
+                 "item": "cobbled_deepslate",
+                 "min": 3
+                }
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "leave_pit": true,
+      "optional": true
+     },
+     {
+      "take_tool": {
+       "class": "pickaxe",
+       "from": "tools",
+       "until": 2
+      },
+      "optional": true
+     },
+     {
+      "if": {
+       "not": {
+        "has": {
+         "item": "iron_ingot",
+         "min": 3
+        }
+       }
+      },
+      "then": [
+       {
+        "take": {
+         "item": "iron_ingot",
+         "count": 3,
+         "from": "ore"
+        },
+        "optional": true
+       },
+       {
+        "if": {
+         "not": {
+          "has": {
+           "item": "iron_ingot",
+           "min": 3
+          }
+         }
+        },
+        "then": [
+         {
+          "take": {
+           "item": "iron_ingot",
+           "count": 3,
+           "from": "any"
+          },
+          "optional": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "if": {
+       "any": [
+        {
+         "not": {
+          "has": {
+           "item": "stick",
+           "min": 4
+          }
+         }
+        },
+        {
+         "all": [
+          {
+           "not": {
+            "has": {
+             "item": "crafting_table",
+             "min": 1
+            }
+           }
+          },
+          {
+           "not": {
+            "planks": 4
+           }
+          }
+         ]
+        }
+       ]
+      },
+      "then": [
+       {
+        "take": {
+         "item": "stick",
+         "count": 8,
+         "from": "any"
+        },
+        "optional": true
+       },
+       {
+        "if": {
+         "any": [
+          {
+           "not": {
+            "has": {
+             "item": "stick",
+             "min": 4
+            }
+           }
+          },
+          {
+           "not": {
+            "planks": 6
+           }
+          }
+         ]
+        },
+        "then": [
+         {
+          "if": {
+           "not": {
+            "planks": 6
+           }
+          },
+          "then": [
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "oak_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "jungle_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "spruce_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "make_planks": 12,
+            "optional": true
+           }
+          ]
+         },
+         {
+          "if": {
+           "not": {
+            "has": {
+             "item": "stick",
+             "min": 4
+            }
+           }
+          },
+          "then": [
+           {
+            "cmd": "craft",
+            "args": {
+             "item": "stick",
+             "count": 8
+            },
+            "optional": true
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "tool": "pickaxe"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "stick",
+       "min": 2
+      }
+     }
+    },
+    "then": [
+     {
+      "take": {
+       "item": "stick",
+       "count": 4,
+       "from": "any"
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "stick",
+       "min": 2
+      }
+     }
+    },
+    "then": [
+     {
+      "if": {
+       "not": {
+        "planks": 2
+       }
+      },
+      "then": [
+       {
+        "if": {
+         "all": [
+          {
+           "not": {
+            "logs": 1
+           }
+          },
+          {
+           "not": {
+            "in_pit": true
+           }
+          }
+         ]
+        },
+        "then": [
+         {
+          "gather": {
+           "target": "oak_log",
+           "count": 2,
+           "radius": 24
+          },
+          "optional": true
+         }
+        ]
+       },
+       {
+        "make_planks": 4,
+        "optional": true
+       }
+      ]
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "stick",
+       "count": 4
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "iron_ingot",
+       "min": 3
+      }
+     }
+    },
+    "then": [
+     {
+      "take": {
+       "item": "iron_ingot",
+       "count": 3,
+       "from": "ore"
+      },
+      "optional": true
+     },
+     {
+      "if": {
+       "not": {
+        "has": {
+         "item": "iron_ingot",
+         "min": 3
+        }
+       }
+      },
+      "then": [
+       {
+        "take": {
+         "item": "iron_ingot",
+         "count": 3,
+         "from": "any"
+        },
+        "optional": true
+       }
+      ]
+     },
+     {
+      "if": {
+       "all": [
+        {
+         "not": {
+          "has": {
+           "item": "iron_ingot",
+           "min": 3
+          }
+         }
+        },
+        {
+         "has": {
+          "item": "raw_iron",
+          "min": 3
+         }
+        }
+       ]
+      },
+      "then": [
+       {
+        "station": "furnace",
+        "optional": true
+       },
+       {
+        "cmd": "smelt",
+        "args": {
+         "item": "raw_iron",
+         "count": 3
+        },
+        "furnace": true,
+        "optional": true
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "has": {
+        "item": "iron_ingot",
+        "min": 3
+       }
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 2
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "iron_pickaxe",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "pickaxe"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "harvests": "stone_pickaxe"
+      },
+      {
+       "any": [
+        {
+         "has": {
+          "item": "cobblestone",
+          "min": 3
+         }
+        },
+        {
+         "has": {
+          "item": "cobbled_deepslate",
+          "min": 3
+         }
+        }
+       ]
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 2
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "stone_pickaxe",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "pickaxe"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "harvests": "wooden_pickaxe"
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 2
+       }
+      },
+      {
+       "planks": 3
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "wooden_pickaxe",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "pickaxe"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "return": "fail"
+   }
+  ]
+ },
+ "make-room": {
+  "name": "make-room",
+  "steps": [
+   {
+    "put_away": true
+   },
+   {
+    "return": "ok"
+   }
+  ]
+ },
+ "stock-tools": {
+  "name": "stock-tools",
+  "steps": [
+   {
+    "take_tool": {
+     "class": "pickaxe",
+     "from": "tools",
+     "until": 3
+    },
+    "optional": true
+   },
+   {
+    "if": {
+     "not": {
+      "usable": {
+       "class": "pickaxe",
+       "min": 3
+      }
+     }
+    },
+    "then": [
+     {
+      "leave_pit": true,
+      "optional": true
+     },
+     {
+      "take_tool": {
+       "class": "pickaxe",
+       "from": "tools",
+       "until": 3
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "tool": "sword"
+     }
+    },
+    "then": [
+     {
+      "take_tool": {
+       "class": "sword",
+       "from": "tools"
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "tool": "axe"
+     }
+    },
+    "then": [
+     {
+      "take_tool": {
+       "class": "axe",
+       "from": "tools"
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "tool": "shovel"
+     }
+    },
+    "then": [
+     {
+      "take_tool": {
+       "class": "shovel",
+       "from": "tools"
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "stick",
+       "min": 8
+      }
+     }
+    },
+    "then": [
+     {
+      "take": {
+       "item": "stick",
+       "count": 12,
+       "from": "any"
+      },
+      "optional": true
+     },
+     {
+      "if": {
+       "all": [
+        {
+         "not": {
+          "has": {
+           "item": "stick",
+           "min": 8
+          }
+         }
+        },
+        {
+         "not": {
+          "in_pit": true
+         }
+        }
+       ]
+      },
+      "then": [
+       {
+        "if": {
+         "not": {
+          "planks": 6
+         }
+        },
+        "then": [
+         {
+          "if": {
+           "not": {
+            "logs": 3
+           }
+          },
+          "then": [
+           {
+            "gather": {
+             "target": "oak_log",
+             "count": 4,
+             "radius": 24
+            },
+            "optional": true
+           }
+          ]
+         },
+         {
+          "if": {
+           "not": {
+            "logs": 3
+           }
+          },
+          "then": [
+           {
+            "gather": {
+             "target": "jungle_log",
+             "count": 4,
+             "radius": 24
+            },
+            "optional": true
+           }
+          ]
+         },
+         {
+          "if": {
+           "not": {
+            "logs": 3
+           }
+          },
+          "then": [
+           {
+            "gather": {
+             "target": "spruce_log",
+             "count": 4,
+             "radius": 24
+            },
+            "optional": true
+           }
+          ]
+         },
+         {
+          "if": {
+           "not": {
+            "logs": 3
+           }
+          },
+          "then": [
+           {
+            "gather": {
+             "target": "birch_log",
+             "count": 4,
+             "radius": 24
+            },
+            "optional": true
+           }
+          ]
+         },
+         {
+          "make_planks": 12,
+          "optional": true
+         }
+        ]
+       },
+       {
+        "cmd": "craft",
+        "args": {
+         "item": "stick",
+         "count": 12
+        },
+        "optional": true
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "return": "ok"
+   }
+  ]
+ },
+ "replace-sword": {
+  "name": "replace-sword",
+  "steps": [
+   {
+    "if": {
+     "tool": "sword"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "take_tool": {
+     "class": "sword",
+     "from": "tools"
+    },
+    "optional": true
+   },
+   {
+    "if": {
+     "tool": "sword"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "site": "tools"
+      },
+      {
+       "not": {
+        "all": [
+         {
+          "has": {
+           "item": "stick",
+           "min": 1
+          }
+         },
+         {
+          "any": [
+           {
+            "has": {
+             "item": "iron_ingot",
+             "min": 2
+            }
+           },
+           {
+            "all": [
+             {
+              "has": {
+               "item": "raw_iron",
+               "min": 2
+              }
+             },
+             {
+              "any": [
+               {
+                "has": {
+                 "item": "coal",
+                 "min": 1
+                }
+               },
+               {
+                "has": {
+                 "item": "charcoal",
+                 "min": 1
+                }
+               },
+               {
+                "planks": 3
+               },
+               {
+                "logs": 2
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "all": [
+             {
+              "harvests": "stone_sword"
+             },
+             {
+              "any": [
+               {
+                "has": {
+                 "item": "cobblestone",
+                 "min": 2
+                }
+               },
+               {
+                "has": {
+                 "item": "cobbled_deepslate",
+                 "min": 2
+                }
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "leave_pit": true,
+      "optional": true
+     },
+     {
+      "take_tool": {
+       "class": "sword",
+       "from": "tools",
+       "until": 1
+      },
+      "optional": true
+     },
+     {
+      "if": {
+       "not": {
+        "has": {
+         "item": "iron_ingot",
+         "min": 2
+        }
+       }
+      },
+      "then": [
+       {
+        "take": {
+         "item": "iron_ingot",
+         "count": 2,
+         "from": "ore"
+        },
+        "optional": true
+       },
+       {
+        "if": {
+         "not": {
+          "has": {
+           "item": "iron_ingot",
+           "min": 2
+          }
+         }
+        },
+        "then": [
+         {
+          "take": {
+           "item": "iron_ingot",
+           "count": 2,
+           "from": "any"
+          },
+          "optional": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "if": {
+       "any": [
+        {
+         "not": {
+          "has": {
+           "item": "stick",
+           "min": 4
+          }
+         }
+        },
+        {
+         "all": [
+          {
+           "not": {
+            "has": {
+             "item": "crafting_table",
+             "min": 1
+            }
+           }
+          },
+          {
+           "not": {
+            "planks": 4
+           }
+          }
+         ]
+        }
+       ]
+      },
+      "then": [
+       {
+        "take": {
+         "item": "stick",
+         "count": 8,
+         "from": "any"
+        },
+        "optional": true
+       },
+       {
+        "if": {
+         "any": [
+          {
+           "not": {
+            "has": {
+             "item": "stick",
+             "min": 4
+            }
+           }
+          },
+          {
+           "not": {
+            "planks": 6
+           }
+          }
+         ]
+        },
+        "then": [
+         {
+          "if": {
+           "not": {
+            "planks": 6
+           }
+          },
+          "then": [
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "oak_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "jungle_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "spruce_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "make_planks": 12,
+            "optional": true
+           }
+          ]
+         },
+         {
+          "if": {
+           "not": {
+            "has": {
+             "item": "stick",
+             "min": 4
+            }
+           }
+          },
+          "then": [
+           {
+            "cmd": "craft",
+            "args": {
+             "item": "stick",
+             "count": 8
+            },
+            "optional": true
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "tool": "sword"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "stick",
+       "min": 1
+      }
+     }
+    },
+    "then": [
+     {
+      "take": {
+       "item": "stick",
+       "count": 4,
+       "from": "any"
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "stick",
+       "min": 1
+      }
+     }
+    },
+    "then": [
+     {
+      "if": {
+       "not": {
+        "planks": 2
+       }
+      },
+      "then": [
+       {
+        "if": {
+         "all": [
+          {
+           "not": {
+            "logs": 1
+           }
+          },
+          {
+           "not": {
+            "in_pit": true
+           }
+          }
+         ]
+        },
+        "then": [
+         {
+          "gather": {
+           "target": "oak_log",
+           "count": 2,
+           "radius": 24
+          },
+          "optional": true
+         }
+        ]
+       },
+       {
+        "make_planks": 4,
+        "optional": true
+       }
+      ]
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "stick",
+       "count": 4
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "iron_ingot",
+       "min": 2
+      }
+     }
+    },
+    "then": [
+     {
+      "take": {
+       "item": "iron_ingot",
+       "count": 2,
+       "from": "ore"
+      },
+      "optional": true
+     },
+     {
+      "if": {
+       "not": {
+        "has": {
+         "item": "iron_ingot",
+         "min": 2
+        }
+       }
+      },
+      "then": [
+       {
+        "take": {
+         "item": "iron_ingot",
+         "count": 2,
+         "from": "any"
+        },
+        "optional": true
+       }
+      ]
+     },
+     {
+      "if": {
+       "all": [
+        {
+         "not": {
+          "has": {
+           "item": "iron_ingot",
+           "min": 2
+          }
+         }
+        },
+        {
+         "has": {
+          "item": "raw_iron",
+          "min": 2
+         }
+        }
+       ]
+      },
+      "then": [
+       {
+        "station": "furnace",
+        "optional": true
+       },
+       {
+        "cmd": "smelt",
+        "args": {
+         "item": "raw_iron",
+         "count": 2
+        },
+        "furnace": true,
+        "optional": true
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "has": {
+        "item": "iron_ingot",
+        "min": 2
+       }
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 1
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "iron_sword",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "sword"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "harvests": "stone_sword"
+      },
+      {
+       "any": [
+        {
+         "has": {
+          "item": "cobblestone",
+          "min": 2
+         }
+        },
+        {
+         "has": {
+          "item": "cobbled_deepslate",
+          "min": 2
+         }
+        }
+       ]
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 1
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "stone_sword",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "sword"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "harvests": "wooden_sword"
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 1
+       }
+      },
+      {
+       "planks": 2
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "wooden_sword",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "sword"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "return": "fail"
+   }
+  ]
+ },
+ "replace-axe": {
+  "name": "replace-axe",
+  "steps": [
+   {
+    "if": {
+     "tool": "axe"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "take_tool": {
+     "class": "axe",
+     "from": "tools"
+    },
+    "optional": true
+   },
+   {
+    "if": {
+     "tool": "axe"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "site": "tools"
+      },
+      {
+       "not": {
+        "all": [
+         {
+          "has": {
+           "item": "stick",
+           "min": 2
+          }
+         },
+         {
+          "any": [
+           {
+            "has": {
+             "item": "iron_ingot",
+             "min": 3
+            }
+           },
+           {
+            "all": [
+             {
+              "has": {
+               "item": "raw_iron",
+               "min": 3
+              }
+             },
+             {
+              "any": [
+               {
+                "has": {
+                 "item": "coal",
+                 "min": 1
+                }
+               },
+               {
+                "has": {
+                 "item": "charcoal",
+                 "min": 1
+                }
+               },
+               {
+                "planks": 3
+               },
+               {
+                "logs": 2
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "all": [
+             {
+              "harvests": "stone_axe"
+             },
+             {
+              "any": [
+               {
+                "has": {
+                 "item": "cobblestone",
+                 "min": 3
+                }
+               },
+               {
+                "has": {
+                 "item": "cobbled_deepslate",
+                 "min": 3
+                }
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "leave_pit": true,
+      "optional": true
+     },
+     {
+      "take_tool": {
+       "class": "axe",
+       "from": "tools",
+       "until": 1
+      },
+      "optional": true
+     },
+     {
+      "if": {
+       "not": {
+        "has": {
+         "item": "iron_ingot",
+         "min": 3
+        }
+       }
+      },
+      "then": [
+       {
+        "take": {
+         "item": "iron_ingot",
+         "count": 3,
+         "from": "ore"
+        },
+        "optional": true
+       },
+       {
+        "if": {
+         "not": {
+          "has": {
+           "item": "iron_ingot",
+           "min": 3
+          }
+         }
+        },
+        "then": [
+         {
+          "take": {
+           "item": "iron_ingot",
+           "count": 3,
+           "from": "any"
+          },
+          "optional": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "if": {
+       "any": [
+        {
+         "not": {
+          "has": {
+           "item": "stick",
+           "min": 4
+          }
+         }
+        },
+        {
+         "all": [
+          {
+           "not": {
+            "has": {
+             "item": "crafting_table",
+             "min": 1
+            }
+           }
+          },
+          {
+           "not": {
+            "planks": 4
+           }
+          }
+         ]
+        }
+       ]
+      },
+      "then": [
+       {
+        "take": {
+         "item": "stick",
+         "count": 8,
+         "from": "any"
+        },
+        "optional": true
+       },
+       {
+        "if": {
+         "any": [
+          {
+           "not": {
+            "has": {
+             "item": "stick",
+             "min": 4
+            }
+           }
+          },
+          {
+           "not": {
+            "planks": 6
+           }
+          }
+         ]
+        },
+        "then": [
+         {
+          "if": {
+           "not": {
+            "planks": 6
+           }
+          },
+          "then": [
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "oak_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "jungle_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "spruce_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "make_planks": 12,
+            "optional": true
+           }
+          ]
+         },
+         {
+          "if": {
+           "not": {
+            "has": {
+             "item": "stick",
+             "min": 4
+            }
+           }
+          },
+          "then": [
+           {
+            "cmd": "craft",
+            "args": {
+             "item": "stick",
+             "count": 8
+            },
+            "optional": true
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "tool": "axe"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "stick",
+       "min": 2
+      }
+     }
+    },
+    "then": [
+     {
+      "take": {
+       "item": "stick",
+       "count": 4,
+       "from": "any"
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "stick",
+       "min": 2
+      }
+     }
+    },
+    "then": [
+     {
+      "if": {
+       "not": {
+        "planks": 2
+       }
+      },
+      "then": [
+       {
+        "if": {
+         "all": [
+          {
+           "not": {
+            "logs": 1
+           }
+          },
+          {
+           "not": {
+            "in_pit": true
+           }
+          }
+         ]
+        },
+        "then": [
+         {
+          "gather": {
+           "target": "oak_log",
+           "count": 2,
+           "radius": 24
+          },
+          "optional": true
+         }
+        ]
+       },
+       {
+        "make_planks": 4,
+        "optional": true
+       }
+      ]
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "stick",
+       "count": 4
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "iron_ingot",
+       "min": 3
+      }
+     }
+    },
+    "then": [
+     {
+      "take": {
+       "item": "iron_ingot",
+       "count": 3,
+       "from": "ore"
+      },
+      "optional": true
+     },
+     {
+      "if": {
+       "not": {
+        "has": {
+         "item": "iron_ingot",
+         "min": 3
+        }
+       }
+      },
+      "then": [
+       {
+        "take": {
+         "item": "iron_ingot",
+         "count": 3,
+         "from": "any"
+        },
+        "optional": true
+       }
+      ]
+     },
+     {
+      "if": {
+       "all": [
+        {
+         "not": {
+          "has": {
+           "item": "iron_ingot",
+           "min": 3
+          }
+         }
+        },
+        {
+         "has": {
+          "item": "raw_iron",
+          "min": 3
+         }
+        }
+       ]
+      },
+      "then": [
+       {
+        "station": "furnace",
+        "optional": true
+       },
+       {
+        "cmd": "smelt",
+        "args": {
+         "item": "raw_iron",
+         "count": 3
+        },
+        "furnace": true,
+        "optional": true
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "has": {
+        "item": "iron_ingot",
+        "min": 3
+       }
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 2
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "iron_axe",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "axe"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "harvests": "stone_axe"
+      },
+      {
+       "any": [
+        {
+         "has": {
+          "item": "cobblestone",
+          "min": 3
+         }
+        },
+        {
+         "has": {
+          "item": "cobbled_deepslate",
+          "min": 3
+         }
+        }
+       ]
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 2
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "stone_axe",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "axe"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "harvests": "wooden_axe"
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 2
+       }
+      },
+      {
+       "planks": 3
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "wooden_axe",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "axe"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "return": "fail"
+   }
+  ]
+ },
+ "replace-shovel": {
+  "name": "replace-shovel",
+  "steps": [
+   {
+    "if": {
+     "tool": "shovel"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "take_tool": {
+     "class": "shovel",
+     "from": "tools"
+    },
+    "optional": true
+   },
+   {
+    "if": {
+     "tool": "shovel"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "site": "tools"
+      },
+      {
+       "not": {
+        "all": [
+         {
+          "has": {
+           "item": "stick",
+           "min": 2
+          }
+         },
+         {
+          "any": [
+           {
+            "has": {
+             "item": "iron_ingot",
+             "min": 1
+            }
+           },
+           {
+            "all": [
+             {
+              "has": {
+               "item": "raw_iron",
+               "min": 1
+              }
+             },
+             {
+              "any": [
+               {
+                "has": {
+                 "item": "coal",
+                 "min": 1
+                }
+               },
+               {
+                "has": {
+                 "item": "charcoal",
+                 "min": 1
+                }
+               },
+               {
+                "planks": 3
+               },
+               {
+                "logs": 2
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "all": [
+             {
+              "harvests": "stone_shovel"
+             },
+             {
+              "any": [
+               {
+                "has": {
+                 "item": "cobblestone",
+                 "min": 1
+                }
+               },
+               {
+                "has": {
+                 "item": "cobbled_deepslate",
+                 "min": 1
+                }
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "leave_pit": true,
+      "optional": true
+     },
+     {
+      "take_tool": {
+       "class": "shovel",
+       "from": "tools",
+       "until": 1
+      },
+      "optional": true
+     },
+     {
+      "if": {
+       "not": {
+        "has": {
+         "item": "iron_ingot",
+         "min": 1
+        }
+       }
+      },
+      "then": [
+       {
+        "take": {
+         "item": "iron_ingot",
+         "count": 1,
+         "from": "ore"
+        },
+        "optional": true
+       },
+       {
+        "if": {
+         "not": {
+          "has": {
+           "item": "iron_ingot",
+           "min": 1
+          }
+         }
+        },
+        "then": [
+         {
+          "take": {
+           "item": "iron_ingot",
+           "count": 1,
+           "from": "any"
+          },
+          "optional": true
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "if": {
+       "any": [
+        {
+         "not": {
+          "has": {
+           "item": "stick",
+           "min": 4
+          }
+         }
+        },
+        {
+         "all": [
+          {
+           "not": {
+            "has": {
+             "item": "crafting_table",
+             "min": 1
+            }
+           }
+          },
+          {
+           "not": {
+            "planks": 4
+           }
+          }
+         ]
+        }
+       ]
+      },
+      "then": [
+       {
+        "take": {
+         "item": "stick",
+         "count": 8,
+         "from": "any"
+        },
+        "optional": true
+       },
+       {
+        "if": {
+         "any": [
+          {
+           "not": {
+            "has": {
+             "item": "stick",
+             "min": 4
+            }
+           }
+          },
+          {
+           "not": {
+            "planks": 6
+           }
+          }
+         ]
+        },
+        "then": [
+         {
+          "if": {
+           "not": {
+            "planks": 6
+           }
+          },
+          "then": [
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "oak_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "jungle_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "if": {
+             "not": {
+              "logs": 3
+             }
+            },
+            "then": [
+             {
+              "gather": {
+               "target": "spruce_log",
+               "count": 4,
+               "radius": 24
+              },
+              "optional": true
+             }
+            ]
+           },
+           {
+            "make_planks": 12,
+            "optional": true
+           }
+          ]
+         },
+         {
+          "if": {
+           "not": {
+            "has": {
+             "item": "stick",
+             "min": 4
+            }
+           }
+          },
+          "then": [
+           {
+            "cmd": "craft",
+            "args": {
+             "item": "stick",
+             "count": 8
+            },
+            "optional": true
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "tool": "shovel"
+    },
+    "then": [
+     {
+      "return": "ok"
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "stick",
+       "min": 2
+      }
+     }
+    },
+    "then": [
+     {
+      "take": {
+       "item": "stick",
+       "count": 4,
+       "from": "any"
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "stick",
+       "min": 2
+      }
+     }
+    },
+    "then": [
+     {
+      "if": {
+       "not": {
+        "planks": 2
+       }
+      },
+      "then": [
+       {
+        "if": {
+         "all": [
+          {
+           "not": {
+            "logs": 1
+           }
+          },
+          {
+           "not": {
+            "in_pit": true
+           }
+          }
+         ]
+        },
+        "then": [
+         {
+          "gather": {
+           "target": "oak_log",
+           "count": 2,
+           "radius": 24
+          },
+          "optional": true
+         }
+        ]
+       },
+       {
+        "make_planks": 4,
+        "optional": true
+       }
+      ]
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "stick",
+       "count": 4
+      },
+      "optional": true
+     }
+    ]
+   },
+   {
+    "if": {
+     "not": {
+      "has": {
+       "item": "iron_ingot",
+       "min": 1
+      }
+     }
+    },
+    "then": [
+     {
+      "take": {
+       "item": "iron_ingot",
+       "count": 1,
+       "from": "ore"
+      },
+      "optional": true
+     },
+     {
+      "if": {
+       "not": {
+        "has": {
+         "item": "iron_ingot",
+         "min": 1
+        }
+       }
+      },
+      "then": [
+       {
+        "take": {
+         "item": "iron_ingot",
+         "count": 1,
+         "from": "any"
+        },
+        "optional": true
+       }
+      ]
+     },
+     {
+      "if": {
+       "all": [
+        {
+         "not": {
+          "has": {
+           "item": "iron_ingot",
+           "min": 1
+          }
+         }
+        },
+        {
+         "has": {
+          "item": "raw_iron",
+          "min": 1
+         }
+        }
+       ]
+      },
+      "then": [
+       {
+        "station": "furnace",
+        "optional": true
+       },
+       {
+        "cmd": "smelt",
+        "args": {
+         "item": "raw_iron",
+         "count": 1
+        },
+        "furnace": true,
+        "optional": true
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "has": {
+        "item": "iron_ingot",
+        "min": 1
+       }
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 2
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "iron_shovel",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "shovel"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "harvests": "stone_shovel"
+      },
+      {
+       "any": [
+        {
+         "has": {
+          "item": "cobblestone",
+          "min": 1
+         }
+        },
+        {
+         "has": {
+          "item": "cobbled_deepslate",
+          "min": 1
+         }
+        }
+       ]
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 2
+       }
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "stone_shovel",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "shovel"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "if": {
+     "all": [
+      {
+       "harvests": "wooden_shovel"
+      },
+      {
+       "has": {
+        "item": "stick",
+        "min": 2
+       }
+      },
+      {
+       "planks": 1
+      }
+     ]
+    },
+    "then": [
+     {
+      "station": "crafting_table"
+     },
+     {
+      "cmd": "craft",
+      "args": {
+       "item": "wooden_shovel",
+       "count": 1
+      },
+      "table": true
+     },
+     {
+      "release_station": true
+     },
+     {
+      "if": {
+       "tool": "shovel"
+      },
+      "then": [
+       {
+        "return": "ok"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "return": "fail"
+   }
+  ]
+ }
+}

@@ -33,10 +33,22 @@ pub struct Unit {
     pub data: Json,
 }
 
+/// A region's `meta` as the JS object (crew.js hands the region's meta to `claim` and `needCheck` callers as is).
+pub trait MetaJson {
+    fn meta_json(&self) -> Json;
+}
+impl MetaJson for Json {
+    fn meta_json(&self) -> Json {
+        self.clone()
+    }
+}
+
 /// `L.claim(...)`'s answer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Claim {
     pub region: Json,
+    /// the region's `meta`
+    pub meta: Json,
     pub role: Json,
     pub units: Vec<Unit>,
 }
@@ -46,6 +58,8 @@ pub struct Claim {
 pub struct Check {
     pub region: Json,
     pub layer: i64,
+    /// the region's `meta`
+    pub meta: Json,
 }
 
 /// `L.fail(...)`'s answer.
@@ -62,7 +76,8 @@ pub trait Ledger: Send {
     fn leave(&mut self, id: &str, now: f64);
     fn heartbeat(&mut self, id: &str, now: f64);
     fn lease_ms(&self) -> f64;
-    fn claim(&mut self, id: &str, pos: [f64; 2], now: f64, batch: usize) -> Option<Claim>;
+    /// `batch` as the JS number (`Infinity`: every claimable unit of the row)
+    fn claim(&mut self, id: &str, pos: [f64; 2], now: f64, batch: f64) -> Option<Claim>;
     /// `L.gate` (the layer gate is on)
     fn gate(&self) -> bool {
         false
@@ -177,7 +192,7 @@ pub type Handler = Box<dyn Fn(&Json) -> Option<Json> + Send>;
 pub struct Opts {
     pub policy: Option<super::janitor::Policy>,
     pub poll_ms: f64,
-    pub batch: usize,
+    pub batch: f64,
     pub backoff: fn(u32) -> f64,
     pub handlers: Vec<(String, Handler)>,
     pub on_event: OnEvent,
@@ -188,7 +203,7 @@ impl Default for Opts {
         Opts {
             policy: None,
             poll_ms: 500.0,
-            batch: 1,
+            batch: 1.0,
             backoff: backoff_ms,
             handlers: Vec::new(),
             on_event: Box::new(|_, _| {}),

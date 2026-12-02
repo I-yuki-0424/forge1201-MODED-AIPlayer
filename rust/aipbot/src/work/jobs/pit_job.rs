@@ -54,7 +54,7 @@ impl<L: PitCrew> Ledger for Wrapped<L> {
         id: &str,
         pos: [f64; 2],
         now: f64,
-        batch: usize,
+        batch: f64,
     ) -> Option<crate::work::bot::worker::Claim> {
         if self.wrapping.load(Ordering::SeqCst) {
             return None;
@@ -121,6 +121,50 @@ impl<L: PitCrew> PitLedger for Wrapped<L> {
 fn lock<T: ?Sized>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+/// service/common.js `PIT_LEDGER`: more attempts per unit than the default, lanes within one layer of each other, the layer gate.
+pub fn pit_ledger_opts() -> super::crew::Opts {
+    super::crew::Opts {
+        gate: true,
+        lease_ms: 45000.0,
+        max_attempts: 10.0,
+        max_lead: f64::INFINITY,
+        lanes: true,
+        same_limit: 2.0,
+        hold_ms: 5000.0,
+        // (createPitJob: `new Ledger({lookahead: 2, ...ledgerOpts})`)
+        lookahead: 2.0,
+        ..super::crew::Opts::default()
+    }
+}
+
+/// The crew ledger of a pit (`new Ledger(PIT_LEDGER)` with every region of the plan added, in plan order), over `clock`.
+pub fn pit_ledger(
+    plan: &Plan,
+    clock: crate::build::ledger::Clock,
+) -> super::crew::Ledger<super::pit::Meta> {
+    let mut l = super::crew::Ledger::with_clock(pit_ledger_opts(), clock);
+    for r in &plan.regions {
+        let sp = super::crew::RegionSpec {
+            id: r.id.clone(),
+            anchor: super::crew::Pos {
+                x: r.anchor[0],
+                z: r.anchor[1],
+            },
+            layers: r.layers.max(0) as usize,
+            rows: r.rows.max(0) as usize,
+            deps: Vec::new(),
+            meta: r.meta.clone(),
+            hooks: None,
+        };
+        // (plan.js makes ids unique and layers / rows >= 1: an add that fails is the JS's throw, which createPitJob passes on)
+        let _ = l.add_region(sp);
+    }
+    l
+}
+
+/// The pit job of the work console and of a construct job's pit phase: over the crew ledger.
+pub type CrewPit = PitJob<super::crew::Ledger<super::pit::Meta>>;
 
 /// pit_sweep.js `makeSweeper`'s state: the chunks still to look at, the ones a bot is looking at, the looks per chunk.
 #[derive(Default)]
@@ -1402,4 +1446,65 @@ impl<L: PitCrew + Send + 'static> Job for PitJob<L> {
 /// The JS `{x0, z0, x1, z1, top, bottom}` of a job's box for `env.within`.
 pub fn within_json(b: &PitBox) -> Json {
     b.to_json()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pit over the real crew ledger: the plan's regions in order with their meta; the worker's claim hands the meta out; the pit's
+    /// reads (rows, n, doneN, state) and writes (reopen, requeueUnit) move the same ledger.
+    #[test]
+    fn the_pit_runs_over_the_crew_ledger() {
+        let b = PitBox {
+            x0: 0,
+            z0: 0,
+            x1: 15,
+            z1: 15,
+            top: 70,
+            bottom: 63,
+        };
+        let o = PitOpts {
+            lanes: 2,
+            method: Method::Sweep,
+            tile: 3,
+            road: false,
+            plants: true,
+        };
+        let job: CrewPit = match create_pit_job(&b, &o, |p| pit_ledger(p, Arc::new(|| 0.0))) {
+            Ok(j) => j,
+            Err(e) => panic!("plan: {e}"),
+        };
+        let mut l = lock(&job.ledger);
+        for r in &job.plan.regions {
+            assert_eq!(l.region(&r.id), Some((r.rows, r.rows * r.layers, 0)));
+        }
+        let r0 = job.plan.regions[0].clone();
+        let Some(c) = Ledger::claim(&mut *l, "A", r0.anchor, 0.0, 1.0) else {
+            panic!("no claim")
+        };
+        let rid = c.region.str().unwrap_or("").to_string();
+        let Some(reg) = job.plan.regions.iter().find(|r| r.id == rid) else {
+            panic!("claimed {rid}: not a region of the plan")
+        };
+        assert_eq!(c.meta, super::super::pit::meta_json(&reg.meta));
+        let u = c.units[0].unit;
+        Ledger::done(&mut *l, "A", &c.region, u, 1.0);
+        assert_eq!(l.state(&rid, u), DONE);
+        assert_eq!(l.region(&rid).map(|r| r.2), Some(1));
+        assert!(PitLedger::reopen(&mut *l, &rid, u, 2.0));
+        assert_eq!(l.region(&rid).map(|r| r.2), Some(0));
+        assert!(
+            !PitLedger::reopen(&mut *l, &rid, u, 2.0),
+            "a pending unit is not reopened"
+        );
+        assert!(
+            !PitLedger::requeue_unit(&mut *l, &rid, u, 2.0, 0.0),
+            "nor requeued"
+        );
+        assert!(!PitLedger::requeue_unit(&mut *l, &rid, -1, 2.0, 0.0));
+        drop(l);
+        job.wrap_up();
+        assert!(Ledger::finished(&*lock(&job.ledger)), "wrapped: finished");
+    }
 }

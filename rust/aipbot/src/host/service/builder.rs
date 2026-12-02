@@ -282,7 +282,7 @@ fn worker_run(w: WorkerSpec) -> JobRun {
             }
         })
     });
-    JobRun { make }
+    JobRun { make, pulse: None }
 }
 
 /// A world view over a store snapshot (the job's progress in its detail: what the service's bots hold).

@@ -62,6 +62,8 @@ pub fn allowed(cmd: &str) -> bool {
     }
     let w: Vec<&str> = cmd.split(' ').collect();
     match w.as_slice() {
+        // operator.js `_pollDifficulty`: the query, no argument (the walkers' night rule)
+        ["difficulty"] => true,
         ["tp", b, x, y, z] => bot_name(b) && coord(x) && int(y) && coord(z),
         ["execute", "in", d, "if", "block", x1, y1, z1, "minecraft:air", "if", "block", x2, y2, z2, "minecraft:air", "run", "tp", b, x, y, z] => {
             dim_id(d)

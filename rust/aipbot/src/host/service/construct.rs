@@ -121,7 +121,18 @@ impl super::Service {
         let clocks = self.clocks;
         let now: crate::build::ledger::Clock = Arc::new(move || clocks.wall());
         let temp_only = crate::work::shared::read(&self.ws.temp_blocks).only();
-        let crew = crew_of(t, now, log, temp_only);
+        let crew = crew_of(t, now.clone(), log, temp_only);
+        // the site's terrain through the pit (job.js planPit -> the work layer's pit job, worked by each bot's pit worker: pit.rs)
+        let slot: super::pit::PitSlot = Arc::new(std::sync::Mutex::new(None));
+        crew.job().pit_factory = Some(super::pit::pit_factory(slot.clone(), now));
+        let lines2 = super::lock(&self.constructs).lines.clone();
+        let pit_note: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |m: &str| {
+            let mut q = super::lock(&lines2);
+            q.push_back(m.to_string());
+            while q.len() > 4000 {
+                q.pop_front();
+            }
+        });
         // _supplySites: tagged containers of purpose materials, tools or free a bot may take from, in the job's dimension
         let dim = spec.dim.clone().unwrap_or_else(|| "overworld".into());
         let canon = |d: &str| {
@@ -168,7 +179,25 @@ impl super::Service {
         let mut bots = Vec::new();
         {
             let mut g = super::lock(&self.inner);
+            let scripts_on = g.settings.get("scripts").bool() != Some(false);
+            let defend = g.settings.get("defend").bool() != Some(false);
+            let jdim = spec
+                .dim
+                .as_deref()
+                .and_then(|d| crate::work::world::dimensions::canon(Some(d)));
             for n in &spec.bots {
+                let pw = g.bots.get(n).map(|r| {
+                    Arc::new(super::pit::HostPitWork::new(
+                        slot.clone(),
+                        self.pit_wctx(r),
+                        n,
+                        jdim.clone(),
+                        scripts_on,
+                        defend,
+                        self.kit.reg.clone(),
+                        pit_note.clone(),
+                    ))
+                });
                 let seq = g.cmd_seq + 1;
                 g.cmd_seq = seq;
                 let Some(r) = g.bots.get_mut(n) else { continue };
@@ -180,7 +209,12 @@ impl super::Service {
                     args: Json::Null,
                     routed: false,
                     cancel: cancel.clone(),
-                    kind: super::brain::Kind::Job(run_of(crew.clone(), n.clone(), sites.clone())),
+                    kind: super::brain::Kind::Job(run_of(
+                        crew.clone(),
+                        n.clone(),
+                        sites.clone(),
+                        pw,
+                    )),
                 });
                 bots.push(CBot {
                     name: n.clone(),
@@ -363,11 +397,24 @@ pub fn crew_of(
 }
 
 /// The order of one bot: `drive(build, name, bot, {cancel, supplySites})`, its end as the order's outcome (`{ended}`).
-pub fn run_of(crew: Arc<Crew>, name: String, sites: Vec<Site>) -> JobRun {
+pub fn run_of(
+    crew: Arc<Crew>,
+    name: String,
+    sites: Vec<Site>,
+    pit: Option<Arc<super::pit::HostPitWork>>,
+) -> JobRun {
+    let pit_work = pit
+        .clone()
+        .map(|p| p as Arc<dyn crate::build::drive::run::PitWork>);
+    let pulse = pit.map(|p| {
+        Arc::new(move |b: &crate::bot::Bot, r: &crate::skills::Rules, now: f64| p.pulse(b, r, now))
+            as super::brain::Pulse
+    });
     let make: JobMake = Arc::new(move |io, rules, cancel| {
         let crew = crew.clone();
         let name = name.clone();
         let sites = sites.clone();
+        let pit_work = pit_work.clone();
         Box::pin(async move {
             let ended = drive(
                 crew,
@@ -377,7 +424,7 @@ pub fn run_of(crew: Arc<Crew>, name: String, sites: Vec<Site>) -> JobRun {
                 DriveOpts {
                     cancel,
                     supply_sites: sites,
-                    pit_work: None,
+                    pit_work,
                 },
             )
             .await;
@@ -404,7 +451,7 @@ pub fn run_of(crew: Arc<Crew>, name: String, sites: Vec<Site>) -> JobRun {
             }
         })
     });
-    JobRun { make }
+    JobRun { make, pulse }
 }
 
 /// The job's view (views.js `_jobView` for a construct job: id, kind, name, state, bots, the build's progress).

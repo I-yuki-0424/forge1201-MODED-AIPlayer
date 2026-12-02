@@ -312,6 +312,20 @@ impl PitEnv for BotEnv {
     }
     fn exec<'a>(&'a mut self, name: &'a str, args: Json, o: ExecOpt) -> Step<'a, Json> {
         Box::pin(async move {
+            // env.js `exec`: an instruction the router serves goes through `envObj.command(name, args, o)`, whose chain ends at
+            // `o.deadline` and whose travel carries it (router.js `deps.deadline`)
+            if let Some(d) = o.deadline.filter(|d| *d != 0.0) {
+                if !o.raw
+                    && self.work.settings.stack_jobs
+                    && crate::stack::router::ROUTED.contains(&name)
+                {
+                    let mut dl = Deadline {
+                        env: self,
+                        deadline: d,
+                    };
+                    return out_json(&crate::stack::router::run(&mut dl, name, &args).await);
+                }
+            }
             let ticks = o.max_ticks.or_else(|| {
                 o.deadline.map(|d| {
                     let t = crate::skills::runner::js_round((d - BotEnv::now(self)) / 50.0);
@@ -477,5 +491,108 @@ impl PitEnv for BotEnv {
     }
     fn pit_model(&self) -> Option<Arc<Model>> {
         crate::experts::Models::shared().pit()
+    }
+}
+
+/// The work env as the router's dependencies with the caller's deadline (env.js `command(name, args, {deadline})`).
+struct Deadline<'e> {
+    env: &'e mut BotEnv,
+    deadline: f64,
+}
+
+impl crate::stack::router::Deps for Deadline<'_> {
+    fn io(&self) -> &Arc<crate::skills::exec::Io> {
+        crate::stack::router::Deps::io(&*self.env)
+    }
+    fn rules(&self) -> &Arc<crate::skills::Rules> {
+        crate::stack::router::Deps::rules(&*self.env)
+    }
+    fn here(&self) -> [i32; 3] {
+        crate::stack::router::Deps::here(&*self.env)
+    }
+    fn exec<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: Json,
+        atomic: bool,
+    ) -> Step<'a, crate::skills::runner::Outcome> {
+        Box::pin(async move {
+            let t0 = BotEnv::now(self.env);
+            let a = args.to_string();
+            let r = crate::stack::router::Deps::exec(&mut *self.env, name, args, atomic).await;
+            slow(self.env, "exec", name, &a, t0, &r);
+            r
+        })
+    }
+    fn travel<'a>(
+        &'a mut self,
+        to: crate::stack::router::Travel,
+    ) -> Step<'a, crate::skills::runner::Outcome> {
+        Box::pin(async move {
+            let t0 = BotEnv::now(self.env);
+            let a = format!("{to:?}");
+            let r = crate::stack::router::Deps::travel(&mut *self.env, to).await;
+            slow(self.env, "travel", "", &a, t0, &r);
+            r
+        })
+    }
+    fn escape<'a>(
+        &'a mut self,
+        target: Option<[i32; 3]>,
+    ) -> Option<Step<'a, crate::skills::runner::Outcome>> {
+        let t0 = BotEnv::now(self.env);
+        let f = crate::stack::router::Deps::escape(&mut *self.env, target)?;
+        Some(Box::pin(async move {
+            let r = f.await;
+            if std::env::var_os("AIPBOT_DEBUG_NOTES").is_some() {
+                println!("[host] escape {target:?}: {} ms", r.ms);
+            }
+            let _ = t0;
+            r
+        }))
+    }
+    fn obtain<'a>(
+        &'a mut self,
+        item: &'a str,
+        count: i64,
+    ) -> Option<Step<'a, crate::skills::runner::Outcome>> {
+        crate::stack::router::Deps::obtain(&mut *self.env, item, count)
+    }
+    fn night<'a>(&'a mut self) -> Option<Step<'a, Option<(f64, bool)>>> {
+        crate::stack::router::Deps::night(&mut *self.env)
+    }
+    fn cancelled(&self) -> bool {
+        crate::stack::router::Deps::cancelled(&*self.env)
+    }
+    fn deadline(&self) -> Option<f64> {
+        Some(self.deadline)
+    }
+    fn clock(&self) -> f64 {
+        crate::stack::router::Deps::clock(&*self.env)
+    }
+    fn unmet(&mut self, name: &str, args: &Json) -> Option<Vec<Json>> {
+        crate::stack::router::Deps::unmet(&mut *self.env, name, args)
+    }
+}
+
+/// AIPBOT_DEBUG_NOTES: a router step of a pit cell that took more than 30 s, on stdout (a diagnostic of the host only).
+fn slow(
+    env: &BotEnv,
+    what: &str,
+    name: &str,
+    args: &str,
+    t0: f64,
+    r: &crate::skills::runner::Outcome,
+) {
+    let ms = BotEnv::now(env) - t0;
+    if ms > 30000.0 && std::env::var_os("AIPBOT_DEBUG_NOTES").is_some() {
+        println!(
+            "[host] slow {what} {name} {} {} ms: ok {} {:?} {}",
+            args.chars().take(200).collect::<String>(),
+            ms,
+            r.ok,
+            r.reason,
+            r.detail.to_string().chars().take(1500).collect::<String>()
+        );
     }
 }

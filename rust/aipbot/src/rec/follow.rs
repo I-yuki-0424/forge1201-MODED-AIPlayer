@@ -47,6 +47,8 @@ pub fn info_only(ev: &Event) -> bool {
                 || matches!(kind.as_str(), "bplan" | "bunit" | "bstation")
                 // FORMAT 8 (builder): the other bots' places a unit read (`builder_others`)
                 || kind.starts_with("builder_")
+                // FORMAT 8 (pit): a pit job's plan, written before its first unit on the connection
+                || kind == "pit_plan"
         }
         _ => false,
     }

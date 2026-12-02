@@ -17,6 +17,8 @@ const zlib = require('zlib');
 
 const FORMAT = 8;                             // 8 (builder): a station builder's unit (builder/run.js runUnit) as a `work` command `builder_unit` (args {plan, unit}, opts: the
                                               // job's state the unit reads at its start), the other bots' places it reads (`builder_others`);
+                                              // 8 (pit, docs/proposed/bot-rust/pit-jobs.md section 5): a pit job's plan (`pit_plan`) and each unit as a `work` command
+                                              // `pit_unit` with the plan's shared state at its start (accepted cells, tree marks, lake fill, floor pending, wrap-up);
                                               // 7: the reflexes (work/bot/reflex.js): their timers when they fire (`timer` kind sleep with `rx`, also the timers of
                                               // src/skills/inputs.js they await), what they report (`fact` reflex: onEvent's name and detail) and the rules that switch them
                                               // off (`bot` __builderOwns, __noReflexUntil); the operator's journey as a `work` command;
@@ -699,6 +701,53 @@ function hookBuilder() {
         return r;
     };
 }
+/**
+ * FORMAT 8 (pit, docs/proposed/bot-rust/pit-jobs.md section 5): what a replay of one pit unit (pit.js createPitJob's runUnit: runUnit, then unitTidy) needs besides the
+ * packets, the temps registry (`temps`), the bot's rules (`bot` __mineBox) and its nested commands. `pit_plan` (once per job and connection, before its first unit
+ * there): `id` numbers the pit jobs of the process, `box` the box the plan was made from, `ledger` the crew ledger's options, `opts` createPitJob's options as it
+ * reads them (lanes, method, tile, road, plants). Each unit: a command of layer `work` named `pit_unit`, `args` {plan, region, unit: the claim's unit object},
+ * `opts` {st: the plan's shared state at the unit's start (accepted cells, tree marks, failed tree cells, lake fill, floor pending or null, wrapping, clearPlants),
+ * within: the env's `within`}; its result is the unit's. `pit_plan` is info only (rec::follow `info_only`).
+ */
+function hookPit() {
+    const req = (p) => require(path.join(ROOT, p));
+    const pit = req('src/work/jobs/pit.js');
+    const plans = new WeakMap(), sent = new WeakMap();
+    let jobs = 0;
+    const cells = (set) => [...(set || [])].map((k) => String(k).split(',').map(Number));
+    const stOf = (plan) => ({
+        accepted: cells(plan.accepted),
+        trees: [...(plan.trees || new Map())].map(([id, t]) => [id, { busy: !!t.busy, by: t.by || null, done: !!t.done, again: !!t.again, n: t.n || 0, error: t.error || null }]),
+        treeFailed: cells(plan.treeFailed),
+        lakeFilled: cells(plan.lakeFilled),
+        floorPending: plan.floorPending ? cells(plan.floorPending.keys()) : null,
+        wrapping: !!plan.wrapping,
+        clearPlants: !!plan.clearPlants,
+    });
+    const create = pit.createPitJob;
+    pit.createPitJob = function corpusPitJob(box, ledgerOpts = {}, opts = {}) {
+        const job = create.apply(this, arguments);
+        try {
+            const id = ++jobs, o = opts || {};
+            const spec = { box: { x0: box.x0, z0: box.z0, x1: box.x1, z1: box.z1, top: box.top, bottom: box.bottom }, ledger: ledgerOpts || {},
+                opts: { lanes: o.lanes || 0, method: o.method || 'rows', tile: o.tile === undefined ? pit.TILE : o.tile, road: o.road === undefined ? true : !!o.road, plants: !!o.plants } };
+            plans.set(job.plan, { id, spec });
+            const unit = wrapLayer('work', 'pit_unit', job.runUnit, (a) => a[2] && a[2].bot, -1, (a) => ({ plan: id, region: a[0], unit: a[1] }),
+                (a) => ({ st: stOf(job.plan), within: (a[2] && a[2].within) || null }));
+            job.runUnit = function corpusPitUnit(regionId, u, env) {
+                const c = connOf(env && env.bot);
+                if (c && !c.sink.closed) {
+                    try {
+                        let s = sent.get(c); if (!s) sent.set(c, s = new Set());
+                        if (!s.has(id)) { s.add(id); c.ev('pit_plan', `{"e":"pit_plan","t":${now()},"k":${c.k},"id":${id},"box":${enc(spec.box)},"ledger":${enc(spec.ledger)},"opts":${enc(spec.opts)}}`); }
+                    } catch (_) { /* never stop the pit */ }
+                }
+                return unit.apply(this, arguments);
+            };
+        } catch (e) { console.error(`[corpus] pit_plan: ${e.message}`); }
+        return job;
+    };
+}
 const f32b64 = (v) => (v && ArrayBuffer.isView(v) ? { $b: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64') } : v);
 /** A learned policy's decision (layer expert): its inputs and its answer, in the file of the running command's bot (else the process file). Synchronous. */
 function wrapExpert(name, inner, argsOf, resOf) {
@@ -807,6 +856,7 @@ function install({ dir = process.env.CORPUS_DIR || path.join('/out/corpus', proc
     try { hookWalkers(); } catch (e) { console.error(`[corpus] walkers not hooked: ${e.message}`); }
     try { hookWork(); } catch (e) { console.error(`[corpus] work scripts not hooked: ${e.message}`); }
     try { hookBuilder(); } catch (e) { console.error(`[corpus] builder not hooked: ${e.message}`); }
+    try { hookPit(); } catch (e) { console.error(`[corpus] pit not hooked: ${e.message}`); }
     // Math.random: the draws, batched per millisecond (the values are passed through unchanged)
     if (rand) {
         const random = Math.random;
