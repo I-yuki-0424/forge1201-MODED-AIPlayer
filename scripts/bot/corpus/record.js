@@ -625,6 +625,60 @@ function hookWork() {
     const jn = req('src/work/bot/janitor.js');
     jn.maintain = wrapLayer('work', 'maintain', jn.maintain, (a) => a[0] && a[0].bot, -1, (a) => policyOf(a[1]), (a) => ({ sites: sitesOf(a[1] && a[1].sites) }));
 }
+/**
+ * FORMAT 7 (builder, docs/proposed/bot-rust/builder.md): the Litematica station builder's decisions, in the file of the unit's bot. `bplan`: the blueprint and
+ * the options a build job was planned from (once per job and connection, before its first unit there; `id` numbers the jobs of the process, `digest` is a
+ * fingerprint of the plan); `bunit` ph begin / end: a unit run (run.js runUnit), its number, the feet cell, its result; `bstation`: one chooseStation call
+ * of a unit (the cells asked for as plan seqs, from, avoid, skip, plan.lateOk, the reach predicate's answers in the order it was asked, the answer and the
+ * diagnostics). Info only: they write nothing and say nothing about a tick's update (rec::follow `info_only`).
+ */
+function hookBuilder() {
+    const req = (p) => require(path.join(ROOT, p));
+    const { AsyncLocalStorage } = require('async_hooks');
+    const BLD = new AsyncLocalStorage(), specs = new WeakMap(), sent = new WeakMap();
+    let jobs = 0;
+    const build = req('src/work/jobs/build.js'), R = req('src/work/builder/run.js'), St = req('src/work/builder/stations.js'), POLICY = req('src/work/builder/policy.js');
+    const create = build.createBuildJob;
+    build.createBuildJob = function corpusBuildJob(cells, origin, ledgerOpts = {}, planOpts = {}) {
+        const job = create.apply(this, arguments);
+        try {
+            const names = [...new Set(cells.map((c) => String(c.block).replace(/^minecraft:/, '')))];
+            const unknown = typeof planOpts.known === 'function' ? names.filter((b) => !planOpts.known(b)) : [];
+            const p = job.plan, digest = p.list.map((c) => `${c.k}${c.sup || '-'}${c.seed ? 's' : ''}`).join(' ').length + ':' + p.units.length + ':' + p.list.length;
+            specs.set(job.plan, { id: ++jobs, digest, spec: { cells: cells.map((c) => [c.x, c.y, c.z, String(c.block), Object.entries(c.props || {})]), origin, zones: planOpts.zones || 1, mode: planOpts.mode || 'area', window: planOpts.window || 0, groundTop: planOpts.groundTop === undefined ? null : planOpts.groundTop, weights: planOpts.weights === undefined ? POLICY.fromEnv() : planOpts.weights, unknown, units: p.units.map((u) => u.map((c) => c.seq)), sups: p.list.map((c) => c.sup || null) } });
+        } catch (e) { console.error(`[corpus] bplan: ${e.message}`); }
+        return job;
+    };
+    const runUnit = R.runUnit;
+    R.runUnit = function corpusRunUnit(plan, job, regionId, u, env) {
+        const bot = env && env.bot, c = connOf(bot), sp = specs.get(plan);
+        if (!c || c.sink.closed || !sp) return runUnit.apply(this, arguments);
+        try {
+            let s = sent.get(c); if (!s) sent.set(c, s = new Set());
+            if (!s.has(sp.id)) { s.add(sp.id); c.ev('bplan', `{"e":"bplan","t":${now()},"k":${c.k},"id":${sp.id},"digest":${enc(sp.digest)},"spec":${enc(sp.spec)}}`); }
+            const f = env.here();
+            c.ev('bunit', `{"e":"bunit","t":${now()},"k":${c.k},"ph":"begin","plan":${sp.id},"unit":${enc(u && u.unit)},"here":[${f.x},${f.y},${f.z}]}`);
+        } catch (_) { /* never stop the build */ }
+        const end = (r) => { if (c.sink.closed) return; try { c.ev('bunit', `{"e":"bunit","t":${now()},"k":${c.k},"ph":"end","plan":${sp.id},"unit":${enc(u && u.unit)},"r":${encCap(r)}}`); } catch (_) { /* ditto */ } };
+        const p = BLD.run({ conn: c, plan, id: sp.id }, () => runUnit.apply(this, arguments));
+        return p.then((r) => { end(r); return r; }, (e) => { end({ throw: String(e && e.message) }); throw e; });
+    };
+    const choose = St.chooseStation;
+    St.chooseStation = function corpusChoose(view, cells, o = {}) {
+        const x = BLD.getStore();
+        if (!x || x.conn.sink.closed) return choose.apply(this, arguments);
+        const asked = [], reach = o.reach;
+        const o2 = reach ? { ...o, reach: (a, b, d) => { const v = !!reach(a, b, d); asked.push([a, b, d, v]); return v; } } : o;
+        const r = choose.call(this, view, cells, o2);
+        if (o.diag && o2 !== o) Object.assign(o.diag, o2.diag);
+        try {
+            const c = x.conn, out = r && { S: [r.S.x, r.S.y, r.S.z], kind: r.kind, serves: r.serves.map((v) => [v.cell.seq, v.sup, v.temp ? [v.temp.x, v.temp.y, v.temp.z] : null, !!v.jump]), base: r.base ? [r.base.x, r.base.y, r.base.z] : null, bridge: r.bridge ? [r.bridge.g, r.bridge.from.x, r.bridge.from.y, r.bridge.from.z, !!r.bridge.far] : null, score: r.score };
+            const from = o.from || cells[0];
+            c.ev('bstation', `{"e":"bstation","t":${now()},"k":${c.k},"plan":${x.id},"todo":${enc(cells.map((q) => q.seq))},"from":[${from.x},${from.y},${from.z}],"avoid":${enc((o.avoid || []).map((a) => [a.x, a.y, a.z]))},"skip":${enc([...(o.skip || [])])},"lateOk":${enc(x.plan.lateOk === undefined ? null : x.plan.lateOk)},"diag":${o.diag ? 'true' : 'false'},"reach":${reach ? enc(asked) : 'null'},"r":${enc(out)},"dg":${enc(o.diag || null)}}`);
+        } catch (_) { /* never stop the build */ }
+        return r;
+    };
+}
 const f32b64 = (v) => (v && ArrayBuffer.isView(v) ? { $b: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64') } : v);
 /** A learned policy's decision (layer expert): its inputs and its answer, in the file of the running command's bot (else the process file). Synchronous. */
 function wrapExpert(name, inner, argsOf, resOf) {
@@ -732,6 +786,7 @@ function install({ dir = process.env.CORPUS_DIR || path.join('/out/corpus', proc
     try { wrapService(require(path.join(ROOT, 'src/work/service/index.js')).WorkService); } catch (e) { console.error(`[corpus] work service not hooked: ${e.message}`); }
     try { hookWalkers(); } catch (e) { console.error(`[corpus] walkers not hooked: ${e.message}`); }
     try { hookWork(); } catch (e) { console.error(`[corpus] work scripts not hooked: ${e.message}`); }
+    try { hookBuilder(); } catch (e) { console.error(`[corpus] builder not hooked: ${e.message}`); }
     // Math.random: the draws, batched per millisecond (the values are passed through unchanged)
     if (rand) {
         const random = Math.random;
