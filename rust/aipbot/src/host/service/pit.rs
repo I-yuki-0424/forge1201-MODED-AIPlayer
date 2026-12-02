@@ -389,6 +389,9 @@ pub struct Registry {
     pub jobs: Vec<PJob>,
     pub bots: BTreeMap<String, PBot>,
     pub watch_at: f64,
+    /// operator.js `_pollDifficulty` (3 s after the start, then every 120 s): the next poll, the reply awaited
+    pub diff_at: f64,
+    pub diff_rx: Option<std::sync::mpsc::Receiver<super::rcon_link::Reply>>,
 }
 
 impl Registry {
@@ -410,6 +413,17 @@ impl Registry {
 }
 
 const ACTIVE: [&str; 3] = ["running", "paused", "ready"];
+
+/// operator.js `/difficulty is (\w+)/i` over the reply of `difficulty`.
+pub fn difficulty_of(text: &str) -> Option<String> {
+    let low = text.to_ascii_lowercase();
+    let i = low.find("difficulty is ")? + "difficulty is ".len();
+    let w: String = text[i..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    (!w.is_empty()).then_some(w)
+}
 
 /// workers.js RETRIABLE
 fn retriable(s: &Stuck) -> bool {
@@ -1585,6 +1599,29 @@ impl Service {
                     self.pit_maybe_finish(&mut g, &mut p, id, &mut todo);
                 }
             }
+            // the server's difficulty for the walkers' night rule (shelter.js setDifficulty: no shelter on Peaceful), over the host's RCON
+            if let Some(l) = &self.rcon {
+                if p.diff_at == 0.0 {
+                    p.diff_at = now + 3000.0;
+                }
+                if let Some(rx) = &p.diff_rx {
+                    match rx.try_recv() {
+                        Ok(Ok(text)) => {
+                            p.diff_rx = None;
+                            if let Some(d) = difficulty_of(&text) {
+                                crate::nav::shelter::set_difficulty(Some(&d));
+                            }
+                        }
+                        Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            p.diff_rx = None
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    }
+                } else if now >= p.diff_at {
+                    p.diff_at = now + 120000.0;
+                    p.diff_rx = Some(l.command("difficulty"));
+                }
+            }
             if now - p.watch_at >= WATCH_MS {
                 p.watch_at = now;
                 self.pit_watch_waiting(&mut g, &mut p, &mut todo);
@@ -2612,6 +2649,11 @@ mod tests {
             assert_eq!(built_in(n).as_ref(), Some(all.get(n)), "{n}");
         }
         assert_eq!(tool_script_name("pickaxe"), "replace-tool");
+        assert_eq!(
+            difficulty_of("The difficulty is Peaceful").as_deref(),
+            Some("Peaceful")
+        );
+        assert_eq!(difficulty_of("Unknown command"), None);
         assert_eq!(tool_script_name("sword"), "replace-sword");
     }
 
