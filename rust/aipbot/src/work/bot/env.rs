@@ -48,6 +48,8 @@ pub struct Settings {
     pub nav: bool,
     pub stack_jobs: bool,
     pub teleport: String,
+    /// the setting `reflex` (the reflex watcher on)
+    pub reflex: bool,
 }
 
 impl Default for Settings {
@@ -57,6 +59,7 @@ impl Default for Settings {
             nav: true,
             stack_jobs: true,
             teleport: "off".into(),
+            reflex: true,
         }
     }
 }

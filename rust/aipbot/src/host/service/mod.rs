@@ -650,7 +650,17 @@ impl Service {
             ("act", null.clone()),
             ("problem", null.clone()),
             ("inPit", j::b(false)),
-            ("reflex", null.clone()),
+            (
+                "reflex",
+                match (&s.reflex, on) {
+                    (Some((kind, at)), true) if wall() - at < 120000.0 => j::o(vec![
+                        ("kind", j::s(kind)),
+                        ("s", j::n(((wall() - at) / 1000.0).round())),
+                        ("n", j::i(s.reflexes as i64)),
+                    ]),
+                    _ => null.clone(),
+                },
+            ),
             ("moved", null),
         ])
     }
@@ -1524,6 +1534,9 @@ impl Service {
             let mut g = lock(&self.inner);
             let names: Vec<String> = g.bots.keys().cloned().collect();
             for n in &names {
+                if let Some(r) = g.bots.get(n) {
+                    notes.extend(r.ctl.take_notes());
+                }
                 let done = g.bots.get(n).map(|r| r.ctl.take_done()).unwrap_or_default();
                 for (id, o) in done {
                     let script = g
@@ -1685,6 +1698,7 @@ fn work_settings(s: &Json) -> WorkSettings {
         nav: s.get("navigator").str() != Some("legacy"),
         stack_jobs: s.get("stackJobs").bool() == Some(true),
         teleport: s.get("teleport").str().unwrap_or("off").to_string(),
+        reflex: s.get("reflex").bool() != Some(false),
     }
 }
 

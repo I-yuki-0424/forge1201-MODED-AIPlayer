@@ -125,6 +125,7 @@ impl State {
             pack: &self.pack,
             now,
             events: &mut self.events,
+            view: None,
         };
         Some(f(w, &mut cx))
     }

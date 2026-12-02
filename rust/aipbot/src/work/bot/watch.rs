@@ -76,20 +76,45 @@ pub struct Cx<'a> {
     pub now: f64,
     /// `onEvent(name, detail)` in order
     pub events: &'a mut Vec<(String, Json)>,
+    /// tests: the world read instead of the bot's view of the store
+    pub view: Option<TestWorld>,
 }
 
+/// A world a test reads through the reflex (instead of the bot's view of the store).
+pub type TestWorld = std::rc::Rc<dyn Fn() -> Box<dyn aipcore::world::World>>;
+
 impl Cx<'_> {
-    fn kind(&self, x: i32, y: i32, z: i32) -> K {
+    /// world.js `fromBot(bot)` (or the test's world)
+    fn wv<'s>(&'s self) -> Wv<'s> {
         let b: &Bot = self.bot;
-        Wv::of(b, self.rules).kind_at(x, y, z)
+        match &self.view {
+            None => Wv::of(b, self.rules),
+            Some(v) => {
+                let v = v.clone();
+                let st = &b.session.state;
+                let mk: std::rc::Rc<dyn Fn() -> Box<dyn aipcore::world::World + 's> + 's> =
+                    std::rc::Rc::new(move || -> Box<dyn aipcore::world::World + 's> { v() });
+                Wv::over(
+                    mk,
+                    &b.kit.reg,
+                    &b.kit.table,
+                    self.rules,
+                    &st.username,
+                    &dim_of(st.game.dimension.as_deref()),
+                    -64,
+                    384,
+                )
+            }
+        }
+    }
+    fn kind(&self, x: i32, y: i32, z: i32) -> K {
+        self.wv().kind_at(x, y, z)
     }
     fn name(&self, x: i32, y: i32, z: i32) -> Option<String> {
-        let b: &Bot = self.bot;
-        Wv::of(b, self.rules).name_at(x, y, z).map(str::to_string)
+        self.wv().name_at(x, y, z).map(str::to_string)
     }
     fn sid(&self, c: [i32; 3]) -> Option<u32> {
-        let b: &Bot = self.bot;
-        Wv::of(b, self.rules).sid(c[0], c[1], c[2])
+        self.wv().sid(c[0], c[1], c[2])
     }
     fn pos(&self) -> [f64; 3] {
         self.bot.act.body.entity.pos
@@ -132,13 +157,11 @@ impl Cx<'_> {
     }
     /// world.js `kindAt` as a closure for the pure parts
     fn kinds(&self) -> impl FnMut(i32, i32, i32) -> K + '_ {
-        let b: &Bot = self.bot;
-        let mut w = Wv::of(b, self.rules);
+        let mut w = self.wv();
         move |x, y, z| w.kind_at(x, y, z)
     }
     fn names(&self) -> impl FnMut(i32, i32, i32) -> Option<String> + '_ {
-        let b: &Bot = self.bot;
-        let mut w = Wv::of(b, self.rules);
+        let mut w = self.wv();
         move |x, y, z| w.name_at(x, y, z).map(str::to_string)
     }
     /// `bot.blockAt(pos.offset(0, 1.62, 0)).name === 'water'`
@@ -1093,7 +1116,7 @@ impl Suffocate {
 // ---- the watcher -----------------------------------------------------------------------------------------------------------------------
 
 /// reflex.js `attach(bot, {world, enabled, onEvent})`: one per bot.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Watcher {
     /// the running reflex and what it waits for (`st.active` = Some)
     pub run: Option<(Run, Wait)>,
@@ -1119,6 +1142,25 @@ pub struct Watcher {
 }
 
 impl Watcher {
+    /// `attach` before the bot is logged in (bots.js addBot: `hpLast` undefined).
+    pub fn new() -> Watcher {
+        Watcher {
+            run: None,
+            fired: 0,
+            micro_due: false,
+            tick_seen: false,
+            wet: 0,
+            fight_tick: 0,
+            buried: 0,
+            hp_last: None,
+            hurt_at: 0.0,
+            builder_owns: false,
+            no_reflex_until: 0.0,
+            enabled: true,
+            last_fired: None,
+        }
+    }
+
     /// `attach`: `bot.__preempt = false`, `hpLast = bot.health`.
     pub fn attach(bot: &Bot, rules: &Rules) -> Watcher {
         rules.preempt.store(false, Ordering::SeqCst);
@@ -1351,5 +1393,263 @@ impl Watcher {
     /// The reflex's view for the console (`rec.reflex`): kind while one runs.
     pub fn view(&self) -> Option<&'static str> {
         self.kind()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! tests/test_work_reflex_pure.js, the watcher's cases (the JS mocks become a test world read through the reflex and a bot whose
+    //! clock, body and inventory the test moves).
+    use super::*;
+    use crate::bot::{Kit, Options};
+    use crate::client::inv::item::Item;
+    use crate::client::Shared;
+    use crate::data::Registry;
+    use crate::skills::options::Site;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+
+    struct Tw(Rc<dyn Fn(i32, i32, i32) -> Option<u32>>);
+    impl aipcore::world::World for Tw {
+        fn state(&mut self, x: i32, y: i32, z: i32) -> Option<u32> {
+            (self.0)(x, y, z)
+        }
+    }
+    #[derive(Default)]
+    struct Regs(Mutex<Vec<i32>>);
+    impl Site for Regs {
+        fn add_temp(&self, t: Temp) {
+            if let Ok(mut v) = self.0.lock() {
+                v.push(t.cell[1]);
+            }
+        }
+    }
+
+    fn kit() -> Arc<Kit> {
+        Arc::new(Kit::new(Arc::new(Registry::vanilla())).expect("kit"))
+    }
+    fn sid(k: &Kit, n: &str) -> u32 {
+        k.reg.block_by_name(n).map_or(0, |b| b.default_state)
+    }
+    fn bot(k: &Arc<Kit>, items: &[(usize, &str)]) -> Bot {
+        let mut b = Bot::offline(
+            Arc::new(Shared::with_vanilla(k.reg.clone())),
+            k.clone(),
+            1,
+            "p",
+            Options::default(),
+            0.0,
+        );
+        for (slot, n) in items {
+            let id = b.inv.items.id(n).unwrap_or(-1);
+            let it = Item::new(id, 1, &b.inv.items);
+            b.inv.inventory.slots[*slot] = Some(it);
+        }
+        b.inv.quick_bar = Some(0);
+        b.session.state.health = Some(20.0);
+        let e = &mut b.act.body.entity;
+        e.pos = [0.5, 20.0, 0.5];
+        e.on_ground = false;
+        e.vel = [0.0, -0.8, 0.0];
+        b
+    }
+    fn world(f: impl Fn(i32, i32, i32) -> Option<u32> + 'static) -> TestWorld {
+        let f: Rc<dyn Fn(i32, i32, i32) -> Option<u32>> = Rc::new(f);
+        Rc::new(move || Box::new(Tw(f.clone())) as Box<dyn aipcore::world::World>)
+    }
+    /// One moment of the watcher: `tick` (a physicsTick: the listener, then the checkpoint after the update) or not (a pass: what came due).
+    fn step(
+        w: &mut Watcher,
+        b: &mut Bot,
+        r: &Rules,
+        v: &TestWorld,
+        now: f64,
+        tick: bool,
+        ev: &mut Vec<(String, Json)>,
+    ) {
+        let pack = Pack::default();
+        let mut cx = Cx {
+            bot: b,
+            rules: r,
+            pack: &pack,
+            now,
+            events: ev,
+            view: Some(v.clone()),
+        };
+        if tick {
+            w.tick(&mut cx);
+            w.checkpoint(&mut cx);
+        }
+        w.after(&mut cx);
+    }
+
+    #[test]
+    fn a_fall_fires_once_stops_the_task_and_lets_go() {
+        let k = kit();
+        let (stone, air) = (sid(&k, "stone"), sid(&k, "air"));
+        let floor = |f: i32| world(move |_, y, _| Some(if y <= f { stone } else { air }));
+        let r = Rules::default();
+        let mut b = bot(&k, &[(36, "water_bucket")]);
+        let mut w = Watcher::new();
+        let mut ev = Vec::new();
+        let v = floor(0);
+        step(&mut w, &mut b, &r, &v, 1000.0, true, &mut ev);
+        assert!(r.preempted(), "the task is stopped");
+        assert_eq!(w.fired, 1);
+        step(&mut w, &mut b, &r, &v, 1050.0, true, &mut ev);
+        assert_eq!(w.fired, 1, "once");
+        // down to 3 blocks over the floor: the water goes down (use_item), once
+        b.act.body.entity.pos[1] = 3.0;
+        b.out.clear();
+        let mut t = 1050.0;
+        for _ in 0..4 {
+            t += 25.0;
+            step(&mut w, &mut b, &r, &v, t, false, &mut ev);
+        }
+        let used = b
+            .out
+            .iter()
+            .filter(|p| matches!(p, crate::proto::v767::play_s::Packet::UseItem(_)))
+            .count();
+        assert_eq!(used, 1, "water put down near the ground");
+        b.act.body.entity.on_ground = true;
+        for _ in 0..60 {
+            t += 25.0;
+            step(&mut w, &mut b, &r, &v, t, false, &mut ev);
+        }
+        assert!(!r.preempted() && !w.active(), "let go");
+        let names: Vec<&str> = ev.iter().map(|e| e.0.as_str()).collect();
+        assert_eq!(names, ["reflex", "reflex_end"]);
+        // negative controls
+        let cases: [(&str, i32, bool, bool, f64); 4] = [
+            ("a fall of 2 blocks is not worth it", 18, false, true, -0.8),
+            ("water breaks the fall", 0, true, true, -0.8),
+            ("switched off", 0, false, false, -0.8),
+            ("a jump or a step down is not a fall", 0, false, true, -0.1),
+        ];
+        for (why, f, water, on, vy) in cases {
+            let r = Rules::default();
+            let mut b = bot(&k, &[(36, "water_bucket")]);
+            b.act.body.entity.in_water = water;
+            b.act.body.entity.vel[1] = vy;
+            let mut w = Watcher::new();
+            w.enabled = on;
+            step(&mut w, &mut b, &r, &floor(f), 1000.0, true, &mut Vec::new());
+            assert_eq!(w.fired, 0, "{why}");
+        }
+    }
+
+    #[test]
+    fn a_fall_without_a_bucket_puts_one_block_the_server_confirms() {
+        let k = kit();
+        let (stone, air) = (sid(&k, "stone"), sid(&k, "air"));
+        let run = |confirm: bool| -> Vec<i32> {
+            let solid: Rc<RefCell<Vec<i32>>> = Rc::default();
+            let s2 = solid.clone();
+            let kind = move |x: i32, y: i32, z: i32| {
+                x != 0 || z != 0 || y <= -40 || s2.borrow().contains(&y)
+            };
+            let k2 = kind.clone();
+            let v = world(move |x, y, z| Some(if k2(x, y, z) { stone } else { air }));
+            let regs = Arc::new(Regs::default());
+            let r = Rules {
+                temps: true,
+                site: regs.clone(),
+                ..Rules::default()
+            };
+            let mut b = bot(&k, &[(36, "cobblestone")]);
+            b.act.body.entity.vel[1] = -1.5;
+            let mut w = Watcher::new();
+            let mut ev = Vec::new();
+            let mut t = 1000.0;
+            let mut placed = 0;
+            for i in 0..75 {
+                // the body falls half a block every 20 ms onto the first solid cell under it; a tick every 60 ms
+                let e = &mut b.act.body.entity;
+                if !e.on_ground {
+                    let below = e.pos[1].floor() as i32 - 1;
+                    if kind(0, below, 0) && e.pos[1] - f64::from(below + 1) < 0.5 {
+                        e.pos[1] = f64::from(below + 1);
+                        e.on_ground = true;
+                    } else {
+                        e.pos[1] -= 0.5;
+                    }
+                }
+                step(&mut w, &mut b, &r, &v, t, i % 3 == 0, &mut ev);
+                // the server: a use against a wall puts the block into the cell asked for (the last one registered)
+                let got: Vec<i32> = regs.0.lock().map(|v| v.clone()).unwrap_or_default();
+                if confirm && got.len() > placed {
+                    placed = got.len();
+                    if let Some(y) = got.last() {
+                        solid.borrow_mut().push(*y);
+                    }
+                }
+                t += 20.0;
+            }
+            let got: Vec<i32> = regs.0.lock().map(|v| v.clone()).unwrap_or_default();
+            got
+        };
+        let a = run(true);
+        assert_eq!(a.len(), 1, "one block for the catch ({a:?})");
+        let n = run(false);
+        assert!(
+            n.len() > 1,
+            "negative control: without an answer it tries again lower ({n:?})"
+        );
+    }
+
+    #[test]
+    fn buried_fires_after_three_ticks_never_for_air_a_fixture_or_a_slab() {
+        let k = kit();
+        let (stone, air) = (sid(&k, "stone"), sid(&k, "air"));
+        for (head, fires) in [
+            ("gravel", true),
+            ("air", false),
+            ("chest", false),
+            ("oak_slab", false),
+        ] {
+            let h = sid(&k, head);
+            let v = world(move |_, y, _| {
+                Some(if y <= 19 {
+                    stone
+                } else if y == 21 {
+                    h
+                } else {
+                    air
+                })
+            });
+            let r = Rules::default();
+            let mut b = bot(&k, &[]);
+            let e = &mut b.act.body.entity;
+            e.on_ground = true;
+            e.vel = [0.0; 3];
+            let mut w = Watcher::new();
+            let mut ev = Vec::new();
+            for i in 0..5 {
+                let t = 1000.0 + 50.0 * f64::from(i);
+                step(&mut w, &mut b, &r, &v, t, true, &mut ev);
+                if i < 2 {
+                    assert_eq!(w.fired, 0, "{head}: not on the first ticks");
+                }
+            }
+            assert_eq!(w.fired > 0, fires, "{head}");
+            if fires {
+                assert_eq!(w.kind(), Some("suffocate"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_runner_sees_the_preempt_on_every_copy_of_the_rules() {
+        // the runner's check (skills/runner.rs `tick`) reads this flag
+        let r = Rules::default();
+        let k = kit();
+        let b = bot(&k, &[]);
+        r.preempt.store(true, Ordering::SeqCst);
+        let _w = Watcher::attach(&b, &r);
+        assert!(!r.preempted(), "attach lets go");
+        r.preempt.store(true, Ordering::SeqCst);
+        assert!(r.clone().preempted(), "every copy of the rules sees it");
     }
 }
