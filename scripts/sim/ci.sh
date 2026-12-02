@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/sim/ci.sh [REF=origin/main] [TESTS="tags place_a ..."] [CI_ENV="CORE_RUST=1 ..."] [LABEL=word] [NAME=..] [WHY=commit|nightly|manual] [JOBS=3] [SIM_SPEED=20] [SIM_PACE=follow|speed] [RECORD=1]
+# scripts/sim/ci.sh [REF=origin/main] [TESTS="tags place_a ..."] [NODE_MODULES=a checkout's node_modules (a worktree has none)] [CI_ENV="CORE_RUST=1 ..."] [LABEL=word] [NAME=..] [WHY=commit|nightly|manual] [JOBS=3] [SIM_SPEED=20] [SIM_PACE=follow|speed] [RECORD=1]
 # The regression suite of scripts/ci/plan.txt on the Rust server instead of test world 9 (TASK-20261130-085, docs/proposed/SIM-SERVER-v1.md): every test on its fixed seed's
 # pristine region files (scripts/sim/regions.sh caches them in /mnt/data/forgeaip-play/sim/worlds/<seed>/), the real bot code on the packet front end (scripts/sim/front.js ->
 # forgeaip-sim serve), JOBS tests at a time on one core each, graded by the tests themselves through the server's own RCON answers. Output in the CI-v1 format, in its own history
@@ -65,7 +65,7 @@ one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its 
   fi
   local a; for a in $CI_ENV "$@"; do env+=(-e "$a"); done
   timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "sim-ci-$ID-$name" --network none --cpus 1 --memory 2g "${xh[@]}" \
-    -v "$SRC":/app:ro -v "$HERE/node_modules":/app/node_modules:ro -v "$w":/world:ro -v "$OUTROOT":/out -w /app "${env[@]}" \
+    -v "$SRC":/app:ro -v "${NODE_MODULES:-$HERE/node_modules}":/app/node_modules:ro -v "$w":/world:ro -v "$OUTROOT":/out -w /app "${env[@]}" \
     "$NODE_IMG" "${cmd[@]}" > "$OUT/$name-fixed.log" 2>&1; local rc=$?
   docker kill "sim-ci-$ID-$name" >/dev/null 2>&1
   echo "ran $name fixed $seed $(( $(date +%s) - t0 )) $rc $SPEED" >>"$OUT/tests.txt"
