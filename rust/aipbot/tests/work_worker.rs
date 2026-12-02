@@ -35,7 +35,7 @@ impl Ledger for L {
     fn lease_ms(&self) -> f64 {
         30000.0
     }
-    fn claim(&mut self, _id: &str, _pos: [f64; 2], _now: f64, _batch: usize) -> Option<Claim> {
+    fn claim(&mut self, _id: &str, _pos: [f64; 2], _now: f64, _batch: f64) -> Option<Claim> {
         if self.pending.is_empty() {
             return None;
         }
@@ -43,6 +43,7 @@ impl Ledger for L {
         self.leased.push(u);
         Some(Claim {
             region: j::s("r0"),
+            meta: Json::Null,
             role: Json::Null,
             units: vec![Unit {
                 unit: u,

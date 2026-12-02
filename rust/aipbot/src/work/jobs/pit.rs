@@ -875,47 +875,56 @@ pub fn audit(
 }
 
 /// The plan as JSON (the L3 fixtures' shape): {box, layers, lanes, method, regions: [{id, anchor, layers, rows, meta}], road: [[x, z, keepTo]]}.
-pub fn plan_json(p: &Plan) -> Json {
-    let meta = |m: &Meta| {
-        let mut v = vec![
-            ("x0", j::i(m.r.x0.into())),
-            ("x1", j::i(m.r.x1.into())),
-            ("z0", j::i(m.r.z0.into())),
-            ("z1", j::i(m.r.z1.into())),
-            ("top", j::i(m.top.into())),
-            ("bottom", j::i(m.bottom.into())),
-        ];
-        match m.method {
-            Method::Rows => {}
-            Method::Expert => {
-                v.push(("method", j::s("expert")));
-                v.push(("band", j::i(m.band.into())));
-            }
-            Method::Sweep => {
-                v.push(("method", j::s("sweep")));
-                v.push(("tile", j::i(m.tile.into())));
-                v.push((
-                    "stations",
-                    j::a(
-                        m.stations
-                            .iter()
-                            .map(|s| {
-                                j::o(vec![
-                                    ("x", j::i(s.x.into())),
-                                    ("z", j::i(s.z.into())),
-                                    ("x0", j::i(s.r.x0.into())),
-                                    ("x1", j::i(s.r.x1.into())),
-                                    ("z0", j::i(s.r.z0.into())),
-                                    ("z1", j::i(s.r.z1.into())),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ));
-            }
+/// A region's meta as the JS object (the plan's `meta`: x0 x1 z0 z1 top bottom, and method / band or method / tile / stations).
+pub fn meta_json(m: &Meta) -> Json {
+    let mut v = vec![
+        ("x0", j::i(m.r.x0.into())),
+        ("x1", j::i(m.r.x1.into())),
+        ("z0", j::i(m.r.z0.into())),
+        ("z1", j::i(m.r.z1.into())),
+        ("top", j::i(m.top.into())),
+        ("bottom", j::i(m.bottom.into())),
+    ];
+    match m.method {
+        Method::Rows => {}
+        Method::Expert => {
+            v.push(("method", j::s("expert")));
+            v.push(("band", j::i(m.band.into())));
         }
-        j::o(v)
-    };
+        Method::Sweep => {
+            v.push(("method", j::s("sweep")));
+            v.push(("tile", j::i(m.tile.into())));
+            v.push((
+                "stations",
+                j::a(
+                    m.stations
+                        .iter()
+                        .map(|s| {
+                            j::o(vec![
+                                ("x", j::i(s.x.into())),
+                                ("z", j::i(s.z.into())),
+                                ("x0", j::i(s.r.x0.into())),
+                                ("x1", j::i(s.r.x1.into())),
+                                ("z0", j::i(s.r.z0.into())),
+                                ("z1", j::i(s.r.z1.into())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ));
+        }
+    }
+    j::o(v)
+}
+
+impl crate::work::bot::worker::MetaJson for Meta {
+    fn meta_json(&self) -> Json {
+        meta_json(self)
+    }
+}
+
+pub fn plan_json(p: &Plan) -> Json {
+    let meta = meta_json;
     j::o(vec![
         ("box", p.box_.to_json()),
         ("layers", j::i(p.layers)),
