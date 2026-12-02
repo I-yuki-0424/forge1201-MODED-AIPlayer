@@ -13,6 +13,7 @@
 pub mod brain;
 pub mod clock;
 pub mod proto;
+pub mod rcon_link;
 pub mod socket;
 pub mod state;
 
@@ -52,6 +53,8 @@ pub struct Config {
     pub workers: usize,
     /// how often bot views are pushed (ms): the second part of the mirror's staleness bound
     pub view_ms: u64,
+    /// the game server's RCON, host:port (`--rcon`; the password from AIPBOT_RCON_PASSWORD): the work env's server moves and clears
+    pub rcon: Option<(String, u16)>,
 }
 
 fn host_ok(h: &str) -> bool {
@@ -62,7 +65,7 @@ fn host_ok(h: &str) -> bool {
 }
 
 impl Config {
-    /// `--socket P --data D --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N]`
+    /// `--socket P --data D --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N] [--rcon host:port]`
     pub fn from_args(a: &[String]) -> Result<Config, String> {
         let mut c = Config {
             socket: PathBuf::new(),
@@ -72,6 +75,7 @@ impl Config {
             reconnect_ms: 3000.0,
             workers: 1,
             view_ms: 100,
+            rcon: None,
         };
         let mut i = 0;
         while i < a.len() {
@@ -98,6 +102,13 @@ impl Config {
                 "--reconnect-ms" => c.reconnect_ms = num(100, 60000)? as f64,
                 "--workers" => c.workers = num(1, 16)? as usize,
                 "--view-ms" => c.view_ms = num(20, 2000)?,
+                "--rcon" => {
+                    let (h, p) = v.rsplit_once(':').ok_or("--rcon host:port")?;
+                    match p.parse::<u16>() {
+                        Ok(p) if host_ok(h) && p > 0 => c.rcon = Some((h.to_string(), p)),
+                        _ => return Err("--rcon host:port".into()),
+                    }
+                }
                 o => return Err(format!("unknown option {o}")),
             }
             i += 2;
@@ -174,6 +185,8 @@ pub struct Service {
     /// the harness clock's grant (sim serve --pace follow)
     pub gate: clock::Gate,
     started: Instant,
+    /// the RCON link (`--rcon` with AIPBOT_RCON_PASSWORD set)
+    rcon: Option<Arc<rcon_link::RconLink>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -230,6 +243,19 @@ impl Service {
 
     /// The service over a given scheduler (host::sim hands it one whose bots it drives in lockstep with the simulated server).
     pub fn with_host(cfg: Config, host: Host) -> Result<Arc<Service>, String> {
+        // the password from the environment only (remote.js sets AIPBOT_RCON_PASSWORD; a harness container has RCON_PASSWORD)
+        let pw = std::env::var("AIPBOT_RCON_PASSWORD")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .or_else(|| {
+                std::env::var("RCON_PASSWORD")
+                    .ok()
+                    .filter(|p| !p.is_empty())
+            });
+        let rcon = match (&cfg.rcon, pw) {
+            (Some((h, p)), Some(pw)) => Some(Arc::new(rcon_link::RconLink::new(h.clone(), *p, pw))),
+            _ => None,
+        };
         let reg = Arc::new(Registry::try_vanilla()?);
         let kit = Arc::new(Kit::new(reg.clone())?);
         let shared = Arc::new(Shared::with_vanilla(reg));
@@ -332,6 +358,7 @@ impl Service {
             stopping: AtomicBool::new(false),
             gate: clock::Gate::default(),
             started: t0,
+            rcon,
         }))
     }
 
@@ -434,6 +461,14 @@ impl Service {
             work: self.work.clone(),
             ws: self.ws.clone(),
             per_bot,
+            rcon: self
+                .rcon
+                .clone()
+                .map(|l| Arc::new(move |c: &str| l.command(c)) as crate::work::bot::env::Rcon),
+            moved: {
+                let c = ctl.clone();
+                Some(Arc::new(move |m: Json| c.moved(m)) as crate::work::bot::env::Moved)
+            },
         };
         {
             let mut ro = lock(&self.roster);
@@ -659,7 +694,17 @@ impl Service {
             ("act", null.clone()),
             ("problem", null.clone()),
             ("inPit", j::b(false)),
-            ("reflex", null.clone()),
+            (
+                "reflex",
+                match (&s.reflex, on) {
+                    (Some((kind, at)), true) if wall() - at < 120000.0 => j::o(vec![
+                        ("kind", j::s(kind)),
+                        ("s", j::n(((wall() - at) / 1000.0).round())),
+                        ("n", j::i(s.reflexes as i64)),
+                    ]),
+                    _ => null.clone(),
+                },
+            ),
             ("moved", null),
         ])
     }
@@ -683,7 +728,7 @@ impl Service {
                 ]),
             ),
             ("settings", g.settings.clone()),
-            ("rcon", j::b(false)),
+            ("rcon", j::b(self.rcon.is_some())),
             (
                 "temps",
                 Json::Obj(
@@ -761,11 +806,28 @@ impl Service {
         let ported = crate::skills::COMMANDS.contains(&command)
             || command == "stop"
             || OPS.contains(&command);
-        if !ported || (command == "move_to" && args.has("dim")) {
+        if !ported {
             return Err(Error::new(
                 "not_ported",
                 format!("command {command} is not ported to BOT_RUNTIME=rust (the work layer: src/work/service/commands.js)"),
             ));
+        }
+        if command == "journey" {
+            crate::work::bot::journey::check_args(&args).map_err(Error::invalid)?;
+        }
+        if command == "set_spawn" {
+            crate::work::bot::bed::check_args(&args).map_err(Error::invalid)?;
+        }
+        if command == "gather" || command == "obtain" {
+            crate::work::jobs::gather::check_args(command, &args).map_err(Error::invalid)?;
+        }
+        if command == "move_to" && !args.get("dim").absent() {
+            let ok = crate::work::world::dimensions::is_dim(args.get("dim").str());
+            if !ok {
+                return Err(Error::invalid(
+                    "dim: overworld, nether, end, or a dimension id such as twilightforest:twilight_forest",
+                ));
+            }
         }
         let (args, via) = self.link(command, args)?;
         let raw = {
@@ -824,12 +886,22 @@ impl Service {
                 "deposit" | "withdraw" => ["x", "y", "z"]
                     .iter()
                     .all(|k| args.get(k).num().is_some_and(|v| v.fract() == 0.0)),
-                "build_bridge" | "surface" => true,
+                "build_bridge" | "surface" | "journey" | "gather" | "obtain" | "set_spawn" => true,
                 _ => false,
             };
             let skills_cmd = crate::skills::COMMANDS.contains(&command);
+            // the operator's `dim` of move_to is the work env's (commands.js: another dimension -> journey, the same one -> dropped)
+            let checked = if command == "move_to" && !args.get("dim").absent() {
+                j::o(vec![
+                    ("x", args.get("x").clone()),
+                    ("y", args.get("y").clone()),
+                    ("z", args.get("z").clone()),
+                ])
+            } else {
+                args.clone()
+            };
             if let Some(f) = skills_cmd
-                .then(|| crate::skills::validate_args(command, &args).err())
+                .then(|| crate::skills::validate_args(command, &checked).err())
                 .flatten()
             {
                 let why = f
@@ -1538,6 +1610,15 @@ impl Service {
             let mut g = lock(&self.inner);
             let names: Vec<String> = g.bots.keys().cloned().collect();
             for n in &names {
+                if let Some(r) = g.bots.get(n) {
+                    notes.extend(r.ctl.take_notes());
+                    for m in r.ctl.take_moves() {
+                        events.push(proto::event(
+                            "moved",
+                            j::o(vec![("name", j::s(n)), ("m", m)]),
+                        ));
+                    }
+                }
                 let done = g.bots.get(n).map(|r| r.ctl.take_done()).unwrap_or_default();
                 for (id, o) in done {
                     let script = g
@@ -1699,6 +1780,7 @@ fn work_settings(s: &Json) -> WorkSettings {
         nav: s.get("navigator").str() != Some("legacy"),
         stack_jobs: s.get("stackJobs").bool() == Some(true),
         teleport: s.get("teleport").str().unwrap_or("off").to_string(),
+        reflex: s.get("reflex").bool() != Some(false),
     }
 }
 
@@ -1728,7 +1810,7 @@ pub fn serve(a: &[String]) -> i32 {
     let cfg = match Config::from_args(a) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("aipbot serve: {e}\nusage: aipbot serve --socket PATH --data DIR --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N]");
+            eprintln!("aipbot serve: {e}\nusage: aipbot serve --socket PATH --data DIR --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N] [--rcon host:port (password: AIPBOT_RCON_PASSWORD)]");
             return 2;
         }
     };
