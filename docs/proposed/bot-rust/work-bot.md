@@ -190,3 +190,63 @@ default and is ported), travel.js `digOut` (the router's escape staircase after 
 bedrock.js, bed.js (set_spawn), portal.js / route.js's walking (journey), enddump.js, drops.js, trade.js, jobs/gather.js (a script's `gather`,
 obtain), the RCON paths (lift by server move, rejoin, discard's `clear`), the problem log, the brain trace.
 
+
+## 8. Part 3: reflexes, RCON, journey, gather / obtain, set_spawn, the worker loop (2026-12-02)
+
+### 8.1 Files
+
+| Rust | Port of | What |
+| :-- | :-- | :-- |
+| `work/bot/watch.rs` | reflex.js `attach` | `Watcher` (the physicsTick check: fall, breath, buried, lava, fight; counters `wet`, `buried`, `fightTick`; `hurtAt` from the health readings) and `Run` (each reflex a state machine whose `Wait`s are the JS awaits: `Micro` = the microtask checkpoint, `Sleep` = a `setTimeout`, `Tick` = inputs.js `tick`, `Dig` = `bot.dig`) |
+| `work/bot/l4_reflex.rs` | | the reflex L4: rec::follow over a whole file with the reflexes' inputs taken out and produced by the Rust watcher (fire tick, kind, letting go, packets, state; FORMAT 7: timers, onEvent records) |
+| `host/service/rcon_link.rs` | (service RCON) | the host's RCON: one `rl::rcon` connection on its own thread, closed command forms (`allowed`), password from `AIPBOT_RCON_PASSWORD` / `RCON_PASSWORD` |
+| `work/bot/journey.rs` | commands.js `_journey`, `_serverJump`; portal.js; env.js `walkInto` | the operator's journey (route.js steps, travel, climb, cross), the server jump, `cross` / `leave` / `beside` |
+| `work/jobs/gather.rs` | jobs/gather.js | `resolve`, `find`, `digPath`, `withHeadroom`, `workable`, `survey`, `gather` (`Via`: the operator's, a script's, obtain's) |
+| `work/bot/bed.rs` | bed.js | `set_spawn` (the line at the bed, the touch, wake, the server's spawn point) |
+| `work/bot/guard.rs` | guard.js | `Guard`, `threat`, `defend` |
+| `work/bot/worker.rs` | worker.js | `run_worker` over `Ledger` and `Job` (the crew ledger and the jobs: the next port), `Heart` (the lease heartbeat the driver pulses) |
+| `work/bot/travel.rs` | travel.js `digOut`, `hasExit`, `top` | the router's escape staircase |
+| `work/bot/drops.rs` | drops.js | `items` |
+| env.rs (additions) | env.js | `lift` / `back` / `goBack` / `rejoin` with RCON, `discard` (makeClear), `resumable`, `inWater`, Goals for stack::obtain (obtain over the work env), `Deps::obtain` |
+
+Host: `SvcBrain` runs the watcher as the first physicsTick listener and its checkpoint, timers and digs in `after` before the command
+resumes; the setting `reflex`; reflex notes and the bot view's `reflex`; `bot.__lastReflex` and guard.js's health readings per bot
+(`PerBot`); every task searches one slice per pass (`Slices::Live`). The service: `--rcon host:port` (remote.js passes it, the password in
+the child's environment only), the `moved` event (remote.js `_moved`); the operator's `journey`, `move_to` with `dim`, `gather`, `obtain`,
+`set_spawn` (closed argument checks as commands.js `_checkArgs`). `aipbot sim serve` gives the host its RCON too.
+
+### 8.2 Parity
+
+- **Reflex L4** (`scripts/bot/work_reflex_l4.sh`, `tests/work_reflex_l4.rs`). FORMAT 7 (corpus-pending/work3: move_a 1104, move_b 1033):
+  **28 of 28 reflex windows exact** (fight 11/11, breath 3/3, fall 14/14), 56 of 56 onEvent records equal, 0 false fires, every packet and
+  tick state equal in the windows (rec::follow's checks). FORMAT 5/6 (the shared corpus and corpus-pending/per-slice): every fire tick
+  and kind exact, 0 false fires; falls 145/145 exact; the 40 fights and breaths exact up to their first sleep (their later part has no
+  recorded timers: `untimed`). Reports /mnt/data/forgeaip-play/tmp/work_reflex_l4-a05f-w3d.txt, -2.txt, -3.txt.
+- **journey L4** (`work_bot_l4`, FORMAT 7 move_a 1104): **4/4 exact**, 27 048 packets (its walks applied as recorded and compared as
+  children, nav L4 checks them).
+- **L3** (`tests/work3_l3.rs`, fixtures of `scripts/bot/work3_fixtures.js`): 20 278 of 20 278 equal (reflex `dropBelow` / `escapeCell`,
+  gather `digPath` / `withHeadroom`, portal `beside` on 150 generated worlds). It found `Math.hypot`: the work layer used the libm hypot,
+  which differs from V8's in the last bit (escapeCell's distances); `work::js::hypot2` and every `.hypot(` of the work layer now use
+  aipcore's V8 form.
+- **act L2 on corpus-1202-0921-move_a** (corpus-pending/per-slice): 4 files, 25 568 packets, 0 mismatches. The reported MvS8 k 4752
+  `position_look` was the replay's: a reflex's forced look inside the tick's listeners, the update alone sending nothing, was put after
+  the update. The replays (rec::follow `hold`, act_l2's lookahead) now place such an input before the update when the update's packet
+  follows it in the recording. The host itself runs the listener before the update (`Brain::tick`), as mineflayer.
+- **Unit**: the watcher (test_work_reflex_pure.js's cases), RCON forms and `--rcon`, the clear reply, guard, gather, bed, the worker loop
+  over a scripted ledger and job (`tests/work_worker.rs`: units done and the end pass, a retried unit, wrong dimension, a missing tool
+  without a script, twelve failures, a cancel), host_service (journey / move_to dim / gather ported; trades not).
+
+### 8.3 A/B
+
+See the final report of this part (BOT-RUST-v1 section 8 has the plan); results are filled in 8.5.
+
+### 8.4 Not ported (with the reason)
+
+| JS | Why |
+| :-- | :-- |
+| water.js (the rescue), exit.js (leave_pit, inPit), enddump.js | they read the pit (jobs/pit.js `orderFill`, `sealItem`, `lineCells`) and the job's box: the pit port's |
+| moves.js `cleanTemp`, env.js `takeCancelCause` | the worker's per-unit cleanup and the unit event's cause: with the jobs |
+| the problem log live (problems.js record/glow), the brain trace (src/debug/brain.js) | fed by the worker's unit failures and the router's / experts' hooks: with the jobs and the console deployment |
+| trade.js, bedrock.js | WIP in the JS (owner-marked experimental); `trades`, `trade`, `break_bedrock` answer `not_ported` |
+| voidnav.js, the learned walk as travel, the chunk router, travel.js legs | navigator `legacy` only (NAV is the default and ported) |
+| bed.js's mineflayer `activateBlock`, reflex.js's `placeBlock` path | NATIVE_INPUTS is on for Fabric 1.21.1: the body's use button is the path |
