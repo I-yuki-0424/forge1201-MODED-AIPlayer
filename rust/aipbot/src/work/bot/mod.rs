@@ -13,6 +13,7 @@ pub mod escape;
 pub mod force;
 pub mod janitor;
 pub mod l4;
+pub mod l4_reflex;
 pub mod l4_work;
 pub mod moves;
 pub mod problems;
@@ -23,6 +24,7 @@ pub mod route;
 pub mod script;
 pub mod upkeep;
 pub mod v8sort;
+pub mod watch;
 
 use crate::bot::Bot;
 use crate::work::tempblocks::TempBlocks;
