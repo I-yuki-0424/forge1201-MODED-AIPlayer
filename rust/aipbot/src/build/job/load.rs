@@ -17,8 +17,60 @@ pub struct Loaded {
     pub ignored: Vec<String>,
 }
 
-/// The JS fields with no Rust counterpart that do not change a decision (or are rebuilt from the others).
-const KNOWN_IGNORED: [&str; 3] = ["noPath", "lit", "dims"];
+/// The JS fields with no Rust job field that job.js never reads: its own unused ones (noPath, lit), the drive's (drive.js keeps its
+/// bookkeeping on the job object; the port keeps it in `drive::DriveShared`) and the recorder's claim counter.
+const KNOWN_IGNORED: &[&str] = &[
+    "noPath",
+    "lit",
+    "dims",
+    "progressAt",
+    "supplyTried",
+    "supplyReading",
+    "packs",
+    "anchorTry",
+    "anchorBusy",
+    "anchorFails",
+    "gate",
+    "groundAt",
+    "guardStops",
+    "guardMin",
+    "matAt",
+    "stockAt",
+    "lastTrip",
+    "spotRes",
+    "outOf",
+    "inPit",
+    "_machineSeen",
+    "bedAt",
+    "bedFails",
+    "bedLog",
+    "spawnSet",
+    "claimWhy",
+    "claimWhyAt",
+    "claimTasks",
+    "claimTasksN",
+    "depot",
+    "clearLog",
+    "contentsLog",
+    "drops",
+    "edgeAt",
+    "fullLog",
+    "groundLog",
+    "handAt",
+    "leftLog",
+    "noFetchAt",
+    "noItem",
+    "pocketBack",
+    "quarryAt",
+    "rechargeAt",
+    "repacking",
+    "sites",
+    "surfAt",
+    "told",
+    "tossAt",
+    "unreg",
+    "__crewN",
+];
 
 fn num(v: &Json) -> Option<f64> {
     match v {
@@ -100,7 +152,13 @@ fn plain(v: &Json) -> Json {
             if !v.get("$s").is_null() {
                 return Json::Arr(members(v).iter().map(plain).collect());
             }
-            Json::Obj(o.iter().map(|(k, x)| (k.clone(), plain(x))).collect())
+            // (a key whose value is undefined: JSON.stringify leaves it out, as the JS's state line does)
+            Json::Obj(
+                o.iter()
+                    .filter(|(_, x)| !(matches!(x, Json::Obj(_)) && !x.get("$u").is_null()))
+                    .map(|(k, x)| (k.clone(), plain(x)))
+                    .collect(),
+            )
         }
         Json::Arr(a) => Json::Arr(a.iter().map(plain).collect()),
         _ => v.clone(),
@@ -759,6 +817,19 @@ impl BuildJob {
         job.f.anchor_at = cell(g("anchorAt"));
         let _ = (g("depot"), g("sites"));
         ledger_into(&mut job.f.ledger, d.get("ledger"));
+        // the machines' 5 s answers live on the target (machine.js m.at / m.left): the dump's, the others forgotten
+        let mc = g("machineCache");
+        let m = machine::machines(&t);
+        for mm in &m.machines {
+            mm.set_cache(None);
+        }
+        for e in mc.items() {
+            if let (Some(p), Some(at)) = (num(e.at(0)), num(e.at(1))) {
+                if let Some(&mi) = m.gate.get(&(p as usize)) {
+                    m.machines[mi].set_cache(Some((at, truthy(e.at(2)))));
+                }
+            }
+        }
         if let Json::Obj(o) = j {
             for (k, _) in o {
                 if !seen.contains(k.as_str()) && !KNOWN_IGNORED.contains(&k.as_str()) {

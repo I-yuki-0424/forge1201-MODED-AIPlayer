@@ -59,6 +59,9 @@ function dump(job) {
         if (k === '_ign') { const g = job._ign; out._ign = g ? { same: g.b === job.buckets, l: g.l.map((t) => ({ $t: tid(t) })) } : null; continue; }
         out[k] = enc(job[k], 1);
     }
+    // machine.js keeps each machine's "cells still open" answer on the TARGET for 5 s (m.at, m.left): the job's readiness reads it
+    const M = job.t && job.t._machines;
+    out.machineCache = M ? [...M.gate].filter(([, m]) => m.at !== undefined).map(([p, m]) => [p, num(m.at), !!m.left]) : null;
     const L = job.ledger, led = {};
     for (const k of Object.keys(L)) if (k !== 'now') led[k] = enc(L[k], 1);
     return { v: 1, tasks, job: out, ledger: led };

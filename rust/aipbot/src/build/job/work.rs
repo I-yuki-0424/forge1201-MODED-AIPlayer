@@ -798,11 +798,16 @@ impl BuildJob {
 
     /// `avoided(name, f)` (an expired mark is dropped).
     pub fn avoided(&mut self, name: &str, f: Cell) -> bool {
-        let now = self.ms();
-        let Some(s) = self.bad.get_mut(&name.to_string()) else {
+        // (the clock is read only when there is a mark, as the JS reads Date.now(): the crew L4 replays the JS's reads in order)
+        let Some(t) = self
+            .bad
+            .get(&name.to_string())
+            .and_then(|s| s.get(&f).copied())
+        else {
             return false;
         };
-        let Some(t) = s.get(&f).copied() else {
+        let now = self.ms();
+        let Some(s) = self.bad.get_mut(&name.to_string()) else {
             return false;
         };
         if t < now {

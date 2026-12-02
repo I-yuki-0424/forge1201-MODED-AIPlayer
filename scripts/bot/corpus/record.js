@@ -776,7 +776,7 @@ function hookCrews() {
                 let s = sent.get(c); if (!s) sent.set(c, s = new Set());
                 if (!s.has(id)) { s.add(id); const sp = specs.get(this) || null; c.ev('crew_job', `{"e":"crew_job","t":${now()},"k":${c.k},"job":${id},"spec":${enc(sp)}}`); }
             } catch (e) { c.ev('err', `{"e":"err","t":${now()},"where":"crew_claim","msg":${enc(String(e && e.message))}}`); return f0.apply(this, a); }
-            const cur = { bot, tape: new Map(), clk: [], mute: 0, logs: [], has: {}, skip: {} };
+            const cur = { bot, tape: new Map(), clk: [], at: [], mute: 0, logs: [], has: {}, skip: {} };
             const args = { name: a[1] };
             if (m === 'claim') { args.now = a[2] === undefined ? null : a[2]; }
             else { const p = a[2]; args.prev = p ? { station: [p.station.x, p.station.y, p.station.z], placed: (p.placed || []).map((q) => [q.x, q.y, q.z]), dir: p.dir || null } : null; args.now = a[4] === undefined ? null : a[4]; }
@@ -784,7 +784,8 @@ function hookCrews() {
             if (skipAt !== null) { if (typeof a[skipAt] === 'function') { const sk = a[skipAt]; a[skipAt] = (it) => { const v = quiet(() => sk(it)); cur.skip[it] = !!v; return v; }; } else args.skipDefault = true; }
             const lg = this.log, dn = Date.now;
             this.log = (msg) => { cur.logs.push(String(msg)); return quiet(() => lg.call(this, msg)); };
-            Date.now = function corpusNow() { const v = dn(); if (CUR === cur && !cur.mute) cur.clk.push(v); return v; };
+            // (each read with the line that made it: the replay's reads are compared site by site when their count differs)
+            Date.now = function corpusNow() { const v = dn(); if (CUR === cur && !cur.mute) { cur.clk.push(v); const m = /[/\\]src[/\\]build[/\\](\w+)\.js:(\d+)/.exec(String(new Error().stack).split('\n')[2] || ''); cur.at.push(m ? `${m[1]}:${m[2]}` : '?'); } return v; };
             CUR = cur;
             let r, err = null;
             try { r = f0.apply(this, a); } catch (e) { err = e; }
@@ -793,7 +794,7 @@ function hookCrews() {
                 const out = r === null || r === undefined ? null : r.need ? { need: Object.entries(r.need) } : r.moveOff ? { moveOff: true }
                     : { station: [r.station.x, r.station.y, r.station.z, ...(r.station.lean ? [r.station.lean] : [])], run: r.run || null, tasks: r.tasks.map((t) => [t.k, t.kind, t.descend ? 'D' : null, t.way === undefined ? null : t.way]) };
                 const post = CD.stateLines(this).map(CD.fnv);
-                c.ev('crew_claim', `{"e":"crew_claim","t":${now()},"k":${c.k},"job":${id},"n":${n},"m":"${m}","args":${enc(args)},"pool":${enc(pool)},"has":${enc(cur.has)},"skip":${enc(cur.skip)},"clk":${enc(cur.clk)},"tape":${enc([...cur.tape])},"r":${enc(out)},"err":${enc(err && String(err.message))},"logs":${enc(cur.logs)},"post":${enc(post)},"st":${enc(dump)}}`);
+                c.ev('crew_claim', `{"e":"crew_claim","t":${now()},"k":${c.k},"job":${id},"n":${n},"m":"${m}","args":${enc(args)},"pool":${enc(pool)},"has":${enc(cur.has)},"skip":${enc(cur.skip)},"clk":${enc(cur.clk)},"clkAt":${enc(cur.at)},"tape":${enc([...cur.tape])},"r":${enc(out)},"err":${enc(err && String(err.message))},"logs":${enc(cur.logs)},"post":${enc(post)},"st":${enc(dump)}}`);
             } catch (e) { c.ev('err', `{"e":"err","t":${now()},"where":"crew_claim","msg":${enc(String(e && e.message))}}`); }
             if (err) throw err;
             return r;

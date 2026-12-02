@@ -900,24 +900,31 @@ impl BuildJob {
                     if cands.len() >= 40 || self.ms() - t0 > 400.0 {
                         break;
                     }
-                    let avoided = {
-                        let now2 = self.ms();
-                        match self.bad.get_mut(&name.to_string()) {
-                            None => false,
-                            Some(s) => match s.get(&f).copied() {
-                                None => false,
-                                Some(t) if t < now2 => {
-                                    s.delete(&f);
-                                    false
-                                }
-                                Some(_) => true,
-                            },
-                        }
-                    };
+                    // (`this.avoided(name, f)` last, as the JS's `||` reaches it: it reads the clock and drops an expired mark only then)
                     if blocked.at(f.0, f.1, f.2)
                         || blocked.at(f.0, f.1 + 1, f.2)
                         || body_covers(f, tk_c(&seed))
-                        || avoided
+                        || {
+                            // (the fields only: the view borrows the facts)
+                            match self
+                                .bad
+                                .get(&name.to_string())
+                                .and_then(|s| s.get(&f).copied())
+                            {
+                                None => false,
+                                Some(t) => {
+                                    let now2 = (self.now)();
+                                    if t < now2 {
+                                        if let Some(s) = self.bad.get_mut(&name.to_string()) {
+                                            s.delete(&f);
+                                        }
+                                        false
+                                    } else {
+                                        true
+                                    }
+                                }
+                            }
+                        }
                     {
                         bump(&mut rej, "blocked", 1.0);
                         continue;
