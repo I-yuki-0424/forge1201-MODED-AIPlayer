@@ -16,7 +16,8 @@ the drive loop and the construct job in the host. The JS stays the oracle.
 | src/build/move.js | `build/mover.rs` (+ `mover/plan.rs`, `sight.rs`, `moves.rs`) | ported whole; planning L3 300/300 searches equal; the driving methods run on the simulator (walk, bridge, step up through a wall, pillar, way back, flood route), not yet compared with recordings |
 | src/build/supply.js, pool.js, items.js, pauses.js | `build/{supply,pool,items,pauses}.rs` | ported whole; the pure parts L3 0 differences (52 242 checks); the parts that drive a bot (container trips, the hand-over) are structural ports, not yet run on a bot |
 | src/work/jobs/crew.js | `work/jobs/crew.rs` | ported whole; L3 0 differences on 45 893 steps; implements `work::bot::worker::Ledger` |
-| src/build/drive.js, src/work/service/construct.js, the construct job in the host, remote.js createConstruct | `build/drive.rs`, `host/service` | in progress (section 5) |
+| src/build/drive.js | `build/drive.rs` (+ `drive/*`) | ported whole (rules as `MoverHooks`, the real `JobBot`, the mover as supply's / pool's `Walker`, the loop with its event handlers as a pump before every poll); L3 of the pure parts (2 000 cases) 0 differences; not yet run end to end |
+| src/work/service/construct.js, remote.js createConstruct | `host/service/construct.rs`, `brain::Kind::Job`, remote.js | `create_construct` (the .litematic read from `<data>/jobs/` by a closed file name), `job_detail`, `cancel_job`, `wrap_job`; one drive per bot; state.json in the JS shape; no rebuild after a host restart |
 | src/work/jobs/build.js (the old builder's job) | none | its units live in src/work/builder (the Litematica builder part); the construct job does not use it |
 
 `build/task.rs` is the task model: a JS task object shared by reference is a `TaskRef` (`ptr_eq` = `===`; a bucket entry is live while the map
@@ -61,13 +62,18 @@ crowd weight, the descend depth 4 -> 3, the no-stance window age 15 s -> 14 s, t
   job's lock. The pit's adopted blocks are offered at the end of the survey (JS: a `setTimeout(0)` right after it).
 - One lock per crew: every job method runs to its end under it, as a JS method ran to its end on the one thread.
 
-## 5. In progress / open
+## 5. Open
 
-- drive.rs (the bot's loop over the job, the mover, supply, pool, items, pauses), the real `JobBot` and `MoverHooks`, the construct job in the
-  host (`create_construct`, a job unit as a brain kind), remote.js createConstruct, and the A/B (build_t on the simulator and a test world, the
-  8-bot iron farm on the simulator): a helper's branch, merged when its tests pass.
-- L4 of the crew: FORMAT 7 (work bot part 3) does not record the crew's decisions. A FORMAT 8 would record, per bot, each claim's inputs that the
-  corpus lacks (the job's state at the claim is shared by the crew and changed by the other bots; the claim reads `Date.now` for its scan budget)
-  and its result, so that the Rust claim can be run on the recorded world and job state; not started.
+- **Not run end to end yet.** The A/B (build_t on the simulator and a test world, the 8-bot iron farm on the simulator) was not run: scripts/t26/build_t.js
+  reads the in-process JS job (`job.impl.build.status()`, `wrapUp()`, `leftover`, `pitPhase`, the pause table, the bot object's world) and expects a
+  synchronous `createConstruct`; under `BOT_RUNTIME=rust` none of that exists. Either build_t reads the job through `job_detail` / `wrap_job` and grades
+  through RCON / `svc.blocks` (test-reads.md), or a construct scenario goes into `aipbot sim run`.
+- The pit phase: no pit job on this branch; `PitWork` is the seam where `run_worker` over the crew Ledger plugs in. Without it the drive behaves as the
+  JS drive with `pitWork` null.
+- The driving parts (Mover inputs, supply trips, the hand-over) are structural ports (the mover's moves ran on the simulator); L4 needs crew
+  recordings: a FORMAT 8 recording each claim's inputs the corpus lacks (the shared job state at the claim, the scan clock) and its result.
+- Drive deviations: other bots are read through snapshots their pumps publish each pass; block updates come from section-version diffs of the world
+  around the box (a cell changed twice between passes is one update); no `spawnReset` event in the client; goals that read job state use a copy
+  taken when the walk starts.
 - The orchestrator's decision that work jobs run on worker.rs's loop: the JS construct job is a drive loop per bot, only its pit phase is a worker
-  job; the port keeps that structure (question in the return).
+  job; the port keeps that structure.
