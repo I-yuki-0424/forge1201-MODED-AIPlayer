@@ -90,7 +90,7 @@ pub const METHODS: [&str; 37] = [
 ];
 
 /// The methods of the work layer that are not ported, each with the module of src/ the port replaces (and where it plugs in on the host).
-pub const NOT_PORTED: [(&str, &str); 10] = [
+pub const NOT_PORTED: [(&str, &str); 9] = [
     (
         "create_pit",
         "src/work/jobs/pit.js + service/jobs.js (host: service::jobs, a Brain per worker)",
@@ -98,10 +98,6 @@ pub const NOT_PORTED: [(&str, &str); 10] = [
     (
         "create_build",
         "src/work/jobs/build.js + builder/ (host: service::jobs)",
-    ),
-    (
-        "build_from",
-        "service/jobs.js _buildFrom (host: service::jobs)",
     ),
     (
         "create_layout",
@@ -401,6 +397,135 @@ pub enum Method {
     WrapJob {
         id: String,
     },
+    /// jobs.js `_buildFrom(b, origin, spec, structure, extra)`: the station builder (src/work/jobs/build.js) over a blueprint the caller wrote
+    /// to the data dir as structure NBT (`jobs/<file>.nbt`, as _buildFrom stores it)
+    BuildFrom(BuildSpec),
+}
+
+/// The checked arguments of `build_from`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuildSpec {
+    pub file: String,
+    pub origin: [i32; 3],
+    pub name: Option<String>,
+    pub bots: Vec<String>,
+    /// `spec.zones` (None: the number of bots)
+    pub zones: Option<i64>,
+    /// area | layer | zlayer
+    pub mode: String,
+    pub window: i64,
+    pub tile: Option<i64>,
+    pub dim: Option<String>,
+}
+
+/// A structure file name in the data dir's `jobs/`: plain, `.nbt`, at most 80 bytes, no leading dot.
+pub fn nbt_name_ok(s: &str) -> bool {
+    s.len() <= 80
+        && s.len() > ".nbt".len()
+        && s.ends_with(".nbt")
+        && !s.starts_with('.')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+}
+
+fn bots_arg(v: &Json) -> Result<Vec<String>, Error> {
+    match v {
+        Json::Arr(l) if !l.is_empty() && l.len() <= MAX_BOTS => {
+            let mut out: Vec<String> = Vec::new();
+            for n in l {
+                match n.str() {
+                    Some(s) if bot_name_ok(s) && !out.iter().any(|x| x == s) => {
+                        out.push(s.to_string())
+                    }
+                    _ => return Err(Error::invalid("bots: distinct bot names")),
+                }
+            }
+            Ok(out)
+        }
+        _ => Err(Error::invalid(format!("bots: 1..{MAX_BOTS} bot names"))),
+    }
+}
+fn job_name_arg(v: &Json) -> Result<Option<String>, Error> {
+    match v {
+        Json::Null => Ok(None),
+        Json::Str(s)
+            if s.chars().count() <= 40
+                && s.chars().all(|c| c.is_alphanumeric() || " _.-".contains(c)) =>
+        {
+            Ok(Some(s.clone()))
+        }
+        _ => Err(Error::invalid(
+            "name: at most 40 letters, digits, space, _ . -",
+        )),
+    }
+}
+fn dim_arg(v: &Json) -> Result<Option<String>, Error> {
+    match v {
+        Json::Null => Ok(None),
+        Json::Str(s)
+            if ["overworld", "the_nether", "the_end", "nether", "end"].contains(&s.as_str()) =>
+        {
+            Ok(Some(s.clone()))
+        }
+        _ => Err(Error::invalid("dim: overworld, the_nether or the_end")),
+    }
+}
+
+fn build_args(a: &Json) -> Result<BuildSpec, Error> {
+    let o = args_of(
+        a,
+        &[
+            "file", "origin", "name", "bots", "zones", "mode", "window", "tile", "dim",
+        ],
+    )?;
+    let file = match get(o, "file").str() {
+        Some(s) if nbt_name_ok(s) => s.to_string(),
+        _ => return Err(Error::invalid("file: a .nbt name in the data dir's jobs/")),
+    };
+    let origin = match get(o, "origin") {
+        Json::Obj(q) => {
+            for (k, _) in q {
+                need(
+                    ["x", "y", "z"].contains(&k.as_str()),
+                    "origin: x, y, z only",
+                )?;
+            }
+            [
+                int_in(get(q, "x"), -COORD, COORD, "origin.x")? as i32,
+                int_in(get(q, "y"), -MAX_Y, MAX_Y, "origin.y")? as i32,
+                int_in(get(q, "z"), -COORD, COORD, "origin.z")? as i32,
+            ]
+        }
+        _ => return Err(Error::invalid("origin {x,y,z} (whole numbers) missing")),
+    };
+    let zones = match get(o, "zones") {
+        Json::Null => None,
+        v => Some(int_in(v, 1, 8, "zones")?),
+    };
+    let mode = match get(o, "mode") {
+        Json::Null => "area".to_string(),
+        Json::Str(s) if ["area", "layer", "zlayer"].contains(&s.as_str()) => s.clone(),
+        _ => return Err(Error::invalid("mode: area, layer or zlayer")),
+    };
+    let window = match get(o, "window") {
+        Json::Null => 0,
+        v => int_in(v, 0, 64, "window")?,
+    };
+    let tile = match get(o, "tile") {
+        Json::Null => None,
+        v => Some(int_in(v, 8, 256, "tile")?),
+    };
+    Ok(BuildSpec {
+        file,
+        origin,
+        name: job_name_arg(get(o, "name"))?,
+        bots: bots_arg(get(o, "bots"))?,
+        zones,
+        mode,
+        window,
+        tile,
+        dim: dim_arg(get(o, "dim"))?,
+    })
 }
 
 /// The checked arguments of `create_construct`.
@@ -787,6 +912,7 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
             }
         }
         "create_construct" => Method::CreateConstruct(construct_args(a)?),
+        "build_from" => Method::BuildFrom(build_args(a)?),
         "job_detail" => Method::JobDetail { id: job_id_arg(a)? },
         "cancel_job" => Method::CancelJob { id: job_id_arg(a)? },
         "wrap_job" => Method::WrapJob { id: job_id_arg(a)? },
@@ -1184,6 +1310,10 @@ mod tests {
                 r#"{"file":"j3.litematic","placement":{"pos":{"x":1,"y":64,"z":-2},"rotation":"CLOCKWISE_90"},"bots":["Bd1","Bd2"],"name":"farm 2"}"#,
             ),
             ("job_detail", r#"{"id":"j3"}"#),
+            (
+                "build_from",
+                r#"{"file":"j4.nbt","origin":{"x":1,"y":64,"z":-2},"bots":["Bd1","Bd2"],"name":"iron-farm","zones":2,"mode":"area","window":0,"tile":64,"dim":"overworld"}"#,
+            ),
             ("cancel_job", r#"{"id":"j3"}"#),
             ("wrap_job", r#"{"id":"j3"}"#),
             (
