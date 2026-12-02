@@ -69,6 +69,10 @@ pub struct Entry {
     pub refused: bool,
     pub ended_at: Option<f64>,
     pub into: Option<Arc<str>>,
+    /// job.js `e.wetOk`: a fluid beside it may run (the box is done); set by the job, not by the ledger
+    pub wet_ok: bool,
+    /// job.js `e.convert`: why the block is turned into terrain at the end; set by the job
+    pub convert: Option<Arc<str>>,
 }
 impl Entry {
     pub fn k(&self) -> String {
@@ -328,6 +332,8 @@ impl TempLedger {
                 refused: false,
                 ended_at: None,
                 into: None,
+                wet_ok: false,
+                convert: None,
             };
             self.map.set(c, e);
             self.hist.delete(&c);

@@ -200,6 +200,10 @@ impl TaskRef {
     pub fn ptr_eq(&self, o: &TaskRef) -> bool {
         Arc::ptr_eq(&self.0, &o.0)
     }
+    /// The value's address: a key for identity sets (stable while the value lives).
+    pub fn addr(&self) -> usize {
+        Arc::as_ptr(&self.0) as *const () as usize
+    }
     /// A copy of the task's fields now.
     pub fn snap(&self) -> Task {
         self.get().clone()
