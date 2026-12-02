@@ -533,12 +533,19 @@ function siteWire(s) { const o = {}; for (const k of SITE_KEYS) if (s[k] !== und
 const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep', 'dumpAll', 'storeMin', 'discardWorn', 'food', 'foodItem', 'depot', 'tempReserve', 'value', 'stack'];
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
-for (const m of ['_envFor', '_command', '_actView', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
+for (const m of ['_envFor', '_command', '_actView', 'createBuild', 'createBuildFromPlacement',
     'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
     'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
     'deleteStructure', 'generate', 'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {
     Object.defineProperty(RemoteWorkService.prototype, m, { value() { throw notPorted(m); }, writable: true, configurable: true });
+}
+
+// The console's Place page (a floor, a wall, a room of one block): the JS service's own methods (service/jobs.js), pure over the mirror (the bots'
+// dimensions and limits), ending in this proxy's _buildFrom, i.e. a build job in the host (build_from).
+{
+    const Jobs = Object.values(require('./jobs'))[0];
+    for (const m of ['_withRange', '_dimSpec', '_limits', 'createLayout', 'previewLayout']) Object.defineProperty(RemoteWorkService.prototype, m, Object.getOwnPropertyDescriptor(Jobs.prototype, m));
 }
 
 module.exports = { RemoteWorkService, RemoteBot, RemoteTemps, PROTOCOL, siteWire, policyWire };

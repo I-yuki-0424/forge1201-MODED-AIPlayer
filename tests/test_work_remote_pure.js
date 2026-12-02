@@ -213,6 +213,13 @@ function fakeHost(sock) {
     assert.strictEqual(bv.id, 'j4'); assert.ok(/^b\d+-2\.nbt$/.test(H.build.file));
     assert.deepStrictEqual(H.build, { file: H.build.file, origin: { x: 10, y: 64, z: -3 }, bots: ['Rem_1'], mode: 'area', window: 0, tile: 64, name: 'iron-farm', dim: 'overworld' });
     assert.deepStrictEqual(BP.cells(await BP.read(H.nbt)).map((c) => c.block), ['stone', 'oak_planks'], 'the host reads the blueprint the proxy wrote');
+    // the console's Place page (the JS service's own createLayout / previewLayout over the mirror) ends in the host's build_from
+    const pl = svc.previewLayout({ kind: 'floor', block: 'cobblestone', x0: 0, z0: 0, x1: 2, z1: 1, y: 64 });
+    assert.ok(pl.ok && pl.count === 6, JSON.stringify(pl));
+    assert.strictEqual(svc.previewLayout({ kind: 'floor', block: 'cobblestone', x0: 0, z0: 0, x1: 2, z1: 1, y: 900 }).ok, false);
+    const lv = await svc.createLayout({ kind: 'floor', block: 'cobblestone', x0: 0, z0: 0, x1: 2, z1: 1, y: 64, bots: ['Rem_1'] });
+    assert.strictEqual(lv.id, 'j4'); assert.strictEqual(H.build.name, 'floor cobblestone');
+    assert.strictEqual(BP.cells(await BP.read(H.nbt)).length, 6);
     await until(() => svc.jobs.get('j4').state === 'finished');
     svc.jobs.clear();
     assert.strictEqual(svc.status().runtime, 'rust');
