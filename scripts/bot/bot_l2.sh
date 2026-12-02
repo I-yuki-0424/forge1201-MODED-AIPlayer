@@ -13,7 +13,7 @@ case "$T" in bot_l2|bot_l4) ;; *) echo "TEST must be bot_l2 or bot_l4" >&2; exit
 out=${OUT:-/mnt/data/forgeaip-play/tmp/$T-$(date +%m%d-%H%M%S).txt}
 rc=0
 docker run --rm --network none -e CARGO_TARGET_DIR=/t -e AIPBOT_CORPUS=/corpus -e AIPBOT_L2_RUNS="${RUNS:-}" -e AIPBOT_L4_RUNS="${RUNS:-}" ${DEBUG:+-e AIPBOT_L2_DEBUG=1} \
-    -e AIPBOT_L2_REPORT=/t/$T.txt -e AIPBOT_L4_REPORT=/t/$T.txt -v "$root/rust":/w/rust:ro -v "$t":/t -v "$C":/corpus:ro -w /w/rust/aipbot rust:1-bookworm \
+    -e AIPBOT_L2_REPORT=/t/$T.txt -e AIPBOT_L4_REPORT=/t/$T.txt -v "$root/rust":/w/rust:ro -v "$root/tools/sim":/w/tools/sim:ro -v "$t":/t -v "$C":/corpus:ro -w /w/rust/aipbot rust:1-bookworm \
     cargo test --offline -q --release --test "$T" -- --nocapture || rc=$?
 [ -f "$t/$T.txt" ] && cp "$t/$T.txt" "$out" && echo "report: $out"
 exit $rc
