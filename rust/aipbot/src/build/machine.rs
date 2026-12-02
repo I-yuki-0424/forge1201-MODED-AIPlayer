@@ -66,6 +66,14 @@ pub struct Machine {
     cache: Mutex<Option<(f64, bool)>>,
 }
 
+impl Machine {
+    /// machine.js's `m.at`, `m.left` (the "cells still open" answer of the last 5 s) set from outside: the crew L4 starts the machines where
+    /// the recorded JS job's stood (BuildJob::load); None forgets it.
+    pub fn set_cache(&self, v: Option<(f64, bool)>) {
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = v;
+    }
+}
+
 /// `machines(t)`.
 #[derive(Debug, Default)]
 pub struct Machines {

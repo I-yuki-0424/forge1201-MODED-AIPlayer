@@ -1550,7 +1550,9 @@ impl<M: Clone> Ledger<M> {
 /// The worker's view of the ledger (work/bot/worker.rs `Ledger`, the calls worker.js makes). Region ids travel as JSON strings, positions
 /// as `[x, z]`; a unit's `data` is the JS unit object `{unit, layer, row}`; `fail`'s undefined (bot-side, or not this bot's unit) is the
 /// default `FailInfo` (nothing parked, nothing held), as worker.js reads `fi && fi.parked` / `fi && fi.held`.
-impl<M: Clone + Send> crate::work::bot::worker::Ledger for Ledger<M> {
+impl<M: Clone + Send + crate::work::bot::worker::MetaJson> crate::work::bot::worker::Ledger
+    for Ledger<M>
+{
     fn join(&mut self, id: &str) {
         Ledger::join(self, id)
     }
@@ -1568,7 +1570,7 @@ impl<M: Clone + Send> crate::work::bot::worker::Ledger for Ledger<M> {
         id: &str,
         pos: [f64; 2],
         now: f64,
-        batch: usize,
+        batch: f64,
     ) -> Option<crate::work::bot::worker::Claim> {
         let c = Ledger::claim(
             self,
@@ -1578,10 +1580,11 @@ impl<M: Clone + Send> crate::work::bot::worker::Ledger for Ledger<M> {
                 z: pos[1],
             },
             now,
-            batch as f64,
+            batch,
         )?;
         Some(crate::work::bot::worker::Claim {
             region: Json::Str(c.region.clone()),
+            meta: c.meta.meta_json(),
             role: s(c.role()),
             units: c
                 .units
@@ -1605,6 +1608,7 @@ impl<M: Clone + Send> crate::work::bot::worker::Ledger for Ledger<M> {
         Some(crate::work::bot::worker::Check {
             region: Json::Str(c.region),
             layer: c.layer as i64,
+            meta: c.meta.meta_json(),
         })
     }
     fn check_done(&mut self, id: &str, region: &Json, layer: i64, now: f64, ok: bool) {
@@ -1662,6 +1666,30 @@ impl<M: Clone + Send> crate::work::bot::worker::Ledger for Ledger<M> {
     }
     fn forfeit(&mut self, id: &str, now: f64) -> bool {
         Ledger::forfeit(self, id, now, 600000.0)
+    }
+}
+
+/// The pit's reads of the ledger (jobs/pit.rs `PitLedger`: `ledger.regions.get(id)`'s rows / n / doneN and `state[u]`, `requeueUnit`, `reopen`).
+impl<M: Clone> crate::work::jobs::pit::PitLedger for Ledger<M> {
+    fn region(&self, id: &str) -> Option<(i64, i64, i64)> {
+        let r = self.regions.get(&id.to_string())?;
+        Some((r.rows as i64, r.n as i64, r.done_n))
+    }
+    fn state(&self, id: &str, u: i64) -> u8 {
+        self.regions
+            .get(&id.to_string())
+            .and_then(|r| {
+                usize::try_from(u)
+                    .ok()
+                    .and_then(|u| r.state.get(u).copied())
+            })
+            .unwrap_or(PENDING)
+    }
+    fn requeue_unit(&mut self, id: &str, u: i64, now: f64, hold_ms: f64) -> bool {
+        usize::try_from(u).is_ok_and(|u| Ledger::requeue_unit(self, id, u, now, hold_ms))
+    }
+    fn reopen(&mut self, id: &str, u: i64, now: f64) -> bool {
+        usize::try_from(u).is_ok_and(|u| Ledger::reopen(self, id, u, now))
     }
 }
 
@@ -2126,7 +2154,7 @@ mod tests {
         });
         add(&mut l, "r", 3.0, 2, 1);
         let w: &mut dyn W = &mut l;
-        let c = w.claim("A", [0.0, 4.0], 0.0, 1).unwrap();
+        let c = w.claim("A", [0.0, 4.0], 0.0, 1.0).unwrap();
         assert_eq!((c.region.str(), c.role.str()), (Some("r"), Some("owner")));
         assert_eq!(c.units[0].data.get("layer").num(), Some(0.0));
         assert_eq!(w.leased(), 1);
@@ -2134,12 +2162,12 @@ mod tests {
         assert!(!f.parked && f.held);
         let f = w.fail("A", &c.region, 0, "died", 1.0, NO);
         assert_eq!(f, Default::default(), "the JS undefined");
-        let c = w.claim("A", [0.0, 4.0], 3000.0, 1).unwrap();
+        let c = w.claim("A", [0.0, 4.0], 3000.0, 1.0).unwrap();
         w.done("A", &c.region, c.units[0].unit, 3001.0);
         let ck = w.need_check("B", 3002.0).unwrap();
         assert_eq!(ck.layer, 0);
         w.check_done("B", &ck.region, ck.layer, 3003.0, true);
-        let c = w.claim("A", [0.0, 4.0], 3004.0, 1).unwrap();
+        let c = w.claim("A", [0.0, 4.0], 3004.0, 1.0).unwrap();
         assert_eq!(c.units[0].unit, 1);
         assert!(w.forfeit("A", 3005.0));
         assert!(!w.finished());

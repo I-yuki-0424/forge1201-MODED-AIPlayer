@@ -137,8 +137,8 @@ fn build_ledger_claims_through_the_gate_and_the_posts() {
     l1.lock().unwrap().join("A");
     l2.lock().unwrap().join("B");
     let now = 1_000_000.0;
-    let c1 = l1.lock().unwrap().claim("A", [100.0, 100.0], now, 1);
-    let c2 = l2.lock().unwrap().claim("B", [104.0, 104.0], now, 1);
+    let c1 = l1.lock().unwrap().claim("A", [100.0, 100.0], now, 1.0);
+    let c2 = l2.lock().unwrap().claim("B", [104.0, 104.0], now, 1.0);
     let u1 = c1.expect("A claims").units[0].unit;
     // the first unit has no dependency; B is held to its own area (posts) and the gate's window: whatever it gets is not A's unit
     let u2 = c2.map(|c| c.units[0].unit);
@@ -152,7 +152,10 @@ fn build_ledger_claims_through_the_gate_and_the_posts() {
     l1.lock()
         .unwrap()
         .done("A", &aipbot::proto::json::Json::Str("b0".into()), u1, now);
-    let c3 = l1.lock().unwrap().claim("A", [100.0, 100.0], now + 10.0, 1);
+    let c3 = l1
+        .lock()
+        .unwrap()
+        .claim("A", [100.0, 100.0], now + 10.0, 1.0);
     if let Some(c3) = c3 {
         assert_ne!(c3.units[0].unit, u1);
     }

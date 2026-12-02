@@ -1,7 +1,8 @@
 //! src/work/bot/water.js: water in a pit. `inWater`, `shoreCell` (breadth-first through water and air to a dry standing cell), `floodPlan`
 //! (the fluid that runs into the open cells around the bot, and its sources inside the box, in filling order) and `rescue` (to the shore,
-//! a server lift, a footing, then the inflow filled). `env.surface` (jump held up through deep water) is not ported in the host's env, so the
-//! rescue goes as the JS does without it.
+//! a server lift, a footing, then the inflow filled). [`surface`] is env.js `surface` (jump held up through deep water, a roof over the
+//! column dug once); the swim to the shore walks with NAV under the operator's cancel only (env.js `navFree`: drowning, which stops a
+//! unit, must not stop the walk out of the water).
 
 use super::env::{out_json, BotEnv};
 use crate::proto::json::Json;
@@ -204,11 +205,67 @@ async fn fill(env: &mut BotEnv, b: &PitBox, f: C3, max: usize, out: &mut Obj) ->
     None
 }
 
+/// env.js `surface(maxMs)`: up to the surface from deep water: jump held, the look up, a roof over the column dug once when it is within
+/// reach; ends with the head out of the water and jump still held (the caller's walk takes the controls over), or after `max_ms`.
+pub async fn surface(env: &mut BotEnv, max_ms: f64) -> Json {
+    use crate::act::Key;
+    let head = |env: &BotEnv| {
+        let p = env.io.bot().act.body.entity.pos;
+        env.name([
+            p[0].floor() as i32,
+            (p[1] + 1.62).floor() as i32,
+            p[2].floor() as i32,
+        ])
+        .as_deref()
+            == Some("water")
+    };
+    let t0 = env.now();
+    let mut dug = false;
+    {
+        let mut b = env.io.bot();
+        b.set_control(Key::Sprint, false);
+        b.set_control(Key::Sneak, false);
+        b.set_control(Key::Forward, false);
+        let yaw = b.act.body.entity.yaw;
+        b.look(yaw, std::f64::consts::FRAC_PI_2, true);
+        b.set_control(Key::Jump, true);
+    }
+    while head(env) {
+        let now = env.now();
+        if now - t0 > max_ms {
+            return j::o(vec![
+                ("ok", j::b(false)),
+                ("reason", j::s("timeout")),
+                ("ms", j::n(now - t0)),
+            ]);
+        }
+        if !dug {
+            let pos = env.io.bot().act.body.entity.pos;
+            let roof = {
+                let mut nm = |x: i32, y: i32, z: i32| env.name([x, y, z]);
+                super::reflex::ceiling_above(&mut nm, pos, 4.5)
+            };
+            if let Some(r) = roof {
+                dug = true;
+                let started = env.io.bot().dig(r, true).is_ok();
+                // `await bot.dig(b, true)` (a refused dig is caught: nothing to wait for)
+                while started && env.io.bot().act.digger.target() == Some(r) {
+                    env.sleep_ms(50.0).await;
+                }
+            }
+        }
+        env.sleep_ms(100.0).await;
+    }
+    j::o(vec![("ok", j::b(true)), ("ms", j::n(env.now() - t0))])
+}
+
 async fn swim(env: &mut BotEnv, shore: Option<C3>) {
     if let Some(s) = shore {
         let mut m = if env.work.settings.nav {
-            Some(
-                env.nav_go(
+            // env.js `navFree`: the walk under the operator's cancel, not the unit's
+            let unit = std::mem::replace(&mut env.unit, env.cancel.clone());
+            let r = env
+                .nav_go(
                     crate::nav::go::Target::cell(s),
                     crate::nav::go::GoOpts {
                         near: Some(0.0),
@@ -216,8 +273,9 @@ async fn swim(env: &mut BotEnv, shore: Option<C3>) {
                         ..crate::nav::go::GoOpts::default()
                     },
                 )
-                .await,
-            )
+                .await;
+            env.unit = unit;
+            Some(r)
         } else {
             None
         };
@@ -243,6 +301,18 @@ pub async fn rescue(env: &mut BotEnv, b: &PitBox, why: Option<&str>, max_fill: u
     let mut f = env.feet();
     if in_water(env, f) {
         let mut shore = shore_cell(env, f, 20);
+        // deep water first goes up (env.surface): no shore within reach, or water two cells over the feet
+        if shore.is_none() || (wet(env, f[0], f[1] + 1, f[2]) && wet(env, f[0], f[1] + 2, f[2])) {
+            let r = surface(env, 20000.0).await;
+            let rose = if ok_of(&r) {
+                "ok".to_string()
+            } else {
+                reason_of(&r).unwrap_or("failed").to_string()
+            };
+            out.set("rose", j::s(&rose));
+            f = env.feet();
+            shore = shore_cell(env, f, 20);
+        }
         out.set("surfaced", j::b(true));
         swim(env, shore).await;
         f = env.feet();
@@ -252,6 +322,7 @@ pub async fn rescue(env: &mut BotEnv, b: &PitBox, why: Option<&str>, max_fill: u
             f = env.feet();
         }
         if in_water(env, f) {
+            let _ = surface(env, 8000.0).await;
             f = env.feet();
             let mut foot: Option<C3> = None;
             let solid_face = |w: &dyn PitWorld, c: C3| {

@@ -89,6 +89,17 @@ after the column's chunk) read a wrong column: **cause proven in section 5** (ai
 place_a BrE6, 1 tick: the bot falls with no world change on the wire right after a teleport, the server teleports it back). The iron farm's Bd9b shows it at its first join (falls from the spawn platform at tick 2, teleported back for 156 ticks). Both FORMAT 3 cases are
 listed in `KNOWN` of the test (file, last tick, reason); any other FORMAT 3 mismatch fails `scripts/bot/test.sh`.
 
+**Packets after the client's own quit** (2026-12-02, integration of TASK-087): a connection that ended `disconnect.quitting` (the harness quit the bot)
+writes nothing after `client.end()` (minecraft-protocol's `write` returns while the serializer is not writable, so the recorder, which hooks the serializer,
+sees nothing either). The release frame of the cancelled command and the last tick's update come after that moment: JS drops them, the replay's body
+writes them. Rust packets left over at the end of such a recording, in a group with nothing recorded left over and every one emitted after the
+recording's last outbound packet, are counted as `after-quit` and not compared. The four place_c recordings of the builder branch
+(corpus-1202-1253-place_c Fm7a, corpus-1202-1802-place_c Fm7 / Fm7a / Fm7b: one packet each) are the only files with any; before the rule they
+failed act L2 on main too. The recorder does not mark the moment of `end()`; a later FORMAT that writes it would make the rule exact instead of bounded.
+The same rule is in rec::follow (bot L2 and every L4 that forks there: `Report::after_quit`, also for a held-item check after the last outbound
+packet, whose held_item_slot went the same way; an L4 fork ends at its command's result, so it is finished as if quitting at the last outbound
+packet so far and the command is marked diverged at the file's end when the connection wrote again or did not end by a quit).
+
 **FORMAT 2** (the stage-1 corpus; reported, not asserted): 43 files, 546 179 ticks. State: 36 files equal on every tick; the other 7 are explained by the
 missing inputs or the oracle: a key pressed and released between two ticks (move_a MvW6, 2 ticks: a jump queued in water), the fall guard's planned-drop columns
 (`allow`, not in FORMAT 2: ironfarm Bd8a/d/g/h, 6 ticks, each a guard stop in Rust where JS had the column open), and the oracle divergence above (2044 and 2108

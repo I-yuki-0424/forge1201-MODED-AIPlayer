@@ -14,6 +14,7 @@ pub mod brain;
 pub mod builder;
 pub mod clock;
 pub mod construct;
+pub mod pit;
 pub mod proto;
 pub mod rcon_link;
 pub mod socket;
@@ -193,6 +194,8 @@ pub struct Service {
     constructs: Mutex<construct::Registry>,
     /// the station builder's build jobs (builder.rs)
     builds: Mutex<builder::Registry>,
+    /// the pit jobs (pit.rs; locked after `inner`, never before)
+    pits: Mutex<pit::Registry>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -367,6 +370,7 @@ impl Service {
             rcon,
             constructs: Mutex::new(construct::Registry::default()),
             builds: Mutex::new(builder::Registry::default()),
+            pits: Mutex::new(pit::Registry::default()),
         }))
     }
 
@@ -386,7 +390,7 @@ impl Service {
                 g.log.pop_front();
             }
         }
-        if level != "debug" {
+        if level != "debug" || std::env::var_os("AIPBOT_DEBUG_NOTES").is_some() {
             println!("[host] {level} {}", cut(msg, 900));
         }
         self.broadcast(&proto::event("note", e));
@@ -721,6 +725,7 @@ impl Service {
         let cjobs: Vec<Json> = self.construct_views();
         let bjobs: Vec<Json> = self.build_views();
         let g = lock(&self.inner);
+        let pjobs = self.pit_views(&g);
         let counts = read(&self.ws.temps).counts();
         let (host, port) = self
             .cfg
@@ -761,6 +766,7 @@ impl Service {
                     cjobs
                         .into_iter()
                         .chain(bjobs)
+                        .chain(pjobs)
                         .chain(g.jobs.iter().map(kept_job_view))
                         .collect(),
                 ),
@@ -1388,7 +1394,8 @@ impl Service {
     // ---- state.json ------------------------------------------------------------------------------------------------------------------
 
     pub fn save(&self) -> Result<(), Error> {
-        let cj: Vec<Json> = self.construct_saved();
+        let mut cj: Vec<Json> = self.construct_saved();
+        cj.extend(self.pit_saved());
         let v = {
             let mut g = lock(&self.inner);
             g.dirty = None;
@@ -1429,8 +1436,13 @@ impl Service {
             g.restored = true;
             g.settings = st.settings.clone();
             g.seq = st.seq;
-            g.jobs = st.jobs.clone();
         }
+        // construct jobs are rebuilt from their .litematic and placement (construct.rs); the other kinds are kept as they were (not ported)
+        let kept = self.construct_restore(
+            &st.jobs,
+            st.settings.get("resumeJobs").bool() != Some(false),
+        );
+        lock(&self.inner).jobs = kept;
         self.sync_work(&st.settings);
         {
             let tb = st.settings.get("tempBlock").str().unwrap_or("").to_string();
@@ -1462,7 +1474,7 @@ impl Service {
         self.note(
             "info",
             &format!(
-                "restored {n} bots, {} jobs (jobs are not ported to BOT_RUNTIME=rust: kept as they were)",
+                "restored {n} bots, {} jobs (construct jobs rebuilt from their .litematic; the other kinds are not ported to BOT_RUNTIME=rust: kept as they were)",
                 st.jobs.len()
             ),
         );
@@ -1501,7 +1513,7 @@ impl Service {
                 "notPorted",
                 j::a(proto::NOT_PORTED.iter().map(|(m, _)| j::s(m)).collect()),
             ),
-            // where the host reads job files (`jobs/<file>`): the proxy on the same machine writes them there
+            // where the host reads job files (`jobs/<file>`: a construct's .litematic, a build's .nbt): the proxy on the same machine writes them there
             ("dataDir", j::s(&self.cfg.data.display().to_string())),
         ])
     }
@@ -1617,13 +1629,28 @@ impl Service {
             }
             Method::CreateConstruct(spec) => self.create_construct(&spec),
             Method::BuildFrom(spec) => self.build_from(&spec),
-            Method::JobDetail { id } if self.is_build(&id) => self.build_detail(&id),
-            Method::JobDetail { id } => self.job_detail(&id),
+            Method::JobDetail { id, .. } if self.is_build(&id) => self.build_detail(&id),
+            Method::JobDetail { id, build } => match self.pit_detail(&id) {
+                Some(v) => Ok(v),
+                None => self.job_detail(&id, build.as_ref()),
+            },
             Method::CancelJob { id } if self.is_build(&id) => self.build_cancel(&id),
-            Method::CancelJob { id } => self.cancel_job(&id),
+            Method::CancelJob { id } => match self.pit_cancel(&id) {
+                Some(v) => v,
+                None => self.cancel_job(&id),
+            },
             // jobs.js wrapJob: a build job has no wrap-up (false)
             Method::WrapJob { id } if self.is_build(&id) => Ok(j::b(false)),
-            Method::WrapJob { id } => self.wrap_job(&id),
+            Method::WrapJob { id } => match self.pit_wrap(&id) {
+                Some(v) => v,
+                None => self.wrap_job(&id),
+            },
+            Method::PauseJob { id } => match self.pit_pause(&id) {
+                Some(v) => v,
+                None => self.pause_job(&id),
+            },
+            Method::CreatePit(spec) => self.create_pit(&spec),
+            Method::StartJob { id } => self.start_job(&id),
             Method::NotPorted { method, port } => Err(Error::new(
                 "not_ported",
                 format!("{method} is not ported to BOT_RUNTIME=rust yet ({port})"),
@@ -1642,6 +1669,9 @@ impl Service {
         let mut notes: Vec<(&str, String)> = Vec::new();
         let mut events = Vec::new();
         let mut changed = Vec::new();
+        let mut pit_ended = Vec::new();
+        let jobs_view;
+        let mut onlined = Vec::new();
         {
             let mut g = lock(&self.inner);
             let names: Vec<String> = g.bots.keys().cloned().collect();
@@ -1657,6 +1687,11 @@ impl Service {
                 }
                 let done = g.bots.get(n).map(|r| r.ctl.take_done()).unwrap_or_default();
                 for (id, o) in done {
+                    // a pit job's worker, end-of-job dump or replace script ended (pit.rs)
+                    if lock(&self.pits).owns(n, id) {
+                        pit_ended.push((n.clone(), id, o));
+                        continue;
+                    }
                     // a construct job's bot ended its drive (construct.rs)
                     if let Some(line) = self.build_ended(&mut g, n, id, &o) {
                         notes.push(("info", line));
@@ -1749,6 +1784,7 @@ impl Service {
                     r.attempts = 0;
                     r.since = wall();
                     notes.push(("info", format!("bot {n} online")));
+                    onlined.push(n.clone());
                 }
                 if was != r.state {
                     Self::dirty(&mut g);
@@ -1764,15 +1800,26 @@ impl Service {
                     g.pushed.insert(n.clone(), key);
                 }
             }
+            // the pit jobs' views (remote.js mirrors them in `svc.jobs`), pushed when they changed
+            let pj = j::a(self.pit_views(&g));
+            let key = pj.to_string();
+            jobs_view = if g.pushed.get("@jobs") != Some(&key) {
+                g.pushed.insert("@jobs".into(), key);
+                Some(pj)
+            } else {
+                None
+            };
         }
+        self.pit_pass(pit_ended);
         for e in events {
             self.broadcast(&e);
         }
-        if !changed.is_empty() {
-            self.broadcast(&proto::event(
-                "views",
-                j::o(vec![("t", j::n(wall().floor())), ("bots", j::a(changed))]),
-            ));
+        if !changed.is_empty() || jobs_view.is_some() {
+            let mut d = vec![("t", j::n(wall().floor())), ("bots", j::a(changed))];
+            if let Some(v) = jobs_view {
+                d.push(("jobs", v));
+            }
+            self.broadcast(&proto::event("views", j::o(d)));
         }
         for (l, m) in notes {
             self.note(l, &m);
@@ -1780,6 +1827,8 @@ impl Service {
         for n in reconnect {
             self.connect(&n);
         }
+        // bots.js: a bot that comes online goes back to its job (workers.js `_resume`; construct jobs: construct.rs)
+        self.construct_resume(&onlined);
         let due = lock(&self.inner)
             .dirty
             .is_some_and(|t| t.elapsed() >= Duration::from_millis(500));

@@ -526,7 +526,7 @@ impl Ledger for BotLedger {
     fn lease_ms(&self) -> f64 {
         Ledger::lease_ms(&*lk(&self.inner))
     }
-    fn claim(&mut self, id: &str, pos: [f64; 2], now: f64, batch: usize) -> Option<Claim> {
+    fn claim(&mut self, id: &str, pos: [f64; 2], now: f64, batch: f64) -> Option<Claim> {
         *lk(&self.core.ctx) = Some(GateCtx {
             io: self.io.clone(),
             rules: self.rules.clone(),

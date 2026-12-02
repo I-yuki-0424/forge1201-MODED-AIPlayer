@@ -60,7 +60,12 @@ pub enum Kind {
 #[derive(Clone)]
 pub struct JobRun {
     pub make: JobMake,
+    /// called at every physics tick of the bot while the job's task runs, before the task sees the tick: the worker's lease
+    /// heartbeat ([`crate::work::bot::worker::Heart`]) and the unit's stop (env.js `unitCancel`, read by the JS at each of its checks)
+    pub pulse: Option<Pulse>,
 }
+/// A job's per-tick hook: (the bot, its rules, the bot's wall clock).
+pub type Pulse = Arc<dyn Fn(&Bot, &Rules, f64) + Send + Sync>;
 /// The future of a job's bot.
 pub type JobMake =
     Arc<dyn Fn(Arc<Io>, Arc<Rules>, Cancel) -> crate::skills::exec::Fut<Outcome> + Send + Sync>;
@@ -520,6 +525,8 @@ pub struct SvcBrain {
     /// the work layer (None: the action layer and the plain router only, as before the work port)
     pub work: Option<WorkCtx>,
     task: Option<(u64, Task<Outcome>)>,
+    /// the running job task's per-tick hook
+    pulse: Option<Pulse>,
     seen_steps: u64,
     last_snap: f64,
     deaths: u64,
@@ -539,6 +546,7 @@ impl SvcBrain {
             rules,
             work: None,
             task: None,
+            pulse: None,
             seen_steps: 0,
             last_snap: f64::NEG_INFINITY,
             deaths: 0,
@@ -646,6 +654,10 @@ impl SvcBrain {
         }
         let rules = lock(&self.rules).clone();
         let wk = self.work.clone();
+        self.pulse = match &o.kind {
+            Kind::Job(r) => r.pulse.clone(),
+            _ => None,
+        };
         let task = if let Kind::Job(r) = &o.kind {
             let (make, cancel) = (r.make.clone(), o.cancel.clone());
             Task::new(bot, move |io| make(io, rules, cancel))
@@ -729,6 +741,7 @@ impl SvcBrain {
             if let Some(o) = t.take() {
                 lock(&self.ctl.done).push((*id, o));
                 self.task = None;
+                self.pulse = None;
             }
         }
     }
@@ -804,6 +817,7 @@ impl SvcBrain {
 
     /// The bot leaves the worker: a running command ends `disconnected` (runner.js: the 'end' event).
     fn leave(&mut self) {
+        self.pulse = None;
         if let Some((id, _)) = self.task.take() {
             lock(&self.ctl.done).push((id, Outcome::failed(Reason::Disconnected, j::o(vec![]))));
         }
@@ -842,6 +856,10 @@ impl Brain for SvcBrain {
                     }
                 }
                 h.0 = hp;
+            }
+            if let (Some(p), true) = (&self.pulse, self.task.is_some()) {
+                let rules = lock(&self.rules).clone();
+                p(bot, &rules, at.wall);
             }
             if let Some((_, t)) = self.task.as_mut() {
                 t.physics_tick(bot);

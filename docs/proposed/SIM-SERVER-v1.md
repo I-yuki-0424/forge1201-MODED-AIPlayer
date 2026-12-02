@@ -61,6 +61,12 @@ block reads 23 %): a faster server does not shorten it unless that CPU comes dow
   hunger (FoodData) and eating (`serve/craft.rs`, `serve/food.rs`, `serve/place.rs`).
 - Syncmatica's server side lives in the front end (`scripts/sim/front/syncmatica.js`); place_c shares and downloads on the simulator.
 - Not modelled: hoppers moving items, mobs, fire spread, item entities pushed by water.
+- Fixed 2026-12-02 (TASK-20261201-087 integration): a repeater / comparator (DiodeBlock) and redstone wire were placed only when the top face of
+  the block below was clicked; vanilla places them against any face when the block below holds them (canSurvive), a side click putting them in
+  front of the clicked face. build_t's sorter cell clicks its comparator onto a barrel's side (sneaking): the simulator answered air every time,
+  in both runtimes (a SIM_TRACE of the Rust host: `block_place` on 28,89,28 face east, sneak sent before, in reach, the cell stayed air), the
+  build parked the cells and the verdict depended on whether a later stance clicked the stone's top instead (JS mostly did, the Rust host's
+  bots never did on that seed). After the fix: build_t on the simulator JS 10/10, Rust 10/10 (before: JS 9/9, Rust 0/6).
 
 ## 5. Measured (2026-11-30 / 12-01, Fabric 1.21.1)
 

@@ -47,6 +47,10 @@ pub fn info_only(ev: &Event) -> bool {
                 || matches!(kind.as_str(), "bplan" | "bunit" | "bstation")
                 // FORMAT 8 (builder): the other bots' places a unit read (`builder_others`)
                 || kind.starts_with("builder_")
+                // FORMAT 8 (pit): a pit job's plan, written before its first unit on the connection
+                || kind == "pit_plan"
+                // FORMAT 8 (build crews): the claims' records, written by the drive's synchronous code after the claim
+                || kind.starts_with("crew_")
         }
         _ => false,
     }
@@ -399,6 +403,13 @@ pub struct Report {
     pub alive_drift: u64,
     pub first: Vec<(f64, String)>,
     pub skipped: Option<String>,
+    /// what the replay did after the client's own quit and is not compared: the connection ended `disconnect.quitting` and the Rust
+    /// packet (or the held-item check) came after the recording's last outbound packet. minecraft-protocol's `client.write` drops writes
+    /// once `end()` ran, before the serializer the recorder hooks: a release frame's packet, a last tick's update, a held_item_slot of a
+    /// hotbar change (whose local change the next frame's `held` shows) are not in the file.
+    pub after_quit: u64,
+    /// the earliest recorded time among them
+    pub after_quit_t: Option<f64>,
 }
 
 impl Report {
@@ -417,10 +428,17 @@ pub struct Follow {
     pub r: Report,
     feeder: Feeder,
     expect: BTreeMap<&'static str, Expected>,
-    got: BTreeMap<&'static str, VecDeque<(Vec<u8>, String)>>,
-    /// all owned packets in order: recorded, and the bot's
+    /// the bot's packets not paired yet: bytes, context, the recorded time of the event they came out at
+    got: BTreeMap<&'static str, Expected>,
+    /// all owned packets in order: recorded, and the bot's (with the time, as `got`)
     seq_rec: Vec<(&'static str, Vec<u8>, String)>,
-    seq_bot: Vec<(&'static str, Vec<u8>)>,
+    seq_bot: Vec<(&'static str, Vec<u8>, f64)>,
+    /// the recorded time of the event being replayed; of the last outbound packet; the connection ended by the client's quit
+    ev_t: f64,
+    last_out_t: f64,
+    quit: bool,
+    /// the times of the held-item mismatches (`held_check`)
+    held_t: Vec<f64>,
     keep_alive: VecDeque<Vec<u8>>,
     ping: VecDeque<Vec<u8>>,
     craft: Option<CraftSession>,
@@ -546,18 +564,19 @@ impl Follow {
         for p in std::mem::take(&mut self.bot.sent) {
             if let Some(g) = group(p.name(), None) {
                 let b = enc(&p);
-                self.seq_bot.push((g, b.clone()));
-                self.got
-                    .entry(g)
-                    .or_default()
-                    .push_back((b, format!("{} {ctx}", p.name())));
+                self.seq_bot.push((g, b.clone(), self.ev_t));
+                self.got.entry(g).or_default().push_back((
+                    b,
+                    format!("{} {ctx}", p.name()),
+                    self.ev_t,
+                ));
             }
         }
         for (g, exp) in self.expect.iter_mut() {
             let got = self.got.entry(g).or_default();
             while !exp.is_empty() && !got.is_empty() {
                 let (eb, ectx, et) = exp.pop_front().unwrap_or_default();
-                let (gb, gctx) = got.pop_front().unwrap_or_default();
+                let (gb, gctx, _) = got.pop_front().unwrap_or_default();
                 if eb != gb {
                     *self.r.bad_by_group.entry(g).or_default() += 1;
                     let n = self.r.by_group.get(g).copied().unwrap_or(0) + 1;
@@ -589,6 +608,7 @@ impl Follow {
         let rec_aq = j.get("aq").bool().unwrap_or(false);
         if name != rec_name || (rec_name.is_some() && rec_eff != Some(eff)) || aq != rec_aq {
             self.r.held_bad += 1;
+            self.held_t.push(t);
             self.r.note(
                 t,
                 "held",
@@ -973,6 +993,10 @@ impl Follow {
             got: BTreeMap::new(),
             seq_rec: Vec::new(),
             seq_bot: Vec::new(),
+            ev_t: f64::NAN,
+            last_out_t: f64::NEG_INFINITY,
+            quit: false,
+            held_t: Vec::new(),
             keep_alive: VecDeque::new(),
             ping: VecDeque::new(),
             craft: None,
@@ -1013,6 +1037,10 @@ impl Follow {
             got: self.got.clone(),
             seq_rec: Vec::new(),
             seq_bot: Vec::new(),
+            ev_t: self.ev_t,
+            last_out_t: self.last_out_t,
+            quit: false,
+            held_t: Vec::new(),
             keep_alive: self.keep_alive.clone(),
             ping: self.ping.clone(),
             craft: self.craft.clone(),
@@ -1182,7 +1210,15 @@ impl Follow {
         }
         self.recent.push_back(format!("{line}: {}", event_text(ev)));
         let t = event_t(ev);
+        match ev {
+            Event::Out(p) => self.last_out_t = self.last_out_t.max(p.t),
+            Event::Other { kind, obj } if kind == "end" => {
+                self.quit = obj.get("reason").str() == Some("disconnect.quitting")
+            }
+            _ => {}
+        }
         if !t.is_nan() {
+            self.ev_t = t;
             // the position_look held back after a death fires on its own timer (mineflayer's dig timers are recorded events)
             let at = self.at(t, self.now);
             self.bot.act.at = at;
@@ -1283,12 +1319,61 @@ impl Follow {
 
     /// The end of the file (or of a command, L4): pairs what is left, the total order, the alive mirror.
     pub fn finish(&mut self) {
+        let (quit, last) = (self.quit, self.last_out_t);
+        self.finish_with(quit, last);
+    }
+
+    /// [`Follow::finish`] with the connection's end given: `quit` (it ended `disconnect.quitting`) and `last` (the time of its last
+    /// recorded outbound packet). An L4 fork ends at its command's result, before the file's end: l4 finishes it as quitting at the
+    /// last packet so far and checks the assumption at the end of the file.
+    pub fn finish_with(&mut self, quit: bool, last: f64) {
         self.release_held(None);
         if let Some(at) = self.pending_update.take() {
             self.bot.update(at);
         }
         self.drain("end");
         self.r.alive_drift = self.bot.alive_drift();
+        // after the client's own quit (Report::after_quit): the bot's packets left over past the last recorded one, its trailing packets in
+        // the total order, the held checks past it
+        if quit {
+            let mut first = f64::INFINITY;
+            for (g, exp) in &self.expect {
+                let after = self
+                    .got
+                    .get(g)
+                    .is_some_and(|q| !q.is_empty() && q.iter().all(|x| x.2 > last));
+                if exp.is_empty() && after {
+                    if let Some(q) = self.got.get_mut(g) {
+                        self.r.after_quit += q.len() as u64;
+                        first = q.iter().map(|x| x.2).fold(first, f64::min);
+                        q.clear();
+                    }
+                }
+            }
+            while self.seq_bot.len() > self.seq_rec.len()
+                && self.seq_bot.last().is_some_and(|x| x.2 > last)
+            {
+                if let Some(x) = self.seq_bot.pop() {
+                    first = first.min(x.2);
+                }
+            }
+            let late = self.held_t.iter().filter(|t| **t > last).count() as u64;
+            first = self
+                .held_t
+                .iter()
+                .filter(|t| **t > last)
+                .fold(first, |a, t| a.min(*t));
+            if first.is_finite() {
+                self.r.after_quit_t = Some(first);
+            }
+            if late > 0 {
+                self.r.held_bad -= late;
+                self.r.after_quit += late;
+                if self.r.held_bad == 0 {
+                    self.r.first.retain(|x| !x.1.starts_with("held"));
+                }
+            }
+        }
         for (g, exp) in &self.expect {
             let got = self.got.get(g).map_or(0, |x| x.len());
             if !exp.is_empty() || got > 0 {
@@ -1408,6 +1493,8 @@ pub fn l4(path: &Path, kit: &Arc<Kit>, actors: &Actors<'_>) -> Result<L4Report, 
     };
     // the forks under way: (cmd, start tick, follower, first divergence seen)
     let mut forks: Vec<(Cmd, u64, Follow)> = Vec::new();
+    // commands whose packets or held checks after the last recorded outbound packet were not compared: (index, earliest time)
+    let mut late: Vec<(usize, f64)> = Vec::new();
     let mut rd = corpus::Reader::open(path)?;
     while let Some(ev) = rd.next() {
         let ev = ev?;
@@ -1439,7 +1526,11 @@ pub fn l4(path: &Path, kit: &Arc<Kit>, actors: &Actors<'_>) -> Result<L4Report, 
                 if let Some(i) = forks.iter().position(|x| x.0.id == r.id) {
                     let (c, k, mut f) = forks.swap_remove(i);
                     let result = f.owner.as_mut().and_then(|o| o.actor.end(r, &mut f.bot));
-                    f.finish();
+                    // as if the connection ended here by the client's quit (Report::after_quit); checked at the file's end
+                    f.finish_with(true, fl.last_out_t);
+                    if let Some(t) = f.r.after_quit_t {
+                        late.push((out.commands.len(), t));
+                    }
                     let n = f.seq_rec.len().min(f.seq_bot.len());
                     let first = (0..n).find(|&j| {
                         f.seq_rec[j].0 != f.seq_bot[j].0 || f.seq_rec[j].1 != f.seq_bot[j].1
@@ -1478,6 +1569,16 @@ pub fn l4(path: &Path, kit: &Arc<Kit>, actors: &Actors<'_>) -> Result<L4Report, 
         }
     }
     fl.finish();
+    // the connection did not end by the client's quit, or wrote again after them: they were divergences
+    for (i, t) in late {
+        if !fl.quit || fl.last_out_t >= t {
+            if let Some(c) = out.commands.get_mut(i) {
+                c.divergence.get_or_insert_with(|| {
+                    format!("packets or held items after the last recorded outbound packet ({t}), and the connection wrote on or did not end by a quit")
+                });
+            }
+        }
+    }
     out.reference = fl.r;
     Ok(out)
 }

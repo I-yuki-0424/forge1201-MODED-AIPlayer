@@ -10,6 +10,7 @@ pub mod pit;
 pub mod pit_env;
 pub mod pit_expert;
 pub mod pit_job;
+pub mod pit_l4;
 pub mod pit_lake;
 pub mod pit_live;
 pub mod pit_trees;

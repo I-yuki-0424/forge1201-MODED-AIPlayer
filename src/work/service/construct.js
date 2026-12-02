@@ -104,11 +104,36 @@ class ConstructPart {
                 },
             },
         };
-        drive(build, rec.name, rec.bot, { cancel, supplySites: this._supplySites(job), pitWork: work }).then((res) => {
+        // BUILD_PIT=0: no pit phase (the build digs its own clear tasks; drive.js with pitWork null): the like-for-like A/B with BOT_RUNTIME=rust while the
+        // host has no pit phase (docs/proposed/bot-rust/build-crews.md); never a default
+        drive(build, rec.name, rec.bot, { cancel, supplySites: this._supplySites(job), pitWork: process.env.BUILD_PIT === '0' ? null : work }).then((res) => {
             if (res.ended === 'wrong_mode') { rec.retired = `game mode ${rec.bot && rec.bot.game && rec.bot.game.gameMode}: a builder works in survival (or creative)`; this.note('warn', `bot ${rec.name}: ${rec.retired}`, { job: job.id }); }
             this._workerEnded(job, rec, res, cancel);
         }, (e) => this._workerEnded(job, rec, { ended: 'error', error: String(e && e.stack || e).slice(0, 300) }, cancel));
     }
 }
 
-module.exports = { ConstructPart, targetOf };
+/**
+ * What a test harness reads of a construct job's build, the same on both runtimes (BOT-RUST-v1 section 8: build_t reads the job through jobDetail, not the
+ * in-process object; the host answers the same shape, rust/aipbot/src/host/service/construct.rs). o: { reset (the temporary-block peaks start a new period
+ * after this read: the progress line's), sinceMs (the pause table of the last sinceMs; 0 or absent: since the start), leftover (a bot's name whose world
+ * answers whyNot, or true: a crew member's), cells ([[x, y, z] ...]: each classified by the temporary-block ledger), items (true: every item the ledger saw) }.
+ * `bot(name)` -> that bot's object or null.
+ */
+function buildDetail(build, bot, o = {}) {
+    const PZ = require('../../build/pauses');
+    const status = build.status(), L = build.ledger, temps = L.status({ reset: !!o.reset });
+    const P = build.pitPhase, g = P && P.impl && P.impl.ledger ? P.impl.ledger.progress() : null;
+    const out = {
+        status, temps, open: L.list((e) => !e.keep).length, result: build.result, history: build.history,
+        pit: P && g ? { round: build.pitRounds, done: g.done, units: g.total, stuck: g.stuck, leased: g.leased, regionsDone: g.regionsDone } : null,
+        pauses: PZ.table(o.sinceMs ? { since: Date.now() - Number(o.sinceMs) } : {}),
+        peakByBot: Object.fromEntries(L.peakEver), looseByBot: Object.fromEntries(L.looseEver),
+    };
+    if (o.leftover) out.leftover = build.leftover(typeof o.leftover === 'string' ? bot(o.leftover) : null);
+    if (Array.isArray(o.cells)) out.classified = o.cells.map(([x, y, z]) => L.classify({ x, y, z }));
+    if (o.items) { const it = new Set(); for (const e of L.map.values()) it.add(e.item); for (const e of L.hist.values()) it.add(e.item); out.items = [...it]; }
+    return out;
+}
+
+module.exports = { ConstructPart, targetOf, buildDetail };

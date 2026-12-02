@@ -19,7 +19,8 @@ pub const FORMAT: i64 = 8;
 /// [`Event::Other`]: docs/proposed/bot-rust/corpus.md section 2.3) and 6 (5 plus the work layer's scripts and upkeep as commands of layer `work`
 /// and the `bot` rule `__reserve`: section 2.4) and 7 (6 plus the reflexes: `timer` kind `sleep` with `rx`, `fact` `reflex`, the `bot` rules
 /// `__builderOwns` and `__noReflexUntil`: section 2.5) and 8 (7 plus the station builder's units as `work` commands `builder_unit` and the
-/// `builder_others` facts: section 2.7).
+/// `builder_others` facts: section 2.7; the pit's `pit_plan` and each unit as a `work` command `pit_unit`: section 2.8; the build crews' claims,
+/// `crew_job` and `crew_claim`, read as [`Event::Other`]: section 2.9).
 pub const FORMATS: [i64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 
 /// One packet: `in` (decoded by minecraft-protocol), `out` (serialized by it) or `bad` (inbound, the parser failed).

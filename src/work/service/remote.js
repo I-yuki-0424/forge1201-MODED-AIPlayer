@@ -15,6 +15,8 @@ const { Sites } = require('../bot/sites');
 const { need, BOT_NAME, DEFAULT_KIT, Problem } = require('./common');
 
 const PROTOCOL = 1;
+/** Cells per job_detail call that classifies temporary blocks (each [x, y, z] up to ~24 bytes of JSON: under the host's 4 KiB argument cap). */
+const CLASSIFY_CELLS = 150;
 
 /** A Vec3 when the module is there (the harness reads .x/.y/.z and calls .floored(), .offset(), .distanceTo()). */
 function vec(x, y, z) { try { const { Vec3 } = require('vec3'); return new Vec3(x, y, z); } catch (_) { return { x, y, z }; } }
@@ -85,7 +87,7 @@ class RemoteWorkService extends EventEmitter {
         this.known = this.o.known || null;
         this.harness = this.o.harness || null;
         this.bots = new Map();
-        this.jobs = new Map();                       // jobs are not ported: always empty here (the host keeps restored ones in state.json)
+        this.jobs = new Map();                       // the host's jobs as views: pit jobs pushed with the views (`views.jobs`), construct jobs from their calls
         this.log = [];
         this.problems = { list: [] };
         this.health = { unit() {}, sample() {}, act() {}, sub() {} };
@@ -122,6 +124,9 @@ class RemoteWorkService extends EventEmitter {
             // the host then opens its own to the same server (RCON_HOST / RCON_PORT / RCON_PASSWORD, as the harness's own was opened)
             const rc = this.o.rcon, env = { ...process.env };
             delete env.AIPBOT_RCON_PASSWORD;
+            // the experts' models (models/experts: the pit's station network, the walks' policies) of this checkout: the host's default is a path of the
+            // tree it was compiled in, which a container does not have (the pit then plans greedy where the JS plans with the network)
+            if (!env.AIPBOT_MODELS) env.AIPBOT_MODELS = path.join(__dirname, '..', '..', '..', 'models', 'experts');
             const own = rc && typeof rc.command !== 'function' && rc.password ? { host: rc.host || this.o.host, port: rc.port || 25575, password: rc.password }
                 : rc && process.env.RCON_PASSWORD ? { host: process.env.RCON_HOST || this.o.host, port: Number(process.env.RCON_PORT) || 25575, password: process.env.RCON_PASSWORD } : null;
             if (own) { args.push('--rcon', `${own.host}:${own.port}`); env.AIPBOT_RCON_PASSWORD = String(own.password); }
@@ -200,6 +205,8 @@ class RemoteWorkService extends EventEmitter {
                 rec.bot._apply(raw);
                 if (was === 'online' && rec.state !== 'online') rec.bot.emit('end', 'host');
             }
+            // the pit jobs' views (host: service::pit), pushed whenever one changed
+            if (Array.isArray(d.jobs)) for (const v of d.jobs) if (v && v.id) this.jobs.set(v.id, v);
             this.emit('change');
         } else if (ev === 'cmd') {
             const rec = this.bots.get(d.name); if (rec) this._cmd(rec, d.cmd);
@@ -283,6 +290,7 @@ class RemoteWorkService extends EventEmitter {
         need(spec && Buffer.isBuffer(spec.file), 'spec.file (the .litematic bytes) missing');
         need(spec.placement && spec.placement.pos && ['x', 'y', 'z'].every((k) => Number.isInteger(spec.placement.pos[k])), 'spec.placement.pos {x,y,z} (whole numbers) missing');
         need(Array.isArray(spec.bots) && spec.bots.length > 0 && spec.bots.every((n) => BOT_NAME.test(String(n))), 'spec.bots: the crew (BOT_RUNTIME=rust takes it at creation)');
+        // the host's data dir (hello: a host started elsewhere, sim_run.sh's, has its own); this service's when the host does not say
         await this.ready; const dir = this._jobsDir();
         fs.mkdirSync(dir, { recursive: true });
         const file = `c${Date.now()}-${++this._upload}.litematic`;
@@ -320,8 +328,49 @@ class RemoteWorkService extends EventEmitter {
         this.jobs.set(view.id, view);
         return view;
     }
-    /** `jobDetail(id)`: the host's view of the job (history, parked, stats). */
-    async jobDetail(id) { const v = await this._call('job_detail', { id: String(id) }); this.jobs.set(v.id, v); return v; }
+
+    // ---- the pit job (jobs.js createPit, startJob, pauseJob; workers.js: through the host, rust/aipbot/src/host/service/pit.rs) ---------
+
+    /**
+     * jobs.js `createPit(spec)`: { name?, box: {x0, z0, x1, z1, top, bottom}, depot?, bots?, start?, force?, lanes?, method?, road?, plants?, dim? } (`range` is
+     * not ported: name the bots). Async (the JS one is sync): resolves with the job view, which is also in `jobs` and is pushed again on every change.
+     */
+    async createPit(spec) {
+        need(spec && typeof spec === 'object', 'spec missing');
+        need(spec.range === undefined, 'range is not ported to BOT_RUNTIME=rust: name the bots');
+        const a = {};
+        for (const k of ['name', 'box', 'depot', 'bots', 'start', 'force', 'lanes', 'method', 'road', 'plants', 'dim']) if (spec[k] !== undefined && spec[k] !== null) a[k] = spec[k];
+        const view = await this._call('create_pit', a);
+        this.jobs.set(view.id, view);
+        return view;
+    }
+    async startJob(id) { const v = await this._call('start_job', { id: String(id) }); this.jobs.set(v.id, v); return v; }
+    /** views.js `_jobView(job)`: the host's view (the mirror is the view itself). */
+    _jobView(job) { return job; }
+    /** `pauseJob(id)`: a pit job's workers stop (pit.rs); a construct job's drives stop (each takes its own temporary blocks away first, as JS `_stopWorker` + drive.js leaving). The job is `paused`. */
+    async pauseJob(id) { const v = await this._call('pause_job', { id: String(id) }); this.jobs.set(v.id, v); return v; }
+    /**
+     * `jobDetail(id, o)`: the host's view of the job (construct: history, parked, stats; pit: report, recent units, regions, endReport); `o.build` adds what a test harness reads of the build (construct.js buildDetail:
+     * reset, sinceMs, leftover, cells, items). `o.cells` go in calls of at most CLASSIFY_CELLS (the host's 4 KiB argument cap), their answers joined.
+     */
+    async jobDetail(id, o = {}) {
+        const a = { id: String(id) };
+        if (o && o.build) {
+            a.build = true;
+            for (const k of ['reset', 'items']) if (o[k]) a[k] = true;
+            if (o.sinceMs) a.sinceMs = Math.max(0, Math.round(Number(o.sinceMs)));
+            if (o.leftover) a.leftover = typeof o.leftover === 'string' ? o.leftover : true;
+        }
+        const cells = o && o.build && Array.isArray(o.cells) ? o.cells : null;
+        if (cells && cells.length <= CLASSIFY_CELLS) a.cells = cells;
+        const v = await this._call('job_detail', a);
+        if (cells && cells.length > CLASSIFY_CELLS) {
+            v.build.classified = [];
+            for (let i = 0; i < cells.length; i += CLASSIFY_CELLS) v.build.classified.push(...(await this._call('job_detail', { id: String(id), build: true, cells: cells.slice(i, i + CLASSIFY_CELLS) })).build.classified);
+        }
+        this.jobs.set(v.id, v);
+        return v;
+    }
     /** `cancelJob(id)`: every bot's drive is cancelled (each takes its own temporary blocks away first). */
     async cancelJob(id) { const r = await this._call('cancel_job', { id: String(id) }); const j = this.jobs.get(id); if (j && j.state === 'running') j.state = 'cancelled'; return r; }
     /** `wrapJob(id)`: the build's wrap-up (only the temporary blocks are work from now on). */
@@ -439,8 +488,8 @@ function siteWire(s) { const o = {}; for (const k of SITE_KEYS) if (s[k] !== und
 const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep', 'dumpAll', 'storeMin', 'discardWorn', 'food', 'foodItem', 'depot', 'tempReserve', 'value', 'stack'];
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
-for (const m of ['_envFor', '_command', '_jobView', '_actView', 'createPit', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
-    'startJob', 'pauseJob', 'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
+for (const m of ['_envFor', '_command', '_actView', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
+    'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
     'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
     'deleteStructure', 'generate', 'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {
