@@ -134,6 +134,15 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
             )
             .await
         }
+        // commands.js `_setSpawn`: the bed's line waits up to a quarter of an hour (20 bots at one bed)
+        "set_spawn" => match crate::work::bot::bed::check_args(args) {
+            Ok(at) => crate::work::bot::bed::set_spawn(env, at, 15.0 * 60000.0).await,
+            Err(e) => crate::work::bot::env::res_json(
+                false,
+                Some("invalid_args"),
+                j::o(vec![("why", j::s(&e))]),
+            ),
+        },
         "obtain" => {
             let item = args.get("item").str().unwrap_or("").to_string();
             let count = args.get("count").int().unwrap_or(1);
@@ -261,7 +270,7 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
 pub const TRAVEL_FAR: f64 = 56.0;
 
 /// The operator commands [`run_op`] carries out (the rest of the work layer's commands are not ported yet).
-pub const OPS: [&str; 8] = [
+pub const OPS: [&str; 9] = [
     "move_to",
     "deposit",
     "withdraw",
@@ -270,6 +279,7 @@ pub const OPS: [&str; 8] = [
     "journey",
     "gather",
     "obtain",
+    "set_spawn",
 ];
 
 /// What a bot looks like from outside, refreshed every [`SNAP_MS`] by its brain.

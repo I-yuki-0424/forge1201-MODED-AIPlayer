@@ -806,6 +806,9 @@ impl Service {
         if command == "journey" {
             crate::work::bot::journey::check_args(&args).map_err(Error::invalid)?;
         }
+        if command == "set_spawn" {
+            crate::work::bot::bed::check_args(&args).map_err(Error::invalid)?;
+        }
         if command == "gather" || command == "obtain" {
             crate::work::jobs::gather::check_args(command, &args).map_err(Error::invalid)?;
         }
@@ -874,7 +877,7 @@ impl Service {
                 "deposit" | "withdraw" => ["x", "y", "z"]
                     .iter()
                     .all(|k| args.get(k).num().is_some_and(|v| v.fract() == 0.0)),
-                "build_bridge" | "surface" | "journey" | "gather" | "obtain" => true,
+                "build_bridge" | "surface" | "journey" | "gather" | "obtain" | "set_spawn" => true,
                 _ => false,
             };
             let skills_cmd = crate::skills::COMMANDS.contains(&command);

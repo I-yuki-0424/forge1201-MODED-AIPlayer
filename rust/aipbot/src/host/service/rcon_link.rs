@@ -75,6 +75,10 @@ pub fn allowed(cmd: &str) -> bool {
         ["execute", "in", d, "run", "tp", b, x, y, z] => {
             dim_id(d) && bot_name(b) && coord(x) && int(y) && coord(z)
         }
+        // bed.js `spawnOf`
+        ["data", "get", "entity", b, k] => {
+            bot_name(b) && matches!(*k, "SpawnX" | "SpawnY" | "SpawnZ")
+        }
         ["clear", b, it, n] => {
             let it_ok = match it.split_once('{') {
                 Some((i, rest)) => {
@@ -159,6 +163,7 @@ mod tests {
             "clear Pit1 minecraft:stone_pickaxe{Damage:130} 1",
             "clear Pit1 minecraft:cobblestone 64",
             "execute in twilightforest:twilight_forest run tp Pit1 -3.5 70 12.5",
+            "data get entity Pit1 SpawnY",
         ] {
             assert!(allowed(ok), "{ok}");
         }
@@ -175,6 +180,7 @@ mod tests {
             "execute in minecraft:overworld run op Pit1",
             "tp Pit1 0 0 0\nop Pit1",
             "say hi",
+            "data get entity Pit1 Inventory",
             "",
         ] {
             assert!(!allowed(bad), "{bad:?}");

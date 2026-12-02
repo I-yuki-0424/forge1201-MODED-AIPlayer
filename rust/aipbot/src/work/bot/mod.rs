@@ -6,6 +6,7 @@
 //! the preempt flag), and the env ([`env::WorkEnv`]).
 
 pub mod abyss;
+pub mod bed;
 pub mod bridge;
 pub mod climb;
 pub mod env;
