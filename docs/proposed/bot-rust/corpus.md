@@ -28,7 +28,7 @@ tick, and the commands' arguments and results; Math.random returns the same valu
 
 ## 2. The file
 
-`FORMAT = 7` (sections 2.4, 2.5; history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
+`FORMAT = 8` (sections 2.4, 2.5, 2.7; history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
 the FORMAT 1 runs differed from the Rust encoder only by the sign of a zero; 3 = 2 plus the body's input events, section 2.1; 4 = 3 plus read boundaries
 and command attribution, section 2.2; 5 = 4 plus the walkers and the experts, section 2.3. The reader reads all five; every field and event a format adds is optional, older files read as before). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
 member's total size in bytes (u32 LE), so a reader steps from member to member without inflating to find the end (BGZF's idea; `zcat` reads the file as one
@@ -171,6 +171,20 @@ and say nothing about a tick's update). In the file of the unit's bot (record.js
 | `bplan` | `id` (the build job's number in the process), `digest`, `spec` {cells [[x, y, z, block, [[k, v]...]]...], origin, zones, mode, window, groundTop, weights (policy.fromEnv() when the job gave none), unknown (the blueprint's blocks `known` refused), units (plan seqs), sups} | before the first unit of that job on that connection |
 | `bunit` | `ph` begin (`plan`, `unit`, `here`) / end (`plan`, `unit`, `r`: the unit's result) | around run.js `runUnit` |
 | `bstation` | `plan`, `todo` (plan seqs), `from`, `avoid`, `skip`, `lateOk`, `diag`, `reach` ([x, y, z, answer] in the order the predicate was asked, null without one), `r` (the station: S, kind, serves [[seq, sup, temp, jump]], base, bridge [g, x, y, z, far], score), `dg` | after each `chooseStation` call made inside a unit |
+
+### 2.7 FORMAT 8, pit kinds: the pit's units (pit L4, docs/proposed/bot-rust/pit-jobs.md section 5)
+
+What a replay of one pit unit (pit.js createPitJob's `runUnit`: the unit, then `unitTidy`) needs besides FORMAT 7: the plan it was cut from and the plan's
+shared state when it starts (record.js `hookPit`). The other FORMAT 8 kinds (crews, builder) are their parts'; each part's kinds carry its prefix.
+
+| `e` | Fields | Written when |
+| :-- | :-- | :-- |
+| `pit_plan` | `id` (the pit job's number in the process), `box` {x0, z0, x1, z1, top, bottom} as createPitJob got it, `ledger` (the crew ledger's options), `opts` {lanes, method, tile, road, plants} as createPitJob reads them (its defaults filled in) | once per job and connection, before that job's first unit on it (a construct job's pit phases are jobs too) |
+| `cmd` / `res` layer `work` name `pit_unit` | `args` {plan: the `pit_plan` id, region, unit: the claim's unit object {unit, layer, row}}, `opts` {st: the plan's shared state at the unit's start {accepted, trees [[region, {busy, by, done, again, n, error}]], treeFailed, lakeFilled, floorPending (null when the plan has none yet), wrapping, clearPlants}, within: the env's `within`}; `r` the unit's result | each unit a worker runs (the job's `runUnit`) |
+
+`pit_plan` is info only (rec::follow `info_only`). A `pit_unit` is a `work` command: the commands it issues are its children (`d` 1, `c` attribution), which
+the other L4s still fork as before (they fork any command while no tested one runs). Readers: `rec::corpus::FORMAT` = 8. Recorded 2026-12-02 on test world 8
+(this branch's recorder, `corpus-pending/pits2`): see pit-jobs.md section 5.
 
 ### Order and timing notes for the replayers
 
