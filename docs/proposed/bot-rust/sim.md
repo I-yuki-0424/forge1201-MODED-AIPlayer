@@ -1,6 +1,6 @@
 # BOT-RUST sim: Rust bots against the Rust simulator in one process, in lockstep (`aipbot sim`, simulated CI with BOT_RUNTIME=rust)
 
-`TASK-20261201-087`, stage 4 (docs/proposed/BOT-RUST-v1.md section 5: "the simulator linked in-process for tests"). The simulated CI
+`TASK-20261201-087`, stage 4 (docs/implemented/BOT-RUST-v1.md section 5: "the simulator linked in-process for tests"). The simulated CI
 (`scripts/sim/ci.sh`, SIM-SERVER-v1) ran the JS bots against `forgeaip-sim serve` through the packet front end `scripts/sim/front.js`. This part runs
 the Rust bots against the same server: tools/sim is a library, `aipbot` links it, the bots reach it over an in-memory transport below `net`, and one
 thread steps bots and server together on a virtual clock. The JS test scripts drive the Rust host through `src/work/service/remote.js` as against a

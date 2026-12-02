@@ -1,4 +1,4 @@
-//! aipbot: the whole bot in Rust (docs/proposed/BOT-RUST-v1.md, TASK-20261201-087). std only.
+//! aipbot: the whole bot in Rust (docs/implemented/BOT-RUST-v1.md, TASK-20261201-087). std only.
 //!
 //! Layering is one way: `proto` <- `net` <- `client` <- `act` <- `bot` <- logic (`skills`, `stack`, `nav`, `experts`, `build`, `work`, `rl`) <- `host`; `data` and `world` are used by everything above `proto`.
 //! Nothing above `proto`/`net`/`data` knows a protocol version or a mod: versions are tables, mods are data and registered channels.

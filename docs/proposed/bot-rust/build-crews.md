@@ -1,6 +1,6 @@
 # BOT-RUST build crews: the survival builder (src/build) in Rust, its parity checks, and what is left
 
-`TASK-20261201-087`, stage 3, part "build crews" (docs/proposed/BOT-RUST-v1.md section 5). The data model (Target, recipes, the temp ledger, the
+`TASK-20261201-087`, stage 3, part "build crews" (docs/implemented/BOT-RUST-v1.md section 5). The data model (Target, recipes, the temp ledger, the
 crew planner's facts) was merged before (work-data.md); this part ports the behaviour on top of it: the job, the survey, the click search, what a
 dig gives back, the crew's walk, supply, the hand-over pool, item entities, pause accounting, the work layer's crew ledger, and (in progress)
 the drive loop and the construct job in the host. The JS stays the oracle.

@@ -1,6 +1,6 @@
 # BOT-RUST test reads: how the T26 tests read the world without the bot object (`svc.blockAt`, `svc.blocks`, RCON)
 
-`TASK-20261201-087`, stage 4 (docs/proposed/BOT-RUST-v1.md section 8, "test scripts that read the world through the bot object"). Under `BOT_RUNTIME=rust` the bots live in a Rust host and the
+`TASK-20261201-087`, stage 4 (docs/implemented/BOT-RUST-v1.md section 8, "test scripts that read the world through the bot object"). Under `BOT_RUNTIME=rust` the bots live in a Rust host and the
 proxy (`src/work/service/remote.js`) mirrors positions, health and the pack but not the world, so a test script cannot call `bot.blockAt`, `bot.on('blockUpdate')` or scan the bot's chunks.
 This doc lists every such read in the tests of `scripts/ci/plan.txt` (and the other harness scripts), what each is for, and how it was changed so that the verdict stays the same.
 

@@ -1,4 +1,4 @@
-//! Port of src/skills (docs/proposed/BOT-RUST-v1.md stage 3; docs/proposed/bot-rust/skills.md): the action layer. Every command is a
+//! Port of src/skills (docs/implemented/BOT-RUST-v1.md stage 3; docs/proposed/bot-rust/skills.md): the action layer. Every command is a
 //! sequence of per-tick input frames for the body (`act::inputs::Frame`) plus waits, run on the bot's clock, ending with `ok` or a reason
 //! from the closed taxonomy ([`Reason`]); success is what the server sends back. The JS is the oracle (the corpus' L4, generated L3).
 //!

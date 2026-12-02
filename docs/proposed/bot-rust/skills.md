@@ -1,6 +1,6 @@
 # BOT-RUST skills and stack: the action layer and the command router in Rust, with the JS as the oracle
 
-`TASK-20261201-087`, stage 3 (docs/proposed/BOT-RUST-v1.md section 5). `rust/aipbot/src/skills/` ports src/skills (runner, world, geometry, planner glue,
+`TASK-20261201-087`, stage 3 (docs/implemented/BOT-RUST-v1.md section 5). `rust/aipbot/src/skills/` ports src/skills (runner, world, geometry, planner glue,
 motion, preconditions, options, fixtures, the 17 commands; not the LLM path `intents.js` / `llm_prompt.js`), `rust/aipbot/src/stack/` ports src/stack
 (router, explore, obtain). The binding architecture is docs/implemented/COMMAND-STACK-v1.md (atomic instructions, remedies only in the router);
 docs/implemented/SKILLS-v1.md is the command reference. Parity: every recorded command of the FORMAT 4 corpus replayed by the Rust command (L4),

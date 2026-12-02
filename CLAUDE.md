@@ -129,6 +129,19 @@ installed on the owner's PC (the play server it was on is gone); `aux_mod/` is a
 On the owner's PC (Windows/WSL2): `npm ci`, `npm test`, `npm run test:e2e`, `node index.js` (or `run.bat` / `./run.sh`).
 Running the bot needs a Forge 1.20.1 server and an Ollama-compatible endpoint, which exist only on the owner's PC.
 
+Rust bot host (docs/implemented/BOT-RUST-v1.md; `rust/aipbot`, std only, links `rust/aipcore` and `tools/sim`). **The default bot runtime on Fabric 1.21.1 since
+2026-12-03**: `src/work/service/runtime.json` decides (BOT_RUNTIME=rust|js wins; Forge 1.20.1 and 26.x stay js). The JS bots stay the reference (parity oracle, corpus
+recorder) and the way back (`BOT_RUNTIME=js`):
+
+```bash
+scripts/bot/test.sh [cargo test args]     # fmt, clippy -D warnings, every Rust test incl. the corpus parity levels (CORPUS=/mnt/data/forgeaip-play/corpus)
+scripts/bot/build.sh | ensure.sh [--check]   # rust/aipbot/bin/aipbot (gitignored) + its source stamp; ensure.sh rebuilds only when stale (run.sh, ci.sh, the consoles call it)
+scripts/t26/run.sh N test.js [BOT_RUNTIME=js]            # the harness: the host is started next to the test by src/work/service/remote.js
+scripts/sim/ci.sh [CI_ENV="BOT_RUNTIME=js"]               # the simulated CI: rust = `aipbot sim serve` (bots + simulator in lockstep), js = scripts/sim/front.js
+MAX_PLAYERS=60 scripts/t26/up.sh N --new ; scripts/t26/run.sh N swarm.js BOTS=50 WALK_MIN=10 PIT_MIN=5   # N bots in one host on a real world (RSS, CPU, server tick)
+BOT_RUNTIME=js scripts/t26/creative.sh restart-console   # a standing console back on the JS bots (same data; removes its host container)
+```
+
 ## Environment
 
 LLM credentials: the vault record `ollama/forgeaip` first (value = key, fields `url`, `model`; read with the git-ignored
@@ -145,6 +158,9 @@ Copy `.env` values (file is git-ignored; never print or commit it):
 index.js            entry: AgentManager + WebUI (the debug WebSocket :3001 is started by each legacy bot_actuator child)
 rl3/                RL-MOVE-v3 and pit expert trainer (JAX): simulator, PPO, export; runs on the PC GPU (docs/implemented/MOVE-v3.md, PIT-EXPERT-v1.md)
 moe/                experts (one small PPO policy per item), rule planner, XGBoost/LightGBM router, chain; tools/sim is its environment (docs/proposed/MOE-v1.md)
+rust/aipbot/        the bot host in Rust (proto, net, data, world, client, act, skills, stack, nav, build, experts, work, rl, host, rec): many bots per process, one world
+                    store per world, the work service over a unix socket (host/service), the simulated CI (host/sim); design and parity levels: docs/implemented/BOT-RUST-v1.md
+rust/aipcore/       planners and physics shared by aipbot (native) and the JS bots (src/core/aipcore.wasm, CORE-RUST-v1)
 src/work/           pure bots, ~13 role folders (jobs, bot, service, web, operator, world, display): map and "where do I change X" in src/work/README.md; calls execute() only
 src/skills/         the action layer: 14 commands built only from player inputs (body, planner, runner, commands/*), intents.js + llm_prompt.js for the LLM
 src/build/           the structure builder for creative crews (docs/implemented/BUILD-v2.md): flight, placement into the air by vanilla's rules, survey/stages/repair; job kind `construct`
@@ -175,7 +191,10 @@ The system connects a Mineflayer bot to a Minecraft 1.20.1 Forge server, bridgin
 - Parent→Child: `EXECUTE_ACTION` (array of action objects)
 - Child→Parent: `USER_CHAT`, `ERROR`, `STATUS`
 
-The pure bots in `src/work/` are a separate process (`src/work/console.js`, started by the play world's `console-up.sh`), not forked by `AgentManager`.
+The pure bots in `src/work/` are a separate process (`src/work/console.js`), not forked by `AgentManager`. Their runtime (`src/work/service/index.js`, decided by
+`runtime.js`): **rust** (Fabric 1.21.1 default) = `RemoteWorkService` (remote.js), the same members over one `aipbot serve` host (JSON lines over a unix socket,
+protocol v1, closed method list): in a test the host is a child of the harness; on a console it is a sibling container (`fabric121-aipbot-<world>`, compose
+profile `rust`, the console's data dir shared, socket `aipbot.sock` 0600, no port, `AIPBOT_SHARED=1`: it outlives a console restart); **js** = the JS `WorkService`.
 Direction (GOAL.md, MASTER_GUIDANCE `<constraints>`): the LLM is being confined to instruction-to-goal translation and the RL policy picks actions;
 do not add LLM calls to a per-tick path. Today's `AgentManager` still plans with the LLM; that is the thing to move, not to extend.
 

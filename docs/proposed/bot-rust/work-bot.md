@@ -1,6 +1,6 @@
 # BOT-RUST work bot: the work layer's moves, scripts, upkeep and pure rules in Rust, with the JS as the oracle
 
-`TASK-20261201-087`, stage 3, part "work behaviour" (docs/proposed/BOT-RUST-v1.md section 5): `rust/aipbot/src/work/bot/` ports src/work/bot on top of
+`TASK-20261201-087`, stage 3, part "work behaviour" (docs/implemented/BOT-RUST-v1.md section 5): `rust/aipbot/src/work/bot/` ports src/work/bot on top of
 the merged data model (work-data.md), the action layer (skills.md), nav and the experts (nav-experts.md). This document says what is ported, how it is
 checked, what the three open nav walks turned out to be, and what is left.
 

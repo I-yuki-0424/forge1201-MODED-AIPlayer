@@ -1,6 +1,6 @@
 # BOT-RUST work data: the work/build data model in Rust (blueprints, the shared registries, the crew planner's facts, the world as data, Syncmatica)
 
-`TASK-20261201-087` stage 3, part "work/build data" (docs/proposed/BOT-RUST-v1.md section 3): the state the planners and jobs read, ported with exact
+`TASK-20261201-087` stage 3, part "work/build data" (docs/implemented/BOT-RUST-v1.md section 3): the state the planners and jobs read, ported with exact
 parity from src/work and src/build, without the behaviour that drives bots (later stage-3 parts port that on top of it). The JS stays the oracle:
 every module is compared with its original on generated and real inputs (section 5).
 

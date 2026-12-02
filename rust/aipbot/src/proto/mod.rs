@@ -1,4 +1,4 @@
-//! The protocol codec (docs/proposed/BOT-RUST-v1.md section 2, docs/proposed/bot-rust/proto-net.md).
+//! The protocol codec (docs/implemented/BOT-RUST-v1.md section 2, docs/proposed/bot-rust/proto-net.md).
 //!
 //! - `codec`: wire primitives (reader, writer, ProtoDef helpers); `json`: minecraft-protocol's object shape; `nbt`: network NBT
 //! - one module per protocol version, generated from minecraft-data (`v767`: Fabric/vanilla 1.21.1) plus a short glue that implements

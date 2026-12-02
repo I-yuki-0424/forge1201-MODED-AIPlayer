@@ -1,6 +1,6 @@
 # BOT-RUST builder: the Litematica station builder (src/work/builder) in Rust, with the JS as the oracle
 
-`TASK-20261201-087`, stage 3, part "station builder" (docs/proposed/BOT-RUST-v1.md section 5): `rust/aipbot/src/work/builder/` ports
+`TASK-20261201-087`, stage 3, part "station builder" (docs/implemented/BOT-RUST-v1.md section 5): `rust/aipbot/src/work/builder/` ports
 src/work/builder (the builder of jobs/build.js, used by place_c, place_b and the console's Litematica page). This document says what is
 ported, how it is checked, and what is left.
 

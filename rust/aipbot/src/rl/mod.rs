@@ -1,4 +1,4 @@
-//! Port of src/rl (docs/proposed/BOT-RUST-v1.md stage 3; docs/proposed/bot-rust/rl.md): the bot side of the RL environment. The DPOD
+//! Port of src/rl (docs/implemented/BOT-RUST-v1.md stage 3; docs/proposed/bot-rust/rl.md): the bot side of the RL environment. The DPOD
 //! file API (two JSON-lines files, docs/implemented/RL-INTERFACE-v1.md) stays byte-identical: the Python learners cannot tell which runtime
 //! wrote the stream.
 //!

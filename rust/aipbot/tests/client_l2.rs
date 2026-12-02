@@ -1,4 +1,4 @@
-//! L2 client-state parity on the recorded corpus (docs/proposed/BOT-RUST-v1.md section 4, docs/proposed/bot-rust/client.md section 5):
+//! L2 client-state parity on the recorded corpus (docs/implemented/BOT-RUST-v1.md section 4, docs/proposed/bot-rust/client.md section 5):
 //! every FORMAT 2 file's `in` events are replayed in order through a `client::Session` (rec::replay), and at every `tick` the State's
 //! fields that the recorder wrote (`st.health`, `st.food`, `st.saturation`, `st.effects`) must equal the recorded ones exactly.
 //! A second test compares everything else the State keeps (entities, players, game, time, ...) with the dumps of a real mineflayer

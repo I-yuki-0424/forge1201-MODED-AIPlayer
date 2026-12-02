@@ -1,4 +1,4 @@
-//! The host: many bots in one process (docs/proposed/BOT-RUST-v1.md section 2; this stage: docs/proposed/bot-rust/bot.md).
+//! The host: many bots in one process (docs/implemented/BOT-RUST-v1.md section 2; this stage: docs/proposed/bot-rust/bot.md).
 //!
 //! - the bot itself is `crate::bot` (one bot assembled from its parts; below the logic layers, which drive it)
 //! - [`sched`]: the live scheduler: worker threads that each drive a share of the bots at the server's tick rate

@@ -1,4 +1,4 @@
-//! The bot host binary (stage 4 of docs/proposed/BOT-RUST-v1.md). Until then: the version, `probe` (docs/proposed/bot-rust/proto-net.md) and the
+//! The bot host binary (stage 4 of docs/implemented/BOT-RUST-v1.md). Until then: the version, `probe` (docs/proposed/bot-rust/proto-net.md) and the
 //! live checks of the assembled bot (docs/proposed/bot-rust/bot.md).
 //!
 //! `aipbot probe <host:port> <name> <seconds> [connections]`: connects (offline mode), stays online for the given time draining every
