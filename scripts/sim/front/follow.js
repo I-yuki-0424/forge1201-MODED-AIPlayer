@@ -24,7 +24,7 @@ const { install } = require('./clock');
 const ROOT = path.join(__dirname, '..', '..', '..');
 
 function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
-    let sock = null, buf = '', own = 0, remote = null, inflight = 0, granted = 0, id = 0, wantRef = true, fallback = null, checking = false;
+    let sock = null, buf = '', own = 0, remote = null, actsOwn = 0, actsRemote = 0, inflight = 0, granted = 0, id = 0, wantRef = true, fallback = null, checking = false;
     const stats = { events: 0, grants: 0, requests: 0 };
     // the clock's keep-alive (front/clock.js keepAlive): the host connection, or the stand-in driver once the host is gone
     const keep = { ref() { wantRef = true; const d = sock || fallback; if (d) d.ref(); }, unref() { wantRef = false; const d = sock || fallback; if (d) d.unref(); } };
@@ -37,6 +37,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
         setImmediate(() => {
             checking = false;
             if (!sock || fallback || inflight > 0) return;
+            if (remote !== null && actsRemote < actsOwn) return;          // the service's connection has not handled an event this one has seen
             const due = clk.nextDue(); if (due === null) return;
             const until = Math.ceil(due / 50) * 50;
             if (until <= clk.game || until === granted) return;
@@ -59,7 +60,12 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     Rcon.prototype.connect = counted(Rcon.prototype.connect);
     const { RemoteWorkService } = require(path.join(ROOT, 'src/work/service/remote.js'));
     RemoteWorkService.prototype._call = counted(RemoteWorkService.prototype._call);
-    process.on('aipbot:clock', (t) => { remote = t === null ? null : Number(t); moved(); });
+    process.on('aipbot:clock', (t) => {
+        // attached (its first clock event) or detached: the two connections' counts of acting events start level
+        if ((remote === null) !== (t === null)) actsRemote = actsOwn;
+        remote = t === null ? null : Number(t); moved();
+    });
+    process.on('aipbot:act', () => { actsRemote++; check(); });
 
     const goAlone = (why) => {
         if (fallback) return;
@@ -78,6 +84,8 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
             const line = buf.slice(0, k); buf = buf.slice(k + 1);
             let v; try { v = JSON.parse(line); } catch (_) { continue; }
             if (v.ev === 'clock' && v.d && Number.isFinite(v.d.t)) { stats.events++; own = Math.max(own, v.d.t); moved(); }
+            // an event the harness may act on (a finished command, a script's end): the host withdrew the grant (clock.rs acts_on); grant again once parked
+            else if (v.ev && v.ev !== 'views' && v.ev !== 'note') { actsOwn++; granted = 0; check(); }
             else if (v.id && v.ok && v.r && Number.isFinite(v.r.t)) {
                 if (v.r.follow === false) goAlone('the host does not follow grants (aipbot sim serve without --pace follow)');
                 else { own = Math.max(own, v.r.t); moved(); }

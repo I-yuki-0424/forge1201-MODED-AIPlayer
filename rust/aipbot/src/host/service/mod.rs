@@ -322,6 +322,11 @@ impl Service {
         c.len()
     }
     pub fn broadcast(&self, line: &str) {
+        // an event the harness may act on (a finished command, a script's end, a state change) ends a grant: the game waits at its pace
+        // for the harness's answer instead of running on to its next timer (clock.rs); views, notes and the clock itself do not
+        if clock::acts_on(line) {
+            self.gate.withdraw();
+        }
         let mut c = lock(&self.clients);
         c.retain(|x| x.send(line));
     }

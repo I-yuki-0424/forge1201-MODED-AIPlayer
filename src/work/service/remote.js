@@ -150,7 +150,12 @@ class RemoteWorkService extends EventEmitter {
         while ((k = this._buf.indexOf('\n')) >= 0) {
             const line = this._buf.slice(0, k); this._buf = this._buf.slice(k + 1);
             let v; try { v = JSON.parse(line); } catch (_) { continue; }
-            if (v.ev) { try { this._event(v.ev, v.d); } catch (e) { this.note('debug', `event ${v.ev}: ${e.message}`); } continue; }
+            if (v.ev) {
+                try { this._event(v.ev, v.d); } catch (e) { this.note('debug', `event ${v.ev}: ${e.message}`); }
+                // the harness clock (scripts/sim/front/follow.js) grants game time again only after this connection has handled an event the harness may act on
+                if (v.ev !== 'views' && v.ev !== 'note' && v.ev !== 'clock') process.emit('aipbot:act');
+                continue;
+            }
             const p = this._pending.get(v.id);
             if (!p) continue;
             this._pending.delete(v.id);

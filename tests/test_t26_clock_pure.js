@@ -156,6 +156,18 @@ function fakeWorld(rate = 1, period = 1000) {
         process.emit('aipbot:clock', null);                                // the service's connection closed
     });
 
+    await test('follow: after an event the harness may act on, no grant until the service\'s connection has handled it', async () => {
+        process.emit('aipbot:clock', f.clk.game);                          // attached again
+        host.grants.length = 0;
+        for (const s of host.conns) s.write(JSON.stringify({ ev: 'cmd', d: { name: 'B', cmd: { status: 'ok' } } }) + '\n');
+        setTimeout(() => {}, 700); await settle();
+        assert.deepStrictEqual(host.grants, [], 'withheld: the service has not read the event yet');
+        process.emit('aipbot:act'); await settle();
+        assert.strictEqual(host.grants.length, 1, `granted once it has: ${host.grants}`);
+        emit(host.grants[0]); process.emit('aipbot:clock', host.grants[0]); await settle();
+        process.emit('aipbot:clock', null);
+    });
+
     await test('follow: when the host goes away the clock runs on by itself (a test fails, it does not hang)', async () => {
         const g0 = f.clk.game, fired = []; setTimeout(() => fired.push(1), 1000);
         for (const s of host.conns) s.destroy();

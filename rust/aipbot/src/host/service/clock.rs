@@ -52,6 +52,12 @@ impl Gate {
     }
 }
 
+/// Is this pushed line an event the harness may act on (it then withdraws a grant)? Everything but views, notes and clock events.
+pub fn acts_on(line: &str) -> bool {
+    const PASSIVE: [&str; 3] = [r#"{"ev":"views""#, r#"{"ev":"note""#, r#"{"ev":"clock""#];
+    line.starts_with(r#"{"ev":""#) && !PASSIVE.iter().any(|p| line.starts_with(p))
+}
+
 /// The `clock` event: the host's game time (ms) at a tick boundary.
 pub fn event(t: f64) -> String {
     super::proto::event("clock", j::o(vec![("t", j::n(t))]))
@@ -82,5 +88,11 @@ mod tests {
         g.grant(0.0, 950.0);
         assert_eq!(g.until(), None);
         assert_eq!(event(1250.0), r#"{"ev":"clock","d":{"t":1250}}"#);
+        assert!(!acts_on(&event(1250.0)));
+        assert!(!acts_on(r#"{"ev":"views","d":{}}"#));
+        assert!(!acts_on(r#"{"ev":"note","d":{}}"#));
+        assert!(acts_on(r#"{"ev":"cmd","d":{}}"#));
+        assert!(acts_on(r#"{"ev":"script","d":{}}"#));
+        assert!(!acts_on(r#"{"id":3,"ok":true,"r":{}}"#));
     }
 }
