@@ -256,6 +256,18 @@ impl<T> Task<T> {
     pub fn slice(&mut self) {
         self.io.sig_mut().slices += 1;
     }
+    /// A recorded slice boundary ([`Slices::Marked`]): the task first runs up to its slice wait (JS ran the slice before the marker there),
+    /// then takes one slice. True when it finished.
+    pub fn run_slice(&mut self, bot: &mut Bot, max: usize) -> bool {
+        if self.run_turns(bot, max) {
+            return true;
+        }
+        if self.waiting() == Wait::Slice {
+            self.slice();
+            return self.run_turns(bot, max);
+        }
+        false
+    }
 
     /// Polls the future once with `bot` in its slot: it runs until its next wait that is not met yet. True when it finished.
     pub fn resume(&mut self, bot: &mut Bot) -> bool {

@@ -213,9 +213,11 @@ impl Actor for SkillActor {
             // a slice boundary of the command's walk plan: its next slice runs here, on the world the packets before it left
             if self.known.marks && ev.get("kind").str() == Some("turn") {
                 if let Some(t) = self.task.as_mut() {
-                    t.slice();
+                    if t.run_slice(bot, 64) {
+                        self.outcome = t.take();
+                        self.task = None;
+                    }
                 }
-                self.resume(bot);
             }
             return Use::Recorded;
         }

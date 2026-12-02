@@ -940,11 +940,15 @@ impl Actor for NavActor {
                 });
                 if nav {
                     lock(&self.sh).turns_seen += 1;
-                } else if let Some(t) = self.task.as_mut() {
+                } else if self.known.walk_marks {
                     // a slice boundary of the walk plan of one of the walker's commands
-                    if self.known.walk_marks {
-                        t.slice();
+                    if let Some(t) = self.task.as_mut() {
+                        if t.run_slice(bot, 64) {
+                            self.outcome = t.take();
+                            self.task = None;
+                        }
                     }
+                    return Use::Recorded;
                 }
                 self.resume(bot);
                 return Use::Recorded;
