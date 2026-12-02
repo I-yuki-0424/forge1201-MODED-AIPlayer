@@ -49,6 +49,8 @@ pub struct CJob {
     pub bots: Vec<CBot>,
     /// orders of drives replaced by a newer one (their ends are only noted)
     pub old: Vec<u64>,
+    /// the pit job of the build's current pit round (construct_pit.rs)
+    pub slot: super::construct_pit::Slot,
 }
 
 /// The host's construct jobs.
@@ -107,8 +109,9 @@ impl super::Service {
             .collect()
     }
 
-    /// construct.js `_constructImpl(target, id)`: the build job (its log the job's lines) and its crew.
-    fn crew_for(&self, t: Target, id: &str) -> Arc<Crew> {
+    /// construct.js `_constructImpl(target, id)`: the build job (its log the job's lines) and its crew, with the pit factory of job.js
+    /// `planPit` (its jobs kept in the slot for the crew's pit workers).
+    fn crew_for(&self, t: Target, id: &str) -> (Arc<Crew>, super::construct_pit::Slot) {
         let lines = super::lock(&self.constructs).lines.clone();
         let idl = id.to_string();
         let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |m: &str| {
@@ -121,17 +124,50 @@ impl super::Service {
         let clocks = self.clocks;
         let now: crate::build::ledger::Clock = Arc::new(move || clocks.wall());
         let temp_only = crate::work::shared::read(&self.ws.temp_blocks).only();
-        crew_of(t, now, log, temp_only)
+        let slot: super::construct_pit::Slot = Arc::new(std::sync::Mutex::new(None));
+        let crew = crew_of(t, now.clone(), log, temp_only);
+        crew.job().pit_factory = Some(super::construct_pit::factory(slot.clone(), now));
+        (crew, slot)
+    }
+
+    /// The work context of a bot (as the service's connect gives its brain): the pit workers' env.
+    fn wctx_of(&self, r: &super::Rec) -> super::brain::WorkCtx {
+        let ctl = r.ctl.clone();
+        super::brain::WorkCtx {
+            work: self.work.clone(),
+            ws: self.ws.clone(),
+            per_bot: r.per_bot.clone(),
+            rcon: self
+                .rcon
+                .clone()
+                .map(|l| Arc::new(move |c: &str| l.command(c)) as crate::work::bot::env::Rcon),
+            moved: Some(Arc::new(move |m: Json| ctl.moved(m)) as crate::work::bot::env::Moved),
+        }
     }
 
     /// workers.js `_startWorker` -> `_driveConstruct` for one bot: a drive order (the bot's job set to this one). False when the bot is gone.
-    fn order_drive(g: &mut super::Inner, jb: &mut CJob, n: &str, sites: &[Site]) -> bool {
+    fn order_drive(&self, g: &mut super::Inner, jb: &mut CJob, n: &str, sites: &[Site]) -> bool {
         let seq = g.cmd_seq + 1;
         let Some(r) = g.bots.get_mut(n) else {
             return false;
         };
         g.cmd_seq = seq;
         let cancel = Cancel::default();
+        // construct.js `pitWork` (BUILD_PIT=0: none, the JS's switch for a like-for-like A/B)
+        let pit = (std::env::var("BUILD_PIT").ok().as_deref() != Some("0")).then(|| {
+            let dim = jb
+                .spec
+                .get("dim")
+                .str()
+                .map_or_else(|| "overworld".to_string(), canon);
+            Arc::new(super::construct_pit::ConstructPit::new(
+                jb.slot.clone(),
+                self.wctx_of(r),
+                n,
+                &dim,
+                cancel.clone(),
+            ))
+        });
         r.job = j::s(&jb.id);
         r.ctl.order(super::brain::Order {
             id: seq,
@@ -139,7 +175,12 @@ impl super::Service {
             args: Json::Null,
             routed: false,
             cancel: cancel.clone(),
-            kind: super::brain::Kind::Job(run_of(jb.crew.clone(), n.to_string(), sites.to_vec())),
+            kind: super::brain::Kind::Job(run_of(
+                jb.crew.clone(),
+                n.to_string(),
+                sites.to_vec(),
+                pit,
+            )),
         });
         let ctl = Arc::as_ptr(&r.ctl) as usize;
         if let Some(i) = jb.bots.iter().position(|b| b.name == n) {
@@ -193,7 +234,7 @@ impl super::Service {
             g.seq += 1.0;
             format!("j{}", crate::work::js::num_str(g.seq))
         };
-        let crew = self.crew_for(t, &id);
+        let (crew, slot) = self.crew_for(t, &id);
         let dim = spec.dim.clone().unwrap_or_else(|| "overworld".into());
         let sites = self.supply_sites(&dim);
         let name = spec.name.clone().unwrap_or_else(|| "litematic".into());
@@ -225,11 +266,12 @@ impl super::Service {
             members: spec.bots.clone(),
             bots: Vec::new(),
             old: Vec::new(),
+            slot,
         };
         {
             let mut g = super::lock(&self.inner);
             for n in &spec.bots {
-                Self::order_drive(&mut g, &mut jb, n, &sites);
+                self.order_drive(&mut g, &mut jb, n, &sites);
             }
             super::Service::dirty(&mut g);
         }
@@ -295,7 +337,7 @@ impl super::Service {
                     {
                         continue;
                     }
-                    if Self::order_drive(&mut g, jb, n, s) {
+                    if self.order_drive(&mut g, jb, n, s) {
                         lines.push(format!("job {}: {n} back to work", jb.id));
                     }
                 }
@@ -330,7 +372,7 @@ impl super::Service {
             let count: f64 = t.items.iter().map(|e| e.1).sum();
             let materials = Json::Obj(t.items.iter().map(|(k, v)| (k.clone(), j::n(*v))).collect());
             let portals = t.portals.len();
-            let crew = self.crew_for(t, id);
+            let (crew, slot) = self.crew_for(t, id);
             let was = jj.get("state").str().unwrap_or("");
             let state = if was == "finished" || was == "cancelled" {
                 was
@@ -365,6 +407,7 @@ impl super::Service {
                 members,
                 bots: Vec::new(),
                 old: Vec::new(),
+                slot,
             };
             super::lock(&self.constructs).jobs.push(jb);
         }
@@ -818,11 +861,19 @@ pub fn crew_of(
 }
 
 /// The order of one bot: `drive(build, name, bot, {cancel, supplySites})`, its end as the order's outcome (`{ended}`).
-pub fn run_of(crew: Arc<Crew>, name: String, sites: Vec<Site>) -> JobRun {
+pub fn run_of(
+    crew: Arc<Crew>,
+    name: String,
+    sites: Vec<Site>,
+    pit: Option<Arc<super::construct_pit::ConstructPit>>,
+) -> JobRun {
     let make: JobMake = Arc::new(move |io, rules, cancel| {
         let crew = crew.clone();
         let name = name.clone();
         let sites = sites.clone();
+        let pit_work = pit
+            .clone()
+            .map(|p| p as Arc<dyn crate::build::drive::run::PitWork>);
         Box::pin(async move {
             let ended = drive(
                 crew,
@@ -832,7 +883,7 @@ pub fn run_of(crew: Arc<Crew>, name: String, sites: Vec<Site>) -> JobRun {
                 DriveOpts {
                     cancel,
                     supply_sites: sites,
-                    pit_work: None,
+                    pit_work,
                 },
             )
             .await;

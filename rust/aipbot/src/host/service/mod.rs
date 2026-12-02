@@ -13,6 +13,7 @@
 pub mod brain;
 pub mod clock;
 pub mod construct;
+pub mod construct_pit;
 pub mod proto;
 pub mod rcon_link;
 pub mod socket;

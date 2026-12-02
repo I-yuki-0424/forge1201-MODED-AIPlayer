@@ -1614,6 +1614,30 @@ impl<M: Clone + Send> crate::work::bot::worker::Ledger for Ledger<M> {
     }
 }
 
+/// The pit's reads of the ledger (jobs/pit.rs `PitLedger`: `ledger.regions.get(id)`'s rows / n / doneN and `state[u]`, `requeueUnit`, `reopen`).
+impl<M: Clone> crate::work::jobs::pit::PitLedger for Ledger<M> {
+    fn region(&self, id: &str) -> Option<(i64, i64, i64)> {
+        let r = self.regions.get(&id.to_string())?;
+        Some((r.rows as i64, r.n as i64, r.done_n))
+    }
+    fn state(&self, id: &str, u: i64) -> u8 {
+        self.regions
+            .get(&id.to_string())
+            .and_then(|r| {
+                usize::try_from(u)
+                    .ok()
+                    .and_then(|u| r.state.get(u).copied())
+            })
+            .unwrap_or(PENDING)
+    }
+    fn requeue_unit(&mut self, id: &str, u: i64, now: f64, hold_ms: f64) -> bool {
+        usize::try_from(u).is_ok_and(|u| Ledger::requeue_unit(self, id, u, now, hold_ms))
+    }
+    fn reopen(&mut self, id: &str, u: i64, now: f64) -> bool {
+        usize::try_from(u).is_ok_and(|u| Ledger::reopen(self, id, u, now))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! The Ledger cases of tests/test_work_pure.js, test_work_gate_pure.js, test_work_posts_pure.js and the ledger part of
