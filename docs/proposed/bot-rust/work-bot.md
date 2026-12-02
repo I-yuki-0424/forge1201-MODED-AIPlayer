@@ -20,6 +20,13 @@ checked, what the three open nav walks turned out to be, and what is left.
 | `script.rs` | script.js | `validate`, the conditions, `run_script` over the `ScriptEnv` trait (cmd, if, take, take_tool, gather, make_planks, put_away, station, release_station, leave_pit, go_back, return, log), `placeStation` / `recallStation` |
 | `v8sort.rs` | V8's Array.prototype.sort (< 64 elements) | the comparator called in V8's order (CountAndMakeRun, BinaryInsertionSort): needed where the JS sorts with a random or inconsistent comparator |
 | `l4.rs` | | `MoveActor` (a work move as rec::follow's L4 actor), its prescan, `ReplayTemps` (the registry as a `Site`), `corpus_pack` |
+| `env.rs` (part 2) | env.js `botEnv` | `BotEnv`: the work env of one bot; implements `nav::env::Env`, `stack::router::Deps`, `reach::ReachEnv`, `script::ScriptEnv`; `Work` (per service: lines, misses, other bots, settings), `PerBot` (`bot.__stations`), `Feed` (how children run: live, or the L4 replay's recorded bodies and walks), `Misses` (script.js), `WsTemps` (the shared registry as `TempList`), the line (`queued`, `visit_begin/end`, `reserve_turn`, `send_away`), `travel` / `nav_go` / `expert_move` / `expert_escape` / `night_guard` / `command`, `pick_cell`, `lift_to`, `back_to`, `go_back`, `step_aside`, `crowded`, `recover` (escape.js fixes) |
+| `queue.rs` (part 2) | queue.js | `Gates` / `Ticket` / `Turn`: the line as a shared value with time as an argument (`expire` applies what the JS timers would have done), `by_name` |
+| `reach.rs` (part 2) | reach.js | `approach`, `walk_to` over `ReachEnv` |
+| `upkeep.rs` (part 2) | janitor.js `maintain`, discard.js, temps.js `uncover` | `maintain` (groups per site, one `deposit_many` window per group under one visit, three rounds over full containers, bad boxes given up), `dispose`, `dump_spot`, `uncover`, `policy_of` (pitPolicy from its JSON), `op_json` |
+| `climb.rs` (part 2) | moves.js `climbTo`, `finishPillar`, `approachCells` | the operator's move_to that climbs |
+| `reflex.rs` (part 2) | reflex.js (pure parts) | `drop_below`, `escape_cell`, `ceiling_above`, `air_near` |
+| `l4_work.rs` (part 2) | | `WorkActor`: a recorded work-layer command (`script`, `maintain`) run as the Rust runner over a `BotEnv` with the replay's `Feed`; `sites_of`, `site_spec` |
 
 `bot.__*` fields became explicit state: `__temps` is the action layer's `Rules::site` (when `Rules::temps`), `__reserve` and `TEMP_BLOCK` are `Pack`,
 `__mineBox` / `__avoidFloor` / `__noVines` / `__maxDrop` / `__preempt` stay the action layer's `Rules`. No callbacks: a move reads them as values.
@@ -67,6 +74,31 @@ isHigh, isAbyss, descendStep, the janitor's shulkerSpot / freeSpots / attachSpot
 200 headings and 30 problem logs, 400 janitor plans (with and without a depot, tagged sites, storeMin, the make-room targets, worn tools), 400 scripts
 through `validate`.
 
+### 2.4 L4 of the work-layer commands (FORMAT 6, part 2)
+
+`scripts/bot/work_bot_l4.sh` (the same test, tests/work_bot_l4.rs, now with `WorkActor` for each top-level `work` command): the script runs as
+`script::run_script` over a `BotEnv` on the fork; its own commands and moves (takeUsable, withdraw, depositMany ...) are the Rust ones (their
+packets compared in total order), the walks it asks for (nav `go`, checked by nav L4 on its own) applied as recorded and their result handed back;
+every child the Rust script issues is compared in name, arguments and (walks) near / nearY with the recorded child. corpus-1202-0638-tags:
+**script 2/2 exact** (ci-supply: take_tool + take; ci-store: put_away, i.e. the janitor's `maintain` with three deposit trips), 263 packets equal,
+no child missed. Report /mnt/data/forgeaip-play/tmp/work_bot_l4-a0c6-tags.txt. (`maintain` runs nested in the script here; a top-level `maintain`
+is run the same way by `WorkActor`. No other FORMAT 6 file holds work-layer commands.)
+
+### 2.5 The tags test through the host (BOT_RUNTIME=rust vs js)
+
+Seed 1082013240725284109 (the CI seed), 2026-12-02. tags.js is unchanged: script.js `runScript` hands the script to the remote env's
+`runRemote` (`run_script`).
+
+| Where | rust | js |
+| :-- | :-- | :-- |
+| real test worlds (NEW worlds, w1 rust / w2 js in parallel, x1) | **2/2** | **2/2** |
+| simulator (`aipbot sim serve` / front.js, x20, the CI's container) | **2/2** | **2/2** |
+| container_b in the simulator (rust) | **PASS** (1/1) | (unchanged JS path) |
+
+Both runtimes' script logs and server findings are identical (supply: 1561-use diamond pickaxe from ci-tools, 16 torches from ci-free, decoy at 16;
+storage: raw iron 32 + coal 20 in ore, gravel 64 in trash, torches 16 + pearls 8 in any, nothing left). Logs: /mnt/data/forgeaip-play/t26/out/
+tags-real-rust.log, tags-real-js.log, simci-a0c6-tags-{rust,js}-1202-091214/, simci-a0c6-container_b-rust-1202-091214/.
+
 ## 3. Corpus FORMAT 6 (corpus.md section 2.4)
 
 The recorder adds the work layer's scripts and upkeep as commands (layer `work`: `script` with the sites and the policy, `maintain`), `bot.__reserve`,
@@ -108,8 +140,12 @@ borrowed world, so it is not `Send`; aipcore (not this part's to change) needs `
 | `pickUsable` compares `usesLeft` of a stack that does not wear out as 0 (`null - x`) | moves.rs `pick_usable` |
 | a `take` step's failure lists `tried` as the same array as the log's reasons (it holds what was pushed after the result was made) | script.rs |
 | escape.js `freshDirection` shuffles with `sort(() => rnd() - 0.5)`: V8's algorithm decides the order (v8sort.rs) | escape.rs |
+| the upkeep's toss of a worn tool needs `env.discard` (RCON `clear`): without it the op is skipped silently, the tool stays | upkeep.rs |
+| a `put_away` with a policy lacking keys: JS spreads `undefined` (no default), here the pitPolicy default fills the key | upkeep.rs `policy_of` |
+| the line's waiter cancel is polled every 500 ms in JS, here at each tick (seen earlier; timeouts and evictions fire at the JS times) | queue.rs |
+| send_away races the walk with a 9 s sleep and leaves it running (`Promise.race`); here the walk is cancelled at 9 s | env.rs `send_away` |
 
-## 6. Open
+## 6. Open (part 1's list; part 2 below)
 
 - **Not ported yet**: env.js `botEnv` as a `nav::Env` for a live bot (recover ladder, lift / rejoin / goBack, the queue lines, the expert wrappers,
   `travel` / `_travelChain`, stepOff / stepAside, surface, nightGuard, command / obtain / resumable), reach.js `approach`, the janitor's runner
@@ -121,3 +157,33 @@ borrowed world, so it is not `Send`; aipcore (not this part's to change) needs `
   either remote.js's `envFactory` returns an env whose scripts run in the host (a `run_script` method), or tags.js calls `svc.runScript`.
 - **The three walks**: section 4 (aipcore change + re-recording of move_a and ironfarm with FORMAT 6's turn markers).
 - **L4 of scripts**: the FORMAT 6 tags run holds both scripts and the upkeep as `work` commands; their L4 needs the env above.
+
+## 7. Part 2: the work env in the host (2026-12-02)
+
+**Done.** env.js `botEnv` as `BotEnv` (the seams above), reach.js, queue.js, the janitor's runner, discard.js `dispose` / `dumpSpot`, temps.js
+`uncover`, moves.js `climbTo`, reflex.js's pure parts; the host's service wiring (service.md section 5): `run_script` (protocol v1, a `script`
+event), the router over the work env (its travel is NAV), the operator's `move_to` by legs / climb, `deposit` / `withdraw` through the lines,
+`build_bridge`, `surface`; remote.js `envFactory` (scripts run in the host), `_pitPolicy`, `bot.spawnPoint` mirrored.
+
+**Tests.** Rust unit: queue (first come first served, eviction, wait timeout, cancel, slots, renew, by_name: test_work_queue_pure.js's line
+cases), reach (test_work_queue_pure.js's approach cases), reflex (test_work_reflex_pure.js's pure cases), the mirror's spawnPoint; proto
+(`run_script` valid / invalid); tests/host_service.rs (`run_script` refusals over the socket); L4 (section 2.4). JS: tests/test_work_remote_pure.js
+(envFactory -> runScript -> run_script with sites and policy as data, the outcome before or after its waiter, a cancel sent once, 501 members,
+spawnPoint).
+
+**Plug points for the jobs, the crews and the builder.**
+- A job's unit: one more `host::service::brain::Kind` run by the same `SvcBrain` over `WorkCtx::env(io, rules, cancel)`; set `BotEnv::within`
+  (the pit's box for pillar / harvest), `job_dim`, `policy` (the job's pitPolicy, `upkeep::policy_of`), `box_`; `Work::worker = true` once the
+  guard and the drowning check are ported (`BotEnv::unit` is then a cancel the brain sets from them).
+- The worker loop (worker.js): `BotEnv::remember_good`, `recover(level, reason)`, `step_aside`, `crowded`, `send_away`, the upkeep
+  (`upkeep::maintain`), scripts (`script::run_script(&sc, &mut env, None)`).
+- Jobs call the router through `BotEnv::command(name, args)` and walk with `BotEnv::travel(Target, GoOpts)` (NAV) or `climb::climb_to`.
+- Server moves: `BotEnv::rcon` (None in the host): `lift_to`, `go_back`, `back_to` and the upkeep's discard take it when the host gets RCON.
+
+**Not ported yet** (each answers as the JS env answers without it; listed for the next part): worker.js (the loop that claims units), reflex.js's
+watcher (fall, lava, breath in the host tick: `SvcBrain::tick` sets `Rules::preempt`, the reflex runs as a task before the command resumes),
+guard.js (defence), water.js (the rescue), travel.js / voidnav.js / the learned walk / the chunk router (navigator `legacy` only: NAV is the
+default and is ported), travel.js `digOut` (the router's escape staircase after a failed walk to the surface), exit.js (leave_pit, inPit),
+bedrock.js, bed.js (set_spawn), portal.js / route.js's walking (journey), enddump.js, drops.js, trade.js, jobs/gather.js (a script's `gather`,
+obtain), the RCON paths (lift by server move, rejoin, discard's `clear`), the problem log, the brain trace.
+
