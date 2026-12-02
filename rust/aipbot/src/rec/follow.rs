@@ -42,7 +42,9 @@ use std::sync::Arc;
 pub fn info_only(ev: &Event) -> bool {
     match ev {
         Event::Other { kind, obj } => {
-            matches!(kind.as_str(), "temps" | "bot" | "fact") && !obj.has("c")
+            (matches!(kind.as_str(), "temps" | "bot" | "fact") && !obj.has("c"))
+                // FORMAT 7 (builder): the station builder's records, written by its synchronous code after the decision
+                || matches!(kind.as_str(), "bplan" | "bunit" | "bstation")
         }
         _ => false,
     }
