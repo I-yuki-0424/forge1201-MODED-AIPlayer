@@ -404,7 +404,7 @@ pub fn run_of(crew: Arc<Crew>, name: String, sites: Vec<Site>) -> JobRun {
             }
         })
     });
-    JobRun { make }
+    JobRun { make, pulse: None }
 }
 
 /// The job's view (views.js `_jobView` for a construct job: id, kind, name, state, bots, the build's progress).

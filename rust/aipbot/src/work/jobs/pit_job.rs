@@ -132,6 +132,8 @@ pub fn pit_ledger_opts() -> super::crew::Opts {
         lanes: true,
         same_limit: 2.0,
         hold_ms: 5000.0,
+        // (createPitJob: `new Ledger({lookahead: 2, ...ledgerOpts})`)
+        lookahead: 2.0,
         ..super::crew::Opts::default()
     }
 }

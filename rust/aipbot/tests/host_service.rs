@@ -333,6 +333,81 @@ fn every_method_over_the_socket() {
         .num()
         .is_some_and(|k| k > 0.0));
 
+    // the pit jobs (host::service::pit): the box against the dimension's limits, the plan's errors, a job without bots, its views
+    c.err(
+        "create_pit",
+        r#"{"box":{"x0":0,"z0":0,"x1":15,"z1":15,"top":400,"bottom":63}}"#,
+        "invalid",
+    );
+    c.err(
+        "create_pit",
+        r#"{"box":{"x0":0,"z0":0,"x1":2000,"z1":15,"top":70,"bottom":63}}"#,
+        "invalid",
+    );
+    c.err(
+        "create_pit",
+        r#"{"box":{"x0":0,"z0":0,"x1":15,"z1":15,"top":70,"bottom":63},"bots":["Nobody"]}"#,
+        "not_found",
+    );
+    c.err(
+        "create_pit",
+        r#"{"box":{"x0":0,"z0":0,"x1":15,"z1":15,"top":70,"bottom":63},"depot":{"kind":"barrel"}}"#,
+        "invalid",
+    );
+    let pv = c.ok("create_pit", r#"{"box":{"x0":15,"z0":0,"x1":0,"z1":15,"top":63,"bottom":70},"method":"sweep","plants":true}"#);
+    let pid = pv.get("id").str().unwrap_or("").to_string();
+    assert_eq!(pv.get("kind").str(), Some("pit"));
+    assert_eq!(pv.get("state").str(), Some("ready"));
+    assert_eq!(pv.get("name").str(), Some("pit 16x16x8"));
+    assert_eq!(
+        pv.get("spec").get("box").get("x0").num(),
+        Some(0.0),
+        "the box normalised"
+    );
+    assert_eq!(
+        pv.get("spec").get("road").bool(),
+        Some(false),
+        "a sweep keeps no road"
+    );
+    assert_eq!(pv.get("progress").get("finished").bool(), Some(false));
+    c.err(
+        "create_pit",
+        r#"{"box":{"x0":4,"z0":4,"x1":8,"z1":8,"top":66,"bottom":64}}"#,
+        "conflict",
+    );
+    c.ok(
+        "create_pit",
+        r#"{"box":{"x0":4,"z0":4,"x1":8,"z1":8,"top":66,"bottom":64},"force":true}"#,
+    );
+    c.err("start_job", &format!(r#"{{"id":"{pid}"}}"#), "conflict");
+    c.err("pause_job", &format!(r#"{{"id":"{pid}"}}"#), "conflict");
+    c.err("start_job", r#"{"id":"j999"}"#, "not_found");
+    let d = c.ok("job_detail", &format!(r#"{{"id":"{pid}"}}"#));
+    assert!(
+        !d.get("regions").items().is_empty() && d.get("report").has("bots"),
+        "{d}"
+    );
+    assert!(c
+        .ok("status", "{}")
+        .get("jobs")
+        .items()
+        .iter()
+        .any(|j| j.get("id").str() == Some(pid.as_str())));
+    assert_eq!(
+        c.ok("wrap_job", &format!(r#"{{"id":"{pid}"}}"#))
+            .get("ok")
+            .bool(),
+        Some(false),
+        "not running"
+    );
+    assert_eq!(
+        c.ok("cancel_job", &format!(r#"{{"id":"{pid}"}}"#))
+            .get("state")
+            .str(),
+        Some("cancelled")
+    );
+    c.err("cancel_job", &format!(r#"{{"id":"{pid}"}}"#), "conflict");
+
     // the jobs and the work bots: not ported, with the place they plug in
     for (m, _) in proto::NOT_PORTED {
         let v = c.call(m, r#"{"box":{}}"#);

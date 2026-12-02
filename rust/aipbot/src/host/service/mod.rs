@@ -13,6 +13,7 @@
 pub mod brain;
 pub mod clock;
 pub mod construct;
+pub mod pit;
 pub mod proto;
 pub mod rcon_link;
 pub mod socket;
@@ -190,6 +191,8 @@ pub struct Service {
     rcon: Option<Arc<rcon_link::RconLink>>,
     /// the construct jobs (construct.rs)
     constructs: Mutex<construct::Registry>,
+    /// the pit jobs (pit.rs; locked after `inner`, never before)
+    pits: Mutex<pit::Registry>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -363,6 +366,7 @@ impl Service {
             started: t0,
             rcon,
             constructs: Mutex::new(construct::Registry::default()),
+            pits: Mutex::new(pit::Registry::default()),
         }))
     }
 
@@ -716,6 +720,7 @@ impl Service {
     fn status(&self) -> Json {
         let cjobs: Vec<Json> = self.construct_views();
         let g = lock(&self.inner);
+        let pjobs = self.pit_views(&g);
         let counts = read(&self.ws.temps).counts();
         let (host, port) = self
             .cfg
@@ -755,6 +760,7 @@ impl Service {
                 j::a(
                     cjobs
                         .into_iter()
+                        .chain(pjobs)
                         .chain(g.jobs.iter().map(kept_job_view))
                         .collect(),
                 ),
@@ -1382,7 +1388,8 @@ impl Service {
     // ---- state.json ------------------------------------------------------------------------------------------------------------------
 
     pub fn save(&self) -> Result<(), Error> {
-        let cj: Vec<Json> = self.construct_saved();
+        let mut cj: Vec<Json> = self.construct_saved();
+        cj.extend(self.pit_saved());
         let v = {
             let mut g = lock(&self.inner);
             g.dirty = None;
@@ -1608,9 +1615,21 @@ impl Service {
                 r.map(|_| j::o(vec![("ok", j::b(true))]))
             }
             Method::CreateConstruct(spec) => self.create_construct(&spec),
-            Method::JobDetail { id } => self.job_detail(&id),
-            Method::CancelJob { id } => self.cancel_job(&id),
-            Method::WrapJob { id } => self.wrap_job(&id),
+            Method::JobDetail { id } => match self.pit_detail(&id) {
+                Some(v) => Ok(v),
+                None => self.job_detail(&id),
+            },
+            Method::CancelJob { id } => match self.pit_cancel(&id) {
+                Some(v) => v,
+                None => self.cancel_job(&id),
+            },
+            Method::WrapJob { id } => match self.pit_wrap(&id) {
+                Some(v) => v,
+                None => self.wrap_job(&id),
+            },
+            Method::CreatePit(spec) => self.create_pit(&spec),
+            Method::StartJob { id } => self.start_job(&id),
+            Method::PauseJob { id } => self.pause_job(&id),
             Method::NotPorted { method, port } => Err(Error::new(
                 "not_ported",
                 format!("{method} is not ported to BOT_RUNTIME=rust yet ({port})"),
@@ -1628,6 +1647,8 @@ impl Service {
         let mut notes: Vec<(&str, String)> = Vec::new();
         let mut events = Vec::new();
         let mut changed = Vec::new();
+        let mut pit_ended = Vec::new();
+        let jobs_view;
         {
             let mut g = lock(&self.inner);
             let names: Vec<String> = g.bots.keys().cloned().collect();
@@ -1643,6 +1664,11 @@ impl Service {
                 }
                 let done = g.bots.get(n).map(|r| r.ctl.take_done()).unwrap_or_default();
                 for (id, o) in done {
+                    // a pit job's worker, end-of-job dump or replace script ended (pit.rs)
+                    if lock(&self.pits).owns(n, id) {
+                        pit_ended.push((n.clone(), id, o));
+                        continue;
+                    }
                     // a construct job's bot ended its drive (construct.rs)
                     if let Some(line) = lock(&self.constructs).ended(n, id, &o) {
                         notes.push(("info", line));
@@ -1746,15 +1772,26 @@ impl Service {
                     g.pushed.insert(n.clone(), key);
                 }
             }
+            // the pit jobs' views (remote.js mirrors them in `svc.jobs`), pushed when they changed
+            let pj = j::a(self.pit_views(&g));
+            let key = pj.to_string();
+            jobs_view = if g.pushed.get("@jobs") != Some(&key) {
+                g.pushed.insert("@jobs".into(), key);
+                Some(pj)
+            } else {
+                None
+            };
         }
+        self.pit_pass(pit_ended);
         for e in events {
             self.broadcast(&e);
         }
-        if !changed.is_empty() {
-            self.broadcast(&proto::event(
-                "views",
-                j::o(vec![("t", j::n(wall().floor())), ("bots", j::a(changed))]),
-            ));
+        if !changed.is_empty() || jobs_view.is_some() {
+            let mut d = vec![("t", j::n(wall().floor())), ("bots", j::a(changed))];
+            if let Some(v) = jobs_view {
+                d.push(("jobs", v));
+            }
+            self.broadcast(&proto::event("views", j::o(d)));
         }
         for (l, m) in notes {
             self.note(l, &m);
