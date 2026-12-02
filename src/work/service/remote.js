@@ -100,7 +100,7 @@ class RemoteWorkService extends EventEmitter {
             set(t, k, v) { t[k] = v; self._call('set_settings', { [k]: v }).catch((e) => self.note('warn', `setting ${String(k)} refused by the host: ${e.message}`)); return true; },
         });
         this._scripts = new Map(); this._scriptDone = new Map();          // run_script: waiters and outcomes that came before their waiter, by "name#id"
-        this._id = 0; this._pending = new Map(); this._queue = []; this._buf = ''; this._sock = null; this._child = null; this._closed = false;
+        this._upload = 0; this._id = 0; this._pending = new Map(); this._queue = []; this._buf = ''; this._sock = null; this._child = null; this._closed = false;
         this.ready = this._open();
         this.ready.catch((e) => this.note('error', `bot host: ${e.message}`));
         this._tempsTimer = setInterval(() => { this.temps.refresh().catch(() => {}); }, 1000); this._tempsTimer.unref?.();
@@ -261,10 +261,41 @@ class RemoteWorkService extends EventEmitter {
             now: Date.now(), uptime: Date.now() - this.started, server: { host: this.o.host, port: this.o.port }, settings: { ...this._settings }, rcon: !!this.o.rcon,
             temps: this.temps.counts(), kit: this.o.kit, maxBots: this.o.maxBots, map: false, problems: 0, runtime: 'rust',
             bots: [...this.bots.values()].filter((b) => !b.removed).map((b) => this._localView(b)),
-            jobs: [], harness: this.harnessBots(), log: this.log.filter((e) => e.level !== 'debug').slice(-60),
+            jobs: [...this.jobs.values()], harness: this.harnessBots(), log: this.log.filter((e) => e.level !== 'debug').slice(-60),
         };
     }
     harnessBots() { return this.harness ? this.harness.bots(Date.now(), new Set(this.bots.keys())) : []; }
+
+    // ---- the construct job (construct.js createConstruct, through the host: rust/aipbot/src/host/service/construct.rs) ----------------
+
+    /**
+     * construct.js `createConstruct(spec)`: the .litematic bytes are written to the data dir's jobs/ first (as construct.js stores them; the host
+     * reads the file by name: no bytes over the socket), then the host builds the target and starts one drive per bot. spec: { file: Buffer,
+     * placement: { pos: {x,y,z}, rotation?, mirror? }, name?, bots: [names] (the host takes the crew at creation: assign is not ported), dim? }.
+     * Async (the JS one is sync): resolves with the job view, which is also in `jobs`.
+     */
+    async createConstruct(spec) {
+        need(spec && Buffer.isBuffer(spec.file), 'spec.file (the .litematic bytes) missing');
+        need(spec.placement && spec.placement.pos && ['x', 'y', 'z'].every((k) => Number.isInteger(spec.placement.pos[k])), 'spec.placement.pos {x,y,z} (whole numbers) missing');
+        need(Array.isArray(spec.bots) && spec.bots.length > 0 && spec.bots.every((n) => BOT_NAME.test(String(n))), 'spec.bots: the crew (BOT_RUNTIME=rust takes it at creation)');
+        const dir = path.join(this.o.dataDir, 'jobs');
+        fs.mkdirSync(dir, { recursive: true });
+        const file = `c${Date.now()}-${++this._upload}.litematic`;
+        fs.writeFileSync(path.join(dir, file), spec.file, { mode: 0o600 });
+        const p = spec.placement, placement = { pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z }, rotation: p.rotation || 'NONE', mirror: p.mirror || 'NONE' };
+        const a = { file, placement, bots: spec.bots.map(String) };
+        if (spec.name) a.name = String(spec.name).replace(/[^\w .-]/g, '').slice(0, 40) || 'litematic';
+        if (spec.dim) a.dim = String(spec.dim);
+        const view = await this._call('create_construct', a);
+        this.jobs.set(view.id, view);
+        return view;
+    }
+    /** `jobDetail(id)`: the host's view of the job (history, parked, stats). */
+    async jobDetail(id) { const v = await this._call('job_detail', { id: String(id) }); this.jobs.set(v.id, v); return v; }
+    /** `cancelJob(id)`: every bot's drive is cancelled (each takes its own temporary blocks away first). */
+    async cancelJob(id) { const r = await this._call('cancel_job', { id: String(id) }); const j = this.jobs.get(id); if (j && j.state === 'running') j.state = 'cancelled'; return r; }
+    /** `wrapJob(id)`: the build's wrap-up (only the temporary blocks are work from now on). */
+    wrapJob(id) { return this._call('wrap_job', { id: String(id) }); }
     botDetail(name) { return this._call('bot_detail', { name }); }
     catalog() { return require('../operator/catalog').catalog(); }
 
@@ -378,8 +409,8 @@ function siteWire(s) { const o = {}; for (const k of SITE_KEYS) if (s[k] !== und
 const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep', 'dumpAll', 'storeMin', 'discardWorn', 'food', 'foodItem', 'depot', 'tempReserve', 'value', 'stack'];
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
-for (const m of ['_envFor', '_command', '_jobView', '_actView', '_buildFrom', 'createPit', 'createConstruct', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
-    'startJob', 'pauseJob', 'cancelJob', 'wrapJob', 'deleteJob', 'repairJob', 'jobDetail', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
+for (const m of ['_envFor', '_command', '_jobView', '_actView', '_buildFrom', 'createPit', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
+    'startJob', 'pauseJob', 'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
     'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
     'deleteStructure', 'generate', 'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {
