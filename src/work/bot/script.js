@@ -115,6 +115,8 @@ function holds(c, env) {
  * running off the end without a `return` (a script that does what it says and stops).
  */
 async function runScript(script, env, { cancel = { cancelled: false }, maxSteps = MAX_STEPS * 4 } = {}) {
+    // BOT_RUNTIME=rust: the env of a bot in the Rust host (src/work/service/remote.js envFactory) runs the whole script there (run_script)
+    if (env && typeof env.runRemote === 'function') return env.runRemote(script, { cancel, maxSteps });
     const st = { steps: 0, log: [], table: null, miss: new Set() };      // miss: "item@x,y,z" of containers this run found without the item
     // What one bot found, all find: a container without the item is not asked again by the next bot for `ttl` (env.stockMiss, shared by the service). Twenty bots at the start each visited
     // the one tools chest for a sword, an axe and a shovel it never held: 60 visits through a one-door line, 18 bots waiting at once (live 2026-11-09).

@@ -8,12 +8,13 @@ const fs = require('fs'), os = require('os'), path = require('path'), net = requ
 const { execFileSync } = require('child_process');
 const { RemoteWorkService } = require('../src/work/service/remote');
 
+setTimeout(() => { console.error('test watchdog: still running after 40 s'); process.exit(2); }, 40000).unref();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(f, ms = 3000) { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await sleep(10); } }
 
 function fakeHost(sock) {
     const seen = [], clients = [];
-    const raw = (name, o = {}) => ({ name, state: 'online', alive: true, pos: [10.5, 64, -3.25], vel: [0, -0.08, 0], yaw: 1, pitch: 0, onGround: true, health: 20, food: 18, foodSaturation: 5, dim: 'minecraft:overworld', dimension: 'overworld', gameMode: 'survival', minY: -64, height: 384, age: 1200, timeOfDay: 6000, quickBar: 0, items: [[36, 'diamond_pickaxe', 1, 5, 1561], [10, 'pumpkin', 64, 0, null]], ticks: 40, deaths: 0, ...o });
+    const raw = (name, o = {}) => ({ spawnPoint: [8, 70, -2], name, state: 'online', alive: true, pos: [10.5, 64, -3.25], vel: [0, -0.08, 0], yaw: 1, pitch: 0, onGround: true, health: 20, food: 18, foodSaturation: 5, dim: 'minecraft:overworld', dimension: 'overworld', gameMode: 'survival', minY: -64, height: 384, age: 1200, timeOfDay: 6000, quickBar: 0, items: [[36, 'diamond_pickaxe', 1, 5, 1561], [10, 'pumpkin', 64, 0, null]], ticks: 40, deaths: 0, ...o });
     const view = (name, o = {}) => ({ name, state: 'online', dim: 'overworld', job: null, working: false, retired: null, error: null, cmd: null, pos: { x: 10.5, y: 64, z: -3.3 }, health: 20, food: 18, pickaxes: 1, free: 35, tools: [], script: null, routine: null, phase: null, act: null, problem: null, inPit: false, reflex: null, moved: null, ...o });
     const push = (ev, d) => { for (const c of clients) c.write(JSON.stringify({ ev, d }) + '\n'); };
     const H = { seen, push, raw, view, refuseSite: null };
@@ -35,7 +36,8 @@ function fakeHost(sock) {
                     const cmd = { id: 7, name: a.command, status: 'running', since: Date.now(), result: null, progress: null };
                     ok({ started: a.bots, refused: [], cmds: Object.fromEntries(a.bots.map((n) => [n, cmd])) });
                     setTimeout(() => push('cmd', { name: a.bots[0], cmd: { ...cmd, status: 'ok', result: { ok: true, reason: null, detail: '{}', ms: 120 } }, ticks: 3 }), 80);
-                } else if (q.m === 'cancel') ok({ cancelled: true });
+                } else if (q.m === 'cancel' && H.hang && q.a.id === H.hang) { ok({ cancelled: true }); push('script', { name: q.a.name, id: H.hang, result: { ok: false, ended: 'cancelled', steps: 1, log: [], reason: 'cancelled' } }); H.hang = null; H.hung = true; }
+                else if (q.m === 'cancel') ok({ cancelled: true });
                 else if (q.m === 'set_settings') { if (a.teleport === 'anywhere') no('invalid', 'teleport: one of off, near, any', 400); else { ok({ teleport: 'off', ...a }); push('settings', { teleport: 'off', tempBlock: '', ...a }); } }
                 else if (q.m === 'add_site') { if (H.refuseSite === a.site.name) no('invalid', 'there is nothing at 5 64 5 (air)', 400); else ok(a.site); }
                 else if (q.m === 'remove_site' || q.m === 'remove_bot') ok({ ok: true });
@@ -44,7 +46,13 @@ function fakeHost(sock) {
                 else if (q.m === 'temps_sample') ok({ seconds: 0, samples: 1, by: {}, how: {}, cellBound: 0 });
                 else if (q.m === 'block_at') ok(a.y < 0 ? null : 'stone');
                 else if (q.m === 'bot_detail') ok({ ...view(a.name), held: { id: 'diamond_pickaxe', count: 1 } });
-                else if (q.m === 'stop') { ok({ ok: true }); setTimeout(() => c.end(), 10); }
+                else if (q.m === 'run_script') {
+                    H.script = a; const id = 41;
+                    ok({ id });
+                    if (a.script.name === 'hang') { H.hang = id; continue; }
+                    // the outcome may come in the same chunk as the answer: the proxy keeps it for its waiter
+                    push('script', { name: a.name, id, result: { ok: true, ended: 'ok', steps: a.script.steps.length, log: ['took torch from ci-free'] } });
+                } else if (q.m === 'stop') { ok({ ok: true }); setTimeout(() => c.end(), 10); }
                 else no('bad_request', `unknown method ${q.m}`, 400);
             }
         });
@@ -120,7 +128,25 @@ function fakeHost(sock) {
     assert.strictEqual((await svc.botDetail('Rem_1')).held.id, 'diamond_pickaxe');
 
     // the work layer is not ported: every such member says so (501), the jobs map is empty
-    for (const m of ['createPit', 'createConstruct', 'envFactory', '_pitPolicy', '_buildFrom', 'pauseJob', 'jobDetail', 'runScript', 'stageMaterials']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
+    // the work env: scripts run in the host (script.js runScript -> env.runRemote -> run_script), with the env's sites and policy as plain data
+    const scriptLib = require('../src/work/bot/script'), rec1 = svc.bots.get('Rem_1');
+    assert.deepStrictEqual([rec1.bot.spawnPoint.x, rec1.bot.spawnPoint.y, rec1.bot.spawnPoint.z], [8, 70, -2], 'bot.spawnPoint is mirrored');
+    const cancel = { cancelled: false }, env = svc.envFactory(rec1.bot, cancel);
+    svc.addSite({ name: 'ci-ore', x: 3, y: 64, z: -2, purpose: 'ore' });
+    const senv = Object.assign(Object.create(env), { sites: svc.sites, policy: svc._pitPolicy(null) });
+    const out = await scriptLib.runScript(scriptLib.validate({ name: 'ci-store', steps: [{ put_away: true }, { return: 'ok' }] }), senv, { cancel });
+    assert.deepStrictEqual(out, { ok: true, ended: 'ok', steps: 2, log: ['took torch from ci-free'] });
+    assert.strictEqual(H.script.name, 'Rem_1'); assert.deepStrictEqual(H.script.script.steps, [{ put_away: true }, { return: 'ok' }]);
+    assert.strictEqual(H.script.policy.freeLow, 6); assert.strictEqual(H.script.policy.discardWorn, true, 'functions of the policy are read'); assert.ok(!('sites' in H.script.policy));
+    assert.ok(H.script.sites.list.some((x) => x.name === 'ci-ore' && x.purpose === 'ore')); assert.strictEqual(H.script.sites.reach, svc.sites.reach);
+    // a cancel set by the caller reaches the host once; the script ends cancelled
+    const c2 = { cancelled: false }, p2 = scriptLib.runScript(scriptLib.validate({ name: 'hang', steps: [{ put_away: true }] }), Object.assign(Object.create(svc.envFactory(rec1.bot, c2)), { sites: svc.sites, policy: null }), { cancel: c2 });
+    await until(() => H.hang); c2.cancelled = true;
+    const r2 = await p2; assert.strictEqual(r2.ended, 'cancelled'); assert.strictEqual(H.seen.filter((q) => q.m === 'cancel' && q.a.id === 41).length, 1);
+    assert.throws(() => env.exec('mine', {}), (e) => e.status === 501);
+    assert.throws(() => svc.envFactory({ username: 'Nobody' }), (e) => e.status === 404);
+
+    for (const m of ['createPit', 'createConstruct', '_buildFrom', 'pauseJob', 'jobDetail', 'runScript', 'stageMaterials']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
     assert.strictEqual(svc.jobs.size, 0);
     assert.strictEqual(svc.status().runtime, 'rust');
     assert.ok(svc.catalog().some((c) => c.name === 'mine'));
