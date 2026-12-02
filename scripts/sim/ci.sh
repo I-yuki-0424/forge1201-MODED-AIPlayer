@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/sim/ci.sh [REF=origin/main] [TESTS="tags place_a ..."] [CI_ENV="CORE_RUST=1 ..."] [LABEL=word] [NAME=..] [WHY=commit|nightly|manual] [JOBS=3] [SIM_SPEED=20] [RECORD=1]
+# scripts/sim/ci.sh [REF=origin/main] [TESTS="tags place_a ..."] [CI_ENV="CORE_RUST=1 ..."] [LABEL=word] [NAME=..] [WHY=commit|nightly|manual] [JOBS=3] [SIM_SPEED=20] [SIM_PACE=follow|speed] [RECORD=1]
 # The regression suite of scripts/ci/plan.txt on the Rust server instead of test world 9 (TASK-20261130-085, docs/proposed/SIM-SERVER-v1.md): every test on its fixed seed's
 # pristine region files (scripts/sim/regions.sh caches them in /mnt/data/forgeaip-play/sim/worlds/<seed>/), the real bot code on the packet front end (scripts/sim/front.js ->
 # forgeaip-sim serve), JOBS tests at a time on one core each, graded by the tests themselves through the server's own RCON answers. Output in the CI-v1 format, in its own history
@@ -20,6 +20,9 @@ CI_ENV=${CI_ENV:-}; for a in $CI_ENV; do [[ $a =~ ^[A-Z][A-Z0-9_]{0,40}=[A-Za-z0
 # front end in Rust, bots and server in lockstep at SIM_SPEED), started by scripts/bot/sim_run.sh next to the test; RCON is answered by the simulated server on
 # the container's loopback. The commit's host binary is built first (scripts/bot/build.sh). RECORD=1 records the JS bot's commands (record.js): not with rust.
 RUST=0; for a in $CI_ENV; do [ "$a" = BOT_RUNTIME=rust ] && RUST=1; done
+# SIM_PACE (BOT_RUNTIME=rust only; docs/proposed/bot-rust/harness-clock.md): follow (default) = the harness's clock is the host's game clock and the game runs unpaced
+# while the harness only waits; speed = the game at SIM_SPEED x wall and the harness on its own clock at the same factor (sim.md section 3, before the harness clock)
+PACE=${SIM_PACE:-follow}; [[ $PACE =~ ^(follow|speed)$ ]] || { echo "bad SIM_PACE" >&2; exit 2; }
 [ "$RUST" = 1 ] && [ "${RECORD:-0}" = 1 ] && { echo "RECORD=1 records the JS bot (scripts/sim/record.js): not with BOT_RUNTIME=rust" >&2; exit 2; }
 mkdir -p "$CI_HOME/runs"
 exec 9>"$CI_HOME/lock"; flock -n 9 || { echo "a simulated CI run is already going" >&2; exit 75; }
@@ -34,7 +37,7 @@ mkdir -p "$SRC/node_modules"
 if [ "$RUST" = 1 ]; then "$SRC/scripts/bot/build.sh" || { echo "aipbot did not build" >&2; exit 1; }; fi
 SHA=$(git -C "$SRC" rev-parse HEAD); ID=$(TZ=Asia/Tokyo date +%m%d-%H%M)-${SHA:0:8}${LABEL:+-$LABEL}; OUT=$OUTROOT/simci-$ID; mkdir -p "$OUT"
 . "$SRC/scripts/t26/profile.sh"
-{ echo "id=$ID"; echo "sha=$SHA"; echo "ref=$REF"; echo "label=$LABEL"; echo "name=$NAME"; echo "why=$WHY"; echo "profile=$TW_PROFILE"; echo "backend=sim x$SPEED$([ "$RUST" = 1 ] && echo ' rust-host')"; echo "env=$CI_ENV"; echo "started=$(date +%s)"; git -C "$SRC" log -1 --format='subject=%s%ncommitted=%ct' HEAD; } > "$OUT/run.env"
+{ echo "id=$ID"; echo "sha=$SHA"; echo "ref=$REF"; echo "label=$LABEL"; echo "name=$NAME"; echo "why=$WHY"; echo "profile=$TW_PROFILE"; echo "backend=sim x$SPEED$([ "$RUST" = 1 ] && echo " rust-host pace-$PACE")"; echo "env=$CI_ENV"; echo "started=$(date +%s)"; git -C "$SRC" log -1 --format='subject=%s%ncommitted=%ct' HEAD; } > "$OUT/run.env"
 echo "simulated CI run $ID: $REF = ${SHA:0:8} ($(git -C "$SRC" log -1 --format=%s HEAD | cut -c1-100))"
 
 one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its seed's cached world, in its own container (sim-ci-<id>-<name>)
@@ -51,7 +54,7 @@ one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its 
   # the Rust host instead of front.js: no SIM_BIN (remote.js refuses it), the host and the test in one container (scripts/bot/sim_run.sh)
   if [ "$RUST" = 1 ]; then
     local k; for k in "${!env[@]}"; do [[ ${env[$k]} == SIM_BIN=* ]] && env[k]=SIM_BIN_UNUSED=1; done
-    env+=(-e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575); cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script")
+    env+=(-e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575 -e "SIM_PACE=$PACE"); cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script")
   fi
   local a; for a in $CI_ENV "$@"; do env+=(-e "$a"); done
   timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "sim-ci-$ID-$name" --network none --cpus 1 --memory 2g \

@@ -136,7 +136,7 @@ class RemoteWorkService extends EventEmitter {
             s.once('error', reject);
             s.setEncoding('utf8');
             s.on('data', (d) => this._data(d));
-            s.on('close', () => { this._sock = null; for (const p of this._pending.values()) p.reject(new Problem('the bot host closed the connection', 503)); this._pending.clear(); this._endScripts('disconnected'); if (!this._closed) this.note('error', 'bot host connection closed'); });
+            s.on('close', () => { this._sock = null; process.emit('aipbot:clock', null); for (const p of this._pending.values()) p.reject(new Problem('the bot host closed the connection', 503)); this._pending.clear(); this._endScripts('disconnected'); if (!this._closed) this.note('error', 'bot host connection closed'); });
         });
         for (const l of this._queue.splice(0)) this._sock.write(l);
         const h = await this._call('hello', { v: PROTOCOL, client: 'remote.js' });
@@ -160,7 +160,12 @@ class RemoteWorkService extends EventEmitter {
         while ((k = this._buf.indexOf('\n')) >= 0) {
             const line = this._buf.slice(0, k); this._buf = this._buf.slice(k + 1);
             let v; try { v = JSON.parse(line); } catch (_) { continue; }
-            if (v.ev) { try { this._event(v.ev, v.d); } catch (e) { this.note('debug', `event ${v.ev}: ${e.message}`); } continue; }
+            if (v.ev) {
+                try { this._event(v.ev, v.d); } catch (e) { this.note('debug', `event ${v.ev}: ${e.message}`); }
+                // the harness clock (scripts/sim/front/follow.js) grants game time again only after this connection has handled an event the harness may act on
+                if (v.ev !== 'views' && v.ev !== 'note' && v.ev !== 'clock') process.emit('aipbot:act');
+                continue;
+            }
             const p = this._pending.get(v.id);
             if (!p) continue;
             this._pending.delete(v.id);
@@ -207,6 +212,10 @@ class RemoteWorkService extends EventEmitter {
         } else if (ev === 'sites') {
             const s = new Sites(d); if (Number.isInteger(this._settings.reachChunks)) try { s.setReach(this._settings.reachChunks); } catch (_) { /* default reach */ }
             this.sites = s;
+        } else if (ev === 'clock') {
+            // the simulated host's game time (aipbot sim serve --pace follow): the harness clock (scripts/sim/front/follow.js) advances only as far as this
+            // connection has read, so the views before it are in the mirror when a timer fires (docs/proposed/bot-rust/harness-clock.md)
+            process.emit('aipbot:clock', d && d.t);
         } else if (ev === 'script') {
             const k = `${d.name}#${d.id}`, w = this._scripts.get(k);
             if (w) { this._scripts.delete(k); w(d.result); } else { this._scriptDone.set(k, d.result); if (this._scriptDone.size > 64) this._scriptDone.delete(this._scriptDone.keys().next().value); }

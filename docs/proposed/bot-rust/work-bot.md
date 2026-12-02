@@ -158,7 +158,7 @@ borrowed world, so it is not `Send`; aipcore (not this part's to change) needs `
 - **Service wiring**: the host's `run_script` / `envFactory` paths still answer `not_ported` (they need the env above). For the tags A/B the JS side
   needs a change outside this part: tags.js calls `scriptLib.runScript(.., svc.envFactory(bot))` in the harness process; under `BOT_RUNTIME=rust`
   either remote.js's `envFactory` returns an env whose scripts run in the host (a `run_script` method), or tags.js calls `svc.runScript`.
-- **The three walks**: section 4 (aipcore change + re-recording of move_a and ironfarm with FORMAT 6's turn markers).
+- **The three walks**: closed 2026-12-02 as unreplayable with cause proven (their FORMAT 5 files lack slice boundaries); the per-slice change (aipcore park/resume) and the re-recordings with markers replay exactly (nav-experts.md section 5: nav L4 769/770 on the new runs).
 - **L4 of scripts**: the FORMAT 6 tags run holds both scripts and the upkeep as `work` commands; their L4 needs the env above.
 
 ## 7. Part 2: the work env in the host (2026-12-02)

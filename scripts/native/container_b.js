@@ -88,7 +88,7 @@ async function fillBox(S, a, b, block) {
     const pr = { x: A.x + 1, y: F + 1, z: B.z - 1 };
     await S.must(`setblock ${pr.x} ${pr.y - 1} ${pr.z} minecraft:chest`); await S.must(`setblock ${pr.x} ${pr.y} ${pr.z} minecraft:hopper[facing=down]`);
     await S.must(`item replace block ${pr.x} ${pr.y} ${pr.z} container.0 with minecraft:stick 1`);
-    await T.sleep(3000);
+    await T.clock.sleep(3000);
     const probe = { hopper: await itemsAt(S, pr.x, pr.y, pr.z), chest: await itemsAt(S, pr.x, pr.y - 1, pr.z) };
     await S.must(`setblock ${pr.x} ${pr.y} ${pr.z} minecraft:air`); await S.must(`setblock ${pr.x} ${pr.y - 1} ${pr.z} minecraft:air`);
     const frozen = probe.hopper.length === 1 && !probe.chest.length;
@@ -119,7 +119,7 @@ async function fillBox(S, a, b, block) {
     }
     await T.kit(S, name, { blocks: 64 });
     await S.must(`tp ${name} ${A.x + 2.5} ${F} ${hi.z + 6.5}`);
-    await T.sleep(3000);
+    await T.clock.sleep(3000);
 
     // the bot's work
     const t0 = Date.now(), steps = [], res = new Map();
@@ -173,7 +173,7 @@ async function fillBox(S, a, b, block) {
         }
         pending = [...failed, ...pending];
     }
-    await T.sleep(2000);
+    await T.clock.sleep(2000);
 
     // judge, from the server: every container of the blueprint and the double chest's halves
     const containers = [], leaks = [];

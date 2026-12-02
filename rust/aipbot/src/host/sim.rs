@@ -648,11 +648,25 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         .ok()
         .and_then(|v| v.parse::<f64>().ok());
     let (mut pace, mut rcon) = (Pace::Speed(env_speed.unwrap_or(20.0)), None::<String>);
+    // --pace follow (or SIM_PACE=follow): the harness's clock is this one, and the game runs unpaced up to what the harness grants
+    // (service::clock); --pace speed: the game clock at SIM_SPEED x wall only (the harness keeps its own clock, scripts/bot/sim_clock.js)
+    let mut follow = match std::env::var("SIM_PACE").ok().as_deref() {
+        None | Some("") | Some("speed") => false,
+        Some("follow") => true,
+        Some(_) => return Err("SIM_PACE: follow | speed".into()),
+    };
     let mut svc_args = Vec::new();
     let mut i = 0;
     while i < rest.len() {
         let v = rest.get(i + 1).cloned().unwrap_or_default();
         match rest[i].as_str() {
+            "--pace" => {
+                follow = match v.as_str() {
+                    "follow" => true,
+                    "speed" => false,
+                    _ => return Err("--pace follow | speed".into()),
+                }
+            }
             "--speed" => {
                 pace = match v.as_str() {
                     "max" => Pace::Max,
@@ -708,33 +722,105 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             .spawn(move || service::socket::accept(listener, svc))
             .map_err(|e| e.to_string())?;
     }
-    // the service's pass (states, views, finished commands, saves) on its own thread every view_ms of wall time, as `aipbot serve`
-    let pass = {
+    if follow && pace == Pace::Max {
+        return Err(
+            "--pace follow needs a speed for the harness's busy time (--speed K, not max)".into(),
+        );
+    }
+    // the service's pass (states, views, finished commands, saves): without follow on its own thread every view_ms of wall time, as
+    // `aipbot serve`; with follow on this thread every view_ms x SIM_SPEED of GAME time (the same game-time cadence as the thread at
+    // SIM_SPEED) and when a grant is reached, so the views the harness reads at a granted time are of that time
+    let pass = if follow {
+        svc.gate.enable();
+        None
+    } else {
         let svc = svc.clone();
-        std::thread::Builder::new()
-            .name("pass".into())
-            .spawn(move || {
-                let period = Duration::from_millis(svc.cfg.view_ms);
-                while !svc.stopping.load(Ordering::SeqCst) {
-                    svc.pass();
-                    std::thread::sleep(period);
-                }
+        Some(
+            std::thread::Builder::new()
+                .name("pass".into())
+                .spawn(move || {
+                    let period = Duration::from_millis(svc.cfg.view_ms);
+                    while !svc.stopping.load(Ordering::SeqCst) {
+                        svc.pass();
+                        std::thread::sleep(period);
+                    }
+                    for _ in 0..10 {
+                        svc.pass();
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                })
+                .map_err(|e| e.to_string())?,
+        )
+    };
+    let pass_ticks = match pace {
+        Pace::Speed(k) => ((svc.cfg.view_ms as f64 * k / 50.0).round() as u64).max(1),
+        Pace::Max => 1,
+    };
+    let t0 = Instant::now();
+    // the pace's base: wall time and tick it is measured from (moved forward when the loop fell behind or ran a grant)
+    let (mut base, mut tick0, mut behind_s) = (Instant::now(), 0u64, 0.0f64);
+    let (mut raced, mut racing, mut grants) = (0u64, false, 0u64);
+    let mut last_report = Instant::now();
+    loop {
+        match &pass {
+            Some(p) if p.is_finished() => break,
+            None if svc.stopping.load(Ordering::SeqCst) => {
+                // the thread's last passes, on the game clock's pace
                 for _ in 0..10 {
+                    ls.step();
                     svc.pass();
                     std::thread::sleep(Duration::from_millis(50));
                 }
-            })
-            .map_err(|e| e.to_string())?
-    };
-    let t0 = Instant::now();
-    // the pace's base: wall time and tick it is measured from (moved forward when the loop fell behind)
-    let (mut base, mut tick0, mut behind_s) = (Instant::now(), 0u64, 0.0f64);
-    let mut last_report = Instant::now();
-    while !pass.is_finished() {
+                break;
+            }
+            _ => {}
+        }
         while let Ok((line, answer)) = rcon_rx.try_recv() {
+            // an RCON command is the harness acting: back to the pace
+            svc.gate.withdraw();
             let _ = answer.send(ls.front.rcon(&line));
         }
+        let grant = svc.gate.until();
+        if let Some(u) = grant.filter(|u| *u <= ls.now()) {
+            svc.gate.reached(u);
+        }
+        let grant = grant.filter(|u| *u > ls.now());
         ls.step();
+        if last_report.elapsed() >= Duration::from_secs(60) {
+            last_report = Instant::now();
+            let (rss, cpu) = usage();
+            println!(
+                "[host] sim t={:.0}s game={:.0}s behind={behind_s:.1}s bots={} rss={rss} kB cpu={cpu:.1} s passes={} rounds={} capped={} raced={raced} grants={grants}",
+                t0.elapsed().as_secs_f64(),
+                ls.counts.ticks as f64 * 0.05,
+                ls.bots(),
+                ls.counts.passes,
+                ls.counts.rounds,
+                ls.counts.capped
+            );
+        }
+        if follow && ls.counts.ticks.is_multiple_of(pass_ticks) {
+            svc.pass();
+        }
+        if let Some(u) = grant {
+            raced += 1;
+            racing = true;
+            if ls.now() >= u {
+                svc.gate.reached(u);
+                grants += 1;
+                svc.pass();
+                svc.broadcast(&service::clock::event(ls.now()));
+            }
+            continue;
+        }
+        if racing {
+            // back from a grant: the pace counts from here (the game ran ahead of it)
+            racing = false;
+            (base, tick0) = (Instant::now(), ls.counts.ticks);
+        }
+        if follow {
+            svc.broadcast(&service::clock::event(ls.now()));
+        }
         if let Pace::Speed(k) = pace {
             // a pace that fell behind (CPU) does not catch up in a burst (front.js: a late poll slows the game)
             let behind = base.elapsed().as_secs_f64() - (ls.counts.ticks - tick0) as f64 * 0.05 / k;
@@ -744,21 +830,10 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             }
             hold(pace, base, ls.counts.ticks - tick0);
         }
-        if last_report.elapsed() >= Duration::from_secs(60) {
-            last_report = Instant::now();
-            let (rss, cpu) = usage();
-            println!(
-                "[host] sim t={:.0}s game={:.0}s behind={behind_s:.1}s bots={} rss={rss} kB cpu={cpu:.1} s passes={} rounds={} capped={}",
-                t0.elapsed().as_secs_f64(),
-                ls.counts.ticks as f64 * 0.05,
-                ls.bots(),
-                ls.counts.passes,
-                ls.counts.rounds,
-                ls.counts.capped
-            );
-        }
     }
-    let _ = pass.join();
+    if let Some(p) = pass {
+        let _ = p.join();
+    }
     ls.close_all();
     svc.shutdown();
     let _ = svc.save();
@@ -766,7 +841,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     let (rss, cpu) = usage();
     let st = ls.front.stats;
     println!(
-        "[host] simulated: stopped after {:.0} s wall, {:.0} s game ({} ticks), behind its pace {behind_s:.1} s, rss {rss} kB, cpu {cpu:.1} s, packets in {} out {}, rcon {}, bad {}",
+        "[host] simulated: stopped after {:.0} s wall, {:.0} s game ({} ticks), behind its pace {behind_s:.1} s, ticks run on a grant {raced} ({grants} grants reached), rss {rss} kB, cpu {cpu:.1} s, packets in {} out {}, rcon {}, bad {}",
         t0.elapsed().as_secs_f64(),
         ls.counts.ticks as f64 * 0.05,
         ls.counts.ticks,
