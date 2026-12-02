@@ -306,7 +306,9 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         "stairs" => (n, p(&[("facing", facing), ("half", if top { "top" } else { "bottom" })])),
         "slab" => (n, p(&[("type", if clicked == "up" { "bottom" } else if clicked == "down" { "top" } else if top { "top" } else { "bottom" })])),
         "trapdoor" => if horiz(clicked) { (n, p(&[("facing", clicked), ("half", if hy > 0.5 { "top" } else { "bottom" })])) } else { (n, p(&[("facing", opp(facing)), ("half", if clicked == "up" { "bottom" } else { "top" })])) },
-        "diode" => if clicked == "up" && solid("down") { (n, p(&[("facing", opp(facing))])) } else { return None },
+        // DiodeBlock.getStateForPlacement (facing: the player's horizontal direction, opposite) and canSurvive (a rigid block below), whatever face
+        // was clicked: a side click puts it in front of that face (build_t's comparator clicked onto a barrel's side came out air here, 2026-12-02)
+        "diode" => if solid("down") { (n, p(&[("facing", opp(facing))])) } else { return None },
         "hopper" => (n, p(&[("facing", if horiz(clicked) { opp(clicked) } else { "down" })])),
         "chest" | "facing_opposite" => (n, p(&[("facing", opp(facing))])),
         "nearest" => (n, p(&[("facing", opp(look))])),
@@ -318,7 +320,8 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         "door" => if clicked == "down" { return None } else { (n, p(&[("facing", facing)])) },
         "pillar" => (n, p(&[("axis", if clicked == "up" || clicked == "down" { "y" } else if clicked == "east" || clicked == "west" { "x" } else { "z" })])),
         "ladder" => if horiz(clicked) { (n, p(&[("facing", clicked)])) } else { return None },
-        "wire" => if clicked == "up" && solid("down") { (n, vec![]) } else { return None },
+        // RedStoneWireBlock.canSurvive: what is below, whatever face was clicked (as the diode)
+        "wire" => if solid("down") { (n, vec![]) } else { return None },
         "torch" => {
             if clicked == "down" { return None; }
             if clicked == "up" { if solid("down") { (n, vec![]) } else { return None } }
@@ -352,6 +355,11 @@ mod tests {
         assert_eq!(placement("oak_sign", "up", 1.0, 0.0, 0.0, &solid).unwrap().1, vec![("rotation".to_string(), "8".to_string())]);
         assert_eq!(placement("red_shulker_box", "east", 0.5, 0.0, 0.0, &solid).unwrap().1, vec![("facing".to_string(), "east".to_string())]);
         assert!(placement("repeater", "up", 0.5, 0.0, 0.0, &|_| false).is_none());
+        // a comparator or a wire clicked onto a side face (yaw 270: the player looks east, the comparator faces west)
+        assert_eq!(placement("comparator", "east", 0.2, 270.0, 0.0, &solid).unwrap().1, vec![("facing".to_string(), "west".to_string())]);
+        assert!(placement("comparator", "east", 0.2, 270.0, 0.0, &|d| d != "down").is_none());
+        assert_eq!(placement("redstone_wire", "north", 0.5, 0.0, 0.0, &solid), Some(("redstone_wire".to_string(), vec![])));
+        assert!(placement("redstone_wire", "north", 0.5, 0.0, 0.0, &|d| d != "down").is_none());
     }
 }
 

@@ -64,6 +64,14 @@ then the clock moves to t + 50. Every time the bots read is the virtual clock (`
 loop advances; mineflayer's dig timers, the delayed position_look, the action layer's tick budgets, the snapshots), so a run gives the same packets
 at any pace (section 6). Timers fire at the tick (quantized to 50 ms, as front.js fires them at its step).
 
+**Date.now inside a pass (2026-12-02, integration).** front/clock.js gives the JS bots `Date.now()` = game ms + the wall ms since its last step
+(at most 49.999), so synchronous JS code (a claim, a planner slice) sees its own CPU time as on a real 1x server; the Rust host's `At.wall` is the
+virtual time and stands still inside a pass. A deadline read inside synchronous code can therefore trip in the JS on the simulator (by up to 50 ms
+per step) and not in the Rust host. The build job's retry pacing reads that clock in both runtimes the same way (a failed task cools for
+`2000 x min(n, 5)` ms on the job's clock, parked after 8 failures: job.js `report`, build/job/claim.rs `report`), so the spacing of retries differs by
+less than one tick per retry. Checked as the suspected cause of build_t's simulator verdict (BOT-RUST-v1 section 8) and ruled out: the cause was the
+simulator's placement rule for comparators and wire (SIM-SERVER-v1 section 4). Kept as is: on a real server both runtimes read the wall clock.
+
 `Pace::Max` steps as fast as the CPU allows (`aipbot sim run`: scenarios, the 50-bot run, the determinism check). `Pace::Speed(k)` holds the game
 clock at k times wall time, the equivalent of front.js's SIM_SPEED (`aipbot sim serve`, default SIM_SPEED or 20): a JS harness drives the host
 there, and its own waits are wall time (made x k by `scripts/bot/sim_clock.js`, front/clock.js's clock), so the game must not race ahead of it. A
