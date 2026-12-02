@@ -13,7 +13,7 @@ out=${OUT:-/mnt/data/forgeaip-play/tmp/skills_l4-$(date +%m%d-%H%M%S).txt}
 rc=0
 docker run --rm --network none -e CARGO_TARGET_DIR=/t -e AIPBOT_CORPUS=/corpus -e AIPBOT_L4_RUNS="${RUNS:-}" -e AIPBOT_L4_CMDS="${CMDS:-}" \
     ${PLAN_NODES:+-e AIPBOT_PLAN_NODES=$PLAN_NODES} ${DEBUG_CMD:+-e AIPBOT_L4_DEBUG=$DEBUG_CMD} ${DEBUG_PLANS:+-e AIPBOT_L4_DEBUG_PLANS=1} ${STRICT:+-e AIPBOT_L4_STRICT=$STRICT} -e AIPBOT_L4_REPORT=/t/skills_l4.txt \
-    -v "$root/rust":/w/rust:ro -v "$t":/t -v "$C":/corpus:ro -w /w/rust/aipbot rust:1-bookworm \
+    -v "$root/rust":/w/rust:ro -v "$root/tools/sim":/w/tools/sim:ro -v "$t":/t -v "$C":/corpus:ro -w /w/rust/aipbot rust:1-bookworm \
     cargo test --offline -q --release --test skills_l4 -- --nocapture || rc=$?
 [ -f "$t/skills_l4.txt" ] && cp "$t/skills_l4.txt" "$out" && echo "report: $out"
 exit $rc

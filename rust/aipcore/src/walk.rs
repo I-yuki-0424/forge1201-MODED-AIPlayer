@@ -11,8 +11,8 @@ use crate::flags::{EMPTY_BOX, N_WALK0, W_CLIMB, W_DANGER, W_LIQUID, W_SOLID, W_W
 use crate::fx::{cell, FxMap, FxSet};
 use crate::jsmath::hypot2;
 use crate::table::Table;
-use crate::world::{Rules, World};
-use std::rc::Rc;
+use crate::world::{Gone, Rules, World};
+use std::sync::Arc;
 
 /// Rule kinds of this module (host_rule): each takes a cell, answers a number.
 pub const R_AVOID: u32 = 1; //  bot.__avoidFloor(x, y, z): 1 = do not plan to stand on it
@@ -159,17 +159,50 @@ impl<T> Heap<T> {
 }
 
 /// The world as the planner reads it: cells through the table, the avoid-floor rule memoised per cell.
-pub struct Env<W: World, R: Rules> {
+pub struct Env<W, R> {
     w: W,
     /// kinds read so far, by 16-cell section (code 0 = not read yet); the last section is remembered (neighbouring reads share it)
     secs: FxMap<u64, u32>,
     kinds: Vec<Box<[u8; 4096]>>,
     last: (u64, usize),
     r: R,
-    t: Rc<Table>,
+    t: Arc<Table>,
     o: Opts,
     max_drop: f64,
     avoid_memo: FxMap<u64, bool>,
+}
+
+impl<W, R> Env<W, R> {
+    /// The same reads over another world and rules (a sliced search's next slice): the kinds and the avoid answers read so far are kept for
+    /// the search's life, as the JS planner keeps them; cells not read yet come from the new world.
+    fn swap<W2, R2>(self, w: W2, r: R2) -> (Env<W2, R2>, W, R) {
+        let Env {
+            w: old_w,
+            secs,
+            kinds,
+            last,
+            r: old_r,
+            t,
+            o,
+            max_drop,
+            avoid_memo,
+        } = self;
+        (
+            Env {
+                w,
+                secs,
+                kinds,
+                last,
+                r,
+                t,
+                o,
+                max_drop,
+                avoid_memo,
+            },
+            old_w,
+            old_r,
+        )
+    }
 }
 
 #[inline]
@@ -178,7 +211,7 @@ fn passable(k: K) -> bool {
 }
 
 impl<W: World, R: Rules> Env<W, R> {
-    pub fn new(w: W, r: R, t: Rc<Table>, o: Opts) -> Self {
+    pub fn new(w: W, r: R, t: Arc<Table>, o: Opts) -> Self {
         let max_drop = if o.max_drop != 0.0 && !o.max_drop.is_nan() {
             o.max_drop
         } else {
@@ -445,7 +478,7 @@ pub enum Step<T> {
 }
 
 /// planner.js `planSteps`: A* from `start` to the nearest goal cell.
-pub struct Plan<W: World, R: Rules> {
+pub struct Plan<W, R> {
     env: Env<W, R>,
     goal: Goal,
     nodes: Vec<PNode>,
@@ -457,6 +490,56 @@ pub struct Plan<W: World, R: Rules> {
     slice: usize,
     nb: Vec<Nb>,
     none: bool,
+}
+
+/// A plan between two slices: no world, no rules (`Send`, no borrow); see [`Plan::park`].
+pub type ParkedPlan = Plan<Gone, Gone>;
+
+impl<W, R> Plan<W, R> {
+    fn swap<W2, R2>(self, w: W2, r: R2) -> (Plan<W2, R2>, W, R) {
+        let Plan {
+            env,
+            goal,
+            nodes,
+            seen,
+            heap,
+            best,
+            expanded,
+            max_nodes,
+            slice,
+            nb,
+            none,
+        } = self;
+        let (env, w, r) = env.swap(w, r);
+        (
+            Plan {
+                env,
+                goal,
+                nodes,
+                seen,
+                heap,
+                best,
+                expanded,
+                max_nodes,
+                slice,
+                nb,
+                none,
+            },
+            w,
+            r,
+        )
+    }
+    /// Takes the world and the rules out between two slices (a caller that awaits there); the cells read so far stay read.
+    pub fn park(self) -> (ParkedPlan, W, R) {
+        self.swap(Gone, Gone)
+    }
+}
+
+impl ParkedPlan {
+    /// The next slice reads `world` and asks `rules`.
+    pub fn resume<W: World, R: Rules>(self, world: W, rules: R) -> Plan<W, R> {
+        self.swap(world, rules).0
+    }
 }
 
 impl<W: World, R: Rules> Plan<W, R> {
@@ -620,7 +703,7 @@ pub struct ReachOut {
 }
 
 /// planner.js `reachableSteps`: every node reachable within `max_nodes` settled cells and `radius` blocks.
-pub struct Reach<W: World, R: Rules> {
+pub struct Reach<W, R> {
     env: Env<W, R>,
     s: (i32, i32, i32),
     radius: f64,
@@ -632,6 +715,54 @@ pub struct Reach<W: World, R: Rules> {
     done: FxSet<u64>,
     cells: Vec<(i32, i32, i32, f64, i32)>,
     nb: Vec<Nb>,
+}
+
+/// A reach between two slices: no world, no rules (`Send`, no borrow); see [`Reach::park`].
+pub type ParkedReach = Reach<Gone, Gone>;
+
+impl<W, R> Reach<W, R> {
+    fn swap<W2, R2>(self, w: W2, r: R2) -> (Reach<W2, R2>, W, R) {
+        let Reach {
+            env,
+            s,
+            radius,
+            max_nodes,
+            slice,
+            pend,
+            heap,
+            done,
+            cells,
+            nb,
+        } = self;
+        let (env, w, r) = env.swap(w, r);
+        (
+            Reach {
+                env,
+                s,
+                radius,
+                max_nodes,
+                slice,
+                pend,
+                heap,
+                done,
+                cells,
+                nb,
+            },
+            w,
+            r,
+        )
+    }
+    /// Takes the world and the rules out between two slices; the cells read so far stay read.
+    pub fn park(self) -> (ParkedReach, W, R) {
+        self.swap(Gone, Gone)
+    }
+}
+
+impl ParkedReach {
+    /// The next slice reads `world` and asks `rules`.
+    pub fn resume<W: World, R: Rules>(self, world: W, rules: R) -> Reach<W, R> {
+        self.swap(world, rules).0
+    }
 }
 
 impl<W: World, R: Rules> Reach<W, R> {
@@ -970,7 +1101,7 @@ mod tests {
     const VINE: u32 = 5;
     const SLAB: u32 = 6;
 
-    fn table() -> Rc<Table> {
+    fn table() -> Arc<Table> {
         let rows: Vec<Row> = vec![
             (EMPTY_BOX, vec![], vec![]),
             (BLOCK_BOX | W_SOLID, vec![], vec![]),
@@ -980,7 +1111,7 @@ mod tests {
             (EMPTY_BOX | W_CLIMB, vec![(N_WALK0, 1.0)], vec![]),
             (BLOCK_BOX | crate::flags::W_PARTIAL, vec![], vec![]),
         ];
-        Rc::new(Table::from_rows(&rows))
+        Arc::new(Table::from_rows(&rows))
     }
 
     fn ground() -> Grid {
@@ -1030,6 +1161,60 @@ mod tests {
                 return o.unwrap();
             }
         }
+    }
+
+    #[test]
+    fn parked_searches_are_send_and_keep_what_they_read() {
+        fn send<T: Send + 'static>(_: &T) {}
+        let mut g = ground();
+        for z in -3..=3 {
+            for y in 1..=2 {
+                g.set(3, y, z, STONE);
+            }
+        }
+        let a = run(g.clone(), (0, 1, 0), goal(6, 1, 0), 20000.0).unwrap();
+        let mut p = Plan::new(
+            Env::new(g.clone(), NoRules, table(), opts()),
+            (0, 1, 0),
+            goal(6, 1, 0),
+            20000.0,
+            7,
+        );
+        let mut slices = 0;
+        let b = loop {
+            match p.step() {
+                Step::Yield => {
+                    let (q, _, _) = p.park();
+                    send(&q);
+                    slices += 1;
+                    p = q.resume(g.clone(), NoRules);
+                }
+                Step::Done(o) => break o.unwrap(),
+            }
+        };
+        assert!(slices > 2);
+        assert_eq!(a.path, b.path);
+        assert_eq!(a.expanded, b.expanded);
+        // a cell read before the park keeps its kind (the JS planner's view of a search's life); a new cell comes from the new world
+        let mut e = Env::new(g.clone(), NoRules, table(), opts());
+        assert_eq!(e.kind(3, 1, 0), K::Solid);
+        let mut g2 = g.clone();
+        g2.set(3, 1, 0, AIR);
+        g2.set(3, 2, 0, AIR);
+        let (mut e, _, _) = e.swap(g2, NoRules);
+        assert_eq!(e.kind(3, 1, 0), K::Solid);
+        assert_eq!(e.kind(3, 2, 0), K::Air);
+        let r = Reach::new(
+            Env::new(g.clone(), NoRules, table(), opts()),
+            (0, 1, 0),
+            50.0,
+            8.0,
+            5,
+        );
+        let (q, _, _) = r.park();
+        send(&q);
+        let mut r = q.resume(g, NoRules);
+        while let Step::Yield = r.step() {}
     }
 
     #[test]

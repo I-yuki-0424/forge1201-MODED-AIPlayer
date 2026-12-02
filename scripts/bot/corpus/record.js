@@ -373,10 +373,13 @@ function hookTimers() {
     };
     // FORMAT 6: the walkers' event-loop turns (`await setImmediate`: a sliced search's slice boundaries): when each fires, in the walker's file. Between two
     // of them the JS search read the world as the packets before the marker left it (the replay re-reads the world there).
+    // (2026-12-02, same FORMAT: also the walk planner's slices inside the action layer's commands, src/skills/planner.js planAsync / reachableAsync, `c` the
+    // innermost command; a reader tells them from the walkers' by the layer of `c`. Older readers ignore `turn` outside nav: their actors record timers.)
     const sim = global.setImmediate;
+    const PLANNER = /[/\\]src[/\\]skills[/\\]planner\.js:/;
     global.setImmediate = function corpusSetImmediate(fn, ...a) {
         const x = typeof fn === 'function' ? CMD.getStore() : null;
-        if (x && x.layer === 'nav' && !x.conn.sink.closed) {
+        if (x && !x.conn.sink.closed && (x.layer === 'nav' || PLANNER.test(new Error().stack || ''))) {
             const k = x.conn, id = x.id;
             return sim.call(this, function corpusTurn(...b) { if (!k.sink.closed) k.ev('timer', `{"e":"timer","t":${now()},"k":${k.k},"c":${id},"kind":"turn"}`); return fn.apply(this, b); }, ...a);
         }
