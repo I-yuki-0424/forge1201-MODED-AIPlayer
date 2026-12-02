@@ -136,7 +136,7 @@ pub struct MoverRef<'a> {
 /// What the mover asks of the build job and tells it: move.js's `rules` object (src/build/drive.js `rules(job, bot)`), its writers and the
 /// reads the mover makes outside the planner, plus the job's hooks on the mover (`between`, `bot.__onPhase`, `log`). The drive implements
 /// it over the build job (its `CrewRules` for [`MoverHooks::rules`]); the tests over a fake.
-pub trait MoverHooks: Send {
+pub trait MoverHooks: Send + Sync {
     /// The job's rules for one synchronous piece (a planner slice, a goal, one of the mover's views) over `bot` as it is now: `f` gets them
     /// (the rule kinds of aipcore::crew::rule except the planner's own GOAL, DIG_TICKS, LAVA_REGION, which the mover answers).
     fn rules(&self, bot: &Bot, me: &MoverRef<'_>, f: &mut dyn FnMut(&mut dyn Rules));
@@ -402,5 +402,107 @@ mod tests {
         );
         assert_eq!(tool_for(&items, "default", "white_wool"), Some(4));
         assert_eq!(tool_for(&items, "default", "glass"), None);
+    }
+
+    struct Mk(aipcore::world::Grid);
+    impl plan::MkWorld for Mk {
+        fn mk(&self) -> Box<dyn World + '_> {
+            Box::new(self.0.clone())
+        }
+    }
+    fn kit() -> (std::sync::Arc<Registry>, std::sync::Arc<Table>) {
+        let reg = std::sync::Arc::new(Registry::vanilla());
+        let k = crate::bot::Kit::new(reg.clone()).expect("kit");
+        (reg, std::sync::Arc::new(k.table.clone()))
+    }
+    fn state(reg: &Registry, n: &str) -> u32 {
+        reg.block_by_name(n).expect(n).default_state
+    }
+
+    /// tests/test_build_partial_pure.js part 1 (feet) and the bridge lean (b081r4 / b081z5).
+    #[test]
+    fn feet_over_partial_blocks_and_the_bridge_lean() {
+        let (reg, t) = kit();
+        let mut g = aipcore::world::Grid::default();
+        g.set(0, 76, 0, state(&reg, "smooth_stone_slab"));
+        g.set(5, 76, 0, state(&reg, "white_bed"));
+        g.set(9, 75, 0, state(&reg, "stone"));
+        let f = |g: &mut aipcore::world::Grid, p: [f64; 3], og: bool| feet_in(g, &reg, &t, p, og);
+        assert_eq!(
+            f(&mut g, [0.5, 76.5, 0.5], true),
+            [0, 77, 0],
+            "on a slab: the cell over it"
+        );
+        assert_eq!(f(&mut g, [5.5, 76.5625, 0.5], true), [5, 77, 0], "on a bed");
+        assert_eq!(
+            f(&mut g, [9.5, 76.0, 0.5], true),
+            [9, 76, 0],
+            "negative control: a full block, its own cell"
+        );
+        assert_eq!(
+            f(&mut g, [0.5, 76.5, 0.5], false),
+            [0, 76, 0],
+            "negative control: in the air, the plain rule"
+        );
+        assert_eq!(
+            f(&mut g, [10.2, 76.0, 0.5], true),
+            [9, 76, 0],
+            "on the edge of the block beside"
+        );
+        assert!(
+            0.5 + bridge_lean(0.5) + 0.3 < 1.0,
+            "off a slab the body keeps out of the next cell"
+        );
+        assert_eq!(bridge_lean(1.0), LEAN);
+    }
+
+    /// tests/test_build_partial_pure.js part 4: a claimed block of its own column still stands for the way down (unpillar's
+    /// `stands(.., {doomedToo: false})`).
+    #[test]
+    fn doomed_too_false_stands_for_the_way_down() {
+        let (reg, t) = kit();
+        let mut g = aipcore::world::Grid::default();
+        let p = state(&reg, "pumpkin");
+        g.set(0, 64, 0, p);
+        g.set(0, 65, 0, p);
+        struct Doomed;
+        impl Rules for Doomed {
+            fn rule(&mut self, k: u32, x: i32, y: i32, z: i32) -> f64 {
+                match k {
+                    aipcore::crew::rule::DOOMED => f64::from(u8::from((x, y, z) == (0, 64, 0))),
+                    aipcore::crew::rule::CAN_DIG => 1.0,
+                    _ => 0.0,
+                }
+            }
+        }
+        let mk = Mk(g);
+        let mut lava = LavaCache::default();
+        let mut job = Doomed;
+        let mut k = Kinds {
+            job: &mut job,
+            mk: &mk,
+            reg: &reg,
+            t: t.clone(),
+            mask: 1 << aipcore::crew::rule::DOOMED,
+            tools: &[],
+            lava: &mut lava,
+            now: 0.0,
+            goal: None,
+        };
+        let mut memo = ViewMemo::default();
+        let mut v = MView::new(
+            &mut k,
+            &mk,
+            &reg,
+            t,
+            1 << aipcore::crew::rule::DOOMED,
+            &mut memo,
+        );
+        assert!(!v.stands(0, 64, 0), "doomed to a route");
+        assert!(v.stands_with(0, 64, 0, false), "it stands for the way down");
+        assert!(
+            !v.stands_with(0, 63, 0, false),
+            "negative control: air does not stand either way"
+        );
     }
 }
