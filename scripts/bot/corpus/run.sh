@@ -3,12 +3,13 @@
 # NAME: a test of scripts/ci/plan.txt (its script, seed, cap and arguments from there, at the profile's game speed for it), or `ironfarm` (build_t.js, iron-farm-34, 8 bots,
 # LIMIT_MIN=20, seed -4836043745211547969, SITE_BOX=14,76,8: BUILD-v2's fixed situation). The bots run this checkout with the recorder; each run ends in
 # /mnt/data/forgeaip-play/corpus/<run>/ (the bot files, harness.log, the harness's report) and one line of README.txt there. The world is purged afterwards.
+# CORPUS_DEST=dir: record into another directory (a branch's recordings go to /mnt/data/forgeaip-play/corpus-pending/<label>: BOT-RUST-v1 section 8).
 # Every run also loads cpu.js (the process's CPU and wall time at exit, in harness.log). NOREC=1: the same run without the recorder (a control for its overhead; README rec=off).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 . "$HERE/scripts/t26/profile.sh"
 SLOT=${1:?slot}; shift
-C=/mnt/data/forgeaip-play/corpus; OUT=/mnt/data/forgeaip-play/t26/out; mkdir -p "$C/logs"
+C=${CORPUS_DEST:-/mnt/data/forgeaip-play/corpus}; OUT=/mnt/data/forgeaip-play/t26/out; mkdir -p "$C/logs"
 SHA=$(git -C "$HERE" rev-parse --short=8 HEAD)
 kill_runs() { for c in $(docker ps --format '{{.Names}}' | grep "^live-$TW_TAG-$SLOT-"); do docker kill "$c" >/dev/null 2>&1; done; }
 for NAME in "$@"; do

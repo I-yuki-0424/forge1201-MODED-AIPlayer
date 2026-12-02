@@ -689,7 +689,13 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     if !svc_args.iter().any(|s| s == "--server") {
         svc_args.extend(["--server".to_string(), wo.addr.clone()]);
     }
-    let cfg = service::Config::from_args(&svc_args)?;
+    let mut cfg = service::Config::from_args(&svc_args)?;
+    // the host's own RCON client (the work env's server moves and clears) talks to the simulated server's RCON, as the JS service does
+    if let Some((h, p)) = rcon.as_deref().and_then(|a| a.rsplit_once(':')) {
+        if let Ok(p) = p.parse::<u16>() {
+            cfg.rcon = Some((h.to_string(), p));
+        }
+    }
     wo.addr = cfg.server.clone();
     let reg = Arc::new(Registry::try_vanilla()?);
     let mut ls = Lockstep::new(wo.open(reg)?);

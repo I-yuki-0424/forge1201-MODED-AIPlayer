@@ -39,7 +39,7 @@ pub fn approach_cells(w: &mut Wv, t: [i32; 3], here: [i32; 3]) -> Vec<[i32; 3]> 
     let mut out: Vec<([i32; 3], f64)> = Vec::new();
     for dx in -6..=6 {
         for dz in -6..=6 {
-            let d = f64::from(dx).hypot(f64::from(dz));
+            let d = aipcore::jsmath::hypot2(f64::from(dx), f64::from(dz));
             if !(1.0..=6.0).contains(&d) {
                 continue;
             }
