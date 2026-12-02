@@ -597,6 +597,9 @@ pub fn state_str(w: &St) -> String {
 mod claim;
 mod stage;
 mod work;
+pub use claim::{bridge_from, Done, Prev};
+pub use stage::wet_around;
+pub use work::{Blocked, Cand, Leftover};
 
 /// The pit the job's terrain goes through (src/work/jobs/pit.js, the work layer's; created by the caller's factory): what the job asks of it.
 pub trait PitHandle: Send {
