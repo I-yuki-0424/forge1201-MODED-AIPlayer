@@ -42,6 +42,20 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// The view distance (chunks) a served bot asks for in play: the JS work service's (src/work/service/index.js defaultFactory `viewDistance: 4`).
+pub const WORK_VIEW_DISTANCE: i8 = 4;
+
+/// The connection of a served bot: offline mode to the host's server, asking for [`WORK_VIEW_DISTANCE`] in play as the JS service's bots do.
+/// mineflayer's default 12 (capped at the server's 10) made the server generate and send 441 columns per bot; on a NEW world four bots walking
+/// outward outran the generation after ~150 s (move_a "unreachable" on three new worlds, T26 2026-12-03; the JS bots on the same seeds passed).
+pub fn work_link(server: &str, name: &str) -> Link {
+    let mut link = Link::offline(server, name);
+    if let Some(p) = link.cfg.info_play.as_mut() {
+        p.view_distance = WORK_VIEW_DISTANCE;
+    }
+    link
+}
+
 /// How the host was started.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -508,7 +522,7 @@ impl Service {
                     me.shared.clone(),
                     me.kit.clone(),
                     id,
-                    Link::offline(&me.cfg.server, &name),
+                    work_link(&me.cfg.server, &name),
                     opts,
                     me.clocks.real(),
                 );
