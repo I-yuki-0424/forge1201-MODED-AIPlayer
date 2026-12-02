@@ -82,7 +82,10 @@ packets compared in total order), the walks it asks for (nav `go`, checked by na
 every child the Rust script issues is compared in name, arguments and (walks) near / nearY with the recorded child. corpus-1202-0638-tags:
 **script 2/2 exact** (ci-supply: take_tool + take; ci-store: put_away, i.e. the janitor's `maintain` with three deposit trips), 263 packets equal,
 no child missed. Report /mnt/data/forgeaip-play/tmp/work_bot_l4-a0c6-tags.txt. (`maintain` runs nested in the script here; a top-level `maintain`
-is run the same way by `WorkActor`. No other FORMAT 6 file holds work-layer commands.)
+is run the same way by `WorkActor`.) The whole corpus with part 2 (report /mnt/data/forgeaip-play/tmp/work_bot_l4-a0c6-all.txt): every FORMAT 6
+command exact: **script 3/3** (the two tags scripts and a place_c Fm7a script), the moves of the FORMAT 6 place_c run 296/296 (bridge 126, pillar 74,
+descend 46, takeMany 45, depositMany 5); the tags run's takeUsable and depositMany now run inside its scripts. The 110 FORMAT 5 bridges of place_c
+0429 stay as in 2.1 (the hold-back is not recorded there): 975 of 1085 in all.
 
 ### 2.5 The tags test through the host (BOT_RUNTIME=rust vs js)
 
