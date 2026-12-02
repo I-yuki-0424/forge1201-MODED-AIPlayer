@@ -19,6 +19,8 @@ for NAME in "$@"; do
     read -r _ sc seed cap args <<< "$l"; sp=$(tw_speed "$NAME")
   fi
   RUN=corpus-$(date +%m%d-%H%M)-$NAME; NA=--require=./scripts/bot/corpus/record.js
+  # the crew claims' sampling (FORMAT 8, record.js hookCrews): CREW_FIRST, CREW_EVERY, CREW_MAX from this environment to the harness
+  for v in CREW_FIRST CREW_EVERY CREW_MAX; do [ -n "${!v:-}" ] && args="$args $v=${!v}"; done
   if [ "${NOREC:-0}" = 1 ]; then RUN=control-$(date +%m%d-%H%M)-$NAME; NA=; fi
   if ! SPEED=$sp "$HERE/scripts/t26/up.sh" "$SLOT" --new --seed "$seed" > "$C/logs/up-$RUN.log" 2>&1; then echo "$NAME: world $SLOT did not come up" >&2; continue; fi
   t0=$(date +%s)

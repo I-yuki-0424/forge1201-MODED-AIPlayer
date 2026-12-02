@@ -1180,8 +1180,12 @@ impl Service {
         todo.dirty = true;
     }
 
-    /// jobs.js `pauseJob(id)`.
-    pub(super) fn pause_job(&self, id: &str) -> Result<Json, Error> {
+    /// jobs.js `pauseJob(id)` of a pit job; None: not a pit job.
+    pub(super) fn pit_pause(&self, id: &str) -> Option<Result<Json, Error>> {
+        let known = lock(&self.pits).get(id).is_some();
+        known.then(|| self.pit_pause_in(id))
+    }
+    fn pit_pause_in(&self, id: &str) -> Result<Json, Error> {
         let mut todo = Todo::default();
         let v = {
             let mut g = lock(&self.inner);

@@ -204,6 +204,8 @@ class WorkersPart {
     /** The run's time is over before the job (a test harness): the pit's wrap-up (pit.js wrapUp: nothing claimed, the end at once) for every bot, those out of their loop too. */
     wrapJob(id) {
         const job = this.jobs.get(id);
+        // a construct job: the build's wrap-up (job.js wrapUp: only the temporary blocks are work from now on; the crew keeps driving)
+        if (job && job.kind === 'construct' && job.impl && job.impl.build) { job.impl.build.wrapUp(); return true; }
         if (!job || job.state !== 'running' || !job.impl || !job.impl.wrapUp) return false;
         job.impl.wrapUp();
         // the unit each bot is in stops now (env.js causeNow 'wrap-up'), so the end's cleanup starts at once, not after a walk of minutes

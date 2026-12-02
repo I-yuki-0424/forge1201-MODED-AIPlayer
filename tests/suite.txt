@@ -120,3 +120,4 @@ tests/test_core_dig_pure.js
 tests/test_work_remote_pure.js
 tests/test_t26_reads_pure.js
 tests/test_t26_clock_pure.js
+tests/test_t26_build_reads_pure.js

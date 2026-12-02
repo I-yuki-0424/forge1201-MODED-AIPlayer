@@ -49,6 +49,8 @@ pub fn info_only(ev: &Event) -> bool {
                 || kind.starts_with("builder_")
                 // FORMAT 8 (pit): a pit job's plan, written before its first unit on the connection
                 || kind == "pit_plan"
+                // FORMAT 8 (build crews): the claims' records, written by the drive's synchronous code after the claim
+                || kind.starts_with("crew_")
         }
         _ => false,
     }

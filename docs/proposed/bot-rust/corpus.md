@@ -28,7 +28,7 @@ tick, and the commands' arguments and results; Math.random returns the same valu
 
 ## 2. The file
 
-`FORMAT = 8` (sections 2.4, 2.5, 2.7; history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
+`FORMAT = 8` (sections 2.4, 2.5, 2.7-2.9: 8 = 7 plus the station builder's units `builder_*`, the pit's `pit_*` and the build crews' claims `crew_*`; history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
 the FORMAT 1 runs differed from the Rust encoder only by the sign of a zero; 3 = 2 plus the body's input events, section 2.1; 4 = 3 plus read boundaries
 and command attribution, section 2.2; 5 = 4 plus the walkers and the experts, section 2.3. The reader reads all five; every field and event a format adds is optional, older files read as before). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
 member's total size in bytes (u32 LE), so a reader steps from member to member without inflating to find the end (BGZF's idea; `zcat` reads the file as one
@@ -198,6 +198,21 @@ shared state when it starts (record.js `hookPit`). The other FORMAT 8 kinds (cre
 `pit_plan` is info only (rec::follow `info_only`). A `pit_unit` is a `work` command: the commands it issues are its children (`d` 1, `c` attribution), which
 the other L4s still fork as before (they fork any command while no tested one runs). Readers: `rec::corpus::FORMAT` = 8. Recorded 2026-12-02 on test world 8
 (this branch's recorder, `corpus-pending/pits2`): see pit-jobs.md section 5.
+
+### 2.9 FORMAT 8, crew kinds: the build crews' claims (crew L4, docs/proposed/bot-rust/build-crews.md section 7)
+
+FORMAT 8 (record.js `hookCrews`, installed before the work service loads src/build/job.js, whose `seen`, `View` and `feet` are taken at load).
+Kinds prefixed `crew_` (other agents' FORMAT 8 kinds use their own prefixes); older readers skip them, rec::follow treats them as info only. In the
+claiming bot's file:
+
+| `e` | Fields | When |
+| :-- | :-- | :-- |
+| `crew_job` | `job` (the build job's number in the process), `spec` {lit: the .litematic's bytes (base64), placement {pos, rotation, mirror}} (null: not a construct job of the service) | before the first `crew_claim` of that job on that connection |
+| `crew_claim` | `job`, `n` (the job's claim count), `m` (`claim` / `claimNext`), `args` {name, now (null: the JS default parameter, the first clock read), prev (claimNext: station, placed, dir), hasDefault / skipDefault}, `pool` ([[name, has an entity]] in the pool's order, null: no pool), `has` / `skip` (the pack's and the skip rule's answers by item), `clk` (every Date.now the job read in the claim, in order: the seams', the log's and the callbacks' own reads muted), `clkAt` (each read's src/build file:line), `tape` ([[question, answer]]: `s|x,y,z` seen, `f` feet, `v|<kind,free,fits,stands,placeable,nearLava,diggable,raw>|x,y,z` the View's rules, `b|x,y,z` botWorld blocks outside the stance's overrides, `w|k|kind|item|x,y,z|lean|noUnder|overrides` place.js ways' first answer, `c|x,y,z|x,y,z|lean|faces|overrides` clickable, `g|bot|block|item` getBack), `r` (the answer: null, {need: [[item, n]]}, {moveOff}, {station [x, y, z], run, tasks [[k, kind, 'D' for a descent, way]]}), `err`, `logs` (the job's log lines in the claim), `post` (the 21 state digests after it: crew_dump.js `stateLines`), `st` (the job before it: crew_dump.js `dump`, its tags in that file's head; includes `machineCache`, machine.js's 5 s answers kept on the target) | after a sampled claim: the first CREW_FIRST (default 40) of each job, then every CREW_EVERY-th (10), at most CREW_MAX (400) after the first ones |
+
+A dump is the whole job (the iron farm's: ~2.5 MB of JSON), hence the sampling. The JS spends the dump's time before the claim, outside the clock it
+records, so the claim's own time limits (60 ms scan, 250 / 400 ms seeds) are unchanged; the run's pace is not (CPU per run in README.txt).
+Readers: `rec::corpus::FORMAT` = 8; tests/build_crew_l4.rs (the claims' L4) reads `crew_job` and `crew_claim`.
 
 ### Order and timing notes for the replayers
 

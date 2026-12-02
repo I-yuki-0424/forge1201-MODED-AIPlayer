@@ -1436,8 +1436,13 @@ impl Service {
             g.restored = true;
             g.settings = st.settings.clone();
             g.seq = st.seq;
-            g.jobs = st.jobs.clone();
         }
+        // construct jobs are rebuilt from their .litematic and placement (construct.rs); the other kinds are kept as they were (not ported)
+        let kept = self.construct_restore(
+            &st.jobs,
+            st.settings.get("resumeJobs").bool() != Some(false),
+        );
+        lock(&self.inner).jobs = kept;
         self.sync_work(&st.settings);
         {
             let tb = st.settings.get("tempBlock").str().unwrap_or("").to_string();
@@ -1469,7 +1474,7 @@ impl Service {
         self.note(
             "info",
             &format!(
-                "restored {n} bots, {} jobs (jobs are not ported to BOT_RUNTIME=rust: kept as they were)",
+                "restored {n} bots, {} jobs (construct jobs rebuilt from their .litematic; the other kinds are not ported to BOT_RUNTIME=rust: kept as they were)",
                 st.jobs.len()
             ),
         );
@@ -1508,7 +1513,7 @@ impl Service {
                 "notPorted",
                 j::a(proto::NOT_PORTED.iter().map(|(m, _)| j::s(m)).collect()),
             ),
-            // where the host reads job files (`jobs/<file>`): the proxy on the same machine writes them there
+            // where the host reads job files (`jobs/<file>`: a construct's .litematic, a build's .nbt): the proxy on the same machine writes them there
             ("dataDir", j::s(&self.cfg.data.display().to_string())),
         ])
     }
@@ -1624,10 +1629,10 @@ impl Service {
             }
             Method::CreateConstruct(spec) => self.create_construct(&spec),
             Method::BuildFrom(spec) => self.build_from(&spec),
-            Method::JobDetail { id } if self.is_build(&id) => self.build_detail(&id),
-            Method::JobDetail { id } => match self.pit_detail(&id) {
+            Method::JobDetail { id, .. } if self.is_build(&id) => self.build_detail(&id),
+            Method::JobDetail { id, build } => match self.pit_detail(&id) {
                 Some(v) => Ok(v),
-                None => self.job_detail(&id),
+                None => self.job_detail(&id, build.as_ref()),
             },
             Method::CancelJob { id } if self.is_build(&id) => self.build_cancel(&id),
             Method::CancelJob { id } => match self.pit_cancel(&id) {
@@ -1640,9 +1645,12 @@ impl Service {
                 Some(v) => v,
                 None => self.wrap_job(&id),
             },
+            Method::PauseJob { id } => match self.pit_pause(&id) {
+                Some(v) => v,
+                None => self.pause_job(&id),
+            },
             Method::CreatePit(spec) => self.create_pit(&spec),
             Method::StartJob { id } => self.start_job(&id),
-            Method::PauseJob { id } => self.pause_job(&id),
             Method::NotPorted { method, port } => Err(Error::new(
                 "not_ported",
                 format!("{method} is not ported to BOT_RUNTIME=rust yet ({port})"),
@@ -1663,6 +1671,7 @@ impl Service {
         let mut changed = Vec::new();
         let mut pit_ended = Vec::new();
         let jobs_view;
+        let mut onlined = Vec::new();
         {
             let mut g = lock(&self.inner);
             let names: Vec<String> = g.bots.keys().cloned().collect();
@@ -1775,6 +1784,7 @@ impl Service {
                     r.attempts = 0;
                     r.since = wall();
                     notes.push(("info", format!("bot {n} online")));
+                    onlined.push(n.clone());
                 }
                 if was != r.state {
                     Self::dirty(&mut g);
@@ -1817,6 +1827,8 @@ impl Service {
         for n in reconnect {
             self.connect(&n);
         }
+        // bots.js: a bot that comes online goes back to its job (workers.js `_resume`; construct jobs: construct.rs)
+        self.construct_resume(&onlined);
         let due = lock(&self.inner)
             .dirty
             .is_some_and(|t| t.elapsed() >= Duration::from_millis(500));

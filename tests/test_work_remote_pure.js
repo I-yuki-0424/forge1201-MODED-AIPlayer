@@ -64,8 +64,13 @@ function fakeHost(sock) {
                     H.pit = a;
                     if (!a.box || !Number.isInteger(a.box.x0)) no('invalid', 'x0 must be an integer', 400);
                     else { const v = { id: 'j5', kind: 'pit', name: a.name || 'pit 16x16x8', state: a.start ? 'running' : 'ready', bots: a.bots || [], progress: { total: 64, done: 0, finished: false } }; ok(v); setTimeout(() => push('views', { t: Date.now(), bots: [], jobs: [{ ...v, state: 'running', progress: { total: 64, done: 3, finished: false } }] }), 30); }
-                } else if (q.m === 'start_job' || q.m === 'pause_job') ok({ id: a.id, kind: 'pit', state: q.m === 'start_job' ? 'running' : 'paused' });
-                else if (q.m === 'job_detail') { if (a.id === 'j3') ok({ id: 'j3', kind: 'construct', state: 'running', history: [], parked: [], stats: {} }); else no('not_found', `no construct job ${a.id}`, 404); }
+                } else if (q.m === 'start_job') ok({ id: a.id, kind: 'pit', state: 'running' });
+                else if (q.m === 'job_detail') {
+                    H.details = (H.details || 0) + 1; H.detailArgs = (H.detailArgs || []).concat([a]);
+                    if (a.id !== 'j3') no('not_found', `no construct job ${a.id}`, 404);
+                    else if (JSON.stringify(a).length > 4096) no('invalid_args', 'args: too large', 400);
+                    else ok({ id: 'j3', kind: 'construct', state: 'running', history: [], parked: [], stats: {}, ...(a.build ? { build: { open: 2, ...(a.cells ? { classified: a.cells.map(([x, y, z]) => ({ cause: 'c', why: `at ${x},${y},${z}` })) } : {}) } } : {}) });
+                } else if (q.m === 'pause_job') { H.pause_job = a.id; ok({ id: a.id, kind: a.id === 'j5' ? 'pit' : 'construct', state: 'paused' }); }
                 else if (q.m === 'cancel_job' || q.m === 'wrap_job') { H[q.m] = a.id; ok({ ok: true }); }
                 else if (q.m === 'stop') { ok({ ok: true }); setTimeout(() => c.end(), 10); }
                 else no('bad_request', `unknown method ${q.m}`, 400);
@@ -187,6 +192,16 @@ function fakeHost(sock) {
     assert.strictEqual((await svc.jobDetail('j3')).kind, 'construct');
     await assert.rejects(svc.jobDetail('j9'), (e) => e.status === 404);
     await svc.wrapJob('j3'); assert.strictEqual(H.wrap_job, 'j3');
+    // build_t's reads (BOT-RUST-v1 section 8): the build's detail; cells to classify in calls under the 4 KiB cap, their answers joined in order
+    H.details = 0; H.detailArgs = [];
+    assert.strictEqual((await svc.jobDetail('j3', { build: true, reset: true, sinceMs: 60000, leftover: 'Rem_1' })).build.open, 2);
+    assert.deepStrictEqual(H.detailArgs[0], { id: 'j3', build: true, reset: true, sinceMs: 60000, leftover: 'Rem_1' });
+    const many = Array.from({ length: 400 }, (_, i) => [-29000000 + i, -64, 29000000 - i]);
+    H.details = 0; const cl = (await svc.jobDetail('j3', { build: true, cells: many })).build.classified;
+    assert.strictEqual(cl.length, 400); assert.strictEqual(cl[399].why, `at ${many[399].join(',')}`); assert.ok(H.details >= 4, 'several calls');
+    assert.strictEqual((await svc.jobDetail('j3', { build: true, cells: [] })).build.classified.length, 0);
+    assert.strictEqual((await svc.pauseJob('j3')).state, 'paused'); assert.strictEqual(H.pause_job, 'j3'); assert.strictEqual(svc.jobs.get('j3').state, 'paused');
+    svc.jobs.get('j3').state = 'running';
     await svc.cancelJob('j3'); assert.strictEqual(H.cancel_job, 'j3'); assert.strictEqual(svc.jobs.get('j3').state, 'cancelled');
     // the station builder through the host (jobs.js _buildFrom): the blueprint goes to jobs/ as structure NBT, the host's `job` event keeps `jobs` fresh
     const BP = require('../src/work/jobs/blueprint'), bpc = BP.fromCells([{ x: 0, y: 0, z: 0, block: 'stone' }, { x: 1, y: 0, z: 0, block: 'oak_planks' }]);

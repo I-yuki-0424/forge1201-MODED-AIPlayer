@@ -857,11 +857,9 @@ impl BuildJob {
                 .all(|[dx, dy, dz]| airy(bot.seen(seed.x + dx, seed.y + dy, seed.z + dz)));
             let in_reach = |c: Cell| in_reach_set.as_ref().is_none_or(|s| s.contains(&c));
             let above = (seed.x, seed.y + 1, seed.z);
-            let descend_ok;
             {
                 let mut view = bot.view(&self.f);
                 let view: &mut dyn StanceView = &mut *view;
-                descend_ok = view.fits(above.0, above.1, above.2);
                 if seed.kind == Kind::Untemp && !self.f.ledger.has(above) {
                     let mut d = 0;
                     while d < 64 && self.f.ledger.has((seed.x, seed.y - 1 - d, seed.z)) {
@@ -872,8 +870,9 @@ impl BuildJob {
                         .as_ref()
                         .and_then(|fl| fl.placed.get(&above).copied())
                         .unwrap_or(0.0);
+                    // (`view.fits` where the JS's && reaches it: the JS asks the view only then)
                     if d >= 4
-                        && descend_ok
+                        && view.fits(above.0, above.1, above.2)
                         && !blocked.at(above.0, above.1, above.2)
                         && in_reach(above)
                         && fl.is_some()
@@ -900,24 +899,31 @@ impl BuildJob {
                     if cands.len() >= 40 || self.ms() - t0 > 400.0 {
                         break;
                     }
-                    let avoided = {
-                        let now2 = self.ms();
-                        match self.bad.get_mut(&name.to_string()) {
-                            None => false,
-                            Some(s) => match s.get(&f).copied() {
-                                None => false,
-                                Some(t) if t < now2 => {
-                                    s.delete(&f);
-                                    false
-                                }
-                                Some(_) => true,
-                            },
-                        }
-                    };
+                    // (`this.avoided(name, f)` last, as the JS's `||` reaches it: it reads the clock and drops an expired mark only then)
                     if blocked.at(f.0, f.1, f.2)
                         || blocked.at(f.0, f.1 + 1, f.2)
                         || body_covers(f, tk_c(&seed))
-                        || avoided
+                        || {
+                            // (the fields only: the view borrows the facts)
+                            match self
+                                .bad
+                                .get(&name.to_string())
+                                .and_then(|s| s.get(&f).copied())
+                            {
+                                None => false,
+                                Some(t) => {
+                                    let now2 = (self.now)();
+                                    if t < now2 {
+                                        if let Some(s) = self.bad.get_mut(&name.to_string()) {
+                                            s.delete(&f);
+                                        }
+                                        false
+                                    } else {
+                                        true
+                                    }
+                                }
+                            }
+                        }
                     {
                         bump(&mut rej, "blocked", 1.0);
                         continue;
@@ -1149,7 +1155,7 @@ impl BuildJob {
             }
             if best.is_none()
                 && seed.kind == Kind::Untemp
-                && descend_ok
+                && bot.view(&self.f).fits(above.0, above.1, above.2)
                 && !blocked.at(above.0, above.1, above.2)
                 && in_reach(above)
             {

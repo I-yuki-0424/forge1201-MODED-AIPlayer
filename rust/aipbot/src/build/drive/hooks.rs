@@ -398,9 +398,16 @@ pub struct CrewJob {
 }
 impl PoolJob for CrewJob {
     fn each_task(&self, f: &mut dyn FnMut(&Task)) {
-        let job = self.crew.job();
-        for t in job.tasks.values() {
-            f(&t.get());
+        // (copied out first: `f` asks the job again through this view, and the job's lock is not re-entrant)
+        let tasks: Vec<Task> = self
+            .crew
+            .job()
+            .tasks
+            .values()
+            .map(|t| t.get().clone())
+            .collect();
+        for t in &tasks {
+            f(t);
         }
     }
     fn parked(&self, k: &str) -> bool {

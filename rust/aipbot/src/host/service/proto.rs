@@ -384,6 +384,12 @@ pub enum Method {
     CreateConstruct(ConstructSpec),
     JobDetail {
         id: String,
+        /// what a test harness reads of the build (construct.js `buildDetail`), when asked
+        build: Option<DetailOpts>,
+    },
+    /// jobs.js `pauseJob(id)`: a construct job's drives are cancelled (each releases its own blocks first), a pit job's workers stop; the job is `paused`
+    PauseJob {
+        id: String,
     },
     CancelJob {
         id: String,
@@ -397,9 +403,6 @@ pub enum Method {
     /// jobs.js `createPit(spec)` (host: service::pit)
     CreatePit(PitSpec),
     StartJob {
-        id: String,
-    },
-    PauseJob {
         id: String,
     },
 }
@@ -645,6 +648,21 @@ fn pit_args(a: &Json) -> Result<PitSpec, Error> {
     })
 }
 
+/// `job_detail`'s build options (construct.js `buildDetail`'s `o`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DetailOpts {
+    /// the temporary-block peaks start a new period after this read
+    pub reset: bool,
+    /// the pause table of the last `since_ms` (0: since the start)
+    pub since_ms: f64,
+    /// whyNot answered from this bot's world (`Some("")`: a crew member's)
+    pub leftover: Option<String>,
+    /// cells each classified by the temporary-block ledger
+    pub cells: Option<Vec<[i32; 3]>>,
+    /// every item the ledger saw
+    pub items: bool,
+}
+
 /// The checked arguments of `create_construct`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConstructSpec {
@@ -779,6 +797,75 @@ fn construct_args(a: &Json) -> Result<ConstructSpec, Error> {
         dim,
     })
 }
+/// `job_detail {id, build?, reset?, sinceMs?, leftover?, cells?, items?}` (the options only with `build`).
+fn detail_args(a: &Json) -> Result<Method, Error> {
+    let o = args_of(
+        a,
+        &[
+            "id", "build", "reset", "sinceMs", "leftover", "cells", "items",
+        ],
+    )?;
+    let id = match get(o, "id").str() {
+        Some(s) if plain_ok(s, 24) => s.to_string(),
+        _ => return Err(Error::invalid("id: a job id")),
+    };
+    let flag = |k: &str| -> Result<bool, Error> {
+        match get(o, k) {
+            Json::Null => Ok(false),
+            Json::Bool(b) => Ok(*b),
+            _ => Err(Error::invalid(format!("{k}: true or false"))),
+        }
+    };
+    if !flag("build")? {
+        for k in ["reset", "sinceMs", "leftover", "cells", "items"] {
+            need(
+                get(o, k).is_null(),
+                "reset, sinceMs, leftover, cells, items: with build only",
+            )?;
+        }
+        return Ok(Method::JobDetail { id, build: None });
+    }
+    let since_ms = match get(o, "sinceMs") {
+        Json::Null => 0.0,
+        v => int_in(v, 0, 86_400_000, "sinceMs")? as f64,
+    };
+    let leftover = match get(o, "leftover") {
+        Json::Null | Json::Bool(false) => None,
+        Json::Bool(true) => Some(String::new()),
+        Json::Str(s) if bot_name_ok(s) => Some(s.clone()),
+        _ => return Err(Error::invalid("leftover: true or a bot name")),
+    };
+    let cells = match get(o, "cells") {
+        Json::Null => None,
+        Json::Arr(l) => {
+            let mut v = Vec::with_capacity(l.len());
+            for c in l {
+                let Json::Arr(q) = c else {
+                    return Err(Error::invalid("cells: [[x, y, z] ...]"));
+                };
+                need(q.len() == 3, "cells: [[x, y, z] ...]")?;
+                v.push([
+                    int_in(&q[0], -COORD, COORD, "cell x")? as i32,
+                    int_in(&q[1], -MAX_Y, MAX_Y, "cell y")? as i32,
+                    int_in(&q[2], -COORD, COORD, "cell z")? as i32,
+                ]);
+            }
+            Some(v)
+        }
+        _ => return Err(Error::invalid("cells: [[x, y, z] ...]")),
+    };
+    Ok(Method::JobDetail {
+        id,
+        build: Some(DetailOpts {
+            reset: flag("reset")?,
+            since_ms,
+            leftover,
+            cells,
+            items: flag("items")?,
+        }),
+    })
+}
+
 fn job_id_arg(a: &Json) -> Result<String, Error> {
     let o = args_of(a, &["id"])?;
     match get(o, "id").str() {
@@ -1030,7 +1117,7 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
         }
         "create_construct" => Method::CreateConstruct(construct_args(a)?),
         "build_from" => Method::BuildFrom(build_args(a)?),
-        "job_detail" => Method::JobDetail { id: job_id_arg(a)? },
+        "job_detail" => detail_args(a)?,
         "cancel_job" => Method::CancelJob { id: job_id_arg(a)? },
         "wrap_job" => Method::WrapJob { id: job_id_arg(a)? },
         "create_pit" => Method::CreatePit(pit_args(a)?),
@@ -1434,6 +1521,10 @@ mod tests {
                 "build_from",
                 r#"{"file":"j4.nbt","origin":{"x":1,"y":64,"z":-2},"bots":["Bd1","Bd2"],"name":"iron-farm","zones":2,"mode":"area","window":0,"tile":64,"dim":"overworld"}"#,
             ),
+            (
+                "job_detail",
+                r#"{"id":"j3","build":true,"reset":true,"sinceMs":60000,"leftover":"Bd1","cells":[[1,64,-2],[-29000000,-64,29000000]],"items":true}"#,
+            ),
             ("cancel_job", r#"{"id":"j3"}"#),
             ("wrap_job", r#"{"id":"j3"}"#),
             (
@@ -1503,8 +1594,8 @@ mod tests {
                 "{m}"
             );
         }
-        // (block_at is listed three times and blocks twice above: the extra forms carry `dim` / `bot`; clock twice: a grant and its withdrawal)
-        assert_eq!(ok.len() - 4 + NOT_PORTED.len(), METHODS.len());
+        // (block_at is listed three times and blocks twice above: the extra forms carry `dim` / `bot`; clock twice: a grant and its withdrawal; job_detail twice: with build)
+        assert_eq!(ok.len() - 5 + NOT_PORTED.len(), METHODS.len());
         let bad = [
             (
                 "create_pit",
@@ -1547,6 +1638,13 @@ mod tests {
                 r#"{"file":"j.litematic","placement":{"pos":{"x":1,"y":64,"z":-2}},"bots":["Bd1"],"bytes":"AAAA"}"#,
             ),
             ("job_detail", r#"{"id":"j/../x"}"#),
+            ("job_detail", r#"{"id":"j3","reset":true}"#),
+            ("job_detail", r#"{"id":"j3","build":true,"cells":[[1,2]]}"#),
+            (
+                "job_detail",
+                r#"{"id":"j3","build":true,"leftover":"../x"}"#,
+            ),
+            ("job_detail", r#"{"id":"j3","build":true,"sinceMs":-1}"#),
             ("add_bot", r#"{"name":"x"}"#),
             ("add_bot", r#"{"name":"Bot1","host":"evil:25565"}"#),
             ("run_command", r#"{"bots":["Bot1"],"command":"rm"}"#),

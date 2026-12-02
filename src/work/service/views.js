@@ -27,7 +27,12 @@ class ViewsPart {
         }
         return v;
     }
-    jobDetail(id) { return this._jobView(this._job(id), true); }
+    /** The job's full view; `o.build` on a construct job adds what a test harness reads of its build (construct.js buildDetail, the options there). */
+    jobDetail(id, o = {}) {
+        const job = this._job(id), v = this._jobView(job, true);
+        if (o && o.build && job.kind === 'construct' && job.impl.build) v.build = require('./construct').buildDetail(job.impl.build, (n) => { const r = this.bots.get(n); return r && r.bot && r.bot.entity ? r.bot : null; }, o);
+        return v;
+    }
 
     /** The bots a test harness runs on this world (src/debug/harness_feed.js): read-only, while its heartbeat is fresh; a name this console has itself is its own. */
     harnessBots() { return this.harness ? this.harness.bots(Date.now(), new Set(this.bots.keys())) : []; }

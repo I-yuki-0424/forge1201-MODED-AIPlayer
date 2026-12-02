@@ -5,6 +5,7 @@
 
 #![allow(clippy::manual_is_multiple_of, clippy::type_complexity)]
 
+mod job_state_common;
 mod work_common;
 
 use aipbot::build::job::{
@@ -17,8 +18,8 @@ use aipbot::build::target::Target;
 use aipbot::build::task::{key, Fix, Kind, Task};
 use aipbot::proto::json::Json;
 use aipbot::work::jobs::litematic;
-use aipbot::work::js;
 use aipbot::work::ordmap::OrdMap;
+use job_state_common::{fnv, state};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -41,14 +42,6 @@ fn str_h(s: &str) -> i32 {
         h = h.wrapping_mul(31).wrapping_add(c as i32);
     }
     h
-}
-fn fnv(line: &str) -> String {
-    let mut h: u32 = 0x811c_9dc5;
-    for b in line.as_bytes() {
-        h ^= *b as u32;
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    format!("{h:08x}")
 }
 fn air(n: &str) -> bool {
     matches!(n, "air" | "cave_air" | "void_air")
@@ -295,245 +288,6 @@ fn survey_of(j: &Json, hpal: &[St]) -> SurveyOut {
     }
 }
 
-fn num(v: f64) -> String {
-    js::num_str(v)
-}
-fn opt_num(v: Option<f64>) -> String {
-    v.map_or("0".into(), num)
-}
-fn b01(b: bool) -> &'static str {
-    if b {
-        "1"
-    } else {
-        "0"
-    }
-}
-
-fn state(j: &BuildJob) -> Vec<String> {
-    let mut l = Vec::new();
-    l.push(
-        [
-            "stage".to_string(),
-            j.stage.name().into(),
-            num(j.frontier),
-            num(j.frontier_max),
-            num(j.clear_top),
-            b01(j.relaxed).into(),
-            num(j.stall_since),
-            num(j.win_boost),
-            b01(j.done).into(),
-            j.rounds.to_string(),
-            j.temp_rounds.to_string(),
-            b01(j.endgame).into(),
-            b01(j.wrapping).into(),
-            b01(j.poured_once).into(),
-            b01(j.fluid_left).into(),
-            j.pit_rounds.to_string(),
-            j.nothing_why.clone().unwrap_or_default(),
-            num(j.settle_at),
-            num(j.ok_at),
-        ]
-        .join("|"),
-    );
-    let tl: Vec<String> = j
-        .tasks
-        .values()
-        .map(|t| {
-            let t = t.get();
-            [
-                t.k.clone(),
-                t.kind.name().into(),
-                t.i.to_string(),
-                t.after.map_or(String::new(), |a| a.name().into()),
-                t.wait_for.clone().unwrap_or_default(),
-                t.stage_as.map_or(String::new(), |a| a.name().into()),
-                b01(t.convert).into(),
-                opt_num(t.low_since),
-                t.dig_by.as_ref().map_or(String::new(), |d| d.join("+")),
-                t.loses.clone().unwrap_or_default(),
-                t.for_.clone().unwrap_or_default(),
-                t.unblock.clone().unwrap_or_default(),
-            ]
-            .join(":")
-        })
-        .collect();
-    l.push(format!("tasks {}", tl.join(" ")));
-    let kv = |m: Vec<(String, String)>| {
-        m.into_iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    l.push(format!(
-        "claims {}",
-        kv(j.claims
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect())
-    ));
-    l.push(format!(
-        "parked {}",
-        kv(j.parked
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect())
-    ));
-    l.push(format!(
-        "cool {}",
-        kv(j.cool.iter().map(|(k, v)| (k.clone(), num(*v))).collect())
-    ));
-    l.push(format!(
-        "fails {}",
-        kv(j.fails.iter().map(|(k, v)| (k.clone(), num(*v))).collect())
-    ));
-    l.push(format!(
-        "noStance {}",
-        kv(j.no_stance
-            .iter()
-            .map(|(k, v)| (k.clone(), num(*v)))
-            .collect())
-    ));
-    l.push(format!(
-        "skips {}",
-        kv(j.skips.iter().map(|(k, v)| (k.clone(), num(*v))).collect())
-    ));
-    l.push(format!(
-        "scaffoldFor {}",
-        kv(j.scaffold_for
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect())
-    ));
-    l.push(format!(
-        "untemps {}",
-        j.untemps
-            .list()
-            .iter()
-            .map(|t| t.get().k.clone())
-            .collect::<Vec<_>>()
-            .join(" ")
-    ));
-    l.push(format!(
-        "buckets {}",
-        j.buckets
-            .iter()
-            .map(|(k, v)| format!("{k}:{}", v.len()))
-            .collect::<Vec<_>>()
-            .join(" ")
-    ));
-    let ck = |c: &C3| key(c.0, c.1, c.2);
-    l.push(format!(
-        "bots {}",
-        j.bots
-            .iter()
-            .map(|(n, b)| format!(
-                "{n}={}/{}",
-                b.station.as_ref().map_or("-".into(), |s| ck(&s[0])),
-                b.pos.as_ref().map_or("-".into(), ck)
-            ))
-            .collect::<Vec<_>>()
-            .join(" ")
-    ));
-    l.push(format!(
-        "parkedTk {}",
-        kv(j.parked_tk
-            .iter()
-            .map(|(k, (t, at))| (k.clone(), format!("{}@{}", t.get().kind.name(), num(*at))))
-            .collect())
-    ));
-    l.push(format!(
-        "unblocks {}",
-        kv(j.unblocks
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone().unwrap_or_else(|| "null".into())))
-            .collect())
-    ));
-    l.push(format!(
-        "lost {}",
-        kv(j.lost.iter().map(|(k, v)| (k.clone(), num(*v))).collect())
-    ));
-    l.push(format!(
-        "sector {} parts {}",
-        kv(j.sector
-            .iter()
-            .map(|(k, v)| (k.clone(), v.to_string()))
-            .collect()),
-        j.parts.as_ref().map_or("-".into(), |p| p
-            .0
-            .iter()
-            .map(|p| format!("{}..{}/{}..{}:{}", p.x0, p.x1, p.z0, p.z1, num(p.work)))
-            .collect::<Vec<_>>()
-            .join(" "))
-    ));
-    let le: Vec<String> =
-        j.f.ledger
-            .list(|_| true)
-            .iter()
-            .map(|e| {
-                [
-                    key(e.c.0, e.c.1, e.c.2),
-                    e.state.name().into(),
-                    e.by.to_string(),
-                    e.how.to_string(),
-                    e.item.to_string(),
-                    e.released
-                        .as_ref()
-                        .map_or(String::new(), |m| m.why.to_string()),
-                    e.orphan
-                        .as_ref()
-                        .map_or(String::new(), |m| m.why.to_string()),
-                    e.keep.as_deref().unwrap_or("").to_string(),
-                    b01(e.wet_ok).into(),
-                    e.convert.as_deref().unwrap_or("").to_string(),
-                ]
-                .join(":")
-            })
-            .collect();
-    l.push(format!("ledger {}", le.join(" ")));
-    let t = &j.f.ledger.n;
-    let mut lo: Vec<(String, Json)> = vec![
-        ("intended".into(), Json::Num(t.intended)),
-        ("placed".into(), Json::Num(t.placed)),
-        ("never".into(), Json::Num(t.never)),
-        ("removed".into(), Json::Num(t.removed)),
-        ("replaced".into(), Json::Num(t.replaced)),
-        ("released".into(), Json::Num(t.released)),
-        ("orphaned".into(), Json::Num(t.orphaned)),
-        ("kept".into(), Json::Num(t.kept)),
-        (
-            "failed".into(),
-            Json::Obj(
-                t.failed
-                    .iter()
-                    .map(|(k, v)| (k.clone(), Json::Num(*v)))
-                    .collect(),
-            ),
-        ),
-    ];
-    if let Some(r) = t.restored {
-        lo.push(("restored".into(), Json::Num(r)));
-    }
-    l.push(format!("lnum {}", Json::Obj(lo)));
-    l.push(format!(
-        "stats {}",
-        Json::Obj(
-            j.stats
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect()
-        )
-    ));
-    l.push(format!(
-        "pocketed {} probes {}",
-        j.pocketed.keys().cloned().collect::<Vec<_>>().join(" "),
-        kv(j.probes
-            .iter()
-            .map(|(k, v)| (k.clone(), v.iter().map(ck).collect::<Vec<_>>().join("+")))
-            .collect())
-    ));
-    l
-}
-
 fn way_str(w: &Way<(u32, Option<[i32; 2]>), u32>) -> String {
     match w {
         Way::Descend => "D".into(),
@@ -609,6 +363,37 @@ fn same(a: &Json, b: &Json) -> bool {
 #[test]
 fn build_job_matches_js() {
     let fx = fixture("build_job.json.gz");
+    // the job's state as data at some ops (scripts/bot/build_job_fixtures.js --dumps, crew_dump.js): at each, a job is built from the dump
+    // (BuildJob::load, the crew L4's start), its 21 state lines must equal the JS job's, and the replay goes on with the LOADED job (so every
+    // later op checks what the loader built)
+    let dumps: HashMap<(usize, usize), Json> = {
+        let p = format!(
+            "{}/tests/fixtures/build_load.json.gz",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        match std::fs::read(&p) {
+            Ok(gz) => {
+                let raw = aipbot::zlib::gunzip(&gz).expect("gunzip");
+                std::str::from_utf8(&raw)
+                    .expect("utf8")
+                    .split('\n')
+                    .filter(|l| !l.is_empty())
+                    .map(|l| Json::parse(l).expect("json line"))
+                    .map(|d| {
+                        (
+                            (
+                                d.get("s").num().unwrap_or(-1.0) as usize,
+                                d.get("op").num().unwrap_or(-1.0) as usize,
+                            ),
+                            d.get("d").clone(),
+                        )
+                    })
+                    .collect()
+            }
+            Err(_) => HashMap::new(),
+        }
+    };
+    let mut nloaded = 0usize;
     let mut bad: Vec<String> = Vec::new();
     let (mut nops, mut nscn) = (0usize, 0usize);
     for scn in fx.get("scenarios").items() {
@@ -987,6 +772,35 @@ fn build_job_matches_js() {
                     wl, got
                 ));
             }
+            if let Some(d) = dumps.get(&(nscn - 1, oi)) {
+                let ck2 = clock.clone();
+                let lg2 = logs.clone();
+                match BuildJob::load(
+                    t.clone(),
+                    Arc::new(move || *ck2.lock().unwrap()),
+                    Arc::new(move |m: &str| lg2.lock().unwrap().push(m.to_string())),
+                    d,
+                ) {
+                    Ok(mut ld) => {
+                        nloaded += 1;
+                        if !ld.ignored.is_empty() {
+                            bad.push(format!("{label}: dump fields not loaded {:?}", ld.ignored));
+                        }
+                        for (i, line) in state(&ld.job).iter().enumerate() {
+                            let wd = want.get(i).map(s).unwrap_or_default();
+                            if fnv(line) != wd {
+                                bad.push(format!(
+                                    "{label}: LOADED state line {i} differs: rust {}",
+                                    head(line)
+                                ));
+                            }
+                        }
+                        ld.job.temp_only = job.temp_only.clone();
+                        job = ld.job;
+                    }
+                    Err(e) => bad.push(format!("{label}: load: {e}")),
+                }
+            }
             if bad.len() > 40 {
                 break;
             }
@@ -996,7 +810,7 @@ fn build_job_matches_js() {
         }
     }
     eprintln!(
-        "build_job_l3: {nscn} scenarios, {nops} ops, {} differences",
+        "build_job_l3: {nscn} scenarios, {nops} ops, {nloaded} jobs loaded from dumps (replay continued on them), {} differences",
         bad.len()
     );
     if !bad.is_empty() {
