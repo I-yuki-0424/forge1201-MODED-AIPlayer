@@ -857,11 +857,9 @@ impl BuildJob {
                 .all(|[dx, dy, dz]| airy(bot.seen(seed.x + dx, seed.y + dy, seed.z + dz)));
             let in_reach = |c: Cell| in_reach_set.as_ref().is_none_or(|s| s.contains(&c));
             let above = (seed.x, seed.y + 1, seed.z);
-            let descend_ok;
             {
                 let mut view = bot.view(&self.f);
                 let view: &mut dyn StanceView = &mut *view;
-                descend_ok = view.fits(above.0, above.1, above.2);
                 if seed.kind == Kind::Untemp && !self.f.ledger.has(above) {
                     let mut d = 0;
                     while d < 64 && self.f.ledger.has((seed.x, seed.y - 1 - d, seed.z)) {
@@ -872,8 +870,9 @@ impl BuildJob {
                         .as_ref()
                         .and_then(|fl| fl.placed.get(&above).copied())
                         .unwrap_or(0.0);
+                    // (`view.fits` where the JS's && reaches it: the JS asks the view only then)
                     if d >= 4
-                        && descend_ok
+                        && view.fits(above.0, above.1, above.2)
                         && !blocked.at(above.0, above.1, above.2)
                         && in_reach(above)
                         && fl.is_some()
@@ -1156,7 +1155,7 @@ impl BuildJob {
             }
             if best.is_none()
                 && seed.kind == Kind::Untemp
-                && descend_ok
+                && bot.view(&self.f).fits(above.0, above.1, above.2)
                 && !blocked.at(above.0, above.1, above.2)
                 && in_reach(above)
             {

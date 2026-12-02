@@ -59,10 +59,27 @@ fn files(root: &Path) -> Vec<PathBuf> {
 struct Tape {
     m: HashMap<String, Json>,
     misses: Vec<String>,
+    /// the questions in the order the Rust asked them (the last 30 printed with the first miss)
+    asked: Vec<String>,
 }
 impl Tape {
     fn get(&mut self, k: &str) -> Option<&Json> {
+        self.asked.push(k.to_string());
         if !self.m.contains_key(k) {
+            if self.misses.is_empty() {
+                let n = self.asked.len();
+                eprintln!(
+                    "first miss {k} after: {:?}",
+                    &self.asked[n.saturating_sub(30)..n]
+                );
+                let bt = std::backtrace::Backtrace::force_capture().to_string();
+                let lines: Vec<&str> = bt
+                    .lines()
+                    .filter(|l| l.contains("src/build/"))
+                    .take(12)
+                    .collect();
+                eprintln!("  at {lines:?}");
+            }
             if self.misses.len() < 6 {
                 self.misses.push(k.to_string());
             } else if self.misses.len() == 6 {
@@ -513,6 +530,7 @@ fn replay(t: &Arc<Target>, o: &Json) -> Option<String> {
             .filter_map(|e| Some((e.at(0).str()?.to_string(), e.at(1).clone())))
             .collect(),
         misses: Vec::new(),
+        asked: Vec::new(),
     }));
     let pool = if o.get("pool").is_null() {
         None
