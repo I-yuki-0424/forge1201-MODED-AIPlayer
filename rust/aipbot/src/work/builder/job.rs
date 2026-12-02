@@ -30,6 +30,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The crew ledger of a build (meta: the region's JSON).
 pub type CrewLedger = crew::Ledger<Json>;
+/// Where the other bots stand, as the unit reads it.
+pub type Others = Arc<dyn Fn() -> Vec<[f64; 3]> + Send + Sync>;
 /// A clock (ms): the bots' wall clock.
 pub type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
 
@@ -63,6 +65,8 @@ pub struct Core {
     /// `bot.__bedsOwn === plan` per bot
     pub beds_own: Mutex<HashSet<String>>,
     pub clock: Clock,
+    /// `env.others()` as a replay answers it (the recorded calls); None: the env's
+    pub others: Option<Others>,
     trace: bool,
     t0: f64,
 }
@@ -75,6 +79,7 @@ impl Core {
         sup: SupplyMem,
         temp_try: HashMap<String, f64>,
         beds_own: HashSet<String>,
+        others: Option<Others>,
     ) -> Core {
         Core {
             plan,
@@ -84,6 +89,7 @@ impl Core {
             temp_try: Mutex::new(temp_try),
             beds_own: Mutex::new(beds_own),
             clock: Arc::new(|| 0.0),
+            others,
             trace: false,
             t0: 0.0,
         }
@@ -247,6 +253,7 @@ pub fn create_build_job(
         temp_try: Mutex::new(HashMap::new()),
         beds_own: Mutex::new(HashSet::new()),
         clock,
+        others: None,
         trace: std::env::var("BUILD_TRACE").is_ok_and(|v| !v.is_empty()),
         t0: now,
     });

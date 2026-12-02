@@ -271,7 +271,13 @@ fn key3(s: &str) -> Option<P3> {
 }
 
 /// The job as the recorded unit found it (`opts`, record.js `unitState`): the plan, the crew's fields, the supply memory, the ledger's states.
-pub fn shared_of(plan: Plan, unit: usize, st: &Json, lease_ms: f64) -> Shared {
+pub fn shared_of(
+    plan: Plan,
+    unit: usize,
+    st: &Json,
+    lease_ms: f64,
+    others: Option<super::job::Others>,
+) -> Shared {
     let me = st.get("me").str().unwrap_or("").to_string();
     let mut crew = Crew {
         late_ok: st.get("lateOk").bool(),
@@ -365,7 +371,7 @@ pub fn shared_of(plan: Plan, unit: usize, st: &Json, lease_ms: f64) -> Shared {
     if st.get("bedsOwn").bool() == Some(true) {
         beds.insert(me);
     }
-    let core = Core::replay(plan, crew, sup, tt, beds);
+    let core = Core::replay(plan, crew, sup, tt, beds, others);
     Shared {
         core: Arc::new(core),
         ledger: Arc::new(Mutex::new(l)),
@@ -437,29 +443,40 @@ impl Actor for UnitActor {
             return;
         };
         let unit = cmd.args.get("unit").num().unwrap_or(0.0) as usize;
-        let shared = Arc::new(shared_of(plan, unit, &cmd.opts, 45000.0));
+        // the unit's own `env.others()` calls answer in the recorded order; the env's other readers (a step aside, a walk's spots) read the
+        // last answer given (JS reads its service's live list there, unrecorded)
+        let osh = self.sh.clone();
+        let last: Arc<Mutex<Vec<[f64; 3]>>> = Arc::new(Mutex::new(Vec::new()));
+        let l2 = last.clone();
+        let unit_others: super::job::Others = Arc::new(move || {
+            let mut g = lock(&osh);
+            match g.others.pop_front() {
+                Some(v) => {
+                    *l2.lock().unwrap_or_else(|e| e.into_inner()) = v.clone();
+                    v
+                }
+                None => {
+                    g.misses.push("others: no recorded answer left".into());
+                    Vec::new()
+                }
+            }
+        });
+        let shared = Arc::new(shared_of(plan, unit, &cmd.opts, 45000.0, Some(unit_others)));
         let rules = Arc::new(rules_of(&self.base, &self.known.rules, site));
         let mut pack = corpus_pack();
         pack.reserve = self.known.rules.reserve.clone();
         let (opts, sh) = (cmd.opts.clone(), self.sh.clone());
         let mut t: Task<Json> = Task::new(bot, move |io| {
             Box::pin(async move {
-                let osh = sh.clone();
                 let others: crate::work::bot::env::OthersFn = Arc::new(move |_me: &str| {
-                    let mut g = lock(&osh);
-                    match g.others.pop_front() {
-                        Some(v) => v
-                            .into_iter()
-                            .map(|p| Spot {
-                                name: String::new(),
-                                pos: p,
-                            })
-                            .collect(),
-                        None => {
-                            g.misses.push("others: no recorded answer left".into());
-                            Vec::new()
-                        }
-                    }
+                    last.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .iter()
+                        .map(|p| Spot {
+                            name: String::new(),
+                            pos: *p,
+                        })
+                        .collect()
                 });
                 let work = Work {
                     stock_miss: Some(Misses::new(120000.0)),

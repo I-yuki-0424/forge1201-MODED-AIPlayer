@@ -159,8 +159,12 @@ async fn mine_twice(env: &mut BotEnv, c: P3, ticks: u64, collect_second: bool) -
     exec(env, "mine", b, ticks).await
 }
 
-fn others_pos(env: &BotEnv) -> Vec<[f64; 3]> {
-    env.others().into_iter().map(|s| s.pos).collect()
+/// `env.others()`: where the other bots stand (a replay answers with the recorded calls, [`Core::others`]); one call per JS call.
+fn others_pos(core: &Core, env: &BotEnv) -> Vec<[f64; 3]> {
+    match &core.others {
+        Some(f) => f(),
+        None => env.others().into_iter().map(|s| s.pos).collect(),
+    }
 }
 
 /// `inPlan(x, y, z)` of clearOfPlan: a cell of the plan that does not hold its block yet (a cell outside `byKey`, a flow, counts as one).
@@ -177,7 +181,6 @@ fn in_plan(core: &Core, w: &mut dyn View, p: P3) -> bool {
 /// `clearOfPlan(plan, env)`: a bot standing in a cell of the plan not placed yet steps to the nearest cell outside the plan with a floor.
 async fn clear_of_plan(core: &Core, env: &mut BotEnv) {
     let f = env.feet();
-    let oth = env.others();
     let best = view(env, |w| {
         if !in_plan(core, w, f) && !in_plan(core, w, [f[0], f[1] + 1, f[2]]) {
             return None;
@@ -197,9 +200,10 @@ async fn clear_of_plan(core: &Core, env: &mut BotEnv) {
                     {
                         continue;
                     }
-                    if oth.iter().any(|o| {
-                        (o.pos[0] - (f64::from(c[0]) + 0.5)).abs() < 1.2
-                            && (o.pos[2] - (f64::from(c[2]) + 0.5)).abs() < 1.2
+                    // (JS: `env.others()` once per candidate that got this far)
+                    if others_pos(core, env).iter().any(|o| {
+                        (o[0] - (f64::from(c[0]) + 0.5)).abs() < 1.2
+                            && (o[2] - (f64::from(c[2]) + 0.5)).abs() < 1.2
                     }) {
                         continue;
                     }
@@ -674,8 +678,7 @@ async fn run_unit0(sh: &Shared, u: usize, env: &mut BotEnv) -> Json {
         } else {
             None
         };
-        let avoid = others_pos(env);
-        let n_others = avoid.len();
+        let avoid = others_pos(core, env);
         let (st, dg) = {
             let reach = |q: P3| walk.as_ref().is_some_and(|rs| rs.has(q));
             let ok =
@@ -699,7 +702,7 @@ async fn run_unit0(sh: &Shared, u: usize, env: &mut BotEnv) -> Json {
             })
         };
         let mut st_use = st.clone();
-        if st_use.is_none() && n_others > 0 {
+        if st_use.is_none() && !others_pos(core, env).is_empty() {
             // the only places are taken by other bots: wait twice (they move on), then use them anyway
             let free = {
                 let reach = |q: P3| walk.as_ref().is_some_and(|rs| rs.has(q));
@@ -1213,11 +1216,11 @@ async fn build_cell(
 }
 
 /// `botIn(env, c)`: another bot's body in the cell.
-fn bot_in(env: &BotEnv, c: P3) -> bool {
-    env.others().iter().any(|o| {
-        o.pos[0].floor() as i32 == c[0]
-            && o.pos[2].floor() as i32 == c[2]
-            && (o.pos[1].floor() as i32 == c[1] || o.pos[1].floor() as i32 + 1 == c[1])
+fn bot_in(core: &Core, env: &BotEnv, c: P3) -> bool {
+    others_pos(core, env).iter().any(|o| {
+        o[0].floor() as i32 == c[0]
+            && o[2].floor() as i32 == c[2]
+            && (o[1].floor() as i32 == c[1] || o[1].floor() as i32 + 1 == c[1])
     })
 }
 
@@ -1233,7 +1236,7 @@ fn recipe_json(q: &orient::Recipe) -> Json {
 
 /// `placeOriented(c, item, sup, env, r, jump)`.
 async fn place_oriented(
-    _core: &Core,
+    core: &Core,
     c: &Cell,
     item: &str,
     sup: Option<Dir>,
@@ -1263,7 +1266,7 @@ async fn place_oriented(
             "entity",
         )
     };
-    if bot_in(env, c.p) {
+    if bot_in(core, env, c.p) {
         return blocked();
     }
     let all: Vec<orient::Recipe> = view(env, |w| {
@@ -1409,7 +1412,7 @@ async fn place_oriented(
         }
         if !ok_of(&p) {
             if reason_of(&p) == "not_confirmed" {
-                if bot_in(env, c.p) {
+                if bot_in(core, env, c.p) {
                     return blocked();
                 }
                 tried.insert(qi);
@@ -1503,7 +1506,6 @@ async fn near_for(core: &Core, c: P3, env: &mut BotEnv) {
         return;
     }
     let plan = &core.plan;
-    let oth = others_pos(env);
     let best = view(env, |w| {
         let mut v = SView::new(w, &plan.cell_set);
         let mut best: Option<(P3, i32)> = None;
@@ -1511,8 +1513,9 @@ async fn near_for(core: &Core, c: P3, env: &mut BotEnv) {
             for dz in -4..=4 {
                 for dy in -4..=2 {
                     let q = [c[0] + dx, c[1] + dy, c[2] + dz];
+                    // (JS: `env.others()` once per candidate with a floor)
                     if !v.solid([q[0], q[1] - 1, q[2]])
-                        || !body_fits(&mut v, q, &oth)
+                        || !body_fits(&mut v, q, &others_pos(core, env))
                         || plan.cell_set.contains(&q)
                         || plan.cell_set.contains(&[q[0], q[1] + 1, q[2]])
                         || reach_to(q, c) > 4.3
