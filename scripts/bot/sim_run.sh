@@ -11,7 +11,8 @@ BIN=${AIPBOT_BIN:-$here/rust/aipbot/bin/aipbot}
 [ -n "${RCON_PASSWORD:-}" ] || { echo "sim_run: RCON_PASSWORD is required" >&2; exit 2; }
 port=${RCON_PORT:-25575}
 d=$(mktemp -d /tmp/aipbot-sim-XXXXXX); sock=$d/host.sock
-"$BIN" sim serve --socket "$sock" --data "$d/data" --rcon "127.0.0.1:$port" --max-bots 64 --view-ms "${VIEW_MS:-50}" > >(sed -u 's/^/[aipbot] /') 2>&1 &
+# the experts' models of this checkout (the binary's default is a path of the tree it was compiled in)
+AIPBOT_MODELS=${AIPBOT_MODELS:-$here/models/experts} "$BIN" sim serve --socket "$sock" --data "$d/data" --rcon "127.0.0.1:$port" --max-bots 64 --view-ms "${VIEW_MS:-50}" > >(sed -u 's/^/[aipbot] /') 2>&1 &
 hp=$!
 for _ in $(seq 1 1200); do [ -S "$sock" ] && break; kill -0 "$hp" 2>/dev/null || { echo "sim_run: the host exited before its socket" >&2; exit 1; }; sleep 0.1; done
 [ -S "$sock" ] || { echo "sim_run: no host socket after 120 s" >&2; kill "$hp"; exit 1; }

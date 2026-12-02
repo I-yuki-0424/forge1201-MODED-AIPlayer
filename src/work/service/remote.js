@@ -122,6 +122,9 @@ class RemoteWorkService extends EventEmitter {
             // the host then opens its own to the same server (RCON_HOST / RCON_PORT / RCON_PASSWORD, as the harness's own was opened)
             const rc = this.o.rcon, env = { ...process.env };
             delete env.AIPBOT_RCON_PASSWORD;
+            // the experts' models (models/experts: the pit's station network, the walks' policies) of this checkout: the host's default is a path of the
+            // tree it was compiled in, which a container does not have (the pit then plans greedy where the JS plans with the network)
+            if (!env.AIPBOT_MODELS) env.AIPBOT_MODELS = path.join(__dirname, '..', '..', '..', 'models', 'experts');
             const own = rc && typeof rc.command !== 'function' && rc.password ? { host: rc.host || this.o.host, port: rc.port || 25575, password: rc.password }
                 : rc && process.env.RCON_PASSWORD ? { host: process.env.RCON_HOST || this.o.host, port: Number(process.env.RCON_PORT) || 25575, password: process.env.RCON_PASSWORD } : null;
             if (own) { args.push('--rcon', `${own.host}:${own.port}`); env.AIPBOT_RCON_PASSWORD = String(own.password); }

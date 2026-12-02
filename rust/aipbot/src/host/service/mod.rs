@@ -386,7 +386,7 @@ impl Service {
                 g.log.pop_front();
             }
         }
-        if level != "debug" {
+        if level != "debug" || std::env::var_os("AIPBOT_DEBUG_NOTES").is_some() {
             println!("[host] {level} {}", cut(msg, 900));
         }
         self.broadcast(&proto::event("note", e));

@@ -1769,6 +1769,13 @@ impl Service {
                 let det = d.get("detail");
                 match ev.as_str() {
                     "unit" => {
+                        // (AIPBOT_DEBUG_NOTES: every unit with its detail on stdout, a diagnostic of the host only)
+                        if std::env::var_os("AIPBOT_DEBUG_NOTES").is_some() {
+                            println!(
+                                "[host] unit {bot}: {}",
+                                d.to_string().chars().take(3000).collect::<String>()
+                            );
+                        }
                         let ok = d.get("ok").bool() == Some(true);
                         let pos = g.bots.get(&bot).map_or(Json::Null, |r| {
                             let q = r.snap.pos;
