@@ -49,6 +49,13 @@ Layering is one way: modules use `world`, `table`, `flags`, `fx`; `abi` only wra
 5. **Exports** live in the module's own file (`#[cfg(target_arch = "wasm32")] mod wasm`), named `<module>_<verb>`; inputs as number arrays, outputs through the out
    buffer as f64s, long-lived state as handles. `abi.rs` is not edited by modules.
 6. **Event loop.** A search that can run long keeps the JS behaviour of yielding: either it is fast enough to finish within one slice, or it is a handle resumed per slice.
+   **Note (2026-12-02, TASK-087, sliced searches):** the sliced searches (`nav::Search`, `walk::Plan` / `Reach`, `crew::Search`) hold the table as an `Arc` and are
+   `Send`; `park()` takes the world and the rules out after a slice (a `Parked` = `Search<Gone, Gone>`, no borrow, cannot run) and `resume(world, rules)` hands
+   the next slice the world as it is then, so a native caller (the Rust bot, rust/aipbot) can await between slices as the JS does. The caches are unchanged:
+   nav re-reads every cell and re-asks every rule per slice (its tile epoch and memos are per slice; the pack's dig cost per state for the search), walk keeps
+   the kinds and avoid answers it read for the search's life, crew keeps what move.js's View keeps (cells, diggable, deadly, lava) and its rule memo per slice.
+   On wasm nothing changes (HostWorld / HostRules read the bot's world live in every slice); `Rc<Table>` became `Arc<Table>` in abi's table slots
+   (one wasm rebuild, the same exports and results). Details: docs/proposed/bot-rust/nav-experts.md, "Sliced searches".
 7. **Tests.** Rust unit tests on `Grid` worlds (`scripts/core/test.sh`); a JS parity test per module (`tests/test_core_<module>_pure.js`, in `tests/suite.txt`) that runs the JS
    and the Rust version on generated worlds and compares outputs exactly; the module's existing JS tests also pass with `CORE_RUST=1`.
 
