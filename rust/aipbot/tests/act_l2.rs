@@ -101,6 +101,10 @@ struct Report {
     dig_time_bad: u64,
     first_dig_time: Option<String>,
     skipped: Option<String>,
+    /// Rust packets after the client's own quit: the connection ended `disconnect.quitting` and the packet came after the recording's
+    /// last outbound packet (minecraft-protocol's `client.write` drops writes once `end()` ran; the recorder hooks the serializer, which
+    /// they no longer reach). Reported, not compared.
+    after_quit: u64,
 }
 
 fn same(a: f64, b: f64) -> bool {
@@ -277,6 +281,9 @@ fn facts_of<'x>(
 type Expected = VecDeque<(Vec<u8>, String, f64)>;
 
 /// One file's replay state.
+/// A Rust packet not compared yet: its bytes, its context, the recorded time it was emitted at.
+type Emitted = (Vec<u8>, String, f64);
+
 struct Replay<'a> {
     s: &'a Shared<'a>,
     r: Report,
@@ -298,7 +305,13 @@ struct Replay<'a> {
     offhand: Option<String>,
     aqua: bool,
     expect: BTreeMap<&'static str, Expected>,
-    got: BTreeMap<&'static str, VecDeque<(Vec<u8>, String)>>,
+    /// the Rust packets not compared yet: bytes, context, the recorded time they were emitted at
+    got: BTreeMap<&'static str, VecDeque<Emitted>>,
+    /// the recorded time of the event being replayed, and of the last outbound packet of the recording
+    now_t: f64,
+    last_out_t: f64,
+    /// the connection ended by the client's own quit (`end` reason `disconnect.quitting`)
+    quit: bool,
     dead: BTreeMap<&'static str, bool>,
     last_tick: String,
     t0: f64,
@@ -321,10 +334,11 @@ impl<'a> Replay<'a> {
     fn emit(&mut self, out: &mut Vec<Out>, ctx: &str) {
         for o in out.drain(..) {
             if let Some(g) = group(o.name(), None, self.f3) {
-                self.got
-                    .entry(g)
-                    .or_default()
-                    .push_back((out_bytes(&o), format!("{} {}", o.name(), ctx)));
+                self.got.entry(g).or_default().push_back((
+                    out_bytes(&o),
+                    format!("{} {}", o.name(), ctx),
+                    self.now_t,
+                ));
             }
         }
         self.drain();
@@ -336,7 +350,7 @@ impl<'a> Replay<'a> {
             let dead = self.dead.entry(g).or_default();
             while !*dead && !exp.is_empty() && !got.is_empty() {
                 let (eb, ectx, et) = exp.pop_front().unwrap_or_default();
-                let (gb, gctx) = got.pop_front().unwrap_or_default();
+                let (gb, gctx, _) = got.pop_front().unwrap_or_default();
                 if eb != gb {
                     // counted, and the comparison goes on pairwise (a missing or extra packet shifts the rest: the first mismatch is the one to read)
                     *self.r.bad_by_group.entry(g).or_default() += 1;
@@ -801,6 +815,9 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
         aqua: false,
         expect: BTreeMap::new(),
         got: BTreeMap::new(),
+        now_t: f64::NAN,
+        last_out_t: f64::NEG_INFINITY,
+        quit: false,
         dead: BTreeMap::new(),
         last_tick: "before the first tick".into(),
         t0: 0.0,
@@ -849,6 +866,7 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
             _ => f64::NAN,
         };
         if !t.is_nan() {
+            rp.now_t = t;
             integ += (t - integ_t) * rp.scale;
             integ_t = t;
             let clock = Clock {
@@ -864,6 +882,13 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
             wall: rp.t0 + t,
         };
         resolve_update(&mut rp, &ev, next_movement);
+        match &ev {
+            Event::Out(p) => rp.last_out_t = rp.last_out_t.max(p.t),
+            Event::Other { kind, obj } if kind == "end" => {
+                rp.quit = obj.get("reason").str() == Some("disconnect.quitting")
+            }
+            _ => {}
+        }
         match ev {
             Event::Hello(h) => {
                 rp.r.format = h.format;
@@ -942,6 +967,14 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
     }
     rp.drain();
     for (g, exp) in &rp.expect {
+        let left = rp.got.get(g);
+        if rp.quit
+            && exp.is_empty()
+            && left.is_some_and(|q| !q.is_empty() && q.iter().all(|x| x.2 > rp.last_out_t))
+        {
+            rp.r.after_quit += left.map_or(0, |q| q.len()) as u64;
+            continue;
+        }
         let got = rp.got.get(g).map_or(0, |x| x.len());
         if !rp.dead.get(g).copied().unwrap_or(false) && (!exp.is_empty() || got > 0) {
             let msg = format!(
@@ -1240,9 +1273,9 @@ fn body_replays_the_corpus() {
             .collect();
         let _ = writeln!(
             text,
-            "{} F{}: ticks {} state-mismatch {}{} | packets equal {} ({}) | frames {} calls {} equips {} crosshair-mismatch {} dig-time-mismatch {} | clock-ambiguous {} unstepped {} guard-stops {}{}",
+            "{} F{}: ticks {} state-mismatch {}{} | packets equal {} ({}) | frames {} calls {} equips {} crosshair-mismatch {} dig-time-mismatch {} | clock-ambiguous {} unstepped {} guard-stops {} after-quit {}{}",
             r.file, r.format, r.ticks, r.state_bad, r.state_span.map(|s| format!(" (ticks {}..{})", s.0, s.1)).unwrap_or_default(), r.packets, groups.join(", "), r.frames, r.calls, r.equips, r.crosshair_bad, r.dig_time_bad,
-            r.clock_ambiguous, r.unstepped, r.guard_stops,
+            r.clock_ambiguous, r.unstepped, r.guard_stops, r.after_quit,
             r.skipped.as_ref().map(|s| format!(" | SKIPPED {s}")).unwrap_or_default()
         );
         for (what, v) in [
