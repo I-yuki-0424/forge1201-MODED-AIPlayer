@@ -10,9 +10,12 @@
 //     wall time as a floor (the T26 speeds of SPEED-v1 were validated with these waits in wall time, and the real-time parts of a world
 //     (chunks sent, logins, RCON) do not scale with the tick rate) and gets the game time it names as a second floor: on a server that
 //     falls behind (fewer ticks than wall time promised) the wait lasts until the game time has passed, so the bots get what it promised.
-//     A guard of ten times the wait + 30 s of wall time ends it in any case (a frozen server cannot hang a test).
+//     A server whose world age stands still for STILL_MS of wall (`tick freeze`, as container_b sets up its containers) gives no game time to wait
+//     for: the wait ends at its wall floor, as before the game clock. A guard of ten times the wait + 30 s of wall time ends it in any case.
 
 const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Wall ms without a change of the world age after which the game counts as standing still (a 1x server updates it every second). */
+const STILL_MS = 5000;
 
 /** The world age (ticks) a service's bots report: the largest of the online ones (null when none has it yet). */
 function ageOf(svc) {
@@ -47,7 +50,9 @@ function serverClock(source, { wall = () => Date.now(), rate0 = () => 1 } = {}) 
         if (t > out) out = t;
         return out;
     };
-    return { kind: 'server', now, rate, sample, get hasGame() { return !!last; } };
+    /** Wall ms since the world age last changed (0 before any age: then the clock is wall time anyway). */
+    const stillMs = () => { sample(); return last ? wall() - last.w : 0; };
+    return { kind: 'server', now, rate, sample, stillMs, get hasGame() { return !!last; } };
 }
 
 /**
@@ -63,7 +68,7 @@ function makeClock({ wall = () => Date.now(), wait = realSleep, rate0 = null, lo
     const scale = rate0 || (() => { try { return require('../../src/transport/time_scale').scale; } catch (_) { return 1; } });
     const sc = serverClock(() => ageOf(svc), { wall, rate0: scale });
     const c = {
-        kind: 'server', guards: 0, now: sc.now, rate: sc.rate,
+        kind: 'server', guards: 0, still: 0, now: sc.now, rate: sc.rate,
         attach(s) { svc = s; sc.sample(); },
         async sleep(ms) {
             ms = Math.max(0, Number(ms) || 0);
@@ -71,6 +76,8 @@ function makeClock({ wall = () => Date.now(), wait = realSleep, rate0 = null, lo
             for (;;) {
                 const dw = wall() - w0, dg = sc.now() - g0;
                 if (dw >= ms && dg >= ms) return;
+                // the game stands still (tick freeze): no game time will come, the wall floor is the wait
+                if (dw >= ms && sc.stillMs() >= STILL_MS) { if (!c.still++) log(`[t26 clock] the world age stands still (${Math.round(sc.stillMs())} wall ms): waits end at their wall time`); return; }
                 if (dw >= guard) { c.guards++; log(`[t26 clock] a ${ms} ms wait ended by its wall guard: ${Math.round(dg)} game ms passed in ${dw} wall ms`); return; }
                 await wait(Math.max(1, Math.min(100, dw < ms ? ms - dw : 100)));
             }
@@ -79,4 +86,4 @@ function makeClock({ wall = () => Date.now(), wait = realSleep, rate0 = null, lo
     return c;
 }
 
-module.exports = { makeClock, serverClock, ageOf };
+module.exports = { makeClock, serverClock, ageOf, STILL_MS };

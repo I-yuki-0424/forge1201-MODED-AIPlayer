@@ -71,13 +71,19 @@ function fakeWorld(rate = 1, period = 1000) {
         assert.ok(w.wall - w0 >= 4000, `wall ${w.wall - w0}`);
     });
 
-    await test('a frozen server: the wait ends by its wall guard and says so', async () => {
+    await test('a frozen server (tick freeze): once the age has stood still 5 s, a wait is its wall time (no 10x guard per wait)', async () => {
         const w = fakeWorld(1); const { c, logs } = realServerClock(w);
         for (let i = 0; i < 30; i++) w.step(100);
         w.frozen = true; for (let i = 0; i < 20; i++) { w.step(100); c.now(); }       // past the one period the clock may run ahead of the last update
-        const w0 = w.wall; await c.sleep(1000);
-        assert.ok(w.wall - w0 >= 40000 && w.wall - w0 < 41000, `wall ${w.wall - w0}`);
-        assert.strictEqual(c.guards, 1); assert.ok(/wall guard/.test(logs[0]));
+        let w0 = w.wall; await c.sleep(1000);
+        assert.ok(w.wall - w0 >= 3000 && w.wall - w0 <= 3100, `first wait: until the age stood still 5 s: ${w.wall - w0}`);
+        w0 = w.wall; await c.sleep(1000);
+        assert.ok(w.wall - w0 >= 1000 && w.wall - w0 <= 1100, `later waits: their wall time: ${w.wall - w0}`);
+        assert.strictEqual(c.guards, 0); assert.strictEqual(logs.length, 1); assert.ok(/stands still/.test(logs[0]));
+        // the game goes on again (tick unfreeze): game time counts again
+        w.frozen = false; for (let i = 0; i < 30; i++) w.step(100);
+        w0 = w.wall; await c.sleep(2000);
+        assert.strictEqual(w.wall - w0, 2000);
     });
 
     await test('no bot reports an age: plain wall time', async () => {
