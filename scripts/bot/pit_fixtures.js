@@ -70,7 +70,7 @@ const planJson = (p) => ({
 });
 const cellsJson = (cs) => ({ cells: cs.map((c) => [c.x, c.y, c.z]), station: cs.station ? [cs.station.x, cs.station.y, cs.station.z] : null });
 
-const out = { names: NAME_LIST, plans: [], lines: [], seals: [], audits: [] };
+const out = { names: NAME_LIST, plans: [], lines: [], seals: [], audits: [], water: [], exits: [], dumps: [] };
 
 // ---- planPit, unitCells
 for (let n = 0; n < 600; n++) {
@@ -142,6 +142,28 @@ for (let n = 0; n < 120; n++) {
         calls.push({ budget, full, maxReopen, before, res: strip(res), after: plan.regions.map((r) => Array.from(L.regions.get(r.id).state)) });
     }
     out.audits.push({ box, method, road: n % 2 === 0, lanes: n % 5 === 0 ? 4 : 0, clearPlants: plan.clearPlants, accepted: [...plan.accepted], world: W.spec, states, cellStates, calls });
+}
+
+// ---- water.js shoreCell / floodPlan / inWater, exit.js sides / ground / inPit, enddump.js planDump
+const water = require(path.join(__dirname, '..', '..', 'src/work/bot/water')), exit = require(path.join(__dirname, '..', '..', 'src/work/bot/exit')), enddump = require(path.join(__dirname, '..', '..', 'src/work/bot/enddump'));
+for (let n = 0; n < 120; n++) {
+    const W = world(ri(8, 14), ri(6, 12), ri(8, 14), [6, 6, 1, 5, 1, 0.5, 1, 0.2]);
+    const s = W.spec, box = { x0: s.x0 + ri(0, 3), z0: s.z0 + ri(0, 3), x1: s.x0 + s.nx - 1 - ri(0, 3), z1: s.z0 + s.nz - 1 - ri(0, 3), top: s.y0 + s.ny - 2, bottom: s.y0 + ri(0, 2) };
+    const cases = [];
+    for (let i = 0; i < 10; i++) {
+        const f = W.cell(), R = ri(2, 8), max = ri(4, 48), sr = ri(3, 14);
+        const fp = water.floodPlan(W.w, box, f, { R, max });
+        cases.push({ f: [f.x, f.y, f.z], R, max, inWater: water.inWater(W.w, f), shore: strip(water.shoreCell(W.w, f, sr)), shoreR: sr,
+            flood: { fill: fp.fill.map((q) => [q.x, q.y, q.z]), unsupported: fp.unsupported.map((q) => [q.x, q.y, q.z]), inside: fp.inside, outside: fp.outside },
+            sides: strip(exit.sides(box, f)), grounds: exit.sides(box, f).map((sd) => strip(exit.ground(W.w, box, sd))), inPit: exit.inPit({ here: () => f, w: W.w }, box) });
+    }
+    out.water.push({ world: s, box, cases });
+}
+const DUMP_ITEMS = ['cobblestone', 'diamond', 'raw_iron', 'iron_pickaxe', 'shulker_box', 'dirt', 'coal', 'emerald', 'oak_log', 'bucket', 'torch', 'gold_ingot'];
+for (let n = 0; n < 200; n++) {
+    const items = Array.from({ length: ri(0, 8) }, () => ({ name: pick(DUMP_ITEMS), count: ri(0, 64) }));
+    const policy = n % 3 === 0 ? { value: { cobblestone: ri(0, 20), dirt: 50 } } : {};
+    out.dumps.push({ items, policy, plan: strip(enddump.planDump(items, policy)) });
 }
 
 fs.mkdirSync(OUT, { recursive: true });

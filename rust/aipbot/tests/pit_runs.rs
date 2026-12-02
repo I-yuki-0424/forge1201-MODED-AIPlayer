@@ -369,10 +369,10 @@ fn pit_runs_l3() {
         };
         let plan =
             pit::plan_pit(&bx, run.get("method").str().unwrap_or("rows"), &opts).expect("plan");
-        let mut st = PitState {
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(PitState {
             clear_plants: run.get("clearPlants").bool().unwrap_or(false),
             ..PitState::default()
-        };
+        }));
         let w = run.get("world");
         let n = |k: &str| w.get(k).num().unwrap_or(0.0) as i32;
         let mut env = Script {
@@ -444,7 +444,7 @@ fn pit_runs_l3() {
             let region = plan.regions.iter().find(|r| r.id == id).expect("region");
             let res = block_on(run_unit(
                 &plan,
-                &mut st,
+                &shared,
                 region,
                 u.get("u").num().unwrap_or(0.0) as i64,
                 &mut env,
@@ -469,6 +469,7 @@ fn pit_runs_l3() {
                 ok = false;
             }
             let s = u.get("state");
+            let st = shared.lock().expect("state").clone();
             let acc: Vec<C3> = {
                 let mut v: Vec<C3> = st.accepted.iter().copied().collect();
                 v.sort();

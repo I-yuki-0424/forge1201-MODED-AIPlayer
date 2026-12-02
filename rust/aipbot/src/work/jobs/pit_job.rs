@@ -1108,7 +1108,8 @@ impl Hanging<'_> {
                 }
             }
         }
-        for c in lk(self.st).lake_filled.clone() {
+        let lake = lk(self.st).lake_filled.clone();
+        for c in lake {
             if in_box(c) {
                 match out.iter_mut().find(|e| e.0 == c) {
                     Some(e) => e.1 = false,
@@ -1278,7 +1279,8 @@ pub async fn clean_lake_blocks(plan: &Plan, st: &Shared, env: &mut dyn PitEnv) {
     loop {
         let h = env.here();
         let mut left: Vec<C3> = Vec::new();
-        for c in lk(st).lake_filled.clone() {
+        let lake = lk(st).lake_filled.clone();
+        for c in lake {
             if !(c[0] >= b.x0 && c[0] <= b.x1 && c[2] >= b.z0 && c[2] <= b.z1) {
                 lk(st).lake_delete(c);
                 continue;

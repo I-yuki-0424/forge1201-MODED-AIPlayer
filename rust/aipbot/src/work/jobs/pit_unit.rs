@@ -1297,7 +1297,8 @@ impl<'p> UnitRun<'p> {
         } else {
             self.st().floor_pending.retain(|q| *q != below);
         }
-        for q in self.st().floor_pending.clone() {
+        let pending = self.st().floor_pending.clone();
+        for q in pending {
             if seeds.len() >= 12 {
                 break;
             }
@@ -1338,8 +1339,9 @@ impl<'p> UnitRun<'p> {
         self.lake_own(&placed_of(&res));
         for q in &seeds {
             if is_fluid(wv(env), q[0], q[1], q[2]) {
-                if self.st().floor_pending.len() < 600 && !self.st().floor_pending.contains(q) {
-                    self.st().floor_pending.push(*q);
+                let mut st = self.st();
+                if st.floor_pending.len() < 600 && !st.floor_pending.contains(q) {
+                    st.floor_pending.push(*q);
                 }
             } else {
                 self.st().floor_pending.retain(|p| p != q);

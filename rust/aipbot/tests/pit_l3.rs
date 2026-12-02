@@ -8,6 +8,7 @@ mod work_common;
 use aipbot::proto::json::Json;
 use aipbot::skills::l4::diff;
 use aipbot::skills::runner::j;
+use aipbot::work::bot::{enddump, exit, water};
 use aipbot::work::jobs::pit::{self, AuditState, PitBox, PitLedger, PitState, PlanOpts};
 use pit_common::{c3, cells, W};
 use work_common::fixture;
@@ -256,6 +257,93 @@ fn pit_pure_l3() {
                 &mine_after,
             );
         }
+    }
+    for (i, wc) in f.get("water").items().iter().enumerate() {
+        let w = W::of(wc.get("world"), names);
+        let bx = PitBox::of(wc.get("box")).expect("box");
+        for (k, c) in wc.get("cases").items().iter().enumerate() {
+            let fc = c3(c.get("f"));
+            let tag = format!("water {i}.{k}");
+            ck.eq(
+                format!("{tag} inWater"),
+                c.get("inWater"),
+                &j::b(water::in_water(&w, fc)),
+            );
+            let sr = c.get("shoreR").num().unwrap_or(0.0) as i32;
+            ck.eq(
+                format!("{tag} shore"),
+                c.get("shore"),
+                &water::shore_cell(&w, fc, sr).map_or(Json::Null, j::cell),
+            );
+            let (fp, inside, outside) = water::flood_plan(
+                &w,
+                &bx,
+                fc,
+                c.get("R").num().unwrap_or(0.0) as i32,
+                c.get("max").num().unwrap_or(0.0) as usize,
+            );
+            let mine = j::o(vec![
+                ("fill", cj(&fp.fill)),
+                ("unsupported", cj(&fp.unsupported)),
+                ("inside", j::i(inside as i64)),
+                ("outside", j::i(outside as i64)),
+            ]);
+            ck.eq(format!("{tag} flood"), c.get("flood"), &mine);
+            let sides = exit::sides(&bx, fc);
+            let sj = j::a(
+                sides
+                    .iter()
+                    .map(|s| {
+                        j::o(vec![
+                            ("x", j::i(s.x.into())),
+                            ("z", j::i(s.z.into())),
+                            ("ox", j::i(s.ox.into())),
+                            ("oz", j::i(s.oz.into())),
+                        ])
+                    })
+                    .collect(),
+            );
+            ck.eq(format!("{tag} sides"), c.get("sides"), &sj);
+            let gj = j::a(
+                sides
+                    .iter()
+                    .map(|s| exit::ground(&w, &bx, s).map_or(Json::Null, j::cell))
+                    .collect(),
+            );
+            ck.eq(format!("{tag} grounds"), c.get("grounds"), &gj);
+            ck.eq(
+                format!("{tag} inPit"),
+                c.get("inPit"),
+                &j::b(exit::in_pit(&w, &bx, fc)),
+            );
+        }
+    }
+    for (i, d) in f.get("dumps").items().iter().enumerate() {
+        let items: Vec<(String, f64)> = d
+            .get("items")
+            .items()
+            .iter()
+            .map(|e| {
+                (
+                    e.get("name").str().unwrap_or("").to_string(),
+                    e.get("count").num().unwrap_or(0.0),
+                )
+            })
+            .collect();
+        let policy: Vec<(String, f64)> = d
+            .get("policy")
+            .get("value")
+            .obj()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.num().unwrap_or(0.0)))
+            .collect();
+        let plan = enddump::plan_dump(&items, &policy);
+        let mine = j::a(
+            plan.iter()
+                .map(|(n, c)| j::o(vec![("name", j::s(n)), ("count", j::n(*c))]))
+                .collect(),
+        );
+        ck.eq(format!("dump {i}"), d.get("plan"), &mine);
     }
     ck.done("pit L3");
 }

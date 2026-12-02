@@ -10,6 +10,7 @@ pub mod bed;
 pub mod bridge;
 pub mod climb;
 pub mod drops;
+pub mod enddump;
 pub mod env;
 pub mod escape;
 pub mod exit;
