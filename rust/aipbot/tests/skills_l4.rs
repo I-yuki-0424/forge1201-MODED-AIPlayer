@@ -58,6 +58,9 @@ fn prescan(path: &Path) -> Result<(i64, HashMap<u64, Known>), String> {
     let mut open: Vec<(u64, String)> = Vec::new();
     let mut top: HashMap<u64, u64> = HashMap::new();
     let mut known: HashMap<u64, Known> = HashMap::new();
+    // the layer of every command, and whether a walk plan's slice boundaries are recorded (a `turn` marker of a non-nav command)
+    let mut layer: HashMap<u64, String> = HashMap::new();
+    let mut marks = false;
     for ev in rd {
         match ev? {
             Event::Hello(h) => {
@@ -67,6 +70,7 @@ fn prescan(path: &Path) -> Result<(i64, HashMap<u64, Known>), String> {
                 }
             }
             Event::Cmd(c) if c.layer != "svc" => {
+                layer.insert(c.id, c.layer.clone());
                 let t = open.iter().find(|o| o.1 == "execute").map_or(c.id, |o| o.0);
                 top.insert(c.id, t);
                 open.push((c.id, c.layer.clone()));
@@ -77,6 +81,14 @@ fn prescan(path: &Path) -> Result<(i64, HashMap<u64, Known>), String> {
                 }
                 if top.get(&r.id) == Some(&r.id) {
                     known.entry(r.id).or_default().result = r.result.clone();
+                }
+            }
+            Event::Other { kind, obj }
+                if kind == "timer" && obj.get("kind").str() == Some("turn") =>
+            {
+                let c = obj.get("c").int().and_then(|v| u64::try_from(v).ok());
+                if c.and_then(|c| layer.get(&c)).is_some_and(|l| l != "nav") {
+                    marks = true;
                 }
             }
             Event::Other { kind, obj } if kind == "frame" => {
@@ -91,6 +103,9 @@ fn prescan(path: &Path) -> Result<(i64, HashMap<u64, Known>), String> {
             }
             _ => {}
         }
+    }
+    for k in known.values_mut() {
+        k.marks = marks;
     }
     Ok((format, known))
 }

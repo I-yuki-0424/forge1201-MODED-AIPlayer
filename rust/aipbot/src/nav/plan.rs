@@ -4,8 +4,10 @@
 //! goals (`cellGoal`, `surfaceGoal`) with their JS predicates for the walker, `seesSky` / `skyLevel`, and `planAsync` (on foot first, then
 //! every move). The search reads the bot's own view of the world store (`snapshot_for(bot)` with its predictions) directly.
 //!
-//! Slices: the JS gives the event loop back every `slice` expansions. As in skills::planner, the whole search runs on one reading of the
-//! world and the slices it yielded are counted ([`Plan::yields`]); the caller awaits that many turns.
+//! Slices: the JS gives the event loop back every `slice` expansions and the next slice reads the world as the packets in between left it.
+//! [`NavRun`] runs one slice at a time with the search parked in between (the walker hands each slice the bot's world as it is then);
+//! [`plan`] runs every slice on one reading and counts them ([`Plan::yields`]): the replay of recordings without the slice boundaries.
+//! docs/proposed/bot-rust/nav-experts.md, "Sliced searches".
 
 use crate::bot::Bot;
 use crate::skills::options::Rules;
@@ -17,7 +19,7 @@ use aipcore::nav::{
 };
 use aipcore::table::Table;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub const PILLAR: f64 = 10.0;
 pub const BRIDGE: f64 = 12.0;
@@ -31,18 +33,18 @@ fn fluid(k: K) -> bool {
 }
 
 thread_local! {
-    static TABLES: RefCell<Vec<(usize, Rc<Table>)>> = const { RefCell::new(Vec::new()) };
+    static TABLES: RefCell<Vec<(usize, Arc<Table>)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The bot's table as aipcore's searches take it (one Rc per thread and kit).
-pub fn table_rc(bot: &Bot) -> Rc<Table> {
+/// The bot's table as aipcore's searches share it (one Arc per thread and kit).
+pub fn table_rc(bot: &Bot) -> Arc<Table> {
     let k = std::sync::Arc::as_ptr(&bot.kit) as usize;
     TABLES.with(|t| {
         let mut t = t.borrow_mut();
         if let Some((_, r)) = t.iter().find(|(kk, _)| *kk == k) {
             return r.clone();
         }
-        let r = Rc::new(bot.kit.table.clone());
+        let r = Arc::new(bot.kit.table.clone());
         t.push((k, r.clone()));
         r
     })
@@ -304,32 +306,22 @@ fn b(v: bool) -> f64 {
     }
 }
 
-/// One search (`searchAsync(w, start, goal, o)`) run to its end; None when the start is no node or the world is not loaded.
-#[allow(clippy::too_many_arguments)]
-fn search(
-    w: &mut Wv,
-    t: Rc<Table>,
-    r: &mut NavRules,
-    start: Start,
-    goal: &Goal,
-    o: &PlanOpts,
-    weight: f64,
-    max_nodes: f64,
-) -> Option<(Found, usize)> {
-    let view = crate::skills::planner::Dyn(w.view()?);
+/// The options of one search (`searchAsync(w, start, goal, o)`): read from the view and the rules at its start, as rust.js `steps` does.
+fn opts_of(w: &Wv, r: &NavRules, o: &PlanOpts, weight: f64, max_nodes: f64) -> Opts {
     let max_drop = if w.max_drop != 0.0 && !w.max_drop.is_nan() {
         w.max_drop as i32
     } else {
         MAX_DROP
     };
-    let opts = Opts {
+    Opts {
         no_dig: o.no_dig,
         no_place: o.no_place,
         has_dig: r.dig.is_some(),
         has_protect: r.protected.is_some(),
         has_keep: r.keep.is_some(),
         has_temp: r.is_temp.is_some(),
-        has_avoid: w.has_avoid(),
+        // world.js's view always has `avoidFloor` (rust.js FLAGS.avoid); whether it answers is `bot.__avoidFloor` at each slice (`avoid_now`)
+        has_avoid: true,
         foreign_floor: o.foreign_floor,
         no_vines: w.no_vines,
         max_nodes,
@@ -338,17 +330,184 @@ fn search(
         weight,
         blocks: o.blocks,
         max_drop,
-    };
-    let mut yields = 0;
-    let found = {
-        let ask = AskDyn { w, r };
-        let mut s = Search::new(view, ask, t, opts, goal.spec(), o.score_y0, start)?;
-        while s.step().is_some() {
-            yields += 1;
+    }
+}
+
+/// A world with no chunk loaded (a search resumed after its bot's world went away: every cell reads as not loaded).
+struct NoWorld;
+impl aipcore::world::World for NoWorld {
+    fn state(&mut self, _: i32, _: i32, _: i32) -> Option<u32> {
+        None
+    }
+}
+
+/// Where a [`NavRun`] is (plan.js `planAsync`: the search on foot, then the one with every move).
+enum Phase {
+    Foot,
+    All,
+}
+
+/// What one slice of a [`NavRun`] ended with.
+#[derive(Debug)]
+pub enum Sliced {
+    /// the JS search gave the event loop back here (`await setImmediate`): the next slice reads the world as it is then
+    Yield,
+    /// the plan (None: the start is no node, or the world is not loaded)
+    Done(Option<Plan>),
+}
+
+/// plan.js `planAsync` one slice at a time. Between two slices the search is parked (aipcore::nav `Parked`: no world, no rules, `Send`)
+/// and the next slice reads the world it is given, as the JS search (the wasm core reading the bot's world) reads it after each
+/// `setImmediate`. A search that ends hands over to the next one within the same slice (no turn in JS between them). The caches are
+/// aipcore's: the cells and the rules' answers for one slice, the pack's dig cost per block state for the search.
+pub struct NavRun {
+    t: Arc<Table>,
+    start: Start,
+    goal: Goal,
+    o: PlanOpts,
+    max_nodes: f64,
+    phase: Phase,
+    parked: Option<Box<aipcore::nav::Parked>>,
+    foot: Option<Option<Found>>,
+    yields: usize,
+}
+
+impl NavRun {
+    pub fn new(t: Arc<Table>, start: Start, goal: &Goal, o: &PlanOpts) -> NavRun {
+        NavRun {
+            t,
+            start,
+            goal: *goal,
+            o: *o,
+            max_nodes: o.max_nodes.unwrap_or(16000.0),
+            phase: Phase::Foot,
+            parked: None,
+            foot: None,
+            yields: 0,
         }
-        s.found()?.clone()
-    };
-    Some((found, yields))
+    }
+
+    /// The turns given so far.
+    pub fn yields(&self) -> usize {
+        self.yields
+    }
+
+    /// One slice on the view `w` with the rules `r` (both as they are now).
+    pub fn slice(&mut self, w: &mut Wv, r: &mut NavRules) -> Sliced {
+        loop {
+            let (weight, max_nodes, o) = match self.phase {
+                Phase::Foot => (
+                    1.0,
+                    f64::min(self.max_nodes, self.o.foot_nodes.unwrap_or(9000.0)),
+                    PlanOpts {
+                        no_dig: true,
+                        no_place: true,
+                        ..self.o
+                    },
+                ),
+                Phase::All => (1.5, self.max_nodes, self.o),
+            };
+            let avoid = w.has_avoid();
+            let view = w.view().map(crate::skills::planner::Dyn);
+            let found = match (self.parked.take(), view) {
+                (Some(p), view) => {
+                    let ask = AskDyn { w, r };
+                    let r = match view {
+                        Some(v) => step((*p).resume(v, ask), avoid),
+                        None => step((*p).resume(NoWorld, ask), avoid),
+                    };
+                    match r {
+                        Ok(f) => f,
+                        Err(p) => {
+                            self.parked = Some(p);
+                            self.yields += 1;
+                            return Sliced::Yield;
+                        }
+                    }
+                }
+                (None, None) => None,
+                (None, Some(view)) => {
+                    let opts = opts_of(w, r, &o, weight, max_nodes);
+                    let spec = self.goal.spec();
+                    let ask = AskDyn { w, r };
+                    match Search::new(
+                        view,
+                        ask,
+                        self.t.clone(),
+                        opts,
+                        spec,
+                        o.score_y0,
+                        self.start,
+                    ) {
+                        None => None,
+                        Some(s) => match step(s, avoid) {
+                            Ok(f) => f,
+                            Err(p) => {
+                                self.parked = Some(p);
+                                self.yields += 1;
+                                return Sliced::Yield;
+                            }
+                        },
+                    }
+                }
+            };
+            // a search ended (or could not start): planAsync's next step, synchronously
+            match self.phase {
+                Phase::Foot => {
+                    if let Some(f) = found.as_ref() {
+                        if !f.partial {
+                            return Sliced::Done(Some(plan_of(f.clone(), true, self.yields)));
+                        }
+                    }
+                    if self.o.no_dig && self.o.no_place {
+                        return Sliced::Done(found.map(|f| plan_of(f, false, self.yields)));
+                    }
+                    self.foot = Some(found);
+                    self.phase = Phase::All;
+                }
+                Phase::All => {
+                    let foot = self.foot.take().flatten();
+                    return Sliced::Done(self.finish(foot, found));
+                }
+            }
+        }
+    }
+
+    /// planAsync's choice between the two searches.
+    fn finish(&self, foot: Option<Found>, all: Option<Found>) -> Option<Plan> {
+        let Some(all) = all else {
+            return foot.map(|f| plan_of(f, false, self.yields));
+        };
+        if let Some(f) = foot.as_ref() {
+            if all.partial && f.partial {
+                let sc = |p: &PathNode| {
+                    let h = self.goal.h([p.x, p.y, p.z]);
+                    match self.o.score_y0 {
+                        Some(y0) => h + 0.6 * f64::max(0.0, y0 - f64::from(p.y) - 2.0),
+                        None => h,
+                    }
+                };
+                if let (Some(la), Some(lf)) = (all.path.last(), f.path.last()) {
+                    if sc(lf) <= sc(la) + 4.0 {
+                        return Some(plan_of(f.clone(), true, self.yields));
+                    }
+                }
+            }
+        }
+        Some(plan_of(all, false, self.yields))
+    }
+}
+
+/// One slice of a search (`avoid`: `bot.__avoidFloor` is set now, rust.js `nav_step`): Ok(the result) when it ended, Err(parked) when it yields.
+fn step<W: aipcore::world::World, R: aipcore::world::Rules>(
+    mut s: Search<W, R>,
+    avoid: bool,
+) -> Result<Option<Found>, Box<aipcore::nav::Parked>> {
+    s.avoid_now(avoid);
+    if s.step().is_some() {
+        return Err(Box::new(s.park().0));
+    }
+    Ok(s.found().cloned())
 }
 
 /// The rules as the search asks them (by kind, once per cell and slice).
@@ -391,54 +550,22 @@ fn plan_of(f: Found, foot: bool, yields: usize) -> Plan {
 }
 
 /// plan.js `planAsync(w, start, goal, o)`: on foot first (no dig, no block placed, exact A*), with every move (weighted 1.5) only when that
-/// cannot reach the goal; beyond the loaded chunks the walk on foot when it gets about as far. None: the start is no node.
+/// cannot reach the goal; beyond the loaded chunks the walk on foot when it gets about as far. None: the start is no node. Every slice on
+/// one reading of the world ([`NavRun`] gives each slice the world of its own turn); [`Plan::yields`] counts the turns.
 pub fn plan(
     w: &mut Wv,
-    t: Rc<Table>,
+    t: Arc<Table>,
     r: &mut NavRules,
     start: Start,
     goal: &Goal,
     o: &PlanOpts,
 ) -> Option<Plan> {
-    let max_nodes = o.max_nodes.unwrap_or(16000.0);
-    let foot_nodes = f64::min(max_nodes, o.foot_nodes.unwrap_or(9000.0));
-    let foot_o = PlanOpts {
-        no_dig: true,
-        no_place: true,
-        ..*o
-    };
-    let foot = search(w, t.clone(), r, start, goal, &foot_o, 1.0, foot_nodes);
-    let mut yields = foot.as_ref().map_or(0, |f| f.1);
-    if let Some((f, _)) = foot.as_ref() {
-        if !f.partial {
-            return Some(plan_of(f.clone(), true, yields));
+    let mut run = NavRun::new(t, start, goal, o);
+    loop {
+        if let Sliced::Done(p) = run.slice(w, r) {
+            return p;
         }
     }
-    if o.no_dig && o.no_place {
-        return foot.map(|(f, y)| plan_of(f, false, y));
-    }
-    let all = search(w, t, r, start, goal, o, 1.5, max_nodes);
-    let Some((all, ya)) = all else {
-        return foot.map(|(f, y)| plan_of(f, false, y));
-    };
-    yields += ya;
-    if let Some((f, _)) = foot.as_ref() {
-        if all.partial && f.partial {
-            let sc = |p: &PathNode| {
-                let h = goal.h([p.x, p.y, p.z]);
-                match o.score_y0 {
-                    Some(y0) => h + 0.6 * f64::max(0.0, y0 - f64::from(p.y) - 2.0),
-                    None => h,
-                }
-            };
-            if let (Some(la), Some(lf)) = (all.path.last(), f.path.last()) {
-                if sc(lf) <= sc(la) + 4.0 {
-                    return Some(plan_of(f.clone(), true, yields));
-                }
-            }
-        }
-    }
-    Some(plan_of(all, false, yields))
 }
 
 /// The reads plan.js's callers make with `P.view(w)` (no rules): the view's `kind`, for the shelter and the walker.

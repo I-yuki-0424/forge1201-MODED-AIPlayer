@@ -10,7 +10,7 @@ C=${CORPUS:-/mnt/data/forgeaip-play/corpus}
 out=${OUT:-/mnt/data/forgeaip-play/tmp/act-l2-$(date +%m%d-%H%M%S).txt}
 rc=0
 docker run --rm --network none -e CARGO_TARGET_DIR=/t -e AIPBOT_CORPUS=/corpus -e AIPBOT_L2_RUNS="${RUNS:-}" -e AIPBOT_L2_REPORT=/t/act-l2.txt \
-    -v "$root/rust":/w/rust:ro -v "$t":/t -v "$C":/corpus:ro -w /w/rust/aipbot rust:1-bookworm \
+    -v "$root/rust":/w/rust:ro -v "$root/tools/sim":/w/tools/sim:ro -v "$t":/t -v "$C":/corpus:ro -w /w/rust/aipbot rust:1-bookworm \
     cargo test --offline -q --release --test act_l2 -- --nocapture || rc=$?
 [ -f "$t/act-l2.txt" ] && cp "$t/act-l2.txt" "$out" && echo "report: $out"
 exit $rc

@@ -10,7 +10,7 @@ use aipcore::table::Table;
 use aipcore::walk::{Env, Goal, Mv, Opts, Plan, Reach, Step, NK, R_AVOID, R_GOAL, R_H};
 use aipcore::world::Rules as CoreRules;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub const MAX_DROP: i32 = 3;
 pub const MAX_DROP_WATER: i32 = 8;
@@ -81,18 +81,18 @@ impl aipcore::world::World for Dyn<'_> {
 }
 
 thread_local! {
-    // aipcore's searches take the table as an Rc: one copy per thread and kit
-    static TABLES: RefCell<Vec<(usize, Rc<Table>)>> = const { RefCell::new(Vec::new()) };
+    // aipcore's searches share the table (an Arc): one copy per thread and kit
+    static TABLES: RefCell<Vec<(usize, Arc<Table>)>> = const { RefCell::new(Vec::new()) };
 }
 
-fn table_rc(bot: &Bot) -> Rc<Table> {
+pub fn table_rc(bot: &Bot) -> Arc<Table> {
     let k = std::sync::Arc::as_ptr(&bot.kit) as usize;
     TABLES.with(|t| {
         let mut t = t.borrow_mut();
         if let Some((_, r)) = t.iter().find(|(kk, _)| *kk == k) {
             return r.clone();
         }
-        let r = Rc::new(bot.kit.table.clone());
+        let r = Arc::new(bot.kit.table.clone());
         t.push((k, r.clone()));
         r
     })
@@ -144,45 +144,106 @@ pub fn plan(
 /// [`plan`] over any world view (the L3 fixtures).
 pub fn plan_in(
     cbw: &mut Wv,
-    t: Rc<Table>,
+    t: Arc<Table>,
     start: [i32; 3],
     goal: &mut dyn PlanGoal,
     max_nodes: f64,
 ) -> Option<PlanOut> {
-    let view = Dyn(cbw.view()?);
-    let o = opts(cbw);
-    let g = match goal.native() {
-        Some((c, swim)) => Goal::Cell {
-            x: c[0],
-            y: c[1],
-            z: c[2],
-            swim,
-        },
-        None => Goal::Rules,
-    };
-    let cb = Cb {
-        w: cbw,
-        goal: Some(goal),
-    };
-    let env = Env::new(view, cb, t, o);
-    let mut p = Plan::new(env, (start[0], start[1], start[2]), g, max_nodes, SLICE);
-    let mut yields = 0;
+    let mut run = PlanRun::new(t, start, max_nodes);
     loop {
-        match p.step() {
-            Step::Yield => yields += 1,
-            Step::Done(None) => return None,
-            Step::Done(Some(r)) => {
-                return Some(PlanOut {
-                    path: r
-                        .path
-                        .into_iter()
-                        .map(|(x, y, z, kind, mv)| Node { x, y, z, kind, mv })
-                        .collect(),
-                    partial: r.partial,
-                    expanded: r.expanded,
-                    yields,
-                })
+        if let Walked::Done(r) = run.slice_in(cbw, goal) {
+            return r;
+        }
+    }
+}
+
+/// What one slice of a [`PlanRun`] ended with.
+#[derive(Debug)]
+pub enum Walked {
+    /// the JS search gave the event loop back here: the next slice reads the world as it is then
+    Yield,
+    /// the plan (None: the start is no node, or the world is not loaded)
+    Done(Option<PlanOut>),
+}
+
+/// planner.js `planAsync` one slice at a time: between two slices the search is parked (no world, no rules: `Send`, held across an
+/// await) and the next slice reads the world it is given, as the JS search reads the bot's world after each `setImmediate`. What the search
+/// read before stays read (aipcore::walk keeps a search's cells for its life, as the JS planner run in Rust does); the options of the view
+/// (no vines, avoid floor, max drop) are read at its first slice, as planner.js `worldOpts` at the start.
+pub struct PlanRun {
+    t: Arc<Table>,
+    start: [i32; 3],
+    max_nodes: f64,
+    parked: Option<aipcore::walk::ParkedPlan>,
+    yields: usize,
+}
+
+impl PlanRun {
+    pub fn new(t: Arc<Table>, start: [i32; 3], max_nodes: f64) -> PlanRun {
+        PlanRun {
+            t,
+            start,
+            max_nodes,
+            parked: None,
+            yields: 0,
+        }
+    }
+    /// One slice on the bot's world as it is now.
+    pub fn slice(&mut self, bot: &Bot, rules: &Rules, goal: &mut dyn PlanGoal) -> Walked {
+        let mut cbw = Wv::of(bot, rules);
+        self.slice_in(&mut cbw, goal)
+    }
+    /// One slice over any world view.
+    pub fn slice_in(&mut self, cbw: &mut Wv, goal: &mut dyn PlanGoal) -> Walked {
+        let Some(view) = cbw.view().map(Dyn) else {
+            // (the connection's world went away between two slices: no plan, as a search that cannot start)
+            self.parked = None;
+            return Walked::Done(None);
+        };
+        let o = opts(cbw);
+        let g = match goal.native() {
+            Some((c, swim)) => Goal::Cell {
+                x: c[0],
+                y: c[1],
+                z: c[2],
+                swim,
+            },
+            None => Goal::Rules,
+        };
+        let cb = Cb {
+            w: cbw,
+            goal: Some(goal),
+        };
+        let mut p = match self.parked.take() {
+            Some(p) => p.resume(view, cb),
+            None => {
+                let s = self.start;
+                Plan::new(
+                    Env::new(view, cb, self.t.clone(), o),
+                    (s[0], s[1], s[2]),
+                    g,
+                    self.max_nodes,
+                    SLICE,
+                )
             }
+        };
+        match p.step() {
+            Step::Yield => {
+                self.yields += 1;
+                self.parked = Some(p.park().0);
+                Walked::Yield
+            }
+            Step::Done(None) => Walked::Done(None),
+            Step::Done(Some(r)) => Walked::Done(Some(PlanOut {
+                path: r
+                    .path
+                    .into_iter()
+                    .map(|(x, y, z, kind, mv)| Node { x, y, z, kind, mv })
+                    .collect(),
+                partial: r.partial,
+                expanded: r.expanded,
+                yields: self.yields,
+            })),
         }
     }
 }
@@ -241,7 +302,7 @@ pub fn reachable(
 /// [`reachable`] over any world view (the L3 fixtures).
 pub fn reachable_in(
     cbw: &mut Wv,
-    t: Rc<Table>,
+    t: Arc<Table>,
     start: [i32; 3],
     max_nodes: f64,
     radius: i32,

@@ -474,6 +474,9 @@ pub trait Actor {
     fn event(&mut self, _ev: &Event, _bot: &mut Bot, _at: At) {}
     /// After each physics tick of the bot (mineflayer's `physicsTick` listeners): where a ported command drives the body.
     fn tick(&mut self, _bot: &mut Bot, _at: At) {}
+    /// After each inbound packet was applied (mineflayer's events on it, `death` among them, reach the command's listeners there: a bot
+    /// that dies and respawns between two ticks has no tick in between).
+    fn inbound(&mut self, _bot: &mut Bot) {}
     /// The recorded result; Some(text) when the actor's own result differs from it.
     fn end(&mut self, _res: &Res, _bot: &mut Bot) -> Option<String> {
         None
@@ -1151,6 +1154,9 @@ impl Follow {
                 }
                 let Follow { feeder, bot, .. } = self;
                 feeder.inbound_to(p, &mut |i: Incoming<V767>| bot.feed(i, at));
+                if let Some(o) = self.owner.as_mut() {
+                    o.actor.inbound(&mut self.bot);
+                }
                 if self.ends.as_ref().is_some_and(|e| e.contains(&line)) {
                     if let Some(mut cs) = self.craft.take() {
                         cs.poll(&mut self.bot, t);

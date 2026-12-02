@@ -286,7 +286,21 @@ async fn plan_from(cx: &mut Ctx, goal: &mut Goal, from: [i32; 3]) -> Option<plan
             20000.0
         },
     );
-    let r = {
+    let live = cx.io.slices() != crate::skills::exec::Slices::Whole;
+    let r = if live {
+        // one slice per event-loop turn, each on the world as it is then (the JS planAsync); the walk goes on right after the last
+        let mut run = planner::PlanRun::new(planner::table_rc(&cx.bot()), from, max);
+        loop {
+            let w = {
+                let b = cx.bot();
+                run.slice(&b, &cx.rules, &mut *goal.pg)
+            };
+            match w {
+                planner::Walked::Done(r) => break r,
+                planner::Walked::Yield => crate::skills::exec::Slice::next(&cx.io).await,
+            }
+        }
+    } else {
         let b = cx.bot();
         planner::plan(&b, &cx.rules, from, &mut *goal.pg, max)
     };
@@ -300,8 +314,8 @@ async fn plan_from(cx: &mut Ctx, goal: &mut Goal, from: [i32; 3]) -> Option<plan
         );
     }
     // the JS search gives the event loop back between slices: the walk goes on at a later turn (the corpus shows where; the number of
-    // turns is invisible to it and to the game, one wait stands for all)
-    if r.as_ref().is_some_and(|p| p.yields > 0) {
+    // turns is invisible to it and to the game, one wait stands for all; `Slices::Whole`: they were not given between the slices)
+    if !live && r.as_ref().is_some_and(|p| p.yields > 0) {
         cx.turn().await;
     }
     r

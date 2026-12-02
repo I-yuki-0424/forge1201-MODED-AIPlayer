@@ -1096,58 +1096,64 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
         let spots: Vec<Spot> = env.spots();
         let pack = env.pack_blocks();
         let has_keep = env.keep([here[0], here[1], here[2]]).is_some();
-        let planned = {
-            let io = env.io().clone();
-            let rules = env.rules().clone();
-            let b = io.bot();
-            let mut dc = DigCost::of(&b);
-            let mut dig = |n: &str| dc.cost(n);
-            let envr: &dyn Env = &*env;
-            let mut protected = |x: i32, y: i32, z: i32, n: &str| {
-                protected_for(
-                    &b,
-                    &rules,
-                    envr,
-                    &refused,
-                    &spots,
-                    (&me, &dim),
-                    temps.as_deref(),
-                    [x, y, z],
-                    n,
-                )
+        // planAsync: one slice per event-loop turn, each on the bot's world and the rules as they are at that turn (the JS rules are
+        // closures read when asked: the registry, the structure, the refusals); the pack's dig costs are read once per plan (digCostFor)
+        let sliced = env.sliced();
+        let mut dc = DigCost::of(&env.io().bot());
+        let mut run = plan::NavRun::new(
+            plan::table_rc(&env.io().bot()),
+            start,
+            &goal,
+            &PlanOpts {
+                no_dig: o.no_dig,
+                no_place: o.no_place,
+                max_nodes: Some(o.max_nodes.filter(|n| *n != 0.0).unwrap_or(14000.0)),
+                foot_nodes: o.foot_nodes,
+                blocks: pack,
+                foreign_floor: foreign && !own0(under),
+                score_y0,
+            },
+        );
+        let planned = loop {
+            let s = {
+                let io = env.io().clone();
+                let rules = env.rules().clone();
+                let b = io.bot();
+                let mut dig = |n: &str| dc.cost(n);
+                let envr: &dyn Env = &*env;
+                let mut protected = |x: i32, y: i32, z: i32, n: &str| {
+                    protected_for(
+                        &b,
+                        &rules,
+                        envr,
+                        &refused,
+                        &spots,
+                        (&me, &dim),
+                        temps.as_deref(),
+                        [x, y, z],
+                        n,
+                    )
+                };
+                let mut keep = |x: i32, y: i32, z: i32| envr.keep([x, y, z]) == Some(true);
+                let mut is_temp = |x: i32, y: i32, z: i32| own([x, y, z]);
+                let mut nr = NavRules {
+                    dig: Some(&mut dig),
+                    protected: Some(&mut protected),
+                    keep: if has_keep { Some(&mut keep) } else { None },
+                    is_temp: Some(&mut is_temp),
+                };
+                let mut w = Wv::of(&b, &rules);
+                run.slice(&mut w, &mut nr)
             };
-            let mut keep = |x: i32, y: i32, z: i32| envr.keep([x, y, z]) == Some(true);
-            let mut is_temp = |x: i32, y: i32, z: i32| own([x, y, z]);
-            let mut nr = NavRules {
-                dig: Some(&mut dig),
-                protected: Some(&mut protected),
-                keep: if has_keep { Some(&mut keep) } else { None },
-                is_temp: Some(&mut is_temp),
-            };
-            let mut w = Wv::of(&b, &rules);
-            let t = plan::table_rc(&b);
-            plan::plan(
-                &mut w,
-                t,
-                &mut nr,
-                start,
-                &goal,
-                &PlanOpts {
-                    no_dig: o.no_dig,
-                    no_place: o.no_place,
-                    max_nodes: Some(o.max_nodes.filter(|n| *n != 0.0).unwrap_or(14000.0)),
-                    foot_nodes: o.foot_nodes,
-                    blocks: pack,
-                    foreign_floor: foreign && !own0(under),
-                    score_y0,
-                },
-            )
-        };
-        // the turns the sliced searches gave back
-        if let Some(p) = planned.as_ref() {
-            if p.yields > 0 {
-                env.plan_turns(p.yields).await;
+            match s {
+                plan::Sliced::Done(p) => break p,
+                plan::Sliced::Yield if sliced => env.next_slice().await,
+                plan::Sliced::Yield => {}
             }
+        };
+        // the turns the sliced searches gave back, when they were not given between the slices
+        if !sliced && run.yields() > 0 {
+            env.plan_turns(run.yields()).await;
         }
         info.add("segments", 1.0);
         info.add("planMs", env.now() - tp);

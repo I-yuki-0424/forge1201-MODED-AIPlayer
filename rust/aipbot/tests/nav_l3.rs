@@ -140,7 +140,7 @@ fn opt_num(j: &Json) -> Option<f64> {
 #[test]
 fn plan_glue_search_steps_shelter_ground() {
     let kit = Kit::new(Arc::new(Registry::vanilla())).expect("kit");
-    let t = Rc::new(kit.table.clone());
+    let t = std::sync::Arc::new(kit.table.clone());
     let (mut cells, mut plans, mut full, mut partial, mut none, mut grounds, mut nodes) =
         (0, 0, 0, 0, 0, 0, 0usize);
     let mut moves: HashMap<&'static str, usize> = HashMap::new();

@@ -9,9 +9,9 @@ const WATER: u32 = 2;
 const LAVA: u32 = 3;
 const SLAB: u32 = 4;
 
-fn table() -> Rc<Table> {
+fn table() -> Arc<Table> {
     let cube = vec![[0., 0., 0., 1., 1., 1.]];
-    Rc::new(Table::from_rows(&[
+    Arc::new(Table::from_rows(&[
         (
             crate::flags::AIR | EMPTY_BOX | CREW_PLACEABLE,
             vec![],
@@ -281,4 +281,59 @@ fn yields_on_the_clock_and_resumes() {
     }
     assert!(yields > 0);
     assert_eq!(s.n, 3001);
+}
+
+#[test]
+fn parked_between_slices_it_gives_the_same_search() {
+    fn send<T: Send + 'static>(_: &T) {}
+    let mut g = Grid {
+        fill: AIR,
+        ..Default::default()
+    };
+    floor(&mut g, -40, 40, -40, 40, 63);
+    let mk = |g: &Grid| {
+        let rules = Test {
+            goal: [99, 99, 99],
+            grid: g.clone(),
+            calls: 0,
+        };
+        let v = View::new(table(), g.clone(), rules, MASK, FxMap::default());
+        Search::new(
+            v,
+            Params {
+                start: [0, 64, 0],
+                h: [30, 64, 30],
+                max_nodes: 3000.0,
+                temps: 0.0,
+                bx: None,
+                lava_cost: 0.0,
+                max_drop: 4.0,
+                flood: false,
+                lean_depth: 4.0,
+            },
+        )
+    };
+    let mut a = mk(&g);
+    while a.run(0.0, &mut || 0.0) != Status::Done {}
+    let mut s = mk(&g);
+    let mut t = 0.0;
+    let mut yields = 0;
+    loop {
+        match s.run(0.0, &mut || {
+            t += 1.0;
+            t
+        }) {
+            Status::Yield => {
+                yields += 1;
+                let (q, w, r) = s.park();
+                send(&q);
+                s = q.resume(w, r);
+            }
+            Status::Done => break,
+            Status::Found(_) => panic!("no goal"),
+        }
+    }
+    assert!(yields > 0);
+    assert_eq!(s.n, a.n);
+    assert_eq!(s.nodes_order, a.nodes_order);
 }

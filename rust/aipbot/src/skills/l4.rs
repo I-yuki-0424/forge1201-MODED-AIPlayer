@@ -26,6 +26,9 @@ pub struct Known {
     pub body: Option<i64>,
     /// the recorded result
     pub result: Option<Json>,
+    /// the file records the slice boundaries of the walk planner (`timer` kind `turn` of an action-layer command): each slice of a walk plan
+    /// runs at its marker ([`Slices::Marked`](crate::skills::exec::Slices::Marked)); otherwise every slice on one reading
+    pub marks: bool,
 }
 
 pub struct SkillActor {
@@ -188,6 +191,9 @@ impl Actor for SkillActor {
             .filter(|v| v == &format!("{}", cmd.id))
             .is_some();
         let mut t = start(bot, self.rules.clone(), &cmd.name, &cmd.args, opts);
+        if self.known.marks {
+            t.io().set_slices(crate::skills::exec::Slices::Marked);
+        }
         if t.resume(bot) {
             self.outcome = t.take();
         } else {
@@ -204,6 +210,15 @@ impl Actor for SkillActor {
 
     fn input_at(&mut self, kind: &str, ev: &Json, bot: &mut Bot, _at: At) -> Use {
         if kind == "timer" {
+            // a slice boundary of the command's walk plan: its next slice runs here, on the world the packets before it left
+            if self.known.marks && ev.get("kind").str() == Some("turn") {
+                if let Some(t) = self.task.as_mut() {
+                    if t.run_slice(bot, 64) {
+                        self.outcome = t.take();
+                        self.task = None;
+                    }
+                }
+            }
             return Use::Recorded;
         }
         if self.debug {
@@ -219,6 +234,12 @@ impl Actor for SkillActor {
     fn tick(&mut self, bot: &mut Bot, _at: At) {
         if let Some(t) = self.task.as_mut() {
             t.physics_tick(bot);
+        }
+    }
+
+    fn inbound(&mut self, bot: &mut Bot) {
+        if let Some(t) = self.task.as_mut() {
+            t.observe(bot);
         }
     }
 

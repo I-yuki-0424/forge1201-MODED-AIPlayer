@@ -13,8 +13,8 @@ const KIND_SHIFT: u32 = NAV_K0.trailing_zeros();
 use crate::fx::{cell, FxMap};
 use crate::jsmath::{hypot, round};
 use crate::table::Table;
-use crate::world::{Rules, World};
-use std::rc::Rc;
+use crate::world::{Gone, Rules, World};
+use std::sync::Arc;
 
 /// Rule kinds (host_rule): the pack's dig cost of the block at a cell (NaN: never; asked once per state id), and booleans.
 pub const R_DIG: u32 = 1;
@@ -166,7 +166,7 @@ impl Goal {
 
 /// The world read once per cell and slice, in 16x16x16 tiles (a search reads about a hundred cells per expansion, nearly all of them in the tile of the last read: a
 /// hash map per cell, `world::Cached`, was most of the search). A cell is valid when its epoch (the top byte) is the slice's; `clear` starts a new slice.
-struct Tiles<W: World> {
+struct Tiles<W> {
     inner: W,
     map: FxMap<u64, u32>,
     tiles: Vec<Box<[u32; 4096]>>,
@@ -174,6 +174,29 @@ struct Tiles<W: World> {
     epoch: u32,
 }
 const UNLOADED: u32 = 0xff_ffff;
+
+impl<W> Tiles<W> {
+    /// The tiles over another world (the epoch moves on at the next slice, so nothing read from the old one is used again).
+    fn swap<W2>(self, inner: W2) -> (Tiles<W2>, W) {
+        let Tiles {
+            inner: old,
+            map,
+            tiles,
+            last,
+            epoch,
+        } = self;
+        (
+            Tiles {
+                inner,
+                map,
+                tiles,
+                last,
+                epoch,
+            },
+            old,
+        )
+    }
+}
 
 impl<W: World> Tiles<W> {
     fn new(inner: W) -> Self {
@@ -227,10 +250,10 @@ impl<W: World> Tiles<W> {
 }
 
 /// What a search reads: the world through the table, and the caller's rules, memoised.
-struct Env<W: World, R: Rules> {
+struct Env<W, R> {
     w: Tiles<W>,
     r: R,
-    t: Rc<Table>,
+    t: Arc<Table>,
     o: Opts,
     dig_memo: FxMap<u32, f64>,
     /// base_dig_cost per cell for the slice (NaN: None): the same cell is asked by every neighbour's moves
@@ -238,6 +261,36 @@ struct Env<W: World, R: Rules> {
     bools: [FxMap<u64, bool>; 4],
     /// The cells the way to the node being expanded has dug: air for its moves (`overlay`).
     dug: Vec<C3>,
+}
+
+impl<W, R> Env<W, R> {
+    fn swap<W2, R2>(self, w: W2, r: R2) -> (Env<W2, R2>, W, R) {
+        let Env {
+            w: tiles,
+            r: old_r,
+            t,
+            o,
+            dig_memo,
+            dig_cache,
+            bools,
+            dug,
+        } = self;
+        let (w, old_w) = tiles.swap(w);
+        (
+            Env {
+                w,
+                r,
+                t,
+                o,
+                dig_memo,
+                dig_cache,
+                bools,
+                dug,
+            },
+            old_w,
+            old_r,
+        )
+    }
 }
 
 impl<W: World, R: Rules> Env<W, R> {
@@ -476,7 +529,7 @@ impl Heap {
     }
 }
 
-pub struct Search<W: World, R: Rules> {
+pub struct Search<W, R> {
     e: Env<W, R>,
     goal: Goal,
     /// Some(y0): the walker's score `h + 0.6 * max(0, y0 - y - 2)`; None: the goal's own estimate.
@@ -494,6 +547,67 @@ pub struct Search<W: World, R: Rules> {
     result: Option<Found>,
     /// The caller has an avoidFloor rule (it may switch on and off between slices: `avoid_now`).
     avoid_rule: bool,
+}
+
+/// A search between two slices: no world, no rules (`Send`, no borrow). The JS search reads the world live in every slice (the event
+/// loop ran in between); a caller that awaits between slices parks the search and resumes it with the world and rules as they are then.
+pub type Parked = Search<Gone, Gone>;
+
+impl<W, R> Search<W, R> {
+    fn swap<W2, R2>(self, w: W2, r: R2) -> (Search<W2, R2>, W, R) {
+        let Search {
+            e,
+            goal,
+            score_y0,
+            start,
+            nodes,
+            digs,
+            seen,
+            open,
+            best,
+            best_score,
+            expanded,
+            pending,
+            result,
+            avoid_rule,
+        } = self;
+        let (e, w, r) = e.swap(w, r);
+        (
+            Search {
+                e,
+                goal,
+                score_y0,
+                start,
+                nodes,
+                digs,
+                seen,
+                open,
+                best,
+                best_score,
+                expanded,
+                pending,
+                result,
+                avoid_rule,
+            },
+            w,
+            r,
+        )
+    }
+    /// Takes the world and the rules out (after a slice): what is cached stays exactly as a slice leaves it (each slice reads the world afresh).
+    pub fn park(self) -> (Parked, W, R) {
+        self.swap(Gone, Gone)
+    }
+    /// The result once `step` returned None.
+    pub fn found(&self) -> Option<&Found> {
+        self.result.as_ref()
+    }
+}
+
+impl Parked {
+    /// The next slice reads `world` and asks `rules`.
+    pub fn resume<W: World, R: Rules>(self, world: W, rules: R) -> Search<W, R> {
+        self.swap(world, rules).0
+    }
 }
 
 fn mv(x: i32, y: i32, z: i32, kind: NK, m: M, cost: f64, dig: &[C3]) -> Mv {
@@ -523,7 +637,7 @@ impl<W: World, R: Rules> Search<W, R> {
     pub fn new(
         world: W,
         rules: R,
-        table: Rc<Table>,
+        table: Arc<Table>,
         o: Opts,
         goal: Goal,
         score_y0: Option<f64>,
@@ -988,11 +1102,6 @@ impl<W: World, R: Rules> Search<W, R> {
         self.e.o.has_avoid = self.avoid_rule && on;
     }
 
-    /// The result once `step` returned None.
-    pub fn found(&self) -> Option<&Found> {
-        self.result.as_ref()
-    }
-
     /// Run to the end (the synchronous `search`).
     pub fn run(&mut self) -> &Found {
         while self.step().is_some() {}
@@ -1163,9 +1272,9 @@ mod tests {
     const VINE: u32 = 7;
     const LEAVES_AIR: u32 = 8;
 
-    fn table() -> Rc<Table> {
+    fn table() -> Arc<Table> {
         let k = |c: u64| c << 40;
-        Rc::new(Table::from_rows(&[
+        Arc::new(Table::from_rows(&[
             (k(1), vec![], vec![]),
             (k(2), vec![], vec![]),
             (k(3), vec![], vec![]),
@@ -1390,6 +1499,43 @@ mod tests {
         let b = s.found().unwrap();
         assert_eq!(a.path, b.path);
         assert_eq!(a.expanded, b.expanded);
+    }
+
+    #[test]
+    fn a_parked_search_is_send_and_its_next_slice_reads_the_world_it_is_given() {
+        fn send<T: Send + 'static>(_: &T) {}
+        let mut g = ground();
+        fill(&mut g, [5, 64, -40], [5, 70, 40], STONE);
+        let mut o = opts(true);
+        o.radius = 30.0;
+        let a = go(g.clone(), o, cellg(10, 64, 0));
+        o.slice = 7.0;
+        // parked after every slice and resumed with the same world: the one-run result
+        let mut s = mk(g.clone(), o, cellg(10, 64, 0), start(0, 64, 0));
+        let mut slices = 0;
+        let b = loop {
+            let y = s.step();
+            let (p, _, _) = s.park();
+            send(&p);
+            if y.is_none() {
+                break p.found().cloned().unwrap();
+            }
+            slices += 1;
+            s = p.resume(g.clone(), Pack(o.has_dig));
+        };
+        assert!(slices > 3);
+        assert_eq!(a.path, b.path);
+        assert_eq!(a.expanded, b.expanded);
+        // a world changed between slices: the next slice reads the new cell, the rules' memo of the slice is gone
+        let mut s = mk(g.clone(), o, cellg(10, 64, 0), start(0, 64, 0));
+        assert!(s.step().is_some());
+        assert_eq!(s.e.bkind(5, 64, 0), K::Solid);
+        let (p, _, _) = s.park();
+        let mut g2 = g.clone();
+        g2.set(5, 64, 0, AIR);
+        let mut s = p.resume(g2, Pack(o.has_dig));
+        assert!(s.step().is_some());
+        assert_eq!(s.e.bkind(5, 64, 0), K::Air);
     }
 
     #[test]
