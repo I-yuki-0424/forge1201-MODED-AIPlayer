@@ -48,6 +48,8 @@ pub struct Settings {
     pub nav: bool,
     pub stack_jobs: bool,
     pub teleport: String,
+    /// the setting `reflex` (the reflex watcher on)
+    pub reflex: bool,
 }
 
 impl Default for Settings {
@@ -57,6 +59,7 @@ impl Default for Settings {
             nav: true,
             stack_jobs: true,
             teleport: "off".into(),
+            reflex: true,
         }
     }
 }
@@ -122,13 +125,22 @@ pub struct Work {
 /// The crafting table / furnace a bot placed and has not taken back (kind, cell).
 pub type Stations = Vec<(String, [i32; 3])>;
 
-/// A server move (RCON): the command -> the reply.
-pub type Rcon = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
+/// A server move (RCON): the command -> where its reply comes (host::service::rcon_link: one thread owns the connection).
+pub type Rcon =
+    Arc<dyn Fn(&str) -> std::sync::mpsc::Receiver<Result<String, String>> + Send + Sync>;
+/// The service's `moved(m)` (index.js `_moved`: a server move reported).
+pub type Moved = Arc<dyn Fn(Json) + Send + Sync>;
 
 /// What a bot keeps across its envs (`bot.__stations`).
 #[derive(Clone, Default)]
 pub struct PerBot {
     pub stations: Arc<Mutex<Stations>>,
+    /// gather.js `bot.__deadOre`: cells a pick failed on (cell -> when), skipped for ten minutes
+    pub dead_ore: Arc<Mutex<HashMap<[i32; 3], f64>>>,
+    /// `bot.__lastReflex`: when the reflex watcher last fired (the host's brain sets it)
+    pub last_reflex: Arc<Mutex<f64>>,
+    /// the health readings guard.js's listener sees: (the last health, when it last dropped); the host's brain sets them every tick
+    pub hurt: Arc<Mutex<(Option<f64>, f64)>>,
 }
 
 /// How the env's children run: live, the action layer and the moves as they are; the L4 replay gives them the recorded bodies and
@@ -338,8 +350,15 @@ pub struct BotEnv {
     pub job_dim: Option<String>,
     pub last_nav: Option<Json>,
     pub upkeep: UpkeepState,
-    /// a server move (RCON `tp` and friends): None in the host (no RCON; BOT-RUST-v1 section 8)
+    /// a server move (RCON `tp` and friends): the host's RCON link when it has one (BOT-RUST-v1 section 8)
     pub rcon: Option<Rcon>,
+    /// `moved(m)`: a server move reported to the service
+    pub moved: Option<Moved>,
+    /// guard.js `attach` (a worker's env: `guard: true`); hurts before `guard_since` are not counted
+    pub guard: Option<super::guard::Guard>,
+    pub guard_since: f64,
+    /// worker.js `act(name)`: what the bot is doing right now (the page's and the health row's name)
+    pub act: Option<String>,
     rnd: u64,
 }
 
@@ -376,6 +395,10 @@ impl BotEnv {
             last_nav: None,
             upkeep: UpkeepState::default(),
             rcon: None,
+            moved: None,
+            guard: None,
+            guard_since: f64::INFINITY,
+            act: None,
             rnd: seed | 1,
         }
     }
@@ -432,6 +455,16 @@ impl BotEnv {
         let d = self.io.bot().session.state.game.dimension.clone();
         let d = d.unwrap_or_else(|| "overworld".into());
         crate::work::world::dimensions::canon(Some(&d)).unwrap_or(d)
+    }
+
+    /// env.js `inWater()`: the body in water, or water (or another liquid) in the feet or head cell (water.js `inWater`).
+    pub fn in_water(&self) -> bool {
+        if self.io.bot().act.body.entity.in_water {
+            return true;
+        }
+        let f = feet_cell(self.io.bot().act.body.entity.pos);
+        let wet = |c: [i32; 3]| matches!(self.kind(c), K::Water | K::Liquid);
+        wet(f) || wet([f[0], f[1] + 1, f[2]])
     }
 
     /// `env.wrongDim()`
@@ -741,7 +774,7 @@ impl BotEnv {
             let mut w = Wv::of(&b, &self.rules);
             for dx in -9..=9 {
                 for dz in -9..=9 {
-                    let d = f64::from(dx).hypot(f64::from(dz));
+                    let d = aipcore::jsmath::hypot2(f64::from(dx), f64::from(dz));
                     if !(5.0..=9.0).contains(&d) {
                         continue;
                     }
@@ -751,8 +784,9 @@ impl BotEnv {
                             && w.kind_at(x, y + 1, z) == K::Air
                             && w.kind_at(x, y - 1, z) == K::Solid
                         {
-                            let d = f64::from(x - f[0]).hypot(f64::from(z - f[2]))
-                                + f64::from((y - f[1]).abs());
+                            let d =
+                                aipcore::jsmath::hypot2(f64::from(x - f[0]), f64::from(z - f[2]))
+                                    + f64::from((y - f[1]).abs());
                             c.push(([x, y, z], d));
                             break;
                         }
@@ -991,14 +1025,17 @@ impl BotEnv {
                         continue;
                     }
                     if oth.iter().any(|o| {
-                        (o.pos[0] - (f64::from(x) + 0.5)).hypot(o.pos[2] - (f64::from(z) + 0.5))
-                            < 1.3
+                        aipcore::jsmath::hypot2(
+                            o.pos[0] - (f64::from(x) + 0.5),
+                            o.pos[2] - (f64::from(z) + 0.5),
+                        ) < 1.3
                     }) {
                         continue;
                     }
                     let safe = u8::from(Self::safe_stand(&mut w, x, y, z));
                     let exit = Self::has_exit(&mut w, x, y, z);
-                    let d = f64::from(dx).hypot(f64::from(dz)) + f64::from((y - s[1]).abs());
+                    let d = aipcore::jsmath::hypot2(f64::from(dx), f64::from(dz))
+                        + f64::from((y - s[1]).abs());
                     cand.push(([x, y, z], exit, safe, d));
                 }
             }
@@ -1020,7 +1057,7 @@ impl BotEnv {
         down: i32,
         up: i32,
         purpose: &'a str,
-        _why: &'a str,
+        why: &'a str,
     ) -> Step<'a, Json> {
         Box::pin(async move {
             if purpose == "recover" && self.work.settings.experts {
@@ -1041,29 +1078,327 @@ impl BotEnv {
             if self.rcon.is_none() {
                 return res_json(false, Some("refused"), j::o(vec![("why", j::s("no RCON"))]));
             }
-            // (a host with RCON: the server move of env.js lift; not wired, BOT-RUST-v1 section 8)
+            let mode = self.work.settings.teleport.clone();
+            if mode == "off" {
+                return res_json(
+                    false,
+                    Some("refused"),
+                    j::o(vec![
+                        ("why", j::s("server moves are off (setting teleport)")),
+                        ("purpose", j::s(purpose)),
+                    ]),
+                );
+            }
+            let Some(c) = self.pick_cell(s, radius, down, up) else {
+                return res_json(
+                    false,
+                    Some("unreachable"),
+                    j::o(vec![("why", j::s("no standable cell near the station"))]),
+                );
+            };
+            let p0 = self.io.bot().act.body.entity.pos;
+            let (cx, cz) = (f64::from(c[0]) + 0.5, f64::from(c[2]) + 0.5);
+            let dist = crate::skills::runner::js_round(aipcore::jsmath::hypot([
+                cx - p0[0],
+                f64::from(c[1]) - p0[1],
+                cz - p0[2],
+            ]));
+            if purpose == "recover"
+                && mode == "near"
+                && (aipcore::jsmath::hypot2(cx - p0[0], cz - p0[2]) > 16.0
+                    || (f64::from(c[1]) - p0[1]).abs() > 6.0)
+            {
+                return res_json(
+                    false,
+                    Some("refused"),
+                    j::o(vec![
+                        (
+                            "why",
+                            j::s(&format!(
+                                "{} blocks is too far for a recovery move (setting teleport: near)",
+                                crate::work::js::num_str(dist)
+                            )),
+                        ),
+                        ("dist", j::n(dist)),
+                    ]),
+                );
+            }
+            let from = [
+                crate::skills::runner::js_round(p0[0]),
+                crate::skills::runner::js_round(p0[1]),
+                crate::skills::runner::js_round(p0[2]),
+            ];
+            let cmd = format!(
+                "tp {} {} {} {}",
+                self.me,
+                crate::work::js::num_str(cx),
+                c[1],
+                crate::work::js::num_str(cz)
+            );
+            if let Err(e) = self.rcon_cmd(&cmd).await {
+                return res_json(
+                    false,
+                    Some("refused"),
+                    j::o(vec![(
+                        "message",
+                        j::s(&e.chars().take(80).collect::<String>()),
+                    )]),
+                );
+            }
+            let why = if why.is_empty() { purpose } else { why };
+            self.report_move(from, c, dist, purpose, why);
+            for _ in 0..30 {
+                self.sleep_ms(100.0).await;
+                let e = self.io.bot().act.body.entity;
+                if (e.pos[0] - cx).abs() < 1.5
+                    && (e.pos[1] - f64::from(c[1])).abs() < 1.5
+                    && (e.pos[2] - cz).abs() < 1.5
+                    && e.on_ground
+                {
+                    return j::o(vec![("ok", j::b(true)), ("to", j::cell(c))]);
+                }
+            }
+            res_json(false, Some("not_confirmed"), Json::Null)
+        })
+    }
+
+    /// The RCON command's reply (awaited tick by tick: the link's thread talks to the server).
+    pub async fn rcon_cmd(&self, cmd: &str) -> Result<String, String> {
+        let Some(r) = self.rcon.as_ref() else {
+            return Err("no RCON".into());
+        };
+        let rx = r(cmd);
+        loop {
+            match rx.try_recv() {
+                Ok(v) => return v,
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.next_tick().await,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    return Err("rcon: the link is gone".into())
+                }
+            }
+        }
+    }
+
+    /// `moved({kind: 'server_tp', from, to, dist, purpose, why})`
+    fn report_move(&self, from: [f64; 3], to: [i32; 3], dist: f64, purpose: &str, why: &str) {
+        if let Some(m) = &self.moved {
+            m(j::o(vec![
+                ("kind", j::s("server_tp")),
+                (
+                    "from",
+                    j::o(vec![
+                        ("x", j::n(from[0])),
+                        ("y", j::n(from[1])),
+                        ("z", j::n(from[2])),
+                    ]),
+                ),
+                ("to", j::cell(to)),
+                ("dist", j::n(dist)),
+                ("purpose", j::s(purpose)),
+                ("why", j::s(why)),
+            ]));
+        }
+    }
+
+    /// env.js `back(o, {purpose, why})`: the server moves the bot to the standable cell nearest the place it left (its floor may be gone);
+    /// without RCON it walks (`execute move_to` with the operator's cancel).
+    pub fn back_to<'a>(&'a mut self, o: [i32; 3]) -> Step<'a, Json> {
+        self.back_for(o, "job", "back to the last good place")
+    }
+    pub fn back_for<'a>(
+        &'a mut self,
+        o: [i32; 3],
+        purpose: &'a str,
+        why: &'a str,
+    ) -> Step<'a, Json> {
+        Box::pin(async move {
+            if self.rcon.is_none() {
+                let c = self.cancel.clone();
+                return out_json(&self.execute("move_to", &j::cell(o), c, None).await);
+            }
+            let l = self.lift_to(o, 3, 3, 2, purpose, why).await;
+            if l.get("ok").bool() == Some(true) {
+                j::o(vec![("ok", j::b(true)), ("to", l.get("to").clone())])
+            } else {
+                l
+            }
+        })
+    }
+
+    /// env.js `goBack(why)`: the server puts the bot back on its feet (the last good place, or the nearest standable cell); refused
+    /// without RCON.
+    pub fn go_back<'a>(&'a mut self, why: &'a str) -> Step<'a, Json> {
+        Box::pin(async move {
+            if self.rcon.is_none() {
+                return res_json(false, Some("refused"), j::o(vec![("why", j::s("no RCON"))]));
+            }
+            let here = self.feet();
+            if let Some(g) = self.good {
+                if (here[0] - g[0]).abs() + (here[2] - g[2]).abs() + (here[1] - g[1]).abs() > 2 {
+                    return self.back_for(g, "job", why).await;
+                }
+            }
+            self.lift_to(here, 8, 2, 2, "job", why).await
+        })
+    }
+
+    /// env.js `rejoin(S, {why})`: a bot far from its job is put by the server on the cell above the station (or the last good place) when
+    /// the server says both cells there are air.
+    pub fn rejoin<'a>(&'a mut self, s: Option<[i32; 3]>, why: &'a str) -> Step<'a, Json> {
+        Box::pin(async move {
+            if self.rcon.is_none() {
+                return res_json(false, Some("refused"), j::o(vec![("why", j::s("no RCON"))]));
+            }
+            if self.work.settings.teleport == "off" {
+                return res_json(
+                    false,
+                    Some("refused"),
+                    j::o(vec![(
+                        "why",
+                        j::s("server moves are off (setting teleport)"),
+                    )]),
+                );
+            }
+            let mut tries: Vec<([i32; 3], &str)> = Vec::new();
+            if let Some(s) = s {
+                tries.push(([s[0], s[1] + 1, s[2]], "the station"));
+            }
+            if let Some(g) = self.good {
+                tries.push((g, "the last good place"));
+            }
+            let p0 = self.io.bot().act.body.entity.pos;
+            let from = [
+                crate::skills::runner::js_round(p0[0]),
+                crate::skills::runner::js_round(p0[1]),
+                crate::skills::runner::js_round(p0[2]),
+            ];
+            let dim = crate::work::world::dimensions::rcon_id(&self.dimension())
+                .unwrap_or_else(|_| "minecraft:overworld".into());
+            for (t, name) in tries {
+                let (tx, tz) = (f64::from(t[0]) + 0.5, f64::from(t[2]) + 0.5);
+                let cmd = format!(
+                    "execute in {dim} if block {} {} {} minecraft:air if block {} {} {} minecraft:air run tp {} {} {} {}",
+                    t[0],
+                    t[1],
+                    t[2],
+                    t[0],
+                    t[1] + 1,
+                    t[2],
+                    self.me,
+                    crate::work::js::num_str(tx),
+                    t[1],
+                    crate::work::js::num_str(tz)
+                );
+                let out = match self.rcon_cmd(&cmd).await {
+                    Ok(o) => o,
+                    Err(e) => {
+                        return res_json(
+                            false,
+                            Some("refused"),
+                            j::o(vec![(
+                                "message",
+                                j::s(&e.chars().take(80).collect::<String>()),
+                            )]),
+                        )
+                    }
+                };
+                if !out.to_lowercase().contains("teleported") {
+                    continue;
+                }
+                for _ in 0..40 {
+                    self.sleep_ms(100.0).await;
+                    let p = self.io.bot().act.body.entity.pos;
+                    if (p[0] - tx).abs() < 2.0
+                        && (p[1] - f64::from(t[1])).abs() < 3.0
+                        && (p[2] - tz).abs() < 2.0
+                    {
+                        let dist = crate::skills::runner::js_round(aipcore::jsmath::hypot2(
+                            f64::from(t[0]) - from[0],
+                            f64::from(t[2]) - from[2],
+                        ));
+                        self.report_move(from, t, dist, "job", &format!("{why} ({name})"));
+                        self.sleep_ms(600.0).await;
+                        return j::o(vec![
+                            ("ok", j::b(true)),
+                            ("to", j::cell(t)),
+                            ("at", j::s(name)),
+                        ]);
+                    }
+                }
+            }
             res_json(
                 false,
-                Some("refused"),
-                j::o(vec![(
-                    "why",
-                    j::s("server moves are not wired in the host"),
-                )]),
+                Some("unreachable"),
+                j::o(vec![
+                    (
+                        "why",
+                        j::s(
+                            "far from the job and the server knows no open cell to send the bot to",
+                        ),
+                    ),
+                    ("botSide", j::b(true)),
+                    ("stage", j::s("rejoin")),
+                ]),
             )
         })
     }
 
-    /// env.js `back(o)`: the server moves the bot back; without RCON it walks (`execute move_to` with the operator's cancel).
-    pub fn back_to<'a>(&'a mut self, o: [i32; 3]) -> Step<'a, Json> {
-        Box::pin(async move {
-            let c = self.cancel.clone();
-            out_json(&self.execute("move_to", &j::cell(o), c, None).await)
-        })
-    }
-
-    /// env.js `goBack(why)`: refused without RCON.
-    pub fn go_back(&mut self) -> Json {
-        res_json(false, Some("refused"), j::o(vec![("why", j::s("no RCON"))]))
+    /// discard.js `makeClear` (`env.discard(item, n, {damage})`): the items out of the game with the server's `clear`; None without RCON
+    /// or for a bot name the server would not take.
+    pub fn discard<'a>(
+        &'a mut self,
+        item: &'a str,
+        n: i64,
+        damage: Option<i64>,
+    ) -> Option<Step<'a, Json>> {
+        self.rcon.as_ref()?;
+        if !crate::host::service::rcon_link::bot_name(&self.me) {
+            return None;
+        }
+        Some(Box::pin(async move {
+            if !crate::host::service::rcon_link::bare_or_item_id(item) || !(1..=2304).contains(&n) {
+                return res_json(false, Some("invalid_args"), Json::Null);
+            }
+            if damage.is_some_and(|d| !(0..100000).contains(&d)) {
+                return res_json(false, Some("invalid_args"), Json::Null);
+            }
+            let before = self.have_n(item);
+            let id = if item.contains(':') {
+                item.to_string()
+            } else {
+                format!("minecraft:{item}")
+            };
+            let dmg = damage.map_or(String::new(), |d| format!("{{Damage:{d}}}"));
+            let cmd = format!("clear {} {id}{dmg} {n}", self.me);
+            let reply = match self.rcon_cmd(&cmd).await {
+                Ok(r) => r,
+                Err(e) => {
+                    return res_json(
+                        false,
+                        Some("refused"),
+                        j::o(vec![(
+                            "message",
+                            j::s(&e.chars().take(80).collect::<String>()),
+                        )]),
+                    )
+                }
+            };
+            let Some(m) = removed_of(&reply).filter(|m| *m >= 1) else {
+                let clean: String = strip_ansi(&reply).trim().chars().take(100).collect();
+                return res_json(false, Some("refused"), j::o(vec![("server", j::s(&clean))]));
+            };
+            for _ in 0..20 {
+                if self.have_n(item) <= before - n.min(m) as f64 {
+                    break;
+                }
+                self.sleep_ms(100.0).await;
+            }
+            j::o(vec![
+                ("ok", j::b(true)),
+                ("how", j::s("clear")),
+                ("removed", j::i(m)),
+            ])
+        }))
     }
 
     /// env.js `stepAside()`: to the nearest standable cell away from the other bots (spacing 3).
@@ -1072,7 +1407,10 @@ impl BotEnv {
         let oth = self.others();
         let free = |x: i32, z: i32| {
             !oth.iter().any(|o| {
-                (o.pos[0] - (f64::from(x) + 0.5)).hypot(o.pos[2] - (f64::from(z) + 0.5)) < 3.0
+                aipcore::jsmath::hypot2(
+                    o.pos[0] - (f64::from(x) + 0.5),
+                    o.pos[2] - (f64::from(z) + 0.5),
+                ) < 3.0
             })
         };
         let mut tried = 0;
@@ -1116,7 +1454,8 @@ impl BotEnv {
     pub fn crowded(&self) -> bool {
         let p = self.io.bot().act.body.entity.pos;
         self.others().iter().any(|o| {
-            (o.pos[0] - p[0]).hypot(o.pos[2] - p[2]) < 2.5 && (o.pos[1] - p[1]).abs() < 4.0
+            aipcore::jsmath::hypot2(o.pos[0] - p[0], o.pos[2] - p[2]) < 2.5
+                && (o.pos[1] - p[1]).abs() < 4.0
         })
     }
 
@@ -1182,8 +1521,10 @@ impl BotEnv {
                     + (here[2] - good[2]).abs()
                     + (here[1] - good[1]).abs();
                 let far_y = (here[1] - good[1]).abs() >= 3;
-                let far_xz =
-                    f64::from(here[0] - good[0]).hypot(f64::from(here[2] - good[2])) > 24.0;
+                let far_xz = aipcore::jsmath::hypot2(
+                    f64::from(here[0] - good[0]),
+                    f64::from(here[2] - good[2]),
+                ) > 24.0;
                 if dist > 2
                     && self.work.settings.experts
                     && dist <= 24
@@ -1383,9 +1724,120 @@ impl Env for BotEnv {
     }
 }
 
+impl BotEnv {
+    /// env.js `resumable(call)`: an answer `cancelled` that a reflex caused (it fired within the last minute) is asked again once the reflex
+    /// has let go, up to four calls. `routed`: through the router (`env.command`), else the instruction with the unit's cancel.
+    pub async fn resumable(&mut self, name: &str, args: Json, routed: bool) -> Outcome {
+        let mut r = Outcome::failed(Reason::Cancelled, j::o(vec![]));
+        for _ in 0..4 {
+            r = if routed {
+                self.command(name, args.clone()).await
+            } else {
+                let c = self.unit.clone();
+                self.execute(name, &args, c, None).await
+            };
+            let last = *self
+                .per_bot
+                .last_reflex
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if !(!r.ok && r.reason == Some(Reason::Cancelled))
+                || self.unit.is_set()
+                || self.now() - last >= 60000.0
+            {
+                return r;
+            }
+            for _ in 0..300 {
+                if !self.rules.preempted() {
+                    break;
+                }
+                self.sleep_ms(100.0).await;
+            }
+        }
+        r
+    }
+}
+
+/// env.js `obtain`'s deps (src/stack/obtain.js over the work env): every instruction through the router and resumed after a reflex, gather
+/// with the planner's reach, the survey and the nearest ore from gather.js.
+impl crate::stack::explore::Goals for BotEnv {
+    fn command<'a>(&'a mut self, name: &'a str, args: Json) -> Step<'a, Outcome> {
+        Box::pin(async move { self.resumable(name, args, true).await })
+    }
+    fn gather<'a>(
+        &'a mut self,
+        target: &'a str,
+        count: i64,
+        radius: i64,
+    ) -> Option<Step<'a, Outcome>> {
+        Some(Box::pin(async move {
+            let r = crate::work::jobs::gather::gather(
+                self,
+                target,
+                count,
+                radius,
+                crate::work::jobs::gather::Via::Obtain,
+            )
+            .await;
+            outcome_of(&r)
+        }))
+    }
+    fn survey(&mut self, target: &str, radius: i64) -> Option<i64> {
+        crate::work::jobs::gather::survey(self, target, radius)
+            .get("total")
+            .int()
+    }
+    fn workable<'a>(&'a mut self, target: &'a str, radius: i64) -> Step<'a, Option<i64>> {
+        Box::pin(async move {
+            let spec = {
+                let b = self.io.bot();
+                crate::work::jobs::gather::resolve(&b.kit.reg, target)
+            };
+            let Some(spec) = spec else {
+                return Some(0);
+            };
+            let all = crate::work::jobs::gather::find(self, &spec, radius, &[]);
+            let reach = crate::work::jobs::gather::reach_of(self);
+            Some(crate::work::jobs::gather::workable(self, &all, Some(&reach)).len() as i64)
+        })
+    }
+    fn nearest_ore<'a>(
+        &'a mut self,
+        item: &'a str,
+        radius: i64,
+    ) -> Option<Step<'a, Option<[i32; 3]>>> {
+        Some(Box::pin(async move {
+            let spec = {
+                let b = self.io.bot();
+                crate::work::jobs::gather::resolve(&b.kit.reg, item)
+            }?;
+            let mut c: Vec<_> = crate::work::jobs::gather::find(self, &spec, radius, &[])
+                .into_iter()
+                .filter(|q| !q.wet)
+                .collect();
+            c.sort_by(|a, b| {
+                a.dist
+                    .partial_cmp(&b.dist)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            c.first().map(|q| q.c)
+        }))
+    }
+    fn say(&mut self, msg: &str) {
+        println!("[obtain] {} {msg}", self.me);
+    }
+    fn can_survey(&self) -> bool {
+        true
+    }
+}
+
 impl Deps for BotEnv {
     fn io(&self) -> &Arc<Io> {
         &self.io
+    }
+    /// env.js `obtain(item, n)`: the goal layer (the router asks it when `place` has no item)
+    fn obtain<'a>(&'a mut self, item: &'a str, count: i64) -> Option<Step<'a, Outcome>> {
+        Some(crate::stack::obtain::obtain(self, item, count, 0))
     }
     fn rules(&self) -> &Arc<Rules> {
         &self.rules
@@ -1446,7 +1898,23 @@ impl Deps for BotEnv {
                 }
                 _ => self.expert_escape(None).await,
             };
-            // (travel.js digOut, the staircase after a failed escape: not ported)
+            if r.get("ok").bool() == Some(true) {
+                return outcome_of(&r);
+            }
+            // a staircase dug up out of the hole (travel.js digOut); under a ceiling toward the target
+            let h = self.feet();
+            let (to, to_y) = match (ceiling, target) {
+                (true, Some(t)) => (t, Some(t[1])),
+                _ => ([h[0] + 40, h[1], h[2]], None),
+            };
+            let d = super::travel::dig_out(self, to, to_y, 60, ceiling).await;
+            let steps = d.get("steps").num().unwrap_or(0.0);
+            if d.get("ok").bool() == Some(true) && steps > 0.0 {
+                return outcome_of(&j::o(vec![
+                    ("ok", j::b(true)),
+                    ("detail", j::o(vec![("dugOut", j::n(steps))])),
+                ]));
+            }
             outcome_of(&r)
         }))
     }
@@ -1606,14 +2074,16 @@ impl ScriptEnv for BotEnv {
             Res::of(&super::upkeep::maintain(self, &p).await)
         })
     }
-    fn gather<'a>(
-        &'a mut self,
-        _target: &'a str,
-        _count: i64,
-        _radius: i64,
-    ) -> Option<Step<'a, Res>> {
-        // jobs/gather.js is not ported: "no gathering here"
-        None
+    fn gather<'a>(&'a mut self, target: &'a str, count: i64, radius: i64) -> Option<Step<'a, Res>> {
+        // env.js `gather`: the router for its commands when the setting stackJobs is on, else the instruction straight
+        let via = if self.work.settings.stack_jobs {
+            crate::work::jobs::gather::Via::Command
+        } else {
+            crate::work::jobs::gather::Via::Raw
+        };
+        Some(Box::pin(async move {
+            Res::of(&crate::work::jobs::gather::gather(self, target, count, radius, via).await)
+        }))
     }
     fn leave_pit<'a>(&'a mut self) -> Option<Step<'a, Res>> {
         // exit.js is not ported; a host script has no pit's box ("not in a pit job")
@@ -1663,5 +2133,59 @@ impl ScriptEnv for BotEnv {
     }
     fn cancelled(&self) -> bool {
         self.cancel.is_set()
+    }
+}
+
+/// discard.js `/Removed (\d+)/i`: the count the server's `clear` reply names.
+fn removed_of(reply: &str) -> Option<i64> {
+    let low = reply.to_ascii_lowercase();
+    let i = low.find("removed ")?;
+    let n: String = low[i + 8..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    n.parse().ok()
+}
+
+/// The reply text without ANSI colour codes (discard.js `reply.replace(/\x1b\[[0-9;]*m/g, '')`).
+pub(crate) fn strip_ansi(s: &str) -> String {
+    let b: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == '\u{1b}' && b.get(i + 1) == Some(&'[') {
+            let mut k = i + 2;
+            while k < b.len() && (b[k].is_ascii_digit() || b[k] == ';') {
+                k += 1;
+            }
+            if b.get(k) == Some(&'m') {
+                i = k + 1;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clear_reply_as_discard_js_reads_it() {
+        assert_eq!(removed_of("Removed 3 item(s) from player Pit1"), Some(3));
+        assert_eq!(removed_of("\u{1b}[0mremoved 12 items"), Some(12));
+        assert_eq!(removed_of("No items were found on player Pit1"), None);
+        assert_eq!(
+            strip_ansi("\u{1b}[31mNo items\u{1b}[0m found"),
+            "No items found"
+        );
+        assert_eq!(
+            strip_ansi("a\u{1b}[xb"),
+            "a\u{1b}[xb",
+            "not a colour code: kept"
+        );
     }
 }

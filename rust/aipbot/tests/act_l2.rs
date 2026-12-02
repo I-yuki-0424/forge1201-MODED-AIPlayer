@@ -811,8 +811,37 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
     let (mut integ, mut integ_t) = (0.0f64, 0.0f64);
     let mut offset: Option<f64> = None;
     let mut first = true;
-    for ev in corpus::Reader::open(path)? {
-        let ev = ev?;
+    let mut rd = corpus::Reader::open(path)?;
+    // events read ahead (an input inside the tick's listeners is known by the update's packet that follows it: `resolve_update`)
+    let mut ahead: std::collections::VecDeque<Event> = std::collections::VecDeque::new();
+    loop {
+        let ev = match ahead.pop_front() {
+            Some(e) => e,
+            None => match rd.next() {
+                Some(e) => e?,
+                None => break,
+            },
+        };
+        let is_input = |e: &Event| matches!(e, Event::Other { kind, .. } if matches!(kind.as_str(), "ctl" | "look" | "call"));
+        let mut next_movement = false;
+        if rp.pending_update.is_some() && rp.f3 && is_input(&ev) {
+            let mut i = 0;
+            loop {
+                if i == ahead.len() {
+                    match rd.next() {
+                        Some(e) => ahead.push_back(e?),
+                        None => break,
+                    }
+                }
+                let Some(e) = ahead.get(i) else { break };
+                if is_input(e) || aipbot::rec::follow::info_only(e) {
+                    i += 1;
+                    continue;
+                }
+                next_movement = matches!(e, Event::Out(p) if p.state == "play" && group(&p.name, Some(&p.obj), rp.f3) == Some("movement"));
+                break;
+            }
+        }
         let t = match &ev {
             Event::In(p) | Event::Out(p) | Event::Bad(p) => p.t,
             Event::Tick(t) => t.t,
@@ -834,7 +863,7 @@ fn replay(path: &Path, s: &Shared) -> Result<Report, String> {
             now: offset.map_or(0.0, |o| o + integ),
             wall: rp.t0 + t,
         };
-        resolve_update(&mut rp, &ev);
+        resolve_update(&mut rp, &ev, next_movement);
         match ev {
             Event::Hello(h) => {
                 rp.r.format = h.format;
@@ -1073,7 +1102,10 @@ fn tick(
 /// updatePosition. The update of a tick waits: an input event (ctl, look, call) or a body packet of another group goes before it while the
 /// update has a packet to send (that packet then follows in the recording), otherwise the update runs first; any other event runs it
 /// (the same rule as rust/aipbot/src/rec/follow.rs).
-fn resolve_update(rp: &mut Replay, ev: &Event) {
+/// `next_movement`: the first event after this input (and the inputs right after it) is a movement packet: the tick's update, which
+/// then ran after the input (a synchronous `physicsTick` listener's forced look makes the update send a `look`: corpus-1202-0921-move_a
+/// MvS8 k 4752); otherwise an input with nothing for the update to send ran after it.
+fn resolve_update(rp: &mut Replay, ev: &Event, next_movement: bool) {
     let Some(c) = rp.pending_update else { return };
     // the connection ended inside the tick (a listener quit): updatePosition writes to a closed client, nothing is sent
     if matches!(ev, Event::Other { kind, .. } if kind == "end") {
@@ -1089,7 +1121,7 @@ fn resolve_update(rp: &mut Replay, ev: &Event) {
             let mut b = rp.body.clone();
             let mut o = Vec::new();
             b.tick_update(&c, &mut o);
-            !o.is_empty()
+            !o.is_empty() || next_movement
         }
         Event::Out(p) => {
             p.state == "play"

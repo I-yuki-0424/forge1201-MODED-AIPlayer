@@ -6,13 +6,18 @@
 //! the preempt flag), and the env ([`env::WorkEnv`]).
 
 pub mod abyss;
+pub mod bed;
 pub mod bridge;
 pub mod climb;
+pub mod drops;
 pub mod env;
 pub mod escape;
 pub mod force;
+pub mod guard;
 pub mod janitor;
+pub mod journey;
 pub mod l4;
+pub mod l4_reflex;
 pub mod l4_work;
 pub mod moves;
 pub mod problems;
@@ -21,8 +26,11 @@ pub mod reach;
 pub mod reflex;
 pub mod route;
 pub mod script;
+pub mod travel;
 pub mod upkeep;
 pub mod v8sort;
+pub mod watch;
+pub mod worker;
 
 use crate::bot::Bot;
 use crate::work::tempblocks::TempBlocks;
