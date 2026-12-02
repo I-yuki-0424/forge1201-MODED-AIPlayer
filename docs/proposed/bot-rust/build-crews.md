@@ -117,3 +117,62 @@ reach that a load would lose: the recordings check it).
 one), and the claim's stance loop evaluated it before the `blocked` tests the JS's `||` runs first (an expired mark was dropped even for a
 blocked stance); machine.js keeps each machine's open-cells answer on the TARGET for 5 s, which the job's readiness reads: the dump carries it
 (`machineCache`) and the loader sets it (`Machine::set_cache`).
+
+**Measured (2026-12-02):** recordings `corpus-pending/crews2` (recorder 5108a0da; README.txt there): corpus-1202-1845-build_t (test world 6, plan
+seed, 1/1 PASS, 26 claim + 17 claimNext records) and corpus-1202-1845-ironfarm (test world 5, 8 bots, LIMIT_MIN 20, CREW_FIRST 30 / EVERY 25 /
+MAX 120: 113 claim + 37 claimNext records, 262 MB). **L4: claim 139 / 139 exact, claimNext 54 / 54 exact** (after the three fixes above and the
+lazy `fits` of the untemp descent: the claim read `view.fits` over the seed once per seed, the JS only inside its two untemp conditions; no answer
+changed, the reads did). Negative control: the no-stance cool 6000 -> 6001 ms gives claim 25 / 26 on build_t. The first build_t recording
+(corpus-pending/crews2-old, before `machineCache` and the clock sites) is kept but not counted.
+
+**Not covered by an L4 yet: the driving parts** (the mover's inputs, supply trips, the hand-over). They act on the bot through packets over many
+ticks with the shared job state changing under them; an exact replay needs the job's answers to the drive taped as the claims' seams are (every
+job call a drive makes, in its bot's file) and the bot replayed by rec::follow under it. Not done in this part.
+
+## 8. The A/Bs (2026-12-02, fabric 1.21.1)
+
+The pit phase in the host is the interim glue of `host/service/construct_pit.rs` (the pit part's HostPitWork replaces it when it merges): the
+worker's heartbeat pulsed from its polls, no recovery scripts, no unit-event notes.
+
+**build_t, plan seed 1910909542698516191 (sorter cell, 2 bots, LIMIT_MIN 15, SEED_SITE 1):**
+
+| Where | JS (BOT_RUNTIME=js) | Rust (BOT_RUNTIME=rust) |
+| :-- | :-- | :-- |
+| Real test world 6 (x1, a new world of the seed per run) | 4 / 4 PASS (173-206 s wall; before the reads change 2 / 2, after 2 / 2) | **3 / 3 PASS** (153 s without the pit phase; 198 / 183 s with it; 0 wrong cells, 0 temporary blocks left) |
+| Simulator (x20; JS on front.js, Rust on `aipbot sim serve`, follow pace) | 9 / 9 PASS before, 9 / 9 after (+ 1 traced) | **0 / 6 PASS with the pit phase** (1-2 wrong cells: the comparator at 29,89,28, the wire at 30,89,28; 0 / 5 without it); 2 / 2 PASS when slowed by tracing (SIM_TRACE=1 or BUILD_TRACE=1) |
+
+The simulator verdict differs. Both runtimes get `got minecraft:air` for placements of these two cells on the simulator (the JS 6-12 failed
+placements a run, recovering; BUILD_TRACE shows the same stations failing in both); the Rust drive, faster per game tick, uses up the 8 tries
+of a cell and parks it ("after 8 tries: got minecraft:air", then "no stance reaches it"), the JS gets through between its slower tries. On the
+real server the same placements succeed for both. The claims are equal (L4); the difference is in how fast the drive retries against the
+simulator's answer to those clicks. Not resolved: the simulator's placement of a comparator / wire against a barrel and under leaves (tools/sim, the
+Rust front end) and the drive's retry pace are both candidates.
+
+**The 8-bot iron farm on the simulator** (iron-farm-34, seed -4836043745211547969, SITE_BOX=14,76,8, LIMIT_MIN 20 + WRAP_MIN 2, one CPU per
+container, 2 runs each; `out/crew087/if-js-*`, `if-rp-*`):
+
+| | JS 1 | JS 2 | Rust 1 | Rust 2 |
+| :-- | --: | --: | --: | --: |
+| pit phase (2 448 units) | done after 887 s | done after 926 s | 1 860 done at minute 19 | 2 127 done at minute 19 |
+| stage at minute 19 | place | place | prepare (pit) | prepare (pit) |
+| blocks placed by minute 19 | 286 | 237 | 0 | 0 |
+| place tasks left at minute 19 | 7 296 | 7 368 | 7 609 | 7 609 |
+| wrong cells at the end | 8 871 | 8 999 | 11 853 | 11 864 |
+| wall s (whole test: setup, two judges of 138 240 cells, the build) | 366 | 348 | 830 | 824 |
+| container CPU s (harness + bots) | 329 | 311 | 196 | 193 |
+| container peak MB | 562 | 621 | 261 | 282 |
+| the Rust host alone (its last line): RSS MB / CPU s | | | 175 / 109 | 188 / 108 |
+
+Not equal: the Rust crews' pit phase clears ~0.6-0.7 of the JS's units per game minute (JS run-to-run spread: 887 / 926 s for the whole pit),
+so no block is placed in the 20 minutes and the wrong cells are the unbuilt site's. CPU (1.6x less) and memory (2.1x less) are lower for the
+whole container; the wall time is longer because every RCON command of the harness's two judges is a TCP round trip answered between simulator
+ticks (`sim_rcon.rs`), where front.js answers in process. Open (section 9).
+
+## 9. Open (current)
+
+- **The iron farm's pit throughput** under the Rust host (section 8): to compare with the pit part's HostPitWork once it merges (its heartbeat
+  through the brain's pulse, the unit's stop, the tool scripts) before looking at the units themselves (the pit part's L3 / L4).
+- **build_t on the simulator** (section 8): the comparator / wire placements the simulator refuses, and the drive's retry pace against them.
+- **Driving parts' L4** (section 7).
+- `wrong_dimension` drive ends are not resumed (JS: through a tagged gate after 2 s); the host's `leftover` gives whyNot for parked tasks only.
+- The crews2 recordings move into the shared corpus with this branch (BOT-RUST-v1 section 8).
