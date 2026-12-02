@@ -566,6 +566,7 @@ fn cmds(
                 args: args[k].clone(),
                 routed: true,
                 cancel: Cancel(Arc::new(AtomicBool::new(false))),
+                kind: crate::host::service::brain::Kind::Instr,
             });
         }
         let mut res: Vec<Option<(bool, String)>> = vec![None; ctls.len()];

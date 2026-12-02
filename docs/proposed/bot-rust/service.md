@@ -54,10 +54,12 @@ protocol client; the tests do). "rust" = what remote.js does today.
 | `restore()` | web/main.js | async | the host's `restore` (once, before any bot) |
 | `stop()` | everything (lib.js wraps it three times) | async | `stop` on the host, then the child is waited for (killed after 8 s) |
 | `_moved(name, m)` (wrapped by lib.js `countMoves`) | lib.js | sync | defined; the host makes no server moves (no RCON in the host) |
-| `envFactory(bot, cancel)`, `_envFor`, `_command`, `_pitPolicy`, `_jobView`, `_actView`, `_buildFrom` | tags.js, mine_b, place_b, place_c, smoke | sync | **501 not ported** (the work bot) |
+| `envFactory(bot, cancel)` | tags.js (`scriptLib.runScript(.., env)`) | sync, the work env | an env whose scripts run in the host: script.js `runScript` hands a script to `env.runRemote` (one line in script.js), which sends `run_script` with the env's `sites` and `policy` as plain data and resolves with the `script` event; a set `cancel.cancelled` sends `cancel` once. Its other members (exec, run, travel, ...) throw 501 (they run in the host) |
+| `_pitPolicy(depot)` | tags.js | sync | the same pure janitor.pitPolicy over the mirror's sites and settings |
+| `_envFor`, `_command`, `_jobView`, `_actView`, `_buildFrom` | mine_b, place_b, place_c, smoke | sync | **501 not ported** (jobs) |
 | `jobs` (Map), `createPit`, `createConstruct`, `createBuild*`, `createLayout`, `previewLayout`, `startJob`, `pauseJob`, `cancelJob`, `wrapJob`, `deleteJob`, `repairJob`, `jobDetail`, `assign`, `unassign*`, `botsInRange`, `supply`, `syncPlacements`, `stageMaterials`, `material*`, `litematicPreview` | routes/jobs.js, mine_b, place_b/c, build_t | sync | `jobs` empty; the rest **501** |
 | `runScript`, `startRoutine`, `leavePit`, `kitBot`, `resumeBot`, `inventory`, `moveStack`, `moveAllStacks`, `map*`, `enderStorage`, `players`, `surface`, `survey`, `containersNear`, `nearbyEntities`, structures (`listStructures` ...), scripts (`listScripts` ...), `checkRange`, `dimensionsList`, `rcon` | routes | mostly sync | **501** |
-| `blockAt(x, y, z)` | (new) | — | async: the block name from the host's world store, null when no bot has the chunk |
+| `blockAt(x, y, z, {dim?, bot?})`, `blocks(box, {dim?, bot?})` (region.js `readRegion(svc, box)` in slabs) | the T26 tests' world reads (test-reads.md) | async | the host's world store: `block_at` (a name or null) and `blocks` (`{palette, runs}`, at most region.js MAX_CELLS cells); scope `dim`: only bots in that dimension, `bot`: only that bot's world (a bot that does not have the chunk: null); the JS service answers the same shapes from its bots (library.js) |
 
 ### 2.2 Bot records and bot objects (what callers read deep)
 
@@ -67,6 +69,7 @@ protocol client; the tests do). "rust" = what remote.js does today.
 | `rec.cmd.{id, name, args, status, started, result, progress}`, `rec.cmd.cancel.cancelled = true` | lib.js `command` (polls status every second, cancels on timeout), harness_feed | from views and `cmd` events; the `cancelled` setter sends `cancel {name, id}` once |
 | `rec.bot.entity.position` (Vec3; `.floored()`, `.offset()`), `entity.onGround`, `velocity`, `yaw`, `pitch` | smoke, mine_b, place_c, build_t, move_b | snapshot; a new Vec3 per snapshot, so a held reference keeps its values as with prismarine-physics |
 | `rec.bot.health, food, isAlive, game.{dimension, gameMode, minY, height}, time.age` | lib.js `budget`, place_c, build_t | snapshot |
+| `rec.bot.spawnPoint` (Vec3) | mine_b, build_t (their start column) | snapshot (`spawnPoint` of the raw view: the spawn_position packet, 0 0 0 before it, as mineflayer) |
 | `rec.bot.inventory.items(), slots, emptySlotCount()`, `heldItem`, `quickBarSlot`, items' `name, count, durabilityUsed, maxDurability` | views, scripts | snapshot (slot order as prismarine-windows) |
 | `rec.bot.registry` | container_b | prismarine-registry of `MC_VERSION` (static data, built lazily) |
 | `rec.bot.on('death')`, `on('spawn')`, `on('end')` | lib.js `countDeaths`, mine_b | emitted from the snapshots (deaths counted by the host's brain) |
@@ -92,7 +95,7 @@ Transport: JSON lines over a **unix socket** (decision in section 4). Every line
 - Every request gets exactly one answer, in order: `{"id":N,"ok":true,"r":…}` or `{"id":N,"ok":false,"err":{"code","msg","status"}}`. A line that is not a
   request (not JSON, no valid id) is answered with id 0; the connection stays. A line over 64 KiB closes that connection.
 - Error codes (closed): `bad_request` 400, `invalid` 400, `not_found` 404, `conflict` 409, `not_ported` 501, `unavailable` 503, `version` 400, `internal` 500.
-- Events (no id): `views {t, bots: [{view, raw}]}` (changed bots only; `view` = bots.js `_botView` shape, `raw` = the mirror's snapshot), `cmd {name, cmd, ticks}`
+- Events (no id): `script {name, id, result}` (a script ended), `views {t, bots: [{view, raw}]}` (changed bots only; `view` = bots.js `_botView` shape, `raw` = the mirror's snapshot), `cmd {name, cmd, ticks}`
   (a command ended), `note {t, level, msg}`, `settings` (the whole object), `sites` (the list), `removed {name}`.
 
 Methods (closed, `proto::METHODS`); every argument object has a closed key list and typed values (`proto.rs`):
@@ -110,8 +113,9 @@ Methods (closed, `proto::METHODS`); every argument object has a closed key list 
 | `list_sites` / `add_site {site}` / `remove_site {name}` | `site`: the closed site keys, short strings, coordinates in range; `Sites::add` checks the rest | listSites' shape / the site / `{ok}` |
 | `temps` | `by?`, `area? {x0..z1}` | `{size, converted, list}` (at most 20 000 rows) |
 | `temps_sample` | `dt?` (0..60) | `over` |
+| `run_script` | `name`, `script` (an object script.js `validate` accepts, at most 16 KiB), `policy?` (janitor.pitPolicy's 14 keys only, 4 KiB), `sites?` (`{reach, list}`: at most 256 sites of the closed site keys) | `{id}` at once (`conflict` when the bot is offline or busy, `not_found`, `invalid`); the outcome comes as the event `script {name, id, result}` (`result` = runScript's `{ok, ended, steps, log, reason?, detail?}`); `cancel {name, id}` stops it |
 | `notes {n?}`, `problems`, `block_at {x, y, z}`, `metrics`, `save`, `stop` | | log tail; `{list}`; name or null; `{rssKb, cpuS, clients, bots, ticks, passes, late}`; `{ok}`; `{ok}` then the host exits |
-| the 15 job / work-bot methods (`create_pit` … `kit_bot`) | not checked | `not_ported`, naming the JS module the port replaces and where it plugs in on the host |
+| the 14 job / work-bot methods (`create_pit` … `kit_bot`, without `run_script`) | not checked | `not_ported`, naming the JS module the port replaces and where it plugs in on the host |
 
 ## 4. Transport decision: a unix socket, not TCP
 
@@ -143,18 +147,25 @@ reconnects, finished commands, view events, the delayed save), one connect threa
   `stack::router::run` (unless `rawCommands`), the others straight to `skills::execute`. The brain starts the task after the pass's position update,
   gives it `physics_tick` when the bot's physics stepped, resumes it every pass with the turns it asks for (`run_turns(64)`), and reports the
   `Outcome`; the service stores `rec.cmd.result` in the JS shape (`{ok, reason, detail: JSON cut to 240, ms}`) and the history (12).
-- **Interim deviations** (until the work bot is ported): the operator's `move_to` is the action layer's `move_to` (JS: `env.climb` / `env.travel`);
-  `deposit` / `withdraw` go without the container lines (`bot/queue.js` Gates); `HostDeps::travel` walks a target with y by `move_to` and refuses one
-  without y (JS: NAV legs and the movement expert, `rust/aipbot/src/nav`, `experts`, being ported). Reflexes, the fall guard of the build, the
-  physicsTick-gap warning, display, glow, the brain trace are not in the host.
-- **Where the rest plugs in**: a job's unit is a second kind of `brain::Order` on the same `SvcBrain` (the worker loop of bot/worker.js); the job
-  registry and the crew ledger live in a `service::jobs` module beside `Inner.jobs` (today the kept JSON); `proto::NOT_PORTED` names each method's
-  JS module; `HostDeps::travel` / `escape` / `obtain` take nav / experts / the goal layer.
+- **The work layer** (work-bot.md section 7): every served bot's brain has a `WorkCtx` (the service's `Work`: the lines at containers
+  `queue::Gates` with index.js's limits and `_slotsFor`, the shared `Misses`, the other bots' positions, the settings experts / navigator /
+  stackJobs / teleport / chestSlots; the bot's `PerBot` stations). An order is a `brain::Kind`: `Instr` (the router's commands run over the work env
+  `BotEnv`: its `travel` is NAV, `escape` the walker to the surface, `night` nav's shelter, as env.js `command`), `Op` (commands.js `_exec`: the
+  operator's `move_to` walks in legs beyond 56 blocks and climbs (moves.js `climbTo`), `deposit` / `withdraw` at a cell through the container's
+  line, `build_bridge`, `surface`), `Script` (`run_script`). `HostDeps` (the plain router) stays only for a brain without the work layer (the
+  `aipbot sim run` scenarios).
+- **Not in the host yet**: RCON (`lift`, `rejoin`, `goBack`, `back`, `discard`'s clear answer as env.js without RCON: refused / walk), reflexes (pure
+  parts ported, the watcher not), the guard, the fall guard of the build, the physicsTick-gap warning, display, glow, the brain trace.
+- **Where the rest plugs in**: a job's unit is one more `brain::Kind` on the same `SvcBrain` over the same `BotEnv` (`within`, `job_dim`,
+  `policy`, `box_` set from the job; `Work::worker` for the guard and the drowning check); the job registry and the crew ledger live in a
+  `service::jobs` module beside `Inner.jobs` (today the kept JSON); `proto::NOT_PORTED` names each method's JS module.
 
 ## 6. Not ported (answered `not_ported` / 501, by design of this stage)
 
-Jobs (pit, construct, build, layout, gather, crew), scripts and routines, the work bot's env (`envFactory`: travel, climb, bridge, leave pit, janitor),
-operator RCON helpers, structures, maps, inventories pages, the problem log, the bot object's world reads (`blockAt`, `blockUpdate`). Consequence for
+Jobs (pit, construct, build, layout, gather, crew), routines (`startRoutine`, runLoop), the stored-script API (`runScript(name)`, `listScripts` ...),
+`leave_pit`, the operator's meta commands other than move_to / deposit / withdraw / build_bridge / surface (journey, obtain, gather, bridge,
+break_bedrock, trade, come, set_spawn, expert_*), operator RCON helpers, structures, maps, inventories pages, the problem log, the bot object's
+world reads (`bot.blockAt`, `blockUpdate`: the tests read through `svc.blockAt` / `svc.blocks` or RCON, test-reads.md). Consequence for
 the T26 tests: of the nine CI tests only those that use nothing but `addBot` / `runCommand` / RCON run on `rust` today (none of the nine: move_a reads
 `blockUpdate` and scans blocks through the bot; tags runs a work script through `envFactory`; the others create jobs). `scripts/bot/service_e2e.js` is
 the test that does.
@@ -208,6 +219,12 @@ the test that does.
 **Not the same verdict.** tags is free of jobs but not of the work bot: its trials are work-layer scripts (`scriptLib.runScript` with the work env:
 `take_tool`, `take` with reach / approach, `put_away` = the janitor). These are not this part's (the work-bot port is). The same A/B is the
 acceptance check of that port. The job-free seam itself is shown equal by service_e2e (9/9 on both runtimes).
+
+**After the work-bot port (2026-12-02, branch of the work-bot agent):** the same A/B, `scripts/t26/run.sh N ../ci/tags.js BOT_RUNTIME=rust|js
+LIMIT_MIN=6 REPLAY=0`, NEW worlds of seed 1082013240725284109 (test worlds 1 and 2, in parallel, 09:3x JST): **rust 2/2, js 2/2**, the same server
+findings and the same script logs (supply: pickaxe from ci-tools, 16 torches from ci-free, decoy untouched; storage: raw iron + coal in ore, gravel
+in trash, torches + pearls in any, nothing left). Logs: /mnt/data/forgeaip-play/t26/out/tags-real-rust.log, tags-real-js.log. In the simulator
+(work-bot.md section 2.5): tags rust 2/2 = js 2/2, container_b rust PASS.
 
 ## 10. Open
 

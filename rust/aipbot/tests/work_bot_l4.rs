@@ -12,6 +12,7 @@ use aipbot::rec::corpus;
 use aipbot::rec::follow::{l4, Actor};
 use aipbot::skills::options::{NoSite, Rules};
 use aipbot::work::bot::l4::{is_move, prescan, MoveActor};
+use aipbot::work::bot::l4_work::{self, is_work, WorkActor};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -86,7 +87,9 @@ fn work_moves_l4_on_the_corpus() {
                 let next = queue.lock().ok().and_then(|mut q| q.pop_front());
                 let Some(file) = next else { break };
                 let r = prescan(&file).and_then(|p| {
-                    if !(5..=aipbot::rec::corpus::FORMAT).contains(&p.format) || p.moves.is_empty()
+                    let pw = l4_work::prescan(&file)?;
+                    if !(5..=aipbot::rec::corpus::FORMAT).contains(&p.format)
+                        || (p.moves.is_empty() && pw.cmds.is_empty())
                     {
                         return Ok(None);
                     }
@@ -94,7 +97,16 @@ fn work_moves_l4_on_the_corpus() {
                     base.opts.plan_nodes = plan_nodes(&file.display().to_string());
                     let only = only.clone();
                     let r = l4(&file, &kit, &|c| {
-                        if !is_move(c) || (!only.is_empty() && !only.contains(&c.name)) {
+                        if !only.is_empty() && !only.contains(&c.name) {
+                            return None;
+                        }
+                        if is_work(c) {
+                            let k = pw.cmds.get(&c.id).cloned().unwrap_or_default();
+                            return Some(
+                                Box::new(WorkActor::new(base.clone(), k)) as Box<dyn Actor>
+                            );
+                        }
+                        if !is_move(c) {
                             return None;
                         }
                         let k = p.moves.get(&c.id).cloned().unwrap_or_default();
@@ -181,7 +193,10 @@ fn work_moves_l4_on_the_corpus() {
     for a in &all {
         let _ = writeln!(text, "  {a}");
     }
-    let _ = writeln!(text, "L4 work moves: {exact} of {total} moves exact");
+    let _ = writeln!(
+        text,
+        "L4 work moves and work commands: {exact} of {total} exact"
+    );
     eprintln!("{text}");
     if let Ok(p) = std::env::var("AIPBOT_L4_REPORT") {
         let _ = std::fs::write(p, &text);

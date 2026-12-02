@@ -14,6 +14,8 @@ use crate::skills::options::{dim_of, Site, Temp};
 use crate::skills::runner::{j, Cancel, Outcome, Reason};
 use crate::skills::{self, ExecOpts, Rules};
 use crate::stack::router::{self, Deps, Step, Travel};
+use crate::work::bot::env::{BotEnv, PerBot, Work};
+use crate::work::bot::Pack;
 use crate::work::shared::{read, write, WorkShared};
 use crate::work::temps::{clean_near, AddSpec};
 use crate::world::World;
@@ -32,7 +34,159 @@ pub struct Order {
     /// through the router (src/stack, router.js ROUTED) or straight to the instruction
     pub routed: bool,
     pub cancel: Cancel,
+    pub kind: Kind,
 }
+
+/// What an order runs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    /// an action-layer instruction (through the router when `routed`: over the work env when the brain has the work layer)
+    Instr,
+    /// an operator command the work env carries out (commands.js `_exec`: move_to by climb / travel, deposit / withdraw through the
+    /// container's line, build_bridge, surface)
+    Op,
+    /// a work-layer script (script.js `runScript` over env.js `botEnv`): its result is the script's outcome, in the detail
+    Script {
+        script: Json,
+        policy: Option<Json>,
+        sites: Option<Json>,
+    },
+}
+
+/// The work layer of a served bot's brain: what env.js `botEnv` is given by the service (shared by the bots of the host), and what the
+/// bot keeps across its envs. Where the jobs plug in: a job's unit is one more [`Kind`] run over the same env (worker.js), with
+/// `BotEnv::within` / `job_dim` / `policy` set from the job.
+#[derive(Clone)]
+pub struct WorkCtx {
+    pub work: Arc<Mutex<Work>>,
+    pub ws: Arc<WorkShared>,
+    pub per_bot: PerBot,
+}
+
+impl WorkCtx {
+    /// A work env over `io` with the service's current settings, the operator's temporary blocks, the given cancel.
+    pub fn env(&self, io: Arc<Io>, rules: Arc<Rules>, cancel: Cancel) -> BotEnv {
+        let pack = Pack {
+            temp_blocks: read(&self.ws.temp_blocks).clone(),
+            reserve: Vec::new(),
+        };
+        let work = lock(&self.work).clone();
+        BotEnv::new(io, rules, pack, cancel, work, self.per_bot.clone())
+    }
+}
+
+/// commands.js `_exec` for the operator commands the work env carries out ([`Kind::Op`]).
+pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
+    match name {
+        "move_to" => {
+            let Some(t) = crate::work::bot::env::cell_of(args) else {
+                return crate::work::bot::env::out_json(
+                    &env.execute("move_to", args, env.cancel.clone(), None).await,
+                );
+            };
+            let h = env.feet();
+            if f64::from(h[0] - t[0]).hypot(f64::from(h[2] - t[2])) > TRAVEL_FAR {
+                let r = env
+                    .travel(
+                        crate::nav::go::Target::cell(t),
+                        crate::nav::go::GoOpts::default(),
+                    )
+                    .await;
+                if r.get("ok").bool() == Some(true) {
+                    return j::o(vec![
+                        ("ok", j::b(true)),
+                        (
+                            "detail",
+                            j::o(vec![
+                                ("how", j::s("legs")),
+                                ("legs", r.get("legs").clone()),
+                                ("walked", r.get("walked").clone()),
+                            ]),
+                        ),
+                    ]);
+                }
+                if r.get("detail").get("stage").str() != Some("last step") {
+                    return r;
+                }
+            }
+            let r = crate::work::bot::climb::climb_to(env, t).await;
+            if r.get("ok").bool() == Some(true) {
+                return j::o(vec![
+                    ("ok", j::b(true)),
+                    (
+                        "detail",
+                        j::o(vec![
+                            ("how", r.get("how").clone()),
+                            ("levels", r.get("levels").clone()),
+                        ]),
+                    ),
+                ]);
+            }
+            r
+        }
+        "deposit" | "withdraw" => {
+            let o = env.exec_o(name, args.clone(), false, None, None).await;
+            crate::work::bot::env::out_json(&o)
+        }
+        "build_bridge" => {
+            let h = env.feet();
+            let d = match args.get("dir").str() {
+                Some("east") => [1, 0],
+                Some("west") => [-1, 0],
+                Some("south") => [0, 1],
+                Some("north") => [0, -1],
+                _ => {
+                    return crate::work::bot::env::res_json(
+                        false,
+                        Some("invalid_args"),
+                        j::o(vec![("why", j::s("dir: east, west, south or north"))]),
+                    )
+                }
+            };
+            let n = args
+                .get("length")
+                .int()
+                .filter(|n| *n != 0)
+                .unwrap_or(30)
+                .clamp(1, 256) as i32;
+            let cells: Vec<Json> = (0..n)
+                .map(|i| {
+                    j::o(vec![
+                        ("x", j::i((h[0] + d[0] * (i + 1)).into())),
+                        ("z", j::i((h[2] + d[1] * (i + 1)).into())),
+                    ])
+                })
+                .collect();
+            let a = j::o(vec![
+                ("y", j::i(h[1].into())),
+                ("cells", j::a(cells)),
+                ("build", j::b(true)),
+            ]);
+            crate::work::bot::env::out_json(&env.run_o("bridge", a).await)
+        }
+        "surface" => {
+            env.travel(
+                crate::nav::go::Target::surface(),
+                crate::nav::go::GoOpts::default(),
+            )
+            .await
+        }
+        other => crate::work::bot::env::res_json(
+            false,
+            Some("refused"),
+            j::o(vec![(
+                "why",
+                j::s(&format!("{other} is not a work-env command")),
+            )]),
+        ),
+    }
+}
+
+/// travel.js FAR: farther than this the operator's move_to walks in legs (env.travel) before the last step.
+pub const TRAVEL_FAR: f64 = 56.0;
+
+/// The operator commands [`run_op`] carries out (the rest of the work layer's commands are not ported yet).
+pub const OPS: [&str; 5] = ["move_to", "deposit", "withdraw", "build_bridge", "surface"];
 
 /// What a bot looks like from outside, refreshed every [`SNAP_MS`] by its brain.
 #[derive(Clone, Debug, Default)]
@@ -58,6 +212,8 @@ pub struct Snap {
     pub items: Vec<(i64, String, i64, i64, Option<u32>)>,
     pub ticks: u64,
     pub deaths: u64,
+    /// mineflayer's `bot.spawnPoint` (the spawn_position packet; 0 0 0 before it)
+    pub spawn: [i32; 3],
     /// the host's real clock when it was taken
     pub at: f64,
 }
@@ -225,6 +381,8 @@ impl Site for HostSite {
 pub struct SvcBrain {
     pub ctl: Arc<Ctl>,
     pub rules: Arc<Mutex<Arc<Rules>>>,
+    /// the work layer (None: the action layer and the plain router only, as before the work port)
+    pub work: Option<WorkCtx>,
     task: Option<(u64, Task<Outcome>)>,
     seen_steps: u64,
     last_snap: f64,
@@ -237,12 +395,19 @@ impl SvcBrain {
         SvcBrain {
             ctl,
             rules,
+            work: None,
             task: None,
             seen_steps: 0,
             last_snap: f64::NEG_INFINITY,
             deaths: 0,
             was_alive: false,
         }
+    }
+
+    /// The brain with the work layer (scripts, the operator's work commands, the router over the work env).
+    pub fn with_work(mut self, w: WorkCtx) -> SvcBrain {
+        self.work = Some(w);
+        self
     }
 
     fn start(&mut self, bot: &mut Bot, o: Order) {
@@ -254,7 +419,56 @@ impl SvcBrain {
             ));
         }
         let rules = lock(&self.rules).clone();
-        let task = if o.routed {
+        let wk = self.work.clone();
+        let task = if let (Some(w), true) = (wk.clone(), o.kind != Kind::Instr || o.routed) {
+            let (name, args, cancel, kind) = (o.name, o.args, o.cancel, o.kind);
+            Task::new(bot, move |io| {
+                Box::pin(async move {
+                    let mut env = w.env(io, rules, cancel);
+                    match kind {
+                        Kind::Instr => env.command(&name, args).await,
+                        Kind::Op => {
+                            crate::work::bot::env::outcome_of(&run_op(&mut env, &name, &args).await)
+                        }
+                        Kind::Script {
+                            script,
+                            policy,
+                            sites,
+                        } => {
+                            env.sites = match sites {
+                                Some(s) => crate::work::bot::l4_work::sites_of(&s),
+                                None => Some(crate::work::sites::Sites {
+                                    map: read(&w.ws.sites).map.clone(),
+                                    migrated: Vec::new(),
+                                    reach: read(&w.ws.sites).reach,
+                                }),
+                            };
+                            env.policy = policy.as_ref().map(crate::work::bot::upkeep::policy_of);
+                            match crate::work::bot::script::validate(&script) {
+                                Ok(sc) => {
+                                    let out =
+                                        crate::work::bot::script::run_script(&sc, &mut env, None)
+                                            .await;
+                                    Outcome {
+                                        ok: out.ok,
+                                        reason: None,
+                                        detail: out.to_json(),
+                                        ticks: 0,
+                                        ms: 0.0,
+                                        phases: Vec::new(),
+                                        trace: Vec::new(),
+                                    }
+                                }
+                                Err(e) => Outcome::failed(
+                                    Reason::InvalidArgs,
+                                    j::o(vec![("why", j::s(&e))]),
+                                ),
+                            }
+                        }
+                    }
+                })
+            })
+        } else if o.routed {
             let (name, args, cancel) = (o.name, o.args, o.cancel);
             Task::new(bot, move |io| {
                 Box::pin(async move {
@@ -342,6 +556,7 @@ impl SvcBrain {
             items,
             ticks: bot.stats.stepped,
             deaths: self.deaths,
+            spawn: st.spawn_point,
             at: at.real,
         };
         *lock(&self.ctl.snap) = s;
@@ -440,6 +655,22 @@ pub fn snap_json(name: &str, state: &str, s: &Snap) -> Json {
             ),
         ),
         ("ticks", j::i(s.ticks as i64)),
+        ("spawnPoint", j::arr3(s.spawn)),
         ("deaths", j::i(s.deaths as i64)),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mirror_carries_the_spawn_point() {
+        let s = Snap {
+            spawn: [12, 70, -4],
+            ..Snap::default()
+        };
+        let v = snap_json("Tag1", "online", &s);
+        assert_eq!(v.get("spawnPoint").to_string(), "[12,70,-4]");
+    }
 }
