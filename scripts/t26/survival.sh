@@ -2,6 +2,8 @@
 # scripts/t26/survival.sh up|down|status|restart-console|rcon CMD...   the owner's survival standing server of the current profile (Fabric 1.21.1: fabric121-survival-hard on
 # 100.77.246.23:25630, Hard and locked, seed 1359280, no cheats) and its work console (fabric121-console-survival-hard, not published since 2026-11-29: scripts/t26/console.sh, the one console on 100.77.246.23:3034), docker/tw/survival.yaml.
 # Data: volume fabric121-worlds_survival_hard_data, /mnt/data/forgeaip-play/survival121 (.env with the RCON password, mode 600; console-data/survival). `down` keeps the world.
+# Bots: BOT_RUNTIME (scripts/bot/runtime.sh; rust on Fabric 1.21.1) = the Rust host container fabric121-aipbot-survival next to the console (profile "rust", tw_bot_runtime);
+# BOT_RUNTIME=js scripts/t26/survival.sh restart-console goes back to the JS bots on the same console data (and removes the host container).
 # The first `up` writes ops.json (Seia_Y, level 1 only), lets the server create the world, then stops it once to set DifficultyLocked in level.dat (scripts/t26/lock-difficulty.js).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
@@ -26,11 +28,12 @@ up)
     docker run --rm -v $V:/data -v "$TW_REPO:/app:ro" -v "$NM:/nm:ro" -e NODE_PATH=/nm -w /app -u 1000:1000 "$NODE_IMG" node scripts/t26/lock-difficulty.js /data/world/level.dat
     "${C[@]}" up -d survival; healthy
   fi
-  "${C[@]}" up -d
-  echo "$S: $(docker inspect -f '{{.State.Health.Status}}' $S), $(locked --check), console: $(docker inspect -f '{{.State.Status}}' fabric121-console-survival-hard)";;
-down) "${C[@]}" stop;;
-restart-console) "${C[@]}" restart console-survival;;
-status) "${C[@]}" ps; locked --check;;
+  tw_bot_runtime fabric121-aipbot-survival; "${C[@]}" up -d
+  echo "$S: $(docker inspect -f '{{.State.Health.Status}}' $S), $(locked --check), console: $(docker inspect -f '{{.State.Status}}' fabric121-console-survival-hard) ($BOT_RUNTIME bots)";;
+down) COMPOSE_PROFILES=rust "${C[@]}" stop;;
+# the committed code live: the host first (its bots reconnect), then the console (its restore gives the host the roster again)
+restart-console) tw_bot_runtime fabric121-aipbot-survival; "${C[@]}" up -d --no-recreate; [ "$BOT_RUNTIME" = rust ] && "${C[@]}" restart aipbot-survival; "${C[@]}" up -d --force-recreate --no-deps console-survival;;
+status) COMPOSE_PROFILES=rust "${C[@]}" ps; locked --check;;
 rcon) shift; docker exec $S rcon-cli -- "$@" | sed 's/\x1b\[[0-9;]*m//g';;
 *) echo "up|down|status|restart-console|rcon" >&2; exit 2;;
 esac

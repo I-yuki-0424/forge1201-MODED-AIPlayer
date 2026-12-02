@@ -397,6 +397,12 @@ impl Service {
     }
 
     pub fn add_client(&self, o: socket::Out) {
+        // a client that connects to a running host (a console restarted next to its host container) gets every bot's view and the jobs at the
+        // next pass, not only the ones that change afterwards: idle bots would be missing from its mirror
+        {
+            let mut g = lock(&self.inner);
+            g.pushed.clear();
+        }
         let mut c = lock(&self.clients);
         c.retain(|x| x.alive());
         c.push(o);

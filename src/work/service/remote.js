@@ -6,7 +6,9 @@
 // and the socket: a value read here is at most ~160 ms behind the host (temps: refreshed once a second). Writes go to the host; nothing here runs a bot.
 // The work bot's scripts run in the host (envFactory -> runRemote, run_script). Not ported yet (jobs, routines, the world reads of the bot object): those members throw a Problem with status 501 that says so.
 // The host: AIPBOT_SOCKET=<path> connects to a running one (a console deployment); else AIPBOT_BIN=<binary> starts one for this process (the harness),
-// socket <dataDir>/aipbot.sock, killed with the service.
+// socket <dataDir>/aipbot.sock, killed with the service. AIPBOT_SHARED=1 (option `shared`; the consoles: the host is a sibling container, docker/tw/*.yaml):
+// the host outlives this process: restore() attaches to a host that already runs its roster, a lost connection is retried every 2 s (a restarted host
+// container), and stop() saves and disconnects instead of stopping the host.
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -84,6 +86,7 @@ class RemoteWorkService extends EventEmitter {
         need(this.o.dataDir, 'dataDir');
         fs.mkdirSync(this.o.dataDir, { recursive: true });
         this.runtime = 'rust';
+        this.shared = this.o.shared ?? process.env.AIPBOT_SHARED === '1';
         this.known = this.o.known || null;
         this.harness = this.o.harness || null;
         this.bots = new Map();
@@ -113,8 +116,10 @@ class RemoteWorkService extends EventEmitter {
     async _open() {
         let sock = this.o.socket || process.env.AIPBOT_SOCKET || null;
         if (!sock) {
-            const bin = this.o.bin || process.env.AIPBOT_BIN;
-            if (!bin) throw new Error('BOT_RUNTIME=rust needs AIPBOT_SOCKET (a running host) or AIPBOT_BIN (start one)');
+            // the binary: the option, AIPBOT_BIN, else this checkout's build (rust/aipbot/bin/aipbot, scripts/bot/build.sh / ensure.sh)
+            const built = path.join(__dirname, '..', '..', '..', 'rust', 'aipbot', 'bin', 'aipbot');
+            const bin = this.o.bin || process.env.AIPBOT_BIN || (this.o.bin === undefined && fs.existsSync(built) ? built : null);
+            if (!bin) throw new Error('BOT_RUNTIME=rust needs AIPBOT_SOCKET (a running host) or AIPBOT_BIN (start one), or a built rust/aipbot/bin/aipbot (scripts/bot/build.sh); BOT_RUNTIME=js selects the JS runtime');
             if (process.env.SIM_BIN) throw new Error('BOT_RUNTIME=rust cannot run on the simulator front end (scripts/sim/front.js is in-process; the host needs a TCP game server)');
             sock = path.join(this.o.dataDir, 'aipbot.sock');
             const { spawn } = require('child_process');
@@ -135,13 +140,28 @@ class RemoteWorkService extends EventEmitter {
             process.once('exit', () => { try { if (this._child) this._child.kill('SIGKILL'); } catch (_) { /* gone */ } });
             for (let i = 0; i < 200 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 50));
         }
+        this._sockPath = sock;
+        // a shared host may still be starting (its container comes up next to this one): wait up to 2 min for its socket
+        if (this.shared) for (let i = 0; i < 600 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 200));
+        return this._connect(sock);
+    }
+
+    /** One connection to the host's socket and its hello (again after a reconnect of a shared host: settings and sites are taken afresh). */
+    async _connect(sock) {
         await new Promise((resolve, reject) => {
             const s = net.createConnection(sock);
-            s.once('connect', () => { this._sock = s; resolve(); });
+            s.once('connect', () => { this._sock = s; this._up = true; resolve(); });
             s.once('error', reject);
             s.setEncoding('utf8');
             s.on('data', (d) => this._data(d));
-            s.on('close', () => { this._sock = null; process.emit('aipbot:clock', null); for (const p of this._pending.values()) p.reject(new Problem('the bot host closed the connection', 503)); this._pending.clear(); this._endScripts('disconnected'); if (!this._closed) this.note('error', 'bot host connection closed'); });
+            s.on('close', () => {
+                if (this._sock !== s) return;
+                this._sock = null; this._buf = ''; process.emit('aipbot:clock', null);
+                for (const p of this._pending.values()) p.reject(new Problem('the bot host closed the connection', 503)); this._pending.clear(); this._endScripts('disconnected');
+                if (this._closed) return;
+                this.note('error', `bot host connection closed${this.shared ? ': retrying every 2 s' : ''}`);
+                if (this.shared) this._retry();
+            });
         });
         for (const l of this._queue.splice(0)) this._sock.write(l);
         const h = await this._call('hello', { v: PROTOCOL, client: 'remote.js' });
@@ -150,8 +170,24 @@ class RemoteWorkService extends EventEmitter {
         return h;
     }
 
+    /** A shared host went away (its container restarted): connect again every 2 s until it answers or this service stops. */
+    _retry() {
+        if (this._retrying || this._closed) return;
+        this._retrying = setTimeout(async () => {
+            this._retrying = null;
+            if (this._closed || this._sock) return;
+            try {
+                await this._connect(this._sockPath); this.note('info', 'bot host connection back');
+                // a restarted host starts empty: give it the roster of its state.json again (a host that kept running answers conflict: attached)
+                if (this._restored) await this.restore().catch((e) => this.note('warn', `bot host restore after the reconnect: ${e.message}`));
+            } catch (_) { if (this._sock) { try { this._sock.destroy(); } catch (_) { /* gone */ } this._sock = null; } this._retry(); }
+        }, 2000);
+        this._retrying.unref?.();
+    }
+
     _call(m, a = {}) {
         if (this._closed && m !== 'stop') return Promise.reject(new Problem('the service is stopped', 503));
+        if (this.shared && this._up && !this._sock) return Promise.reject(new Problem('the bot host is not connected (retrying every 2 s)', 503));
         const id = ++this._id, line = JSON.stringify({ v: PROTOCOL, id, m, a }) + '\n';
         return new Promise((resolve, reject) => {
             this._pending.set(id, { resolve, reject });
@@ -418,7 +454,15 @@ class RemoteWorkService extends EventEmitter {
         this.note('info', `${name} was moved by the server ${m && m.dist} blocks (${m && m.why}): ${c(m && m.from)} -> ${c(m && m.to)}`);
     }
 
-    async restore() { await this.ready; return this._call('restore', {}); }
+    async restore() {
+        await this.ready;
+        this._restored = true;
+        try { return await this._call('restore', {}); } catch (e) {
+            // a shared host that already runs (the console restarted, the host container did not): its roster and jobs stand, the views come at its next pass
+            if (this.shared && e.code === 'conflict') { this.note('info', 'attached to the running bot host: its bots and jobs are kept'); return { attached: true }; }
+            throw e;
+        }
+    }
     save() { return this._call('save', {}); }
 
     // ---- the work bot (its env and its scripts run in the host) ------------------------------------------------------------------------
@@ -470,8 +514,9 @@ class RemoteWorkService extends EventEmitter {
 
     async stop() {
         if (this._closed) return;
-        clearInterval(this._tempsTimer);
-        try { await Promise.race([this._call('stop', {}), new Promise((r) => setTimeout(r, 10000))]); } catch (_) { /* gone already */ }
+        clearInterval(this._tempsTimer); clearTimeout(this._retrying);
+        // a shared host (a sibling container) outlives this process: it saves, the bots go on; else the host stops with this service
+        try { await Promise.race([this._call(this.shared ? 'save' : 'stop', {}), new Promise((r) => setTimeout(r, 10000))]); } catch (_) { /* gone already */ }
         this._closed = true;
         this._endScripts('disconnected');
         const child = this._child;

@@ -27,7 +27,7 @@ if [ "$RT" = rust ]; then
   extra=(--add-host sim:127.0.0.1)
   cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script")
 else
-  env+=(-e SIM_BIN=/app/tools/sim/target/bookworm/release/forgeaip-sim)
+  env+=(-e SIM_BIN=/app/tools/sim/target/bookworm/release/forgeaip-sim -e BOT_RUNTIME=js)
   cmd=(node --require ./scripts/sim/front.js "scripts/t26/$script")
 fi
 # shellcheck disable=SC2086

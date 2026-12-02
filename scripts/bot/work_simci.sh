@@ -22,11 +22,12 @@ one() {
              -e REGIONS=/world/region -e "SIM_SPAWN=$spawn" -e "SIM_SEED=$seed" -e "SIM_SPEED=$SPEED" -e "SIM_R=$rad"
              -e CAPTURE=/out/simrec/capture-1.21.1.jsonl -e "RUN=wsimci-$LABEL-$RT" -e REPLAY=0)
   local cmd
-  if [ "$RT" = rust ]; then env+=(-e SIM_BIN_UNUSED=1 -e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575 -e BOT_RUNTIME=rust); cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script")
+  local xh=()
+  if [ "$RT" = rust ]; then env+=(-e SIM_BIN_UNUSED=1 -e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575 -e BOT_RUNTIME=rust -e "SIM_PACE=${SIM_PACE:-follow}" -e SIM_GAME_PORT=127.0.0.1:25565); cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script"); xh=(--add-host sim:127.0.0.1)
   else env+=(-e SIM_BIN=/app/tools/sim/target/bookworm/release/forgeaip-sim -e BOT_RUNTIME=js); cmd=(node --require ./scripts/sim/front.js "scripts/t26/$script"); fi
   local a; for a in "$@"; do env+=(-e "$a"); done
   local cn="wsimci-$LABEL-$RT-$name"
-  timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "$cn" --network none --cpus 1 --memory 2g \
+  timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "$cn" --network none --cpus 1 --memory 2g "${xh[@]}" \
     -v "$HERE":/app:ro -v "$MAIN/node_modules":/app/node_modules:ro -v "$w":/world:ro -v "$OUTROOT":/out -w /app "${env[@]}" \
     "$NODE_IMG" "${cmd[@]}" > "$OUT/$name.log" 2>&1; local rc=$?
   docker kill "$cn" >/dev/null 2>&1
