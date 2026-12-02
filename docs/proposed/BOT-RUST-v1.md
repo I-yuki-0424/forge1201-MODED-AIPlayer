@@ -152,3 +152,18 @@ simulated CI with `BOT_RUNTIME=rust`). L1, L2, L4 run in seconds from the files;
 - build_t reads the job through `job_detail` / `wrap_job` and grades through RCON or `svc.blocks` (its verdict re-checked with BOT_RUNTIME=js on the same seed first), then the build_t and iron-farm A/Bs run. Construct jobs are rebuilt after a host restart from the stored .litematic and placement, as the JS does.
 - Builder end to end (builder.md): place_c's real-world progress (Rust 3-14 % above the better of two JS runs) gets more runs (JS and Rust on new worlds of the seed) in the L5 stage before it is called equal; the 11 unit-L4 differences are traced before the switch; build jobs are saved and rebuilt after a host restart (separate small change); the simulator's low place_c progress (~120 of 1288 cells in both runtimes vs 600-700 on a real world) goes to the simulator-parity work (TASK-20261130-085), not this port.
 - Pit end to end (pit-jobs.md sections 4-6): the router gives the event loop a turn at each reach-search slice boundary as the JS does (430e1a2f); units that differ only in measured wall-clock fields (planMs, cellMs) count as exact (packets and child commands equal; the replay cannot reproduce clock readings); corpus-pending/pits2 and builder/builder2 move into the shared corpus with the FORMAT 8 reader. The 3 rows units (JS jumps after a refused blind mine of a plant cell, Rust waits a tick) are traced before the switch.
+- Integration of the pit and crews parts (2026-12-02): construct.rs keeps the crews' structure with the pit part's `HostPitWork` per drive (the
+  interim construct_pit.rs is gone); one dispatch order for job methods (build job, then pit job, then construct job); the host's `hello` names
+  its data dir once (`dataDir`). The 8-bot iron farm's pit phase is now as fast as the JS's (840 s vs 840 / 850 s) and its work within the JS's
+  spread (build-crews.md section 10).
+- build_t's simulator verdict (JS 9/9, Rust 0/6) was not the retry pace: the simulator placed comparators, repeaters and wire only on a clicked
+  top face. Fixed in tools/sim (SIM-SERVER-v1 section 4); after it JS 10/10, Rust 10/10 on the simulator. The JS's Date.now on front.js adds
+  the CPU time inside a step (up to 50 ms), the Rust host's stands still in a pass: documented (sim.md section 3), not changed.
+- Replays do not compare what a connection would have written after the client's own quit (`end` reason `disconnect.quitting`, after the last
+  recorded outbound packet): minecraft-protocol drops those writes before the recorder's hook. act L2, bot L2 and the L4 forks report them as
+  `after-quit` (an L4 fork is checked at the file's end). It cleared the four place_c recordings of the builder branch that failed main's
+  act L2 / bot L2 / bot L4. A FORMAT that records the moment of `end()` would make the rule exact; not done.
+- corpus-pending/pits2 and corpus-pending/crews2 moved into the shared corpus (2026-12-02, README lines appended) after scripts/bot/test.sh
+  passed on the shared corpus with them (a hard-linked union) and on each directory alone, but for bot L2's negative control 3 on pits2's three
+  files (the 3rd click left out is not visible later in that file: a control that does not bite there, not a replay difference). Pit L4 on them:
+  257 / 260 units packet-exact, as on the branch.

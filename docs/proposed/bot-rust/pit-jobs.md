@@ -150,3 +150,12 @@ shown them. Not judged at the T26 scale (three new random-seed worlds on a quiet
 - mine_b's fixtures grader (`refusal` on the bot object) sees a RemoteBot under BOT_RUNTIME=rust: no fixture is kept there (test-reads.md
   open issue 2); this seed's box has none.
 - The kept JS quirks of section 3 and the ones listed in section 4 ("not ported in the host").
+
+## 7. Integration (2026-12-02)
+
+- Merged with the build crews part and the builder: the construct job's drives are made by the crews' `construct.rs` `order_drive` (also on a
+  reconnect and after a restart), each with a `HostPitWork` and its pulse (build-crews.md section 10); the crews' interim `construct_pit.rs` is gone.
+- `pause_job` of a pit job is `pit_pause` (None for any other job, which then goes to the construct registry); `start_job` stays the pit's.
+- The iron farm's pit phase under the Rust host now clears its 2 448 units in 840 s of game time, as the JS (840 / 850 s): build-crews.md
+  section 10. The corpus-pending/pits2 recordings are in the shared corpus.
+- Real test world 8, mine_b after the merge: Rust PASS (125 s), JS PASS (137 s).
