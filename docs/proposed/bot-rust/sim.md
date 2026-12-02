@@ -46,7 +46,8 @@ goes one way (aipbot -> forgeaip-sim). The port follows `front/server.js` reques
 | `deliver`: changes to clients with the chunk, packets in order; chunks before a `position` | the same; packets built with `V767::from_json` from the same shapes (`shape`: window_items / set_slot items with components, open_window's menu index and title, system_chat, respawn, item and player entities, player_info, sneaking metadata) |
 | chunks from a prismarine-chunk mirror of serve's world (`col.dump()`) | chunks encoded straight from serve's world (paletted containers: single value, indirect 4-8 bits, direct at the registry's width; biomes 0 as prismarine sends them), cached per column, dropped on any change |
 | RCON in-process (`FakeRcon` -> `serve.ask(cmd)`) | RCON over TCP on 127.0.0.1 (`sim_rcon.rs`), commands run on the simulation thread between ticks |
-| Syncmatica server side (`front/syncmatica.js`) | **not ported** (custom payloads are dropped): place_c's share / download need it |
+| Syncmatica server side (`front/syncmatica.js`) | `sim_sync.rs` (the placement list, uploads checked by hash, downloads in 16 KiB chunks; greeting after `join`); unit test against the bots' own client (`net/syncmatica.rs`) |
+| clients outside the process (mineflayer to `MC_HOST`) | `sim_tcp.rs`: `SIM_GAME_PORT=127.0.0.1:<port>` (loopback only) bridges each TCP connection onto an in-memory connection of the front end (whole frames both ways); place_c's sharing bot uses it (`--add-host sim:127.0.0.1` in its container, scripts/bot/builder_sim.sh) |
 
 ## 3. The virtual clock and the lockstep
 
@@ -179,11 +180,9 @@ test on sim_clock.js); both in the CI's container (`--cpus 1 --memory 2g`, no ne
 
 ## 8. Open
 
-- **Syncmatica's server side** is not in the Rust front end (front/syncmatica.js: the placement list and file transfer): place_c needs it once
-  its job runs on the Rust host. A port is protocol framing and a file store (100 lines of JS; the bot's client side is `net/syncmatica.rs`).
-  place_c also shares its blueprint through a mineflayer bot of its own (`createBot` to MC_HOST), which needs a TCP game port: either the sim
-  host also accepts TCP on loopback (the same front end behind a socket: the in-memory transport is below net, a TCP peer would be one more
-  `Peer` source) or the share goes through the host. Not done here.
+- (done by the builder part, 2026-12-02) Syncmatica's server side (`sim_sync.rs`) and the TCP game port (`sim_tcp.rs`, `SIM_GAME_PORT`):
+  place_c runs under BOT_RUNTIME=rust on the simulator (scripts/bot/builder_sim.sh; docs/proposed/bot-rust/builder.md section 5).
+  scripts/sim/ci.sh sets both for its rust runs.
 - **The two clocks of a JS-driven run are not one.** The host's game clock and the harness's (sim_clock.js) both run at SIM_SPEED x wall; when the
   host falls behind (CPU), the harness's waits and wall-minute budgets run on (front.js had one clock for both). The host logs the time it fell
   behind (`behind=` in its minute line and its last line). One clock would need the harness to read the host's game time.

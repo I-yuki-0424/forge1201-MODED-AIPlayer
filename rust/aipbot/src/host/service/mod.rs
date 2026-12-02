@@ -11,6 +11,7 @@
 //! bots' moves (proto::NOT_PORTED names where each plugs in: a job runs as a second kind of [`brain::Order`] on the same brain).
 
 pub mod brain;
+pub mod builder;
 pub mod clock;
 pub mod construct;
 pub mod proto;
@@ -190,6 +191,8 @@ pub struct Service {
     rcon: Option<Arc<rcon_link::RconLink>>,
     /// the construct jobs (construct.rs)
     constructs: Mutex<construct::Registry>,
+    /// the station builder's build jobs (builder.rs)
+    builds: Mutex<builder::Registry>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -363,6 +366,7 @@ impl Service {
             started: t0,
             rcon,
             constructs: Mutex::new(construct::Registry::default()),
+            builds: Mutex::new(builder::Registry::default()),
         }))
     }
 
@@ -715,6 +719,7 @@ impl Service {
 
     fn status(&self) -> Json {
         let cjobs: Vec<Json> = self.construct_views();
+        let bjobs: Vec<Json> = self.build_views();
         let g = lock(&self.inner);
         let counts = read(&self.ws.temps).counts();
         let (host, port) = self
@@ -755,6 +760,7 @@ impl Service {
                 j::a(
                     cjobs
                         .into_iter()
+                        .chain(bjobs)
                         .chain(g.jobs.iter().map(kept_job_view))
                         .collect(),
                 ),
@@ -1495,6 +1501,8 @@ impl Service {
                 "notPorted",
                 j::a(proto::NOT_PORTED.iter().map(|(m, _)| j::s(m)).collect()),
             ),
+            // where the host reads job files (`jobs/<file>`): the proxy on the same machine writes them there
+            ("dataDir", j::s(&self.cfg.data.display().to_string())),
         ])
     }
 
@@ -1608,8 +1616,13 @@ impl Service {
                 r.map(|_| j::o(vec![("ok", j::b(true))]))
             }
             Method::CreateConstruct(spec) => self.create_construct(&spec),
+            Method::BuildFrom(spec) => self.build_from(&spec),
+            Method::JobDetail { id } if self.is_build(&id) => self.build_detail(&id),
             Method::JobDetail { id } => self.job_detail(&id),
+            Method::CancelJob { id } if self.is_build(&id) => self.build_cancel(&id),
             Method::CancelJob { id } => self.cancel_job(&id),
+            // jobs.js wrapJob: a build job has no wrap-up (false)
+            Method::WrapJob { id } if self.is_build(&id) => Ok(j::b(false)),
             Method::WrapJob { id } => self.wrap_job(&id),
             Method::NotPorted { method, port } => Err(Error::new(
                 "not_ported",
@@ -1623,6 +1636,7 @@ impl Service {
     /// States, reconnects, finished commands, view events, the delayed save. Called every `view_ms`.
     pub fn pass(self: &Arc<Self>) {
         self.construct_notes();
+        self.builds_pass();
         let now = Instant::now();
         let mut reconnect = Vec::new();
         let mut notes: Vec<(&str, String)> = Vec::new();
@@ -1644,6 +1658,10 @@ impl Service {
                 let done = g.bots.get(n).map(|r| r.ctl.take_done()).unwrap_or_default();
                 for (id, o) in done {
                     // a construct job's bot ended its drive (construct.rs)
+                    if let Some(line) = self.build_ended(&mut g, n, id, &o) {
+                        notes.push(("info", line));
+                        continue;
+                    }
                     if let Some(line) = lock(&self.constructs).ended(n, id, &o) {
                         notes.push(("info", line));
                         continue;

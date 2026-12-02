@@ -28,7 +28,7 @@ tick, and the commands' arguments and results; Math.random returns the same valu
 
 ## 2. The file
 
-`FORMAT = 7` (sections 2.4, 2.5; history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
+`FORMAT = 8` (sections 2.4, 2.5, 2.7; history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
 the FORMAT 1 runs differed from the Rust encoder only by the sign of a zero; 3 = 2 plus the body's input events, section 2.1; 4 = 3 plus read boundaries
 and command attribution, section 2.2; 5 = 4 plus the walkers and the experts, section 2.3. The reader reads all five; every field and event a format adds is optional, older files read as before). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
 member's total size in bytes (u32 LE), so a reader steps from member to member without inflating to find the end (BGZF's idea; `zcat` reads the file as one
@@ -171,6 +171,19 @@ and say nothing about a tick's update). In the file of the unit's bot (record.js
 | `bplan` | `id` (the build job's number in the process), `digest`, `spec` {cells [[x, y, z, block, [[k, v]...]]...], origin, zones, mode, window, groundTop, weights (policy.fromEnv() when the job gave none), unknown (the blueprint's blocks `known` refused), units (plan seqs), sups} | before the first unit of that job on that connection |
 | `bunit` | `ph` begin (`plan`, `unit`, `here`) / end (`plan`, `unit`, `r`: the unit's result) | around run.js `runUnit` |
 | `bstation` | `plan`, `todo` (plan seqs), `from`, `avoid`, `skip`, `lateOk`, `diag`, `reach` ([x, y, z, answer] in the order the predicate was asked, null without one), `r` (the station: S, kind, serves [[seq, sup, temp, jump]], base, bridge [g, x, y, z, far], score), `dg` | after each `chooseStation` call made inside a unit |
+
+### 2.7 FORMAT 8, builder kinds: the station builder's units (builder unit L4, docs/proposed/bot-rust/builder.md section 2.3)
+
+What a replay of one unit (run.js `runUnit`) needs besides the packets and FORMAT 7: the unit as a command (so its children nest under it and rec::follow
+forks at it), the job's state it reads at its start, and the other bots' places it reads (record.js `hookBuilder`, in the unit's bot's file):
+
+| `e` | Fields | Written when |
+| :-- | :-- | :-- |
+| `cmd` / `res` layer `work` name `builder_unit` | `args` {plan (the `bplan` id), unit}; `opts` {now, me, lateOk, lastProgress, first [per area], waits, noStation, budget (this unit's counts), strand (this bot's {x, y, z, n} or null), strandHist (this bot's times), digWalk {"x,y,z": n}, wanted {item: time}, supplyMem [[item, ["x,y,z"...]]...], state (the ledger region `b0`'s unit states), sites {reach, list}, tempTry, bedsOwn}; `r` the unit's result | around runUnit (after `bunit` begin, before `bunit` end); its action-layer commands, work moves and walks are its children (`d` 1, `c` its id) |
+| `builder_others` | `v` [[x, y, z]...]: what `env.others()` answered, one line per call, in order | each call of `env.others` during the unit (the wrapper is put on the env for the unit and taken off after) |
+
+Older readers skip FORMAT 8 runs (`rec::corpus::FORMAT` checks); rec::follow treats `builder_*` as info only, and a `work` command it has no actor for is not
+forked. Readers: `rec::corpus::FORMAT` = 8; tests/builder_unit_l4.rs (`work::builder::l4_unit`).
 
 ### Order and timing notes for the replayers
 

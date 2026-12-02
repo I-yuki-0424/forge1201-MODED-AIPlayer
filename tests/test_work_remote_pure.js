@@ -56,6 +56,10 @@ function fakeHost(sock) {
                     H.construct = a; const f = path.join(H.dataDir, 'jobs', a.file);
                     if (!/^[\w.-]+\.litematic$/.test(a.file) || !fs.existsSync(f)) no('not_found', `no file jobs/${a.file}`, 404);
                     else { H.bytes = fs.readFileSync(f); ok({ id: 'j3', kind: 'construct', name: a.name || 'litematic', state: 'running', bots: a.bots, progress: { total: 10, done: 0 } }); }
+                } else if (q.m === 'build_from') {
+                    H.build = a; const f = path.join(H.dataDir, 'jobs', a.file);
+                    if (!/^[\w.-]+\.nbt$/.test(a.file) || !fs.existsSync(f)) no('not_found', `no file jobs/${a.file}`, 404);
+                    else { H.nbt = fs.readFileSync(f); ok({ id: 'j4', kind: 'build', name: a.name || 'build', state: 'running', bots: a.bots, progress: { total: 3, done: 0 } }); setTimeout(() => push('job', { id: 'j4', kind: 'build', state: 'finished', bots: a.bots }), 20); }
                 } else if (q.m === 'job_detail') { if (a.id === 'j3') ok({ id: 'j3', kind: 'construct', state: 'running', history: [], parked: [], stats: {} }); else no('not_found', `no construct job ${a.id}`, 404); }
                 else if (q.m === 'cancel_job' || q.m === 'wrap_job') { H[q.m] = a.id; ok({ ok: true }); }
                 else if (q.m === 'stop') { ok({ ok: true }); setTimeout(() => c.end(), 10); }
@@ -153,7 +157,7 @@ function fakeHost(sock) {
     assert.throws(() => env.exec('mine', {}), (e) => e.status === 501);
     assert.throws(() => svc.envFactory({ username: 'Nobody' }), (e) => e.status === 404);
 
-    for (const m of ['createPit', '_buildFrom', 'pauseJob', 'runScript', 'stageMaterials']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
+    for (const m of ['createPit', 'createBuild', 'pauseJob', 'runScript', 'stageMaterials']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
     assert.strictEqual(svc.jobs.size, 0);
     // the construct job through the host: the bytes go to the data dir's jobs/ (the host reads the file by name), the view into `jobs`
     await assert.rejects(svc.createConstruct({ file: 'x', placement: { pos: { x: 1, y: 2, z: 3 } }, bots: ['Rem_1'] }), (e) => e.status === 400 && /spec.file/.test(e.message));
@@ -169,6 +173,15 @@ function fakeHost(sock) {
     await assert.rejects(svc.jobDetail('j9'), (e) => e.status === 404);
     await svc.wrapJob('j3'); assert.strictEqual(H.wrap_job, 'j3');
     await svc.cancelJob('j3'); assert.strictEqual(H.cancel_job, 'j3'); assert.strictEqual(svc.jobs.get('j3').state, 'cancelled');
+    // the station builder through the host (jobs.js _buildFrom): the blueprint goes to jobs/ as structure NBT, the host's `job` event keeps `jobs` fresh
+    const BP = require('../src/work/jobs/blueprint'), bpc = BP.fromCells([{ x: 0, y: 0, z: 0, block: 'stone' }, { x: 1, y: 0, z: 0, block: 'oak_planks' }]);
+    await assert.rejects(svc._buildFrom(bpc, { x: 1.5, y: 2, z: 3 }, { bots: ['Rem_1'] }, null, {}), (e) => e.status === 400 && /origin/.test(e.message));
+    await assert.rejects(svc._buildFrom(bpc, { x: 1, y: 2, z: 3 }, {}, null, {}), (e) => e.status === 400 && /bots/.test(e.message));
+    const bv = await svc._buildFrom(bpc, { x: 10, y: 64, z: -3 }, { name: 'iron-farm', bots: ['Rem_1'], start: true, tile: 64, mode: 'area', window: 0 }, null, { dim: 'overworld' });
+    assert.strictEqual(bv.id, 'j4'); assert.ok(/^b\d+-2\.nbt$/.test(H.build.file));
+    assert.deepStrictEqual(H.build, { file: H.build.file, origin: { x: 10, y: 64, z: -3 }, bots: ['Rem_1'], mode: 'area', window: 0, tile: 64, name: 'iron-farm', dim: 'overworld' });
+    assert.deepStrictEqual(BP.cells(await BP.read(H.nbt)).map((c) => c.block), ['stone', 'oak_planks'], 'the host reads the blueprint the proxy wrote');
+    await until(() => svc.jobs.get('j4').state === 'finished');
     svc.jobs.clear();
     assert.strictEqual(svc.status().runtime, 'rust');
     assert.ok(svc.catalog().some((c) => c.name === 'mine'));

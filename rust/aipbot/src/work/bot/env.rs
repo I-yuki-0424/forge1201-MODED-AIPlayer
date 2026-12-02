@@ -359,8 +359,17 @@ pub struct BotEnv {
     pub guard_since: f64,
     /// worker.js `act(name)`: what the bot is doing right now (the page's and the health row's name)
     pub act: Option<String>,
+    /// `bot.__keep`: the cells of the structure the bot builds (a walk never digs them, a temporary block never goes there); None: no rule
+    pub keep: Option<Keep>,
+    /// the `keep` a walk with `digStructure` put aside (go.js restores it when the walk ends)
+    keep_aside: Option<Option<Keep>>,
+    /// `bot.__noCollect`: the drops of its temporary blocks are left where they fall (a builder)
+    pub no_collect: bool,
     rnd: u64,
 }
+
+/// `bot.__keep(x, y, z)`: a cell of the structure being built.
+pub type Keep = Arc<dyn Fn([i32; 3]) -> bool + Send + Sync>;
 
 impl BotEnv {
     pub fn new(
@@ -399,6 +408,9 @@ impl BotEnv {
             guard: None,
             guard_since: f64::INFINITY,
             act: None,
+            keep: None,
+            keep_aside: None,
+            no_collect: false,
             rnd: seed | 1,
         }
     }
@@ -1450,6 +1462,71 @@ impl BotEnv {
         res_json(false, Some("unreachable"), Json::Null)
     }
 
+    /// env.js `stepOff({maxDrop})`: over the edge of what the bot stands on (the top of a wall, a block the planner cannot start from) onto a
+    /// floor at most `max_drop` below (a full block, stairs or a slab; never a liquid or a hazard), the shortest fall first, ties in the order
+    /// the JS comparator's draw gives. `{ok, to}` or `{ok: false, reason: 'unreachable'}`.
+    pub async fn step_off(&mut self, max_drop: i32) -> Json {
+        let f = self.feet();
+        let mut cands: Vec<(i32, i32, i32)> = Vec::new();
+        {
+            let b = self.io.bot();
+            let mut w = Wv::of(&b, &self.rules);
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (x, z) = (f[0] + dx, f[2] + dz);
+                if w.kind_at(x, f[1], z) != K::Air || w.kind_at(x, f[1] + 1, z) != K::Air {
+                    continue;
+                }
+                let mut drop = None;
+                for d in 1..=max_drop {
+                    let kk = w.kind_at(x, f[1] - d, z);
+                    let name = w.name_at(x, f[1] - d, z).unwrap_or("");
+                    if kk == K::Solid || name.ends_with("stairs") || name.ends_with("_slab") {
+                        drop = Some(d);
+                        break;
+                    }
+                    if kk != K::Air {
+                        break;
+                    }
+                }
+                if let Some(d) = drop {
+                    cands.push((dx, dz, d));
+                }
+            }
+        }
+        let mut rnd = self.rnd;
+        super::v8sort::sort(&mut cands, |a, b| {
+            let d = f64::from(a.2 - b.2);
+            if d != 0.0 {
+                return d;
+            }
+            rnd ^= rnd << 13;
+            rnd ^= rnd >> 7;
+            rnd ^= rnd << 17;
+            (rnd >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        });
+        self.rnd = rnd;
+        for (dx, dz, _) in cands {
+            self.io
+                .bot()
+                .look(f64::from(-dx).atan2(f64::from(-dz)), 0.0, true);
+            self.hold(Key::Forward, 650.0).await;
+            self.sleep_ms(600.0).await;
+            let g = self.feet();
+            if g != f {
+                return j::o(vec![("ok", j::b(true)), ("to", j::cell(g))]);
+            }
+        }
+        res_json(false, Some("unreachable"), Json::Null)
+    }
+
+    /// planner.js `reachableAsync(w, feet(), {maxNodes, radius})` from where the bot stands (env.js `reachOf` asks 3000 / 36; the builder
+    /// asks 9000 / 40 from inside the structure).
+    pub fn reach_set(&self, max_nodes: f64, radius: i32) -> crate::skills::planner::ReachSet {
+        let b = self.io.bot();
+        let f = feet_cell(b.act.body.entity.pos);
+        crate::skills::planner::reachable(&b, &self.rules, f, max_nodes, radius)
+    }
+
     /// env.js `crowded()`: another bot within 2.5 blocks across and 4 up or down.
     pub fn crowded(&self) -> bool {
         let p = self.io.bot().act.body.entity.pos;
@@ -1712,6 +1789,20 @@ impl Env for BotEnv {
             })
             .map(|(_, c)| *c)
             .sum()
+    }
+    fn keep(&self, c: [i32; 3]) -> Option<bool> {
+        self.keep.as_ref().map(|k| k(c))
+    }
+    fn set_dig_structure(&mut self, on: bool) {
+        // go.js: `if (o.digStructure && bot) bot.__keep = null; ... finally { if (o.digStructure && bot) bot.__keep = keep; }`
+        if on {
+            self.keep_aside = Some(self.keep.take());
+        } else if let Some(k) = self.keep_aside.take() {
+            self.keep = k;
+        }
+    }
+    fn no_collect(&self) -> bool {
+        self.no_collect
     }
     fn within(&self) -> Option<MineBox> {
         self.within.as_ref().and_then(super::moves::mine_box_of)

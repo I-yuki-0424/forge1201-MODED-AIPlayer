@@ -15,7 +15,9 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = 7;                             // 7: the reflexes (work/bot/reflex.js): their timers when they fire (`timer` kind sleep with `rx`, also the timers of
+const FORMAT = 8;                             // 8 (builder): a station builder's unit (builder/run.js runUnit) as a `work` command `builder_unit` (args {plan, unit}, opts: the
+                                              // job's state the unit reads at its start), the other bots' places it reads (`builder_others`);
+                                              // 7: the reflexes (work/bot/reflex.js): their timers when they fire (`timer` kind sleep with `rx`, also the timers of
                                               // src/skills/inputs.js they await), what they report (`fact` reflex: onEvent's name and detail) and the rules that switch them
                                               // off (`bot` __builderOwns, __noReflexUntil); the operator's journey as a `work` command;
                                               // 6: the work layer's scripts as commands (layer `work`: script, maintain; opts: the sites, the policy), the job's
@@ -650,18 +652,36 @@ function hookBuilder() {
         return job;
     };
     const runUnit = R.runUnit;
+    // FORMAT 8: what a unit reads of the job at its start besides the world and the pack (the replay's starting state; times are the recorded clock's)
+    const unitState = (plan, job, env, u) => {
+        const me = env.bot && env.bot.username, r = job.ledger && job.ledger.regions.get('b0'), n = u && u.unit, cs = Array.isArray(job.first) ? job.first : [];
+        return {
+            now: Date.now(), me, lateOk: plan.lateOk === undefined ? null : plan.lateOk, lastProgress: job.lastProgress || 0, first: cs.map((v) => (v === undefined ? null : v)),
+            waits: (job.waits || {})[n] || 0, noStation: (job.noStation || {})[n] || 0, budget: (job.budget || {})[n] || 0,
+            strand: (job.strand && job.strand[me]) || null, strandHist: (job.strandHist && job.strandHist[me]) || [], digWalk: job.digWalk || {},
+            wanted: plan.wanted || {}, supplyMem: [...(plan.supplyMem || new Map())].map(([k, s]) => [k, [...s]]), state: r ? Array.from(r.state) : [],
+            sites: sitesOf(env.sites), tempTry: (env.bot && env.bot.__tempTry) || 0, bedsOwn: !!(env.bot && env.bot.__bedsOwn === plan),
+        };
+    };
     R.runUnit = function corpusRunUnit(plan, job, regionId, u, env) {
         const bot = env && env.bot, c = connOf(bot), sp = specs.get(plan);
         if (!c || c.sink.closed || !sp) return runUnit.apply(this, arguments);
+        let snap = null;
         try {
             let s = sent.get(c); if (!s) sent.set(c, s = new Set());
             if (!s.has(sp.id)) { s.add(sp.id); c.ev('bplan', `{"e":"bplan","t":${now()},"k":${c.k},"id":${sp.id},"digest":${enc(sp.digest)},"spec":${enc(sp.spec)}}`); }
             const f = env.here();
             c.ev('bunit', `{"e":"bunit","t":${now()},"k":${c.k},"ph":"begin","plan":${sp.id},"unit":${enc(u && u.unit)},"here":[${f.x},${f.y},${f.z}]}`);
+            snap = unitState(plan, job, env, u);
         } catch (_) { /* never stop the build */ }
         const end = (r) => { if (c.sink.closed) return; try { c.ev('bunit', `{"e":"bunit","t":${now()},"k":${c.k},"ph":"end","plan":${sp.id},"unit":${enc(u && u.unit)},"r":${encCap(r)}}`); } catch (_) { /* ditto */ } };
-        const p = BLD.run({ conn: c, plan, id: sp.id }, () => runUnit.apply(this, arguments));
-        return p.then((r) => { end(r); return r; }, (e) => { end({ throw: String(e && e.message) }); throw e; });
+        // FORMAT 8: the other bots' places as the unit reads them (env.others: one line per call, in order), the unit as a `work` command
+        const o0 = env.others, self = this, args = arguments;
+        if (typeof o0 === 'function') env.others = function corpusOthers() { const v = o0.apply(this, arguments); try { if (!c.sink.closed) c.ev('builder_others', `{"e":"builder_others","t":${now()},"k":${c.k},"v":${enc((v || []).map((o) => [o.x, o.y, o.z]))}}`); } catch (_) { /* never stop the build */ } return v; };
+        const unit = wrapLayer('work', 'builder_unit', () => runUnit.apply(self, args), () => bot, -1, () => ({ plan: sp.id, unit: u && u.unit }), () => snap);
+        const p = BLD.run({ conn: c, plan, id: sp.id }, () => unit());
+        const restore = () => { if (env.others !== o0 && typeof o0 === 'function') env.others = o0; };
+        return p.then((r) => { restore(); end(r); return r; }, (e) => { restore(); end({ throw: String(e && e.message) }); throw e; });
     };
     const choose = St.chooseStation;
     St.chooseStation = function corpusChoose(view, cells, o = {}) {

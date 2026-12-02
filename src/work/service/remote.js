@@ -221,6 +221,8 @@ class RemoteWorkService extends EventEmitter {
             if (w) { this._scripts.delete(k); w(d.result); } else { this._scriptDone.set(k, d.result); if (this._scriptDone.size > 64) this._scriptDone.delete(this._scriptDone.keys().next().value); }
         } else if (ev === 'removed') {
             this.bots.delete(d.name);
+        } else if (ev === 'job') {
+            this.jobs.set(d.id, d);                                   // a build job's state changed (host builder.rs)
         } else if (ev === 'moved') {
             this._moved(d.name, d.m);
         }
@@ -266,6 +268,9 @@ class RemoteWorkService extends EventEmitter {
     }
     harnessBots() { return this.harness ? this.harness.bots(Date.now(), new Set(this.bots.keys())) : []; }
 
+    /** The data dir's jobs/ the HOST reads job files from (its `hello` names its data dir; a host started elsewhere, sim_run.sh, has its own). */
+    _jobsDir() { return path.join((this._hello && this._hello.dataDir) || this.o.dataDir, 'jobs'); }
+
     // ---- the construct job (construct.js createConstruct, through the host: rust/aipbot/src/host/service/construct.rs) ----------------
 
     /**
@@ -278,7 +283,7 @@ class RemoteWorkService extends EventEmitter {
         need(spec && Buffer.isBuffer(spec.file), 'spec.file (the .litematic bytes) missing');
         need(spec.placement && spec.placement.pos && ['x', 'y', 'z'].every((k) => Number.isInteger(spec.placement.pos[k])), 'spec.placement.pos {x,y,z} (whole numbers) missing');
         need(Array.isArray(spec.bots) && spec.bots.length > 0 && spec.bots.every((n) => BOT_NAME.test(String(n))), 'spec.bots: the crew (BOT_RUNTIME=rust takes it at creation)');
-        const dir = path.join(this.o.dataDir, 'jobs');
+        await this.ready; const dir = this._jobsDir();
         fs.mkdirSync(dir, { recursive: true });
         const file = `c${Date.now()}-${++this._upload}.litematic`;
         fs.writeFileSync(path.join(dir, file), spec.file, { mode: 0o600 });
@@ -287,6 +292,31 @@ class RemoteWorkService extends EventEmitter {
         if (spec.name) a.name = String(spec.name).replace(/[^\w .-]/g, '').slice(0, 40) || 'litematic';
         if (spec.dim) a.dim = String(spec.dim);
         const view = await this._call('create_construct', a);
+        this.jobs.set(view.id, view);
+        return view;
+    }
+
+    /**
+     * jobs.js `_buildFrom(b, origin, spec, structure, extra)`: the station builder (jobs/build.js) over the blueprint `b`, through the host
+     * (rust/aipbot/src/host/service/builder.rs). The blueprint is written to the data dir's jobs/ as structure NBT first (as _buildFrom stores
+     * it; the host reads the file by name), the crew is `spec.bots` (taken at creation, the job starts at once: `spec.start` is implied).
+     * Resolves with the job view (also in `jobs`, kept fresh by the host's `job` events and `jobDetail`).
+     */
+    async _buildFrom(b, origin, spec, structure, extra = {}) {
+        need(b && Array.isArray(b.blocks), 'blueprint missing');
+        need(origin && ['x', 'y', 'z'].every((k) => Number.isInteger(origin[k])), 'origin {x,y,z} (whole numbers) missing');
+        need(spec && Array.isArray(spec.bots) && spec.bots.length > 0 && spec.bots.every((n) => BOT_NAME.test(String(n))), 'spec.bots: the crew (BOT_RUNTIME=rust takes it at creation)');
+        await this.ready; const dir = this._jobsDir();
+        fs.mkdirSync(dir, { recursive: true });
+        const file = `b${Date.now()}-${++this._upload}.nbt`;
+        fs.writeFileSync(path.join(dir, file), require('../jobs/blueprint').write(b), { mode: 0o600 });
+        const a = { file, origin: { x: origin.x, y: origin.y, z: origin.z }, bots: spec.bots.map(String), mode: ['layer', 'zlayer'].includes(spec.mode) ? spec.mode : 'area', window: Number(spec.window) || 0 };
+        const zones = Math.floor(Number(spec.zones));
+        if (zones) a.zones = Math.max(1, Math.min(8, zones));
+        if (spec.tile) a.tile = spec.tile;
+        if (spec.name || structure) a.name = String(spec.name || `build ${structure}`).replace(/[^\w .-]/g, '').slice(0, 40) || 'build';
+        if (extra && extra.dim) a.dim = String(extra.dim);
+        const view = await this._call('build_from', a);
         this.jobs.set(view.id, view);
         return view;
     }
@@ -409,7 +439,7 @@ function siteWire(s) { const o = {}; for (const k of SITE_KEYS) if (s[k] !== und
 const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep', 'dumpAll', 'storeMin', 'discardWorn', 'food', 'foodItem', 'depot', 'tempReserve', 'value', 'stack'];
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
-for (const m of ['_envFor', '_command', '_jobView', '_actView', '_buildFrom', 'createPit', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
+for (const m of ['_envFor', '_command', '_jobView', '_actView', 'createPit', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
     'startJob', 'pauseJob', 'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
     'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',

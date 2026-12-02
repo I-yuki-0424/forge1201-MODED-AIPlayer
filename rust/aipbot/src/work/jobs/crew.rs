@@ -165,6 +165,35 @@ pub trait RegionHooks: Send {
     fn pick(&mut self, cands: Vec<usize>, _pos: Pos, _bot: &str) -> Vec<usize> {
         cands
     }
+    /// [`RegionHooks::gate`] with what the JS hook reads of the ledger through its job (`job.ledger.regions.get(id)`, `job.ledger.bots`):
+    /// build.js's gate reads the region's states and attempts (as they are at that moment of the claim) and the bots.
+    fn gate_in(&mut self, u: usize, bot: &str, pos: Pos, _l: &LedgerView<'_>) -> bool {
+        self.gate(u, bot, pos)
+    }
+    /// [`RegionHooks::pick`] with the ledger's view (build.js's posts read the states and the bots).
+    fn pick_in(
+        &mut self,
+        cands: Vec<usize>,
+        pos: Pos,
+        bot: &str,
+        _l: &LedgerView<'_>,
+    ) -> Vec<usize> {
+        self.pick(cands, pos, bot)
+    }
+}
+
+/// What a region hook reads of the ledger (see [`RegionHooks::gate_in`]).
+pub struct LedgerView<'a> {
+    pub state: &'a [u8],
+    pub attempts: &'a [u8],
+    pub bots: &'a [Bot],
+    pub by_id: &'a HashMap<String, usize>,
+}
+impl LedgerView<'_> {
+    /// `ledger.bots.get(id)`
+    pub fn bot(&self, id: &str) -> Option<&Bot> {
+        self.by_id.get(id).and_then(|&i| self.bots.get(i))
+    }
 }
 
 /// `new Ledger({...})`.
@@ -222,6 +251,9 @@ impl<M: Default> RegionSpec<M> {
     }
 }
 
+/// The bots of the ledger as a hook reads them (beside a region borrowed mutably).
+type BotsView<'a> = (&'a [Bot], &'a HashMap<String, usize>);
+
 /// `r.checking`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Checking {
@@ -266,9 +298,19 @@ impl<M> Region<M> {
     fn has_gate(&self) -> bool {
         self.hooks.as_ref().is_some_and(|h| h.has_gate())
     }
-    fn gate(&mut self, u: usize, bot: &str, pos: Pos) -> bool {
+    fn gate(&mut self, u: usize, bot: &str, pos: Pos, bv: BotsView<'_>) -> bool {
         match &mut self.hooks {
-            Some(h) if h.has_gate() => h.gate(u, bot, pos),
+            Some(h) if h.has_gate() => h.gate_in(
+                u,
+                bot,
+                pos,
+                &LedgerView {
+                    state: &self.state,
+                    attempts: &self.attempts,
+                    bots: bv.0,
+                    by_id: bv.1,
+                },
+            ),
             _ => true,
         }
     }
@@ -283,11 +325,11 @@ impl<M> Region<M> {
         s == DONE || s == STUCK
     }
     /// `ok(u)` of `_open`.
-    fn ok(&mut self, u: usize, bot: &str, pos: Pos, now: f64, shun: i32) -> bool {
+    fn ok(&mut self, u: usize, bot: &str, pos: Pos, now: f64, shun: i32, bv: BotsView<'_>) -> bool {
         self.state[u] == PENDING
             && self.avoid[u] != shun
             && self.hold[u] <= now
-            && (!self.has_gate() || self.gate(u, bot, pos))
+            && (!self.has_gate() || self.gate(u, bot, pos, bv))
     }
     /// `_open(r, botId, pos, now, shun)`: the claimable rows, (layer, rows), of the front layer, else (lookahead) of a layer below whose
     /// column above is settled.
@@ -298,10 +340,11 @@ impl<M> Region<M> {
         pos: Pos,
         now: f64,
         shun: i32,
+        bv: BotsView<'_>,
     ) -> Option<(usize, Vec<usize>)> {
         let (f, rows) = (self.front, self.rows);
         let front: Vec<usize> = (0..rows)
-            .filter(|&i| self.ok(f * rows + i, bot, pos, now, shun))
+            .filter(|&i| self.ok(f * rows + i, bot, pos, now, shun, bv))
             .collect();
         if !front.is_empty() {
             return Some((f, front));
@@ -321,7 +364,7 @@ impl<M> Region<M> {
                         && self.is_settled(l, ii)
                         && self.is_settled(l, ii + 1)
                 });
-                if allow && self.ok(ll * rows + i, bot, pos, now, shun) {
+                if allow && self.ok(ll * rows + i, bot, pos, now, shun, bv) {
                     out.push(i);
                 }
             }
@@ -1072,7 +1115,9 @@ impl<M: Clone> Ledger<M> {
                 let Some(r) = self.regions.get_mut(id) else {
                     continue;
                 };
-                let Some(open) = r.open(lookahead, bot_id, pos, now, shun) else {
+                let Some(open) =
+                    r.open(lookahead, bot_id, pos, now, shun, (&self.bots, &self.by_id))
+                else {
                     continue;
                 };
                 let pending = open.1.len() as f64;
@@ -1105,7 +1150,13 @@ impl<M: Clone> Ledger<M> {
             order.reverse();
         }
         if let Some(h) = r.hooks.as_mut().filter(|h| h.has_pick()) {
-            order = h.pick(order, pos, bot_id);
+            let lv = LedgerView {
+                state: &r.state,
+                attempts: &r.attempts,
+                bots: &self.bots,
+                by_id: &self.by_id,
+            };
+            order = h.pick_in(order, pos, bot_id, &lv);
         }
         let mut units = Vec::new();
         for i in order {
@@ -1117,7 +1168,7 @@ impl<M: Clone> Ledger<M> {
                 || r.state[u] != PENDING
                 || r.avoid[u] == shun
                 || r.hold[u] > now
-                || (r.has_gate() && !r.gate(u, bot_id, pos))
+                || (r.has_gate() && !r.gate(u, bot_id, pos, (&self.bots, &self.by_id)))
             {
                 continue;
             }

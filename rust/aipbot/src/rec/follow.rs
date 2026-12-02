@@ -45,6 +45,8 @@ pub fn info_only(ev: &Event) -> bool {
             (matches!(kind.as_str(), "temps" | "bot" | "fact") && !obj.has("c"))
                 // FORMAT 7 (builder): the station builder's records, written by its synchronous code after the decision
                 || matches!(kind.as_str(), "bplan" | "bunit" | "bstation")
+                // FORMAT 8 (builder): the other bots' places a unit read (`builder_others`)
+                || kind.starts_with("builder_")
         }
         _ => false,
     }

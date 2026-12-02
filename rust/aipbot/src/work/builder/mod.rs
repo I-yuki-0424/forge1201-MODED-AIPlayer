@@ -10,13 +10,17 @@
 pub mod cells;
 pub mod costsim;
 pub mod gate;
+pub mod job;
 pub mod l4;
+pub mod l4_unit;
 pub mod order;
 pub mod plan;
 pub mod policy;
 pub mod posts;
+pub mod run;
 pub mod stations;
 pub mod supply;
+pub mod trips;
 
 pub use aipcore::walk::K;
 
