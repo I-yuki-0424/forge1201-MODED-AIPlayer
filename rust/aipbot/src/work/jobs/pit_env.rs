@@ -297,3 +297,19 @@ pub fn tmpl(v: &Json) -> String {
 pub fn wv(env: &dyn PitEnv) -> &dyn PitWorld {
     env
 }
+
+/// A kind as the JS writes it (`w.kindAt`'s string).
+pub fn kind_name(k: crate::skills::world::K) -> String {
+    use crate::skills::world::K;
+    match k {
+        K::Unknown => "unknown",
+        K::Air => "air",
+        K::Solid => "solid",
+        K::Water => "water",
+        K::Climb => "climb",
+        K::Liquid => "liquid",
+        K::Danger => "danger",
+        K::Partial => "partial",
+    }
+    .to_string()
+}

@@ -161,7 +161,8 @@ fn reason_why(r: &Json, n: usize, goal_too: bool) -> String {
 /// One unit's run: the JS closures of runUnit as fields and methods.
 pub struct UnitRun<'p> {
     pub plan: &'p Plan,
-    pub st: &'p mut PitState,
+    pub st: &'p Shared,
+    clear_plants: bool,
     pub region: &'p Region,
     pub cells: Cells,
     pub u: i64,
@@ -187,10 +188,16 @@ impl StationGo for UnitRun<'_> {
     }
 }
 
+/// The plan's state, shared by the bots of a job (the JS `plan` object's fields): locked only between awaits.
+pub type Shared = std::sync::Arc<std::sync::Mutex<PitState>>;
+pub fn lk(s: &Shared) -> std::sync::MutexGuard<'_, PitState> {
+    s.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// pit.js `runUnit(plan, region, u, env)` (with the plan's shared state).
 pub async fn run_unit(
     plan: &Plan,
-    st: &mut PitState,
+    st: &Shared,
     region: &Region,
     u: i64,
     env: &mut dyn PitEnv,
@@ -207,6 +214,7 @@ pub async fn run_unit(
     let mut ur = UnitRun {
         plan,
         st,
+        clear_plants: lk(st).clear_plants,
         region,
         cells,
         u,
@@ -257,20 +265,23 @@ fn live_objects(res: Json, r: &Obj) -> Json {
 }
 
 impl<'p> UnitRun<'p> {
+    fn st(&self) -> std::sync::MutexGuard<'_, PitState> {
+        lk(self.st)
+    }
     fn open(&self, env: &dyn PitEnv, c: C3) -> bool {
-        super::pit::open_cell(self.st.clear_plants, wv(env), c)
+        super::pit::open_cell(self.clear_plants, wv(env), c)
     }
     fn leave(&mut self, c: C3) {
-        self.st.accepted.insert(c);
+        self.st().accepted.insert(c);
     }
     fn tree_busy(&self) -> bool {
-        self.st
+        self.st()
             .trees
             .get(&self.region.id)
             .is_some_and(|t| t.busy && t.by != self.me)
     }
     fn plant_at(&self, env: &dyn PitEnv, c: C3) -> bool {
-        self.st.clear_plants && passable(env.kind(c[0], c[1], c[2])) && not_air(wv(env), c)
+        self.clear_plants && passable(env.kind(c[0], c[1], c[2])) && not_air(wv(env), c)
     }
     fn mine_args(&self, env: &dyn PitEnv, c: C3) -> Json {
         if self.expert || self.plant_at(env, c) {
@@ -308,7 +319,7 @@ impl<'p> UnitRun<'p> {
             && env
                 .temp_kind(&self.fill_dim, q)
                 .is_some_and(|k| matches!(k.as_str(), "lake" | "seal" | "rescue"));
-        reg || self.st.lake_has(q)
+        reg || self.st().lake_has(q)
     }
     fn lake_stats(&mut self, f: impl FnOnce(&mut Obj)) {
         let mut l = match self.r.get("lake") {
@@ -327,7 +338,7 @@ impl<'p> UnitRun<'p> {
     }
     fn lake_own(&mut self, placed: &[C3]) {
         for q in placed {
-            self.st.lake_add(*q);
+            self.st().lake_add(*q);
         }
     }
     fn timed<T>(&mut self, env: &dyn PitEnv, k: &str, t0: f64, v: T) -> T {
@@ -372,14 +383,14 @@ impl<'p> UnitRun<'p> {
         // the tree pass, once per region (again only when a fatal end dropped its mark)
         if env.flag("PIT_TREES").as_deref() != Some("0") && env.has_run() {
             let id = self.region.id.clone();
-            let prev = self.st.trees.get(&id).cloned();
+            let prev = self.st().trees.get(&id).cloned();
             let go = match &prev {
                 None => true,
                 Some(p) => p.done && p.again && p.n.max(1) < TREE_PASSES,
             };
             if go {
                 let n = prev.as_ref().map_or(0, |p| p.n) + 1;
-                self.st.trees.insert(
+                self.st().trees.insert(
                     id.clone(),
                     TreeMark {
                         busy: true,
@@ -399,9 +410,9 @@ impl<'p> UnitRun<'p> {
                 };
                 let tr = trees::clear_trees(env, &b, &mut Trees(b), &TreeOpts::default()).await;
                 for f in tr.get("failed").items() {
-                    self.st.tree_failed.insert(c3(f));
+                    self.st().tree_failed.insert(c3(f));
                 }
-                self.st.trees.insert(
+                self.st().trees.insert(
                     id.clone(),
                     TreeMark {
                         done: true,
@@ -421,7 +432,7 @@ impl<'p> UnitRun<'p> {
                     ]),
                 );
                 if !ok_of(&tr) && fatal(&tr) {
-                    self.st.trees.remove(&id);
+                    self.st().trees.remove(&id);
                     return failed(
                         reason_of(&tr).unwrap_or(""),
                         self.r.spread_into(j::o(vec![("stage", j::s("trees"))])),
@@ -1284,15 +1295,15 @@ impl<'p> UnitRun<'p> {
         if is_fluid(wv(env), below[0], below[1], below[2]) {
             seeds.push(below);
         } else {
-            self.st.floor_pending.retain(|q| *q != below);
+            self.st().floor_pending.retain(|q| *q != below);
         }
-        for q in self.st.floor_pending.clone() {
+        for q in self.st().floor_pending.clone() {
             if seeds.len() >= 12 {
                 break;
             }
             if !is_fluid(wv(env), q[0], q[1], q[2]) {
                 if env.kind(q[0], q[1], q[2]) != K::Unknown {
-                    self.st.floor_pending.retain(|p| *p != q);
+                    self.st().floor_pending.retain(|p| *p != q);
                 }
                 continue;
             }
@@ -1327,11 +1338,11 @@ impl<'p> UnitRun<'p> {
         self.lake_own(&placed_of(&res));
         for q in &seeds {
             if is_fluid(wv(env), q[0], q[1], q[2]) {
-                if self.st.floor_pending.len() < 600 && !self.st.floor_pending.contains(q) {
-                    self.st.floor_pending.push(*q);
+                if self.st().floor_pending.len() < 600 && !self.st().floor_pending.contains(q) {
+                    self.st().floor_pending.push(*q);
                 }
             } else {
-                self.st.floor_pending.retain(|p| p != q);
+                self.st().floor_pending.retain(|p| p != q);
             }
         }
         let left = seeds
@@ -2122,10 +2133,14 @@ impl<'p> UnitRun<'p> {
                 break;
             };
             let (feet, _) = M::columns(&m);
-            let floored = |x: usize, z: usize| {
-                let k = env.kind(ox + x as i32, yb + i32::from(feet[x][z]) - 1, oz + z as i32);
-                k == K::Solid || k == K::Partial
-            };
+            let mut floor_ok = [[false; M::N]; M::N];
+            for (x, row) in floor_ok.iter_mut().enumerate() {
+                for (z, v) in row.iter_mut().enumerate() {
+                    let k = env.kind(ox + x as i32, yb + i32::from(feet[x][z]) - 1, oz + z as i32);
+                    *v = k == K::Solid || k == K::Partial;
+                }
+            }
+            let floored = |x: usize, z: usize| floor_ok[x][z];
             let mut ban: Vec<usize> = Vec::new();
             for (k, q) in obs.cand.iter().enumerate() {
                 if failed_cols.contains(&(q.x as i32, q.z as i32)) || !floored(q.x, q.z) {
@@ -2189,7 +2204,7 @@ impl<'p> UnitRun<'p> {
                         && stations > 0.0
                     {
                         for &c in &rest {
-                            self.st.accepted.insert(c);
+                            self.st().accepted.insert(c);
                         }
                         self.r.add("skipped", rest.len() as f64);
                         self.r.add("floating", rest.len() as f64);
@@ -2406,10 +2421,11 @@ impl<'p> UnitRun<'p> {
                     .is_some_and(|d| env.temp_kind(d, c).is_some_and(|k| k != "lake"))
                 || (busy && is_tree_at(wv(env), c))
         };
+        let st = self.st();
         PE::build_model(
             wv(env),
             self.plan,
-            self.st,
+            &st,
             self.region,
             ox,
             oz,
