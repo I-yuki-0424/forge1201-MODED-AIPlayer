@@ -48,6 +48,12 @@ pub trait PitWorld {
     fn kind(&self, x: i32, y: i32, z: i32) -> K;
     /// the block's name as mineflayer gives it, None where `nameAt` gives null
     fn name(&self, x: i32, y: i32, z: i32) -> Option<String>;
+    /// skills/world.js `standable(w, x, y, z)` (`w.avoidFloor`: the env's rule, none by default)
+    fn standable(&self, x: i32, y: i32, z: i32) -> bool {
+        passable(self.kind(x, y, z))
+            && passable(self.kind(x, y + 1, z))
+            && self.kind(x, y - 1, z) == K::Solid
+    }
 }
 
 pub fn bare(n: &str) -> &str {
