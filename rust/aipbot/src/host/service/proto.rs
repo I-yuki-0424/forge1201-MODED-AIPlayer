@@ -17,6 +17,25 @@ pub const VERSION: i64 = 1;
 pub const MAX_LINE: usize = 64 * 1024;
 /// The largest `args` of a command, as JSON text.
 pub const MAX_ARGS: usize = 4096;
+/// The largest script or site list of `run_script`, as JSON text.
+pub const MAX_SCRIPT: usize = 16 * 1024;
+/// janitor.js `pitPolicy`'s keys (`run_script`'s `policy`).
+pub const POLICY_KEYS: [&str; 14] = [
+    "freeLow",
+    "surplusTrip",
+    "freeTarget",
+    "neverToss",
+    "keep",
+    "dumpAll",
+    "storeMin",
+    "discardWorn",
+    "food",
+    "foodItem",
+    "depot",
+    "tempReserve",
+    "value",
+    "stack",
+];
 /// The most bots one host serves (the console's `maxBots` is lower; this is the protocol's own bound).
 pub const MAX_BOTS: usize = 64;
 /// Highest id (JS's safe integers).
@@ -71,7 +90,7 @@ pub const METHODS: [&str; 37] = [
 ];
 
 /// The methods of the work layer that are not ported, each with the module of src/ the port replaces (and where it plugs in on the host).
-pub const NOT_PORTED: [(&str, &str); 15] = [
+pub const NOT_PORTED: [(&str, &str); 14] = [
     (
         "create_pit",
         "src/work/jobs/pit.js + service/jobs.js (host: service::jobs, a Brain per worker)",
@@ -103,10 +122,6 @@ pub const NOT_PORTED: [(&str, &str); 15] = [
     (
         "stage_materials",
         "service/litematic.js (host: service::jobs)",
-    ),
-    (
-        "run_script",
-        "src/work/bot/script.js + env.js (host: the work bot, service::brain)",
     ),
     (
         "start_routine",
@@ -342,6 +357,13 @@ pub enum Method {
     },
     RemoveSite {
         name: String,
+    },
+    /// a work-layer script on one bot (script.js `runScript` over the work env; the result comes as a `script` event)
+    RunScript {
+        name: String,
+        script: Json,
+        policy: Option<Json>,
+        sites: Option<Json>,
     },
     Temps {
         by: Option<String>,
@@ -698,6 +720,64 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
                 site: get(o, "site").clone(),
             }
         }
+        "run_script" => {
+            let o = args_of(a, &["name", "script", "policy", "sites"])?;
+            let name = name_arg(o)?;
+            let script = get(o, "script");
+            need(matches!(script, Json::Obj(_)), "script: an object")?;
+            need(size(script) <= MAX_SCRIPT, "script: too large")?;
+            if let Err(e) = crate::work::bot::script::validate(script) {
+                return Err(Error::invalid(format!(
+                    "script: {}",
+                    e.chars().take(200).collect::<String>()
+                )));
+            }
+            let policy = match get(o, "policy") {
+                Json::Null => None,
+                p @ Json::Obj(kv) => {
+                    need(size(p) <= MAX_ARGS, "policy: too large")?;
+                    for (k, _) in kv {
+                        need(
+                            POLICY_KEYS.contains(&k.as_str()),
+                            &format!(
+                                "policy: unknown key {}",
+                                k.chars().take(24).collect::<String>()
+                            ),
+                        )?;
+                    }
+                    Some(p.clone())
+                }
+                _ => return Err(Error::invalid("policy: an object")),
+            };
+            let sites = match get(o, "sites") {
+                Json::Null => None,
+                x @ Json::Obj(_) => {
+                    args_of(x, &["reach", "list"])?;
+                    need(size(x) <= MAX_SCRIPT, "sites: too large")?;
+                    match x.get("reach") {
+                        Json::Null => {}
+                        Json::Num(r) if r.is_finite() && *r >= 0.0 && *r <= 100_000.0 => {}
+                        _ => return Err(Error::invalid("sites.reach: blocks, 0..100000")),
+                    }
+                    let list = match x.get("list") {
+                        Json::Arr(v) => v,
+                        _ => return Err(Error::invalid("sites.list: a list")),
+                    };
+                    need(list.len() <= 256, "sites.list: too long")?;
+                    for st in list {
+                        check_site(st)?;
+                    }
+                    Some(x.clone())
+                }
+                _ => return Err(Error::invalid("sites: {reach, list}")),
+            };
+            Method::RunScript {
+                name,
+                script: script.clone(),
+                policy,
+                sites,
+            }
+        }
         "remove_site" => {
             let o = args_of(a, &["name"])?;
             match get(o, "name").str() {
@@ -967,6 +1047,10 @@ mod tests {
             ),
             ("remove_site", r#"{"name":"ci-tools"}"#),
             (
+                "run_script",
+                r#"{"name":"Bot_1","script":{"name":"s","steps":[{"put_away":true},{"return":"ok"}]},"policy":{"freeLow":6,"keep":{"dirt":{"min":0,"max":32}}},"sites":{"reach":800,"list":[{"name":"ci-ore","x":3,"y":96,"z":-2,"purpose":"ore","tags":["ore"]}]}}"#,
+            ),
+            (
                 "temps",
                 r#"{"by":"Bot_1","area":{"x0":0,"x1":1,"y0":0,"y1":1,"z0":0,"z1":1}}"#,
             ),
@@ -1025,6 +1109,19 @@ mod tests {
             ("set_settings", r#"{"reachChunks":1000}"#),
             ("set_settings", r#"{"toolPolicy":{"wood":"keep"}}"#),
             ("add_site", r#"{"site":{"name":"a","cmd":"x"}}"#),
+            (
+                "run_script",
+                r#"{"name":"Bot_1","script":{"name":"s","steps":[{"rm":1}]}}"#,
+            ),
+            ("run_script", r#"{"name":"Bot_1","script":[1]}"#),
+            (
+                "run_script",
+                r#"{"name":"Bot_1","script":{"name":"s","steps":[{"return":"ok"}]},"policy":{"shell":1}}"#,
+            ),
+            (
+                "run_script",
+                r#"{"name":"Bot_1","script":{"name":"s","steps":[{"return":"ok"}]},"sites":{"list":[{"name":"a","cmd":"x"}]}}"#,
+            ),
             ("block_at", r#"{"x":1.5,"y":0,"z":0}"#),
             ("block_at", r#"{"x":1,"y":99999,"z":0}"#),
             ("block_at", r#"{"x":1,"y":1,"z":0,"dim":"mars"}"#),

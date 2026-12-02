@@ -207,6 +207,22 @@ fn every_method_over_the_socket() {
     );
     let x = c.ok("cancel", r#"{"name":"Svc_1"}"#);
     assert_eq!(x.get("cancelled").bool(), Some(false));
+    // a work script (run_script): checked before anything runs; an offline bot is refused, as an unknown one
+    c.err(
+        "run_script",
+        r#"{"name":"Svc_1","script":{"name":"s","steps":[{"put_away":true},{"return":"ok"}]}}"#,
+        "conflict",
+    );
+    c.err(
+        "run_script",
+        r#"{"name":"Svc_9","script":{"name":"s","steps":[{"return":"ok"}]}}"#,
+        "not_found",
+    );
+    c.err(
+        "run_script",
+        r#"{"name":"Svc_1","script":{"name":"s","steps":[{"cmd":"rm_rf"}]}}"#,
+        "invalid",
+    );
 
     // settings: closed keys and types; the result is the whole object
     let s = c.ok(
