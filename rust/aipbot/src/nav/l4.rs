@@ -16,7 +16,7 @@ use crate::bot::{At, Bot};
 use crate::proto::json::Json;
 use crate::rec::corpus::{Cmd, Event, Res};
 use crate::rec::follow::{Actor, Use};
-use crate::skills::exec::{Io, NextTick, Task};
+use crate::skills::exec::{Io, Task};
 use crate::skills::options::{MineBox, Site, Temp};
 use crate::skills::runner::{Cancel, Outcome, Reason};
 use crate::skills::{ExecOpts, Rules, SKILL_BODY};
@@ -99,6 +99,9 @@ pub struct Known {
     /// the file records the slice boundaries of the walkers' searches (FORMAT 6 `timer` kind `turn`): the replay gives each slice the world
     /// as the recording shows it at its marker (otherwise every slice of a plan reads the world at the plan's start)
     pub turns: bool,
+    /// the file records the walk planner's slice boundaries too (a `turn` marker of an action-layer command): the walk plans of the
+    /// walker's commands take each slice at its marker ([`Slices::Marked`](crate::skills::exec::Slices::Marked))
+    pub walk_marks: bool,
 }
 
 /// The facts preloaded from the prescan (the others are timed: the caller's cancel, the difficulty).
@@ -141,10 +144,14 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
     let mut where_: HashMap<u64, (u64, usize)> = HashMap::new();
     // FORMAT 6 `timer` kind `turn`: the file holds the slice boundaries of the walkers' searches (recorders before 2026-12-02 06:40 do not)
     let mut has_turns = false;
+    // a `turn` marker of an action-layer command: the walk planner's slice boundaries are recorded too (recorder of 2026-12-02 10:00 on)
+    let mut walk_marks = false;
+    let mut layers: HashMap<u64, String> = HashMap::new();
     for ev in rd {
         match ev? {
             Event::Hello(h) => out.format = h.format,
             Event::Cmd(c) => {
+                layers.insert(c.id, c.layer.clone());
                 let parent = open.last().cloned();
                 let top = parent.as_ref().and_then(|p| p.2);
                 // (FORMAT 6: a walk inside a work script is a top-level walk: the script is not the walker's caller in the replay)
@@ -232,7 +239,12 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
                         }
                     }
                 }
-                "timer" if obj.get("kind").str() == Some("turn") => has_turns = true,
+                "timer" if obj.get("kind").str() == Some("turn") => {
+                    match obj.get("c").int().and_then(|c| layers.get(&(c as u64))) {
+                        Some(l) if l != "nav" => walk_marks = true,
+                        _ => has_turns = true,
+                    }
+                }
                 _ => {}
             },
             _ => {}
@@ -241,6 +253,7 @@ pub fn prescan(path: &std::path::Path) -> Result<Prescan, String> {
     out.keep = Arc::new(keep);
     for k in out.navs.values_mut() {
         k.turns = has_turns;
+        k.walk_marks = walk_marks;
     }
     Ok(out)
 }
@@ -635,8 +648,9 @@ impl Env for ReplayEnv {
         let (io, sh) = (self.io.clone(), self.sh.clone());
         Box::pin(async move {
             while lock(&sh).sleeps_fired < n {
-                let after = io.sig().ticks;
-                NextTick {
+                // the walk goes on at the timer's line (the actor gives a turn there), not at the next tick: a dead bot has none
+                let after = io.sig().turns;
+                crate::skills::exec::Turn {
                     io: io.clone(),
                     after,
                 }
@@ -730,6 +744,8 @@ pub struct NavActor {
     /// open nested commands: (id, layer, recorded: a work move or inside one)
     open: Vec<(u64, String, bool)>,
     recorded: HashSet<u64>,
+    /// the walk's own command id
+    top: Option<u64>,
     preempt: Arc<std::sync::atomic::AtomicBool>,
     /// the walker's work moves run as Rust moves (default); AIPBOT_NAV_MOVES=recorded applies them as recorded
     rust_moves: bool,
@@ -749,6 +765,7 @@ impl NavActor {
             outcome: None,
             open: Vec::new(),
             recorded: HashSet::new(),
+            top: None,
             rust_moves: std::env::var("AIPBOT_NAV_MOVES").map_or(true, |v| v != "recorded"),
         }
     }
@@ -900,6 +917,10 @@ impl Actor for NavActor {
         });
         // its first synchronous part runs now, as JS runs it inside the call (the facts it reads are preloaded); it waits at its first turn
         let mut t = t;
+        if self.known.walk_marks {
+            t.io().set_slices(crate::skills::exec::Slices::Marked);
+        }
+        self.top = Some(cmd.id);
         if t.resume(bot) {
             self.outcome = t.take();
         } else {
@@ -914,7 +935,17 @@ impl Actor for NavActor {
         if kind == "timer" {
             // FORMAT 6 `turn`: a slice boundary of the walk's sliced search; the packets before it are what the next slice read
             if ev.get("kind").str() == Some("turn") {
-                lock(&self.sh).turns_seen += 1;
+                let nav = c.is_none_or(|c| {
+                    self.top == Some(c) || self.open.iter().any(|o| o.0 == c && o.1 == "nav")
+                });
+                if nav {
+                    lock(&self.sh).turns_seen += 1;
+                } else if let Some(t) = self.task.as_mut() {
+                    // a slice boundary of the walk plan of one of the walker's commands
+                    if self.known.walk_marks {
+                        t.slice();
+                    }
+                }
                 self.resume(bot);
                 return Use::Recorded;
             }

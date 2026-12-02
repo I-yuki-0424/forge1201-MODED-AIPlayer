@@ -60,6 +60,9 @@ pub enum Slices {
     /// one [`Slice`] per pass ([`Task::run_turns`] stops at a slice wait), so the packets of the pass in between are what the next slice
     /// reads. The live host; the nav replay with FORMAT 6's `turn` markers waits for each marker instead (its `Env::plan_turns`).
     Live,
+    /// One slice per [`Task::slice`] only (a replay that gives each slice at its recorded `turn` marker, after the packets before it): the
+    /// driver's turns do not resolve a slice wait.
+    Marked,
 }
 
 /// A promise chain that runs beside the command (mineflayer's `activateBlock` continuation, `bot.craft`'s clicks): resumed after the
@@ -242,9 +245,16 @@ impl<T> Task<T> {
     }
     /// One event-loop turn (resolves a pending [`Turn`] or [`Slice`]).
     pub fn turn(&mut self) {
+        let marked = self.io.slices() == Slices::Marked;
         let mut s = self.io.sig_mut();
         s.turns += 1;
-        s.slices += 1;
+        if !marked {
+            s.slices += 1;
+        }
+    }
+    /// One slice of a sliced search given ([`Slices::Marked`]: the replay at a `turn` marker).
+    pub fn slice(&mut self) {
+        self.io.sig_mut().slices += 1;
     }
 
     /// Polls the future once with `bot` in its slot: it runs until its next wait that is not met yet. True when it finished.

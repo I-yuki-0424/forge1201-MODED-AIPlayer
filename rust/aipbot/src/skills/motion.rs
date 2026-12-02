@@ -286,7 +286,7 @@ async fn plan_from(cx: &mut Ctx, goal: &mut Goal, from: [i32; 3]) -> Option<plan
             20000.0
         },
     );
-    let live = cx.io.slices() == crate::skills::exec::Slices::Live;
+    let live = cx.io.slices() != crate::skills::exec::Slices::Whole;
     let r = if live {
         // one slice per event-loop turn, each on the world as it is then (the JS planAsync); the walk goes on right after the last
         let mut run = planner::PlanRun::new(planner::table_rc(&cx.bot()), from, max);
