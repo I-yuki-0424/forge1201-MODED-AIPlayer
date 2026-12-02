@@ -96,6 +96,9 @@ writes them. Rust packets left over at the end of such a recording, in a group w
 recording's last outbound packet, are counted as `after-quit` and not compared. The four place_c recordings of the builder branch
 (corpus-1202-1253-place_c Fm7a, corpus-1202-1802-place_c Fm7 / Fm7a / Fm7b: one packet each) are the only files with any; before the rule they
 failed act L2 on main too. The recorder does not mark the moment of `end()`; a later FORMAT that writes it would make the rule exact instead of bounded.
+The same rule is in rec::follow (bot L2 and every L4 that forks there: `Report::after_quit`, also for a held-item check after the last outbound
+packet, whose held_item_slot went the same way; an L4 fork ends at its command's result, so it is finished as if quitting at the last outbound
+packet so far and the command is marked diverged at the file's end when the connection wrote again or did not end by a quit).
 
 **FORMAT 2** (the stage-1 corpus; reported, not asserted): 43 files, 546 179 ticks. State: 36 files equal on every tick; the other 7 are explained by the
 missing inputs or the oracle: a key pressed and released between two ticks (move_a MvW6, 2 ticks: a jump queued in water), the fall guard's planned-drop columns

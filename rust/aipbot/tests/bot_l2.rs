@@ -95,10 +95,10 @@ fn bot_replays_the_corpus() {
             .collect();
         let _ = writeln!(
             text,
-            "{} F{}: ticks {} body-mismatch {}{} client-mismatch {} | packets equal {} ({}) | total order {} | net duties {} (bad {}) | frames {} calls {} equips {} clicks {} crafts {} (read boundaries {}) | crosshair-bad {} dig-time-bad {} held-bad {} alive-drift {}{}",
+            "{} F{}: ticks {} body-mismatch {}{} client-mismatch {} | packets equal {} ({}) | total order {} | net duties {} (bad {}) | frames {} calls {} equips {} clicks {} crafts {} (read boundaries {}) | crosshair-bad {} dig-time-bad {} held-bad {} alive-drift {} after-quit {}{}",
             r.file, r.format, r.ticks, r.body_bad, r.body_span.map(|s| format!(" (ticks {}..{})", s.0, s.1)).unwrap_or_default(), r.client_bad,
             r.packets, groups.join(", "), if r.total_order_bad.is_none() { "equal" } else { "DIFFERENT" }, r.net_duties, r.net_bad, r.frames, r.calls, r.equips,
-            r.clicks, r.crafts, r.read_boundaries, r.crosshair_bad, r.dig_time_bad, r.held_bad, r.alive_drift,
+            r.clicks, r.crafts, r.read_boundaries, r.crosshair_bad, r.dig_time_bad, r.held_bad, r.alive_drift, r.after_quit,
             r.skipped.as_ref().map(|s| format!(" | SKIPPED {s}")).unwrap_or_default()
         );
         let mut first = r.first.clone();
