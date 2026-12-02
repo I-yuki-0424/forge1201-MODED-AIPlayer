@@ -236,9 +236,24 @@ the child's environment only), the `moved` event (remote.js `_moved`); the opera
   over a scripted ledger and job (`tests/work_worker.rs`: units done and the end pass, a retried unit, wrong dimension, a missing tool
   without a script, twelve failures, a cancel), host_service (journey / move_to dim / gather ported; trades not).
 
-### 8.3 A/B
+### 8.3 A/B (2026-12-02, one run each; `scripts/bot/work_ab.sh` real, `scripts/bot/work_simci.sh` simulated, both from the branch)
 
-See the final report of this part (BOT-RUST-v1 section 8 has the plan); results are filled in 8.5.
+| Test | real rust (w5) | real js (w6) | sim rust (before / after Slices::Live / merged) | sim js (x2) |
+| :-- | :-- | :-- | :-- | :-- |
+| move_a | 2/4 | 3/4 | 4/4, 4/4, 4/4 | 4/4 |
+| move_b | 1/1 | 1/1 | 1/1, 1/1, 1/1 | 0/1, 0/1 |
+| tags | 2/2 | 2/2 | 2/2, 2/2, 2/2 | 2/2 |
+| container_b | 1/1 | 1/1 | 1/1, 1/1, 1/1 | 1/1 |
+| place_a | | | 4/4, 4/4, 4/4 | 3/4, 3/4 |
+| mine_b, place_b | | | no result (`not_ported`: the pit / build jobs) | |
+| build_t | | | 0/1 (the jobs) | |
+| place_c | | | 0/1 (its own mineflayer client to `sim`; Syncmatica) | |
+
+move_a is FAIL in both runtimes (the seed's history: 1-3 of 4). Real rust MvW5 and MvS5 died four times each in fights 175-180 blocks out
+(9 interrupted steps each) and ran into the 20 min cap; real js MvW6 died once at 205 s and ended `died`: in the host a death during a
+reflex (no instruction running) does not end the walk, as in JS, but the JS bot died inside an instruction. Not judged at the T26 scale
+(three new random-seed worlds on a quiet host, BOT-RUST-v1 section 8). The JS bot's move_b 0/1 and place_a 3/4 in the simulator are the JS
+front end's (both repeats the same), not the runtime switch's.
 
 ### 8.4 Not ported (with the reason)
 
