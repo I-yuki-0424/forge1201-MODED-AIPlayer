@@ -116,7 +116,7 @@ pub fn dump_spot(
                 x >= b[0] - margin && x <= b[1] + margin && z >= b[2] - margin && z <= b[3] + margin
             }) && !others
                 .iter()
-                .any(|o| (o[0] - f64::from(x)).hypot(o[2] - f64::from(z)) < apart);
+                .any(|o| aipcore::jsmath::hypot2(o[0] - f64::from(x), o[2] - f64::from(z)) < apart);
             if !free {
                 continue;
             }

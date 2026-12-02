@@ -31,20 +31,31 @@ fn xyz(c: [i32; 3]) -> Json {
 /// portal.js `beside(w, gate, from)`: standable cells next to a gate block (one per side, the level of the gate first), nearest to `from`
 /// first.
 pub fn beside(env: &BotEnv, gate: [i32; 3], from: [i32; 3]) -> Vec<[i32; 3]> {
+    beside_in(&mut |c| env.kind(c), gate, from)
+}
+
+/// [`beside`] over any world (the L3 cases).
+pub fn beside_in(
+    kind: &mut dyn FnMut([i32; 3]) -> K,
+    gate: [i32; 3],
+    from: [i32; 3],
+) -> Vec<[i32; 3]> {
     let mut out = Vec::new();
     for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
         for dy in [0, -1, 1] {
             let c = [gate[0] + dx, gate[1] + dy, gate[2] + dz];
-            if env.kind(c) == K::Air
-                && env.kind([c[0], c[1] + 1, c[2]]) == K::Air
-                && env.kind([c[0], c[1] - 1, c[2]]) == K::Solid
+            if kind(c) == K::Air
+                && kind([c[0], c[1] + 1, c[2]]) == K::Air
+                && kind([c[0], c[1] - 1, c[2]]) == K::Solid
             {
                 out.push(c);
                 break;
             }
         }
     }
-    let d = |a: &[i32; 3]| f64::from(a[0] - from[0]).hypot(f64::from(a[2] - from[2]));
+    let d = |a: &[i32; 3]| {
+        aipcore::jsmath::hypot2(f64::from(a[0] - from[0]), f64::from(a[2] - from[2]))
+    };
     out.sort_by(|a, b| d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal));
     out
 }
@@ -155,7 +166,8 @@ pub async fn cross(env: &mut BotEnv, gate: [i32; 3], ms: f64) -> Json {
         }
     }
     let h = env.feet();
-    if !there && f64::from(h[0] - gate[0]).hypot(f64::from(h[2] - gate[2])) > 2.5 {
+    if !there && aipcore::jsmath::hypot2(f64::from(h[0] - gate[0]), f64::from(h[2] - gate[2])) > 2.5
+    {
         return res_json(
             false,
             Some("unreachable"),

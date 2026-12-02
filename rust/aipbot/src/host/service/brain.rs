@@ -159,7 +159,8 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
                 );
             };
             let h = env.feet();
-            if f64::from(h[0] - t[0]).hypot(f64::from(h[2] - t[2])) > TRAVEL_FAR {
+            if aipcore::jsmath::hypot2(f64::from(h[0] - t[0]), f64::from(h[2] - t[2])) > TRAVEL_FAR
+            {
                 let r = env
                     .travel(
                         crate::nav::go::Target::cell(t),

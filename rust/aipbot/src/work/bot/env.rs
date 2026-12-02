@@ -754,7 +754,7 @@ impl BotEnv {
             let mut w = Wv::of(&b, &self.rules);
             for dx in -9..=9 {
                 for dz in -9..=9 {
-                    let d = f64::from(dx).hypot(f64::from(dz));
+                    let d = aipcore::jsmath::hypot2(f64::from(dx), f64::from(dz));
                     if !(5.0..=9.0).contains(&d) {
                         continue;
                     }
@@ -764,8 +764,9 @@ impl BotEnv {
                             && w.kind_at(x, y + 1, z) == K::Air
                             && w.kind_at(x, y - 1, z) == K::Solid
                         {
-                            let d = f64::from(x - f[0]).hypot(f64::from(z - f[2]))
-                                + f64::from((y - f[1]).abs());
+                            let d =
+                                aipcore::jsmath::hypot2(f64::from(x - f[0]), f64::from(z - f[2]))
+                                    + f64::from((y - f[1]).abs());
                             c.push(([x, y, z], d));
                             break;
                         }
@@ -1004,14 +1005,17 @@ impl BotEnv {
                         continue;
                     }
                     if oth.iter().any(|o| {
-                        (o.pos[0] - (f64::from(x) + 0.5)).hypot(o.pos[2] - (f64::from(z) + 0.5))
-                            < 1.3
+                        aipcore::jsmath::hypot2(
+                            o.pos[0] - (f64::from(x) + 0.5),
+                            o.pos[2] - (f64::from(z) + 0.5),
+                        ) < 1.3
                     }) {
                         continue;
                     }
                     let safe = u8::from(Self::safe_stand(&mut w, x, y, z));
                     let exit = Self::has_exit(&mut w, x, y, z);
-                    let d = f64::from(dx).hypot(f64::from(dz)) + f64::from((y - s[1]).abs());
+                    let d = aipcore::jsmath::hypot2(f64::from(dx), f64::from(dz))
+                        + f64::from((y - s[1]).abs());
                     cand.push(([x, y, z], exit, safe, d));
                 }
             }
@@ -1081,7 +1085,8 @@ impl BotEnv {
             ]));
             if purpose == "recover"
                 && mode == "near"
-                && ((cx - p0[0]).hypot(cz - p0[2]) > 16.0 || (f64::from(c[1]) - p0[1]).abs() > 6.0)
+                && (aipcore::jsmath::hypot2(cx - p0[0], cz - p0[2]) > 16.0
+                    || (f64::from(c[1]) - p0[1]).abs() > 6.0)
             {
                 return res_json(
                     false,
@@ -1287,9 +1292,10 @@ impl BotEnv {
                         && (p[1] - f64::from(t[1])).abs() < 3.0
                         && (p[2] - tz).abs() < 2.0
                     {
-                        let dist = crate::skills::runner::js_round(
-                            (f64::from(t[0]) - from[0]).hypot(f64::from(t[2]) - from[2]),
-                        );
+                        let dist = crate::skills::runner::js_round(aipcore::jsmath::hypot2(
+                            f64::from(t[0]) - from[0],
+                            f64::from(t[2]) - from[2],
+                        ));
                         self.report_move(from, t, dist, "job", &format!("{why} ({name})"));
                         self.sleep_ms(600.0).await;
                         return j::o(vec![
@@ -1381,7 +1387,10 @@ impl BotEnv {
         let oth = self.others();
         let free = |x: i32, z: i32| {
             !oth.iter().any(|o| {
-                (o.pos[0] - (f64::from(x) + 0.5)).hypot(o.pos[2] - (f64::from(z) + 0.5)) < 3.0
+                aipcore::jsmath::hypot2(
+                    o.pos[0] - (f64::from(x) + 0.5),
+                    o.pos[2] - (f64::from(z) + 0.5),
+                ) < 3.0
             })
         };
         let mut tried = 0;
@@ -1425,7 +1434,8 @@ impl BotEnv {
     pub fn crowded(&self) -> bool {
         let p = self.io.bot().act.body.entity.pos;
         self.others().iter().any(|o| {
-            (o.pos[0] - p[0]).hypot(o.pos[2] - p[2]) < 2.5 && (o.pos[1] - p[1]).abs() < 4.0
+            aipcore::jsmath::hypot2(o.pos[0] - p[0], o.pos[2] - p[2]) < 2.5
+                && (o.pos[1] - p[1]).abs() < 4.0
         })
     }
 
@@ -1491,8 +1501,10 @@ impl BotEnv {
                     + (here[2] - good[2]).abs()
                     + (here[1] - good[1]).abs();
                 let far_y = (here[1] - good[1]).abs() >= 3;
-                let far_xz =
-                    f64::from(here[0] - good[0]).hypot(f64::from(here[2] - good[2])) > 24.0;
+                let far_xz = aipcore::jsmath::hypot2(
+                    f64::from(here[0] - good[0]),
+                    f64::from(here[2] - good[2]),
+                ) > 24.0;
                 if dist > 2
                     && self.work.settings.experts
                     && dist <= 24
