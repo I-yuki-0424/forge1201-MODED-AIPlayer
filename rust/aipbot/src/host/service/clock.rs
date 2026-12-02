@@ -1,0 +1,86 @@
+//! The harness's grant of game time (docs/proposed/bot-rust/harness-clock.md). Under `aipbot sim serve --pace follow` the JS harness's
+//! clock IS the host's game clock (scripts/sim/front/follow.js): the host pushes `clock` events, and a harness with nothing in flight
+//! (no RCON or socket request unanswered) and only timers left asks `clock {until}`: the game may run as fast as the CPU allows up to
+//! `until`, because nothing the harness could do happens before its next timer. Every other request withdraws the grant (the harness is
+//! acting again), so the game is back at its pace while the harness works, as before. On a live host (`aipbot serve`) a grant is
+//! answered and ignored: a real server paces itself.
+
+use crate::proto::json::Json;
+use crate::skills::runner::j;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// One pending grant (game ms; 0 = none) and whether the host follows grants at all.
+#[derive(Default)]
+pub struct Gate {
+    until: AtomicU64,
+    follow: AtomicBool,
+}
+
+impl Gate {
+    /// The simulated host follows grants (`--pace follow`).
+    pub fn enable(&self) {
+        self.follow.store(true, Ordering::SeqCst);
+    }
+    pub fn follows(&self) -> bool {
+        self.follow.load(Ordering::SeqCst)
+    }
+    /// A `clock` request: the new grant replaces the old one (0 withdraws it). The answer is the host's game time.
+    pub fn grant(&self, until: f64, now: f64) -> Json {
+        let f = self.follows();
+        if f {
+            self.until.store(until.max(0.0).to_bits(), Ordering::SeqCst);
+        }
+        j::o(vec![("t", j::n(now)), ("follow", j::b(f))])
+    }
+    /// Any other request or RCON command: the harness acts, the game goes back to its pace.
+    pub fn withdraw(&self) {
+        self.until.store(0f64.to_bits(), Ordering::SeqCst);
+    }
+    /// The granted game time, if one is pending.
+    pub fn until(&self) -> Option<f64> {
+        let u = f64::from_bits(self.until.load(Ordering::SeqCst));
+        (u > 0.0).then_some(u)
+    }
+    /// The grant `u` was reached: cleared unless a newer one replaced it meanwhile.
+    pub fn reached(&self, u: f64) {
+        let _ = self.until.compare_exchange(
+            u.to_bits(),
+            0f64.to_bits(),
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+    }
+}
+
+/// The `clock` event: the host's game time (ms) at a tick boundary.
+pub fn event(t: f64) -> String {
+    super::proto::event("clock", j::o(vec![("t", j::n(t))]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grant_is_held_until_reached_or_replaced() {
+        let g = Gate::default();
+        // a live host answers and ignores
+        assert_eq!(g.grant(500.0, 100.0).get("follow").bool(), Some(false));
+        assert_eq!(g.until(), None);
+        g.enable();
+        g.grant(500.0, 100.0);
+        assert_eq!(g.until(), Some(500.0));
+        // replaced before it was reached: the old target does not clear the new one
+        g.grant(900.0, 450.0);
+        g.reached(500.0);
+        assert_eq!(g.until(), Some(900.0));
+        g.reached(900.0);
+        assert_eq!(g.until(), None);
+        g.grant(1200.0, 950.0);
+        g.withdraw();
+        assert_eq!(g.until(), None);
+        g.grant(0.0, 950.0);
+        assert_eq!(g.until(), None);
+        assert_eq!(event(1250.0), r#"{"ev":"clock","d":{"t":1250}}"#);
+    }
+}

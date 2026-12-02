@@ -21,12 +21,14 @@ pub const MAX_ARGS: usize = 4096;
 pub const MAX_BOTS: usize = 64;
 /// Highest id (JS's safe integers).
 pub const MAX_ID: f64 = 9_007_199_254_740_991.0;
+/// The latest game time a `clock` grant may name (ms; about 317 game years).
+pub const MAX_CLOCK_MS: f64 = 1e13;
 /// Coordinates (common.js COORD) and heights.
 pub const COORD: i64 = 29_999_000;
 pub const MAX_Y: i64 = 4096;
 
 /// Every method the host knows (closed). `not_ported` ones are answered with that error and say where they will plug in.
-pub const METHODS: [&str; 36] = [
+pub const METHODS: [&str; 37] = [
     "hello",
     "restore",
     "status",
@@ -48,6 +50,8 @@ pub const METHODS: [&str; 36] = [
     "metrics",
     "save",
     "stop",
+    // the harness clock of `aipbot sim serve --pace follow` (docs/proposed/bot-rust/harness-clock.md)
+    "clock",
     // jobs and the work layer: not ported yet (docs/proposed/bot-rust/service.md section 6)
     "create_pit",
     "create_construct",
@@ -365,6 +369,10 @@ pub enum Method {
     Save,
     Restore,
     Stop,
+    /// The harness lets the simulated game run unpaced until `until` (game ms); 0 withdraws the grant. Answered with the host's game time.
+    Clock {
+        until: f64,
+    },
     NotPorted {
         method: &'static str,
         port: &'static str,
@@ -795,6 +803,15 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
             args_of(a, &[])?;
             Method::Stop
         }
+        "clock" => {
+            let o = args_of(a, &["until"])?;
+            let until = get(o, "until").num().unwrap_or(-1.0);
+            need(
+                until.is_finite() && (0.0..=MAX_CLOCK_MS).contains(&until),
+                "until: game ms, 0..1e13",
+            )?;
+            Method::Clock { until }
+        }
         _ => return Err(Error::new("bad_request", "unknown method")),
     })
 }
@@ -971,6 +988,8 @@ mod tests {
             ("save", "{}"),
             ("restore", "{}"),
             ("stop", "{}"),
+            ("clock", r#"{"until":1250}"#),
+            ("clock", r#"{"until":0}"#),
         ];
         for (m, a) in ok {
             let r = parse(&req(m, a));
@@ -989,8 +1008,8 @@ mod tests {
                 "{m}"
             );
         }
-        // (block_at is listed three times and blocks twice above: the extra forms carry `dim` / `bot`)
-        assert_eq!(ok.len() - 3 + NOT_PORTED.len(), METHODS.len());
+        // (block_at is listed three times and blocks twice above: the extra forms carry `dim` / `bot`; clock twice: a grant and its withdrawal)
+        assert_eq!(ok.len() - 4 + NOT_PORTED.len(), METHODS.len());
         let bad = [
             ("add_bot", r#"{"name":"x"}"#),
             ("add_bot", r#"{"name":"Bot1","host":"evil:25565"}"#),
@@ -1028,6 +1047,11 @@ mod tests {
             ("notes", r#"{"n":100000}"#),
             ("status", r#"{"x":1}"#),
             ("cancel", r#"{"name":"Bot1","id":0}"#),
+            ("clock", r#"{"until":-1}"#),
+            ("clock", r#"{"until":"soon"}"#),
+            ("clock", r#"{"until":1e14}"#),
+            ("clock", r#"{"until":5,"pace":"max"}"#),
+            ("clock", "{}"),
         ];
         for (m, a) in bad {
             let r = parse(&req(m, a));
