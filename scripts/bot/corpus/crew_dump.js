@@ -64,4 +64,38 @@ function dump(job) {
     return { v: 1, tasks, job: out, ledger: led };
 }
 
-module.exports = { dump };
+
+// ---- the job's 21 state lines as the L3 (build_job_fixtures.js) and the crew L4 compare them, each as FNV-1a 32 of its UTF-8 ----
+const key = (x, y, z) => `${x},${y},${z}`;
+const num = (v) => (v === undefined ? '0' : v === null ? 'n' : String(v));
+function taskLine(tk) {
+    return [tk.k, tk.kind, tk.i, tk.after || '', tk.waitFor || '', tk.stageAs || '', tk.convert ? 1 : 0, num(tk.lowSince), tk.digBy ? [...tk.digBy].join('+') : '', tk.loses || '', tk.for || '', tk.unblock || ''].join(':');
+}
+function stateLines(job) {
+    const L2 = [];
+    L2.push(['stage', job.stage, num(job.frontier), num(job.frontierMax), num(job.clearTop), job.relaxed ? 1 : 0, num(job.stallSince), num(job.winBoost), job.done ? 1 : 0, job.rounds, num(job.tempRounds), job.endgame ? 1 : 0, job.wrapping ? 1 : 0, job.pouredOnce ? 1 : 0, job.fluidLeft ? 1 : 0, num(job.pitRounds), job.nothingWhy || '', num(job.settleAt), num(job.okAt)].join('|'));
+    L2.push('tasks ' + [...job.tasks.values()].map(taskLine).join(' '));
+    L2.push('claims ' + [...job.claims].map(([k, n]) => `${k}=${n}`).join(' '));
+    L2.push('parked ' + [...job.parked].map(([k, w]) => `${k}=${w}`).join(' '));
+    L2.push('cool ' + [...job.cool].map(([k, w]) => `${k}=${w}`).join(' '));
+    L2.push('fails ' + [...job.fails].map(([k, w]) => `${k}=${w}`).join(' '));
+    L2.push('noStance ' + [...job.noStance].map(([k, w]) => `${k}=${w}`).join(' '));
+    L2.push('skips ' + [...job.skips].map(([k, w]) => `${k}=${w}`).join(' '));
+    L2.push('scaffoldFor ' + [...(job.scaffoldFor || new Map())].map(([k, w]) => `${k}=${w}`).join(' '));
+    L2.push('untemps ' + [...job.untemps].map((t) => t.k).join(' '));
+    L2.push('buckets ' + [...job.buckets].map(([k, l]) => `${k}:${l.length}`).join(' '));
+    L2.push('bots ' + [...job.bots].map(([n, b]) => `${n}=${b.station ? key(b.station[0].x, b.station[0].y, b.station[0].z) : '-'}/${b.pos ? key(b.pos.x, b.pos.y, b.pos.z) : '-'}`).join(' '));
+    L2.push('parkedTk ' + [...(job.parkedTk || new Map())].map(([k, v]) => `${k}=${v.tk.kind}@${v.at}`).join(' '));
+    L2.push('unblocks ' + [...(job.unblocks || new Map())].map(([k, v]) => `${k}=${v}`).join(' '));
+    L2.push('lost ' + [...(job.lost || new Map())].map(([k, v]) => `${k}=${v}`).join(' '));
+    L2.push('sector ' + [...job.sector].map(([k, v]) => `${k}=${v}`).join(' ') + ' parts ' + (job._parts ? job._parts.map((p) => `${p.x0}..${p.x1}/${p.z0}..${p.z1}:${p.work}`).join(' ') : '-'));
+    L2.push('ledger ' + job.ledger.list().map((e) => [key(e.x, e.y, e.z), e.state, e.by, e.how, e.item, e.released ? e.released.why : '', e.orphan ? e.orphan.why : '', e.keep || '', e.wetOk ? 1 : 0, e.convert || ''].join(':')).join(' '));
+    L2.push('lnum ' + JSON.stringify(job.ledger.n));
+    L2.push('stats ' + JSON.stringify(job.stats));
+    L2.push('pocketed ' + [...(job.pocketed || new Set())].join(' ') + ' probes ' + [...(job.probes || new Map())].map(([n, l]) => `${n}=${l.map((f) => key(f.x, f.y, f.z)).join('+')}`).join(' '));
+    return L2;
+}
+/** FNV-1a 32 of a line's UTF-8 (8 hex digits). */
+function fnv(line) { let h = 0x811c9dc5; for (const b of Buffer.from(line, 'utf8')) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); }
+
+module.exports = { dump, stateLines, fnv };

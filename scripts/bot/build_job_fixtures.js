@@ -91,6 +91,7 @@ RC.getBack = (b, block, item) => (H(strH(b.username), strH(block), strH(item)) %
 
 const { BuildJob } = require(path.join(ROOT, 'src/build/job'));
 const CD = require(path.join(ROOT, 'scripts/bot/corpus/crew_dump'));
+const { stateLines: state, fnv } = CD;          // the 21 state lines and their digest (shared with the recorder)
 const DUMPS = process.argv.includes('--dumps') ? [] : null;
 const L = require(path.join(ROOT, 'src/work/jobs/litematic'));
 const { Target } = require(path.join(ROOT, 'src/build/target'));
@@ -116,35 +117,6 @@ function svJson(t, sv) {
     const tk = (q) => [q.k, q.kind, q.i, q.x, q.y, q.z, q.want ? [q.want.name, Object.entries(q.want.props || {})] : null, !!q.wrong, q.kind === 'fix' ? [q.clicks, q.look ? (q.look.h === undefined ? 'u' : q.look.h) : null] : null, q.portal ? portalIx(q.portal) : -1, !!q.waterlogged];
     return { tasks: sv.tasks.map(tk), kept: sv.kept.map(tk), unknown: sv.unknown, right: sv.right, dynamic: sv.dynamic, phased: sv.phased, have: rle(sv.have.map((h) => (h ? hIx(h) : -1))) };
 }
-function taskLine(tk) {
-    return [tk.k, tk.kind, tk.i, tk.after || '', tk.waitFor || '', tk.stageAs || '', tk.convert ? 1 : 0, num(tk.lowSince), tk.digBy ? [...tk.digBy].join('+') : '', tk.loses || '', tk.for || '', tk.unblock || ''].join(':');
-}
-function state(job) {
-    const L2 = [];
-    L2.push(['stage', job.stage, num(job.frontier), num(job.frontierMax), num(job.clearTop), job.relaxed ? 1 : 0, num(job.stallSince), num(job.winBoost), job.done ? 1 : 0, job.rounds, num(job.tempRounds), job.endgame ? 1 : 0, job.wrapping ? 1 : 0, job.pouredOnce ? 1 : 0, job.fluidLeft ? 1 : 0, num(job.pitRounds), job.nothingWhy || '', num(job.settleAt), num(job.okAt)].join('|'));
-    L2.push('tasks ' + [...job.tasks.values()].map(taskLine).join(' '));
-    L2.push('claims ' + [...job.claims].map(([k, n]) => `${k}=${n}`).join(' '));
-    L2.push('parked ' + [...job.parked].map(([k, w]) => `${k}=${w}`).join(' '));
-    L2.push('cool ' + [...job.cool].map(([k, w]) => `${k}=${w}`).join(' '));
-    L2.push('fails ' + [...job.fails].map(([k, w]) => `${k}=${w}`).join(' '));
-    L2.push('noStance ' + [...job.noStance].map(([k, w]) => `${k}=${w}`).join(' '));
-    L2.push('skips ' + [...job.skips].map(([k, w]) => `${k}=${w}`).join(' '));
-    L2.push('scaffoldFor ' + [...(job.scaffoldFor || new Map())].map(([k, w]) => `${k}=${w}`).join(' '));
-    L2.push('untemps ' + [...job.untemps].map((t) => t.k).join(' '));
-    L2.push('buckets ' + [...job.buckets].map(([k, l]) => `${k}:${l.length}`).join(' '));
-    L2.push('bots ' + [...job.bots].map(([n, b]) => `${n}=${b.station ? key(b.station[0].x, b.station[0].y, b.station[0].z) : '-'}/${b.pos ? key(b.pos.x, b.pos.y, b.pos.z) : '-'}`).join(' '));
-    L2.push('parkedTk ' + [...(job.parkedTk || new Map())].map(([k, v]) => `${k}=${v.tk.kind}@${v.at}`).join(' '));
-    L2.push('unblocks ' + [...(job.unblocks || new Map())].map(([k, v]) => `${k}=${v}`).join(' '));
-    L2.push('lost ' + [...(job.lost || new Map())].map(([k, v]) => `${k}=${v}`).join(' '));
-    L2.push('sector ' + [...job.sector].map(([k, v]) => `${k}=${v}`).join(' ') + ' parts ' + (job._parts ? job._parts.map((p) => `${p.x0}..${p.x1}/${p.z0}..${p.z1}:${p.work}`).join(' ') : '-'));
-    L2.push('ledger ' + job.ledger.list().map((e) => [key(e.x, e.y, e.z), e.state, e.by, e.how, e.item, e.released ? e.released.why : '', e.orphan ? e.orphan.why : '', e.keep || '', e.wetOk ? 1 : 0, e.convert || ''].join(':')).join(' '));
-    L2.push('lnum ' + JSON.stringify(job.ledger.n));
-    L2.push('stats ' + JSON.stringify(job.stats));
-    L2.push('pocketed ' + [...(job.pocketed || new Set())].join(' ') + ' probes ' + [...(job.probes || new Map())].map(([n, l]) => `${n}=${l.map((f) => key(f.x, f.y, f.z)).join('+')}`).join(' '));
-    return L2;
-}
-/** FNV-1a 32 of a line's UTF-8 (8 hex digits). */
-function fnv(line) { let h = 0x811c9dc5; for (const b of Buffer.from(line, 'utf8')) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); }
 function wayStr(w) { if (w === true) return 'T'; if (!w) return '-'; if (w.light) return `L${key(w.light.x, w.light.y, w.light.z)}c${w.click.id}`; if (w.click) return `C${w.click.id}`; if (w.n) return `W${w.id}${w.lean ? 'l' + w.lean.join('_') : ''}`; return `D${w.id}`; }
 function claimJson(r) {
     if (!r) return null;

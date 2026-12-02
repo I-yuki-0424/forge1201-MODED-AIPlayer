@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = 7;                             // 7: the reflexes (work/bot/reflex.js): their timers when they fire (`timer` kind sleep with `rx`, also the timers of
+const FORMAT = 8;                             // 8: the build crews' claims (`crew_job`, `crew_claim`: the job's state, the seams' answers, the clock); 7: the reflexes (work/bot/reflex.js): their timers when they fire (`timer` kind sleep with `rx`, also the timers of
                                               // src/skills/inputs.js they await), what they report (`fact` reflex: onEvent's name and detail) and the rules that switch them
                                               // off (`bot` __builderOwns, __noReflexUntil); the operator's journey as a `work` command;
                                               // 6: the work layer's scripts as commands (layer `work`: script, maintain; opts: the sites, the policy), the job's
@@ -694,6 +694,115 @@ function wrapExpert(name, inner, argsOf, resOf) {
     };
 }
 const b64 = (v) => (v && v.$b ? { $b: v.$b } : v);
+// ---- FORMAT 8 (build crews, docs/proposed/bot-rust/corpus.md section 2.7): the survival builder's claims (src/build/job.js claim / claimNext) with the job's
+// state as data before the claim (scripts/bot/corpus/crew_dump.js), every answer of the seams the claim read (the bot's world, its feet, the View's rules,
+// place.js's click search, recover.js's getBack, the pack and the skip rules), the job's clock reads, the answer and the state digests after it. In the
+// claiming bot's file; sampled (CREW_EVERY, CREW_FIRST, CREW_MAX) because a dump is the whole job.
+function hookCrews() {
+    const req = (p) => require(path.join(ROOT, p));
+    const jobPath = require.resolve(path.join(ROOT, 'src/build/job.js'));
+    if (require.cache[jobPath]) throw new Error('src/build/job.js was loaded before the crew hooks');
+    const W = req('src/build/world'), MV = req('src/build/move'), P = req('src/build/place'), RC = req('src/build/recover'), CD = req('scripts/bot/corpus/crew_dump.js');
+    const EVERY = Math.max(1, Number(process.env.CREW_EVERY || 10)), FIRST = Number(process.env.CREW_FIRST || 40), MAX = Number(process.env.CREW_MAX || 400);
+    let CUR = null;                                   // the claim being recorded: {bot, tape: Map, clk: [], mute}
+    const K = (x, y, z) => `${x},${y},${z}`;
+    const put = (k, v) => { if (CUR && !CUR.tape.has(k)) CUR.tape.set(k, v); };
+    // a seam's own work reads no recorded clock (its answer is taped; the Rust seam reads none)
+    const quiet = (fn) => { if (!CUR) return fn(); CUR.mute++; try { return fn(); } finally { CUR.mute--; } };
+    const mine = (bot) => CUR && bot === CUR.bot;
+    const stOf = (h) => (h ? { name: h.name, props: h.props || {} } : null);
+    const blk = (b) => (b ? { name: b.name, props: b.props || {}, shapes: b.shapes || [] } : null);
+    const overKey = (over) => (over ? [...over.keys()].sort().map((k) => `${k}=${over.get(k) ? over.get(k).name : 'null'}`).join(';') : '');
+    const seen0 = W.seen;
+    W.seen = function corpusSeen(bot, c) { const h = quiet(() => seen0.apply(this, arguments)); if (mine(bot)) put(`s|${K(c.x, c.y, c.z)}`, stOf(h)); return h; };
+    const feet0 = MV.feet;
+    MV.feet = function corpusFeet(bot) { const f = quiet(() => feet0.apply(this, arguments)); if (mine(bot)) put('f', [f.x, f.y, f.z]); return f; };
+    const View0 = MV.View;
+    class CrewView extends View0 {}
+    for (const m of ['kind', 'free', 'fits', 'stands', 'placeable', 'nearLava', 'diggable']) {
+        const f0 = View0.prototype[m];
+        if (typeof f0 !== 'function') continue;
+        CrewView.prototype[m] = function corpusView(x, y, z) { const v = quiet(() => f0.call(this, x, y, z)); if (mine(this.bot)) put(`v|${m}|${K(x, y, z)}`, v); return v; };
+    }
+    { const raw0 = View0.prototype.raw; CrewView.prototype.raw = function corpusRaw(x, y, z) { const b = quiet(() => raw0.call(this, x, y, z)); if (mine(this.bot)) put(`v|raw|${K(x, y, z)}`, b ? b.name : null); return b; }; }
+    MV.View = CrewView;
+    const bw0 = P.botWorld;
+    P.botWorld = function corpusBotWorld(bot, over = null) {
+        const w = bw0.apply(this, arguments);
+        if (!mine(bot)) return w;
+        const b0 = w.block.bind(w);
+        w.block = (x, y, z) => { const r = quiet(() => b0(x, y, z)); const k = K(x, y, z); if (!(over && over.has(k)) && CUR) put(`b|${k}`, blk(r)); return r; };
+        w.__crew = CUR;
+        return w;
+    };
+    const lean = (f) => (f.lean ? f.lean.join(',') : '');
+    const ways0 = P.ways;
+    P.ways = function corpusWays(world, T, want, item, stations, opts = {}) {
+        const r = quiet(() => ways0.apply(this, arguments));
+        if (CUR && world && world.__crew === CUR) { const f = stations[0]; put(`w|${T.k}|${T.kind}|${item}|${K(f.x, f.y, f.z)}|${lean(f)}|${opts.noUnder ? 1 : 0}|${overKey(world.over)}`, r[0] || null); }
+        return r;
+    };
+    const click0 = P.clickable;
+    P.clickable = function corpusClickable(world, T, s, opts = {}) {
+        const r = quiet(() => click0.apply(this, arguments));
+        if (CUR && world && world.__crew === CUR) put(`c|${K(T.x, T.y, T.z)}|${K(s.x, s.y, s.z)}|${lean(s)}|${opts.faces ? opts.faces.join(',') : ''}|${overKey(world.over)}`, r || null);
+        return r;
+    };
+    const gb0 = RC.getBack;
+    RC.getBack = function corpusGetBack(b, block, item) { const r = quiet(() => gb0.apply(this, arguments)); if (CUR) put(`g|${b && b.username}|${block}|${item}`, { ok: !!(r && r.ok), why: (r && r.why) || null }); return r; };
+    const { BuildJob } = require(jobPath);
+    const ids = new WeakMap(); let jobs = 0;
+    const sent = new WeakMap();                       // conn -> Set of job ids whose crew_job it has
+    const specs = new WeakMap();                      // job -> {lit (base64), placement}
+    // the construct job's .litematic and placement (construct.js createConstruct): the target the replay builds
+    try {
+        const C = req('src/work/service/construct.js').ConstructPart.prototype, cc = C.createConstruct, ci = C._constructImpl;
+        let pending = null;
+        C.createConstruct = function corpusCreateConstruct(spec) { pending = spec && Buffer.isBuffer(spec.file) ? { lit: spec.file.toString('base64'), placement: spec.placement } : null; try { return cc.apply(this, arguments); } finally { pending = null; } };
+        C._constructImpl = function corpusImpl(target, id) { const r = ci.apply(this, arguments); if (pending && r && r.build) specs.set(r.build, { ...pending, placement: { pos: { ...pending.placement.pos }, rotation: pending.placement.rotation || 'NONE', mirror: pending.placement.mirror || 'NONE' } }); return r; };
+    } catch (e) { console.error(`[corpus] construct not hooked: ${e.message}`); }
+    const wrap = (m, nowAt, hasAt, skipAt) => {
+        const f0 = BuildJob.prototype[m];
+        BuildJob.prototype[m] = function corpusClaim(...a) {
+            const bot = a[0], c = connOf(bot);
+            if (CUR || !c || c.sink.closed) return f0.apply(this, a);
+            let id = ids.get(this); if (id === undefined) { id = ++jobs; ids.set(this, id); this.__crewN = 0; }
+            const n = ++this.__crewN;
+            if (!(n <= FIRST || n % EVERY === 0) || n > FIRST + MAX * EVERY) return f0.apply(this, a);
+            let dump = null, pool = null;
+            try {
+                dump = CD.dump(this);
+                pool = this.pool ? [...this.pool.bots].map(([nm, b]) => [nm, !!(b && b.entity)]) : null;
+                let s = sent.get(c); if (!s) sent.set(c, s = new Set());
+                if (!s.has(id)) { s.add(id); const sp = specs.get(this) || null; c.ev('crew_job', `{"e":"crew_job","t":${now()},"k":${c.k},"job":${id},"spec":${enc(sp)}}`); }
+            } catch (e) { c.ev('err', `{"e":"err","t":${now()},"where":"crew_claim","msg":${enc(String(e && e.message))}}`); return f0.apply(this, a); }
+            const cur = { bot, tape: new Map(), clk: [], mute: 0, logs: [], has: {}, skip: {} };
+            const args = { name: a[1] };
+            if (m === 'claim') { args.now = a[2] === undefined ? null : a[2]; }
+            else { const p = a[2]; args.prev = p ? { station: [p.station.x, p.station.y, p.station.z], placed: (p.placed || []).map((q) => [q.x, q.y, q.z]), dir: p.dir || null } : null; args.now = a[4] === undefined ? null : a[4]; }
+            if (typeof a[hasAt] === 'function') { const h = a[hasAt]; a[hasAt] = (it) => { const v = quiet(() => h(it)); cur.has[it] = v; return v; }; } else args.hasDefault = true;
+            if (skipAt !== null) { if (typeof a[skipAt] === 'function') { const sk = a[skipAt]; a[skipAt] = (it) => { const v = quiet(() => sk(it)); cur.skip[it] = !!v; return v; }; } else args.skipDefault = true; }
+            const lg = this.log, dn = Date.now;
+            this.log = (msg) => { cur.logs.push(String(msg)); return quiet(() => lg.call(this, msg)); };
+            Date.now = function corpusNow() { const v = dn(); if (CUR === cur && !cur.mute) cur.clk.push(v); return v; };
+            CUR = cur;
+            let r, err = null;
+            try { r = f0.apply(this, a); } catch (e) { err = e; }
+            finally { CUR = null; Date.now = dn; this.log = lg; }
+            try {
+                const out = r === null || r === undefined ? null : r.need ? { need: Object.entries(r.need) } : r.moveOff ? { moveOff: true }
+                    : { station: [r.station.x, r.station.y, r.station.z, ...(r.station.lean ? [r.station.lean] : [])], run: r.run || null, tasks: r.tasks.map((t) => [t.k, t.kind, t.descend ? 'D' : null, t.way === undefined ? null : t.way]) };
+                const post = CD.stateLines(this).map(CD.fnv);
+                c.ev('crew_claim', `{"e":"crew_claim","t":${now()},"k":${c.k},"job":${id},"n":${n},"m":"${m}","args":${enc(args)},"pool":${enc(pool)},"has":${enc(cur.has)},"skip":${enc(cur.skip)},"clk":${enc(cur.clk)},"tape":${enc([...cur.tape])},"r":${enc(out)},"err":${enc(err && String(err.message))},"logs":${enc(cur.logs)},"post":${enc(post)},"st":${enc(dump)}}`);
+            } catch (e) { c.ev('err', `{"e":"err","t":${now()},"where":"crew_claim","msg":${enc(String(e && e.message))}}`); }
+            if (err) throw err;
+            return r;
+        };
+    };
+    wrap('claim', 2, 3, 4);
+    wrap('claimNext', 4, 3, null);
+}
+
 function hookWalkers() {
     const req = (p) => require(path.join(ROOT, p));
     const go = req('src/nav/go.js');
@@ -783,6 +892,8 @@ function install({ dir = process.env.CORPUS_DIR || path.join('/out/corpus', proc
     index.execute = wrapCmd('execute', index.execute, (n) => n);
     hookBody(require(path.join(ROOT, 'src/skills/body.js')).Body);
     hookTimers();
+    // (before the work service: it loads src/build/job.js, which takes seen, View and feet at load)
+    try { hookCrews(); } catch (e) { console.error(`[corpus] crews not hooked: ${e.message}`); }
     try { wrapService(require(path.join(ROOT, 'src/work/service/index.js')).WorkService); } catch (e) { console.error(`[corpus] work service not hooked: ${e.message}`); }
     try { hookWalkers(); } catch (e) { console.error(`[corpus] walkers not hooked: ${e.message}`); }
     try { hookWork(); } catch (e) { console.error(`[corpus] work scripts not hooked: ${e.message}`); }
