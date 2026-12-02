@@ -1,6 +1,6 @@
 # BOT-RUST service: the seam between the JS console / harness and the Rust bot host (`aipbot serve`, `src/work/service/remote.js`)
 
-`TASK-20261201-087`, stage 4 (docs/proposed/BOT-RUST-v1.md sections 1 and 5). The console stays JS (owner 2026-12-01); it and the T26 harness drive the
+`TASK-20261201-087`, stage 4 (docs/implemented/BOT-RUST-v1.md sections 1 and 5). The console stays JS (owner 2026-12-01); it and the T26 harness drive the
 Rust host through the object they already use, the work service `svc`. With `BOT_RUNTIME=rust`, `require('src/work/service').WorkService` is
 `RemoteWorkService` (remote.js): the same members, answered by one `aipbot serve` process over a unix socket. `BOT_RUNTIME=js` (default, or anything
 else) keeps the JS service unchanged. This doc is the map of what callers use, the protocol, the host, the proxy, the security check and the tests.
@@ -171,6 +171,10 @@ the T26 tests: of the nine CI tests only those that use nothing but `addBot` / `
 the test that does.
 
 ## 7. Harness
+
+> **Superseded 2026-12-03 (the switch, docs/implemented/BOT-RUST-v1.md section 9):** BOT_RUNTIME defaults to rust on Fabric 1.21.1 (src/work/service/runtime.js);
+> run.sh builds / checks the binary with scripts/bot/ensure.sh; scripts/sim/ci.sh runs the Rust host on the simulator by default (`aipbot sim serve`, sim.md);
+> the consoles run one host container per world (section 4's plan, built: docker/tw/{creative,survival}.yaml `aipbot-<world>`, scripts/t26/console.sh test N).
 
 - `scripts/t26/run.sh N script.js BOT_RUNTIME=rust` (or the variable in the environment): checks `rust/aipbot/bin/aipbot` of the mounted checkout
   (`REPO` or the main checkout; build it with `scripts/bot/build.sh`) and passes `BOT_RUNTIME=rust AIPBOT_BIN=/app/rust/aipbot/bin/aipbot`; remote.js

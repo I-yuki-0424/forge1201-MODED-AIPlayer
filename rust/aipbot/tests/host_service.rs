@@ -668,3 +668,14 @@ fn malformed_input_never_panics() {
     assert!(proto::parse(&deep).is_err());
     svc.stopping.store(true, Ordering::SeqCst);
 }
+
+/// A served bot asks for the JS work service's view distance in play (4 chunks: src/work/service/index.js defaultFactory), not mineflayer's
+/// default 12; the configuration phase keeps minecraft-protocol's 10, as the JS bots send it.
+#[test]
+fn served_bots_ask_for_the_work_services_view_distance() {
+    let l = aipbot::host::service::work_link("mc:25565", "Vd_1");
+    assert_eq!(l.cfg.info_play.as_ref().map(|i| i.view_distance), Some(4));
+    assert_eq!(l.cfg.info_config.view_distance, 10);
+    assert_eq!(l.cfg.addr, "mc:25565");
+    assert_eq!(aipbot::host::service::WORK_VIEW_DISTANCE, 4);
+}

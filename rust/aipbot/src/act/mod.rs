@@ -1,4 +1,4 @@
-//! `act`: the bot's body and its per-tick loop (docs/proposed/BOT-RUST-v1.md section 2; docs/proposed/bot-rust/act.md).
+//! `act`: the bot's body and its per-tick loop (docs/implemented/BOT-RUST-v1.md section 2; docs/proposed/bot-rust/act.md).
 //!
 //! The JS that runs on Fabric 1.21.1 today is the specification, ported call for call:
 //!

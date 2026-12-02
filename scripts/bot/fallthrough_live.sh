@@ -21,7 +21,7 @@ for NAME in "$@"; do
   if ! SPEED=$sp "$MAIN/scripts/t26/up.sh" "$SLOT" --new --seed "$seed" > "$C/up-$RUN.log" 2>&1; then echo "$NAME: world $SLOT did not come up" >&2; continue; fi
   t0=$(date +%s)
   # shellcheck disable=SC2086
-  timeout --kill-after=30 "$((cap * 60))" env REPO="$BOTS" "$MAIN/scripts/t26/run.sh" "$SLOT" "$sc" RUN="$RUN" "NODE_ARGS=$NA" $args > "$C/$RUN.log" 2>&1; rc=$?
+  timeout --kill-after=30 "$((cap * 60))" env REPO="$BOTS" "$MAIN/scripts/t26/run.sh" "$SLOT" "$sc" BOT_RUNTIME=js RUN="$RUN" "NODE_ARGS=$NA" $args > "$C/$RUN.log" 2>&1; rc=$?
   kill_runs
   D=$C/$RUN; rm -rf "$D"; mv "$OUT/corpus/$RUN" "$D" 2>/dev/null || mkdir -p "$D"; cp "$C/$RUN.log" "$D/harness.log"
   verdict=$(grep -hE "trials passed|PASS|FAIL|verdict" "$D/harness.log" | tail -1 | tr -s ' \t' ' ' | cut -c1-140)

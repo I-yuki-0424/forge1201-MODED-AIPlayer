@@ -46,7 +46,7 @@ async function shareFile(file, pos, rotation, mirror, keep = false) {
     return p;
 }
 /** BOT_RUNTIME=rust: the bots live in the Rust host (src/work/service/remote.js); the job and its world are read through the service. */
-const REMOTE = process.env.BOT_RUNTIME === 'rust';
+const REMOTE = require('../../src/work/service/runtime').runtime() === 'rust';
 
 /** Compare two boxes cell by cell by halving: the cells that differ (at most `max`). Each query is one `execute if blocks` on the server. */
 async function differing(S, a, b, size, max = 60) {

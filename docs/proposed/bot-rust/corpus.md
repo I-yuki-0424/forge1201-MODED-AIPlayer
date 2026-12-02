@@ -1,6 +1,6 @@
 # BOT-RUST corpus: the format of the parity corpus recorded from the JS bot on real Fabric 1.21.1 test worlds
 
-`TASK-20261201-087`, stage 1 (docs/proposed/BOT-RUST-v1.md section 4). The corpus is what the JS bot saw and did on a real server, recorded once and replayed into
+`TASK-20261201-087`, stage 1 (docs/implemented/BOT-RUST-v1.md section 4). The corpus is what the JS bot saw and did on a real server, recorded once and replayed into
 the Rust bot as often as needed (L1 codec, L2 client state, L4 command): per bot connection every packet in and out (bytes and decoded object), every physics tick
 (inputs and the state after it), every command with its result. Recorder: `scripts/bot/corpus/record.js`. Reader: `rust/aipbot/src/rec/corpus.rs`.
 

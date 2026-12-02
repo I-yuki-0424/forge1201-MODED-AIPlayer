@@ -1,6 +1,6 @@
 # BOT-RUST nav and experts: the walker, the planner glue, the night shelter and the learned experts in Rust, with the JS as the oracle
 
-`TASK-20261201-087`, stage 3 (docs/proposed/BOT-RUST-v1.md section 5). `rust/aipbot/src/nav/` ports src/nav (plan.js glue, go.js, shelter.js; rust.js was
+`TASK-20261201-087`, stage 3 (docs/implemented/BOT-RUST-v1.md section 5). `rust/aipbot/src/nav/` ports src/nav (plan.js glue, go.js, shelter.js; rust.js was
 only the wasm glue), `rust/aipbot/src/experts/` ports src/experts (move3, pit, route, the v2 skill experts, ground). The search itself is
 aipcore::nav, the exact port the JS already ran (CORE-RUST-v1). Parity: L3 on generated and recorded inputs, L4 on the FORMAT 5 corpus.
 

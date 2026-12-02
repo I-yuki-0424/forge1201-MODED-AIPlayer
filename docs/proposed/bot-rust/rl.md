@@ -1,6 +1,6 @@
 # BOT-RUST rl: the bot side of the RL environment in Rust (control level and skill level), DPOD file API byte-identical, the JS as the oracle
 
-`TASK-20261201-087`, stage 3 (docs/proposed/BOT-RUST-v1.md section 5; the owner put src/rl in scope: "matrix work on one JS thread is slow; Python
+`TASK-20261201-087`, stage 3 (docs/implemented/BOT-RUST-v1.md section 5; the owner put src/rl in scope: "matrix work on one JS thread is slow; Python
 stays for its libraries"). `rust/aipbot/src/rl/` ports src/rl. The external contract is unchanged: the two JSON-lines files of the DPOD file API
 (docs/implemented/RL-INTERFACE-v1.md, DPOD `integrations/botsystem/PROTOCOL.md` v1), written as `JSON.stringify` writes them; the Python side
 (DPOD, `rl3/`, `moe/`) cannot tell which runtime produced a stream. Python training stays Python.

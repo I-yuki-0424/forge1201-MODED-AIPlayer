@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks of rust/aipbot (docs/proposed/BOT-RUST-v1.md): fmt and clippy on the host, then cargo test in the rust container (the host has no C linker for
+# Checks of rust/aipbot (docs/implemented/BOT-RUST-v1.md): fmt and clippy on the host, then cargo test in the rust container (the host has no C linker for
 # native binaries). Target dirs are temporary on /mnt/data and deleted (the SSD); KEEP_TARGET=1 keeps /mnt/data/forgeaip-play/tmp/aipbot-target. Args go to cargo test.
 # Mounts: rust/ and tools/sim (the simulator, a path dependency of host::sim) read-only at /w, the target dir; CORPUS (default /mnt/data/forgeaip-play/corpus) read-only at /corpus for the parity tests.
 set -euo pipefail

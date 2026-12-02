@@ -38,3 +38,12 @@ tw_bot_env() { TW_ENV=(-e MC_HOST=mc -e RCON_HOST=mc -e "RCON_PASSWORD=$RCON_PAS
 
 # the game speed a test runs at (the profile's "speed": a number, or {"default": k, "<test>": k, ...}; measured ceilings per test type in docs/implemented/SPEED-v1.md)
 tw_speed() { local t; for t in $TW_SPEEDS; do [ "${t%%=*}" = "${1:-}" ] && { echo "${t#*=}"; return; }; done; echo "$TW_SPEED"; }
+
+# the bot runtime of a console (docs/implemented/BOT-RUST-v1.md): scripts/bot/runtime.sh decides (BOT_RUNTIME=rust|js in the caller's environment wins, else rust on Fabric 1.21.1).
+# rust: the checkout's host binary is made current (scripts/bot/ensure.sh) and compose's profile "rust" starts the world's Rust host container next to its console; js: that host
+# container (named by $1) is removed, so a JS console and a host never both run the roster of one state.json. Exports BOT_RUNTIME (the console gets it) and COMPOSE_PROFILES.
+tw_bot_runtime() {
+  BOT_RUNTIME=$("$TW_REPO/scripts/bot/runtime.sh" fabric "$TW_BOT"); export BOT_RUNTIME
+  if [ "$BOT_RUNTIME" = rust ]; then "${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}/scripts/bot/ensure.sh" >&2; export COMPOSE_PROFILES=rust          # the checkout the compose files mount
+  else export COMPOSE_PROFILES=; [ -z "${1:-}" ] || docker rm -f "$1" >/dev/null 2>&1 || true; fi
+}

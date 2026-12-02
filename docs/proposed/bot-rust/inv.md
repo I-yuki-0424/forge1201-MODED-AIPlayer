@@ -1,6 +1,6 @@
 # BOT-RUST client::inv: the inventory and windows of one bot, as mineflayer and the native windows client keep them on Fabric 1.21.1
 
-`TASK-20261201-087`, stage 2 (docs/proposed/BOT-RUST-v1.md section 2, `client/`). `rust/aipbot/src/client/inv/` holds what the JS bot holds about its
+`TASK-20261201-087`, stage 2 (docs/implemented/BOT-RUST-v1.md section 2, `client/`). `rust/aipbot/src/client/inv/` holds what the JS bot holds about its
 inventory today and predicts the clicks it sends, exactly: mineflayer 4.39's window objects (what our code reads and the corpus records) and the native
 windows client under them (src/native/inventory, `NATIVE_INVENTORY` on for fabric 1.21.1), fed by the same packets in the same handler order.
 

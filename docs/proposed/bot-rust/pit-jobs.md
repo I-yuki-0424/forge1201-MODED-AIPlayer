@@ -1,6 +1,6 @@
 # BOT-RUST pit jobs: the open pit (rows, sweep, expert) in Rust, with the JS as the oracle
 
-`TASK-20261201-087`, stage 3, part "pit and gather jobs" (docs/proposed/BOT-RUST-v1.md section 5): `rust/aipbot/src/work/jobs/pit*.rs` port
+`TASK-20261201-087`, stage 3, part "pit and gather jobs" (docs/implemented/BOT-RUST-v1.md section 5): `rust/aipbot/src/work/jobs/pit*.rs` port
 src/work/jobs/{pit,pit_expert,pit_lake,pit_sweep,pit_trees}.js; `rust/aipbot/src/work/bot/{water,exit,enddump}.rs` port the bot-side
 files that need the pit (handed over by the work-bot part 3). This document says what is ported, how it is checked, and what is open.
 

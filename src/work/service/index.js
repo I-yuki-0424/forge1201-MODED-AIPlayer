@@ -201,8 +201,10 @@ for (const file of ['bots', 'jobs', 'workers', 'structures', 'operator', 'comman
     for (const name of Object.getOwnPropertyNames(Part.prototype)) if (name !== 'constructor') Object.defineProperty(WorkService.prototype, name, Object.getOwnPropertyDescriptor(Part.prototype, name));
 }
 
-// BOT_RUNTIME=rust: the same members over the Rust bot host (remote.js, docs/proposed/bot-rust/service.md); anything else (default): this JS service.
+// The runtime (runtime.js decides: BOT_RUNTIME=rust|js, else rust on Fabric 1.21.1, js elsewhere): rust = the same members over the Rust bot host (remote.js,
+// docs/implemented/BOT-RUST-v1.md), js = this JS service.
 const { RemoteWorkService } = require('./remote');
-const Selected = process.env.BOT_RUNTIME === 'rust' ? RemoteWorkService : WorkService;
+const { runtime } = require('./runtime');
+const Selected = runtime() === 'rust' ? RemoteWorkService : WorkService;
 
 module.exports = { WorkService: Selected, JsWorkService: WorkService, RemoteWorkService, Problem, normalizeBox, BOT_NAME, STRUCT_NAME, DEFAULT_KIT };

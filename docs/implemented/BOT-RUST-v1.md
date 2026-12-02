@@ -1,5 +1,9 @@
 # BOT-RUST-v1: the whole bot in Rust (protocol client, world, client state, action layer, planners, jobs), one process for many bots
 
+**Status (2026-12-03): switched.** The Rust host is the default bot runtime on Fabric 1.21.1 for the T26 harness, both CIs and the consoles
+(`BOT_RUNTIME=js` is the way back); section 9 is the result: what runs in Rust, the parity evidence by level, the targets as measured, the known
+differences the owner accepted, the JS defects the port found, how to switch back. The part docs of the port are `docs/proposed/bot-rust/*.md`.
+
 `TASK-20261201-087` (owner 2026-12-01). CORE-RUST-v1 moved the planners and the physics into WebAssembly inside the Node bot. The profile after it
 (`/mnt/data/forgeaip-play/t26/out/prof086/`, LLM-records 2026-12-01 "bottleneck analysis") shows what is left: mineflayer's tick (36.5 % of the 8-bot iron
 farm's CPU, half of it `new PlayerState` re-parsing the version), 36.6 M calls from Rust back into JS rules (14-28 %), `require()` in hot paths, prismarine
@@ -14,7 +18,7 @@ plug in later without rework.
 | Existing tests stay consistent (pure randomness excepted, e.g. flint from gravel) | the T26 tests and the simulated CI give the same verdicts with `BOT_RUNTIME=rust`; every ported module has a parity test against its JS original |
 | Memory per bot at most half of today's | RSS of the 8-bot iron farm (today 631 MB at 260 s) and of N idle bots, Rust host vs Node |
 | Tests 3x faster or more | wall time of `scripts/sim/ci.sh` and of the iron farm on the simulator, same seeds |
-| 50 bots on this server | 50 bots in one host on the simulator and on a test world, CPU and RSS recorded |
+| 50 bots on this server | **met**: 50 bots in one host on a real test world, two runs. After the view-distance fix (seed -7666191104526269987): joined in 15 s, idle 3 min 230 MB, 0.075 core; walking 10 min 247 MB peak (4.9 MB / bot), 0.23 core, 5 045 walks ok and 51 ended `stuck` (1 %); one pit job of all 50 bots, 24 x 24 x 3: 1 709 of 1 728 cells dug in 8 min (62 / 64 units); the server's tick 9.4 ms mean, the worst 30 s mean 19.8 ms (20 TPS held throughout). Before the fix (view 12, seed -1501374572409008891): walking 203 MB, 0.29 core, tick 11.2 ms mean (24.1 worst); idle 124 MB, 0.06 core; the pit 1 699 / 1 728 in 8.1 min, 137 MB. All 50 online throughout both | test world 4, Fabric 1.21.1, x1, MAX_PLAYERS 60, `scripts/t26/swarm.js BOTS=50 IDLE_MIN=3 WALK_MIN=10 PIT_MIN=8`; RSS from the host's own `metrics`, the tick from RCON `tick query` every 30 s |
 | Same input from a real Fabric server gives the same result in JS and Rust, without rerunning JS each time | the corpus (section 4): recorded once from the JS bot on a real server, replayed into Rust as often as needed |
 
 ## 1. Decisions
@@ -169,3 +173,200 @@ simulated CI with `BOT_RUNTIME=rust`). L1, L2, L4 run in seconds from the files;
   files (the 3rd click left out is not visible later in that file: a control that does not bite there, not a replay difference). Pit L4 on them:
   257 / 260 units packet-exact, as on the branch.
 - Integration (2026-12-02): the replays' "after-quit" rule (packets after the last recorded packet of a connection the harness quit are counted, not compared) stays until a recording FORMAT marks the quit moment; the simulated host answers RCON between ticks (iron-farm wall time is the harness's ~311 000 RCON checks), with place_c measured before and after; the two remaining build_t differences (real world: a barrel under leaves parked "no stance reaches it", Rust 8/9 vs JS 10/10; simulator: a walk ending at x 27.71 inside the redstone block's cell, 7/10 Rust runs retry it) are judged at the T26 scale before the switch, the redstone-block walk first, with a JS recording on the simulator once the recorder captures JS bots there.
+
+## 9. Result (2026-12-03): the switch
+
+The owner (2026-12-03): "No fix work is needed for the known issue. Migrating to Rust is fine to count as complete if tests run quickly and possible,
+and the behavior is nearly the same or only differs in ways that are good, meaning a bug has disappeared." The known differences (section 8, 9.6)
+were not chased further; this section is the switch and its evidence.
+
+### 9.1 What runs in Rust, and what decides
+
+`rust/aipbot` (std only; aipcore and tools/sim linked in) is the whole bot: protocol 767 and the connection (proto, net), the 1.21.1 tables and the
+registry (data), one world store per world shared by the host's bots (world), the client state (client), the body and the physics loop (act), the
+action layer, router, walkers, experts, station builder, build crews, pit jobs, work bot and the RL environment (skills, stack, nav, experts, build,
+work, rl), the host with the work service over a unix socket and the simulated server in-process (host), the corpus readers (rec). The JS bots stay
+the reference: the parity oracle, the corpus recorder (scripts/bot/corpus/*), and the way back.
+
+| Where | What decides | Default |
+| :-- | :-- | :-- |
+| any process | `src/work/service/runtime.json` `"rust": ["fabric 1.21.1"]`, read by `runtime.js` (JS) and `scripts/bot/runtime.sh` (shell); `BOT_RUNTIME=rust` or `js` wins; other values (the LLM path's `skills` / `legacy`) are js | rust on Fabric 1.21.1; js on Forge 1.20.1 and 26.x |
+| T26 harness | `scripts/t26/run.sh` decides, makes the binary current (`scripts/bot/ensure.sh`), passes `BOT_RUNTIME` explicitly; remote.js starts the host next to the test | rust |
+| simulated CI | `scripts/sim/ci.sh` (`CI_ENV="BOT_RUNTIME=js"` for the JS side): `aipbot sim serve` in the test's container; `runtime=` in run.env, history.js names it | rust |
+| live CI | `scripts/ci/regress.sh` -> run.sh (its clone keeps `rust/aipbot/bin` between runs; ensure.sh rebuilds when stale) | rust |
+| consoles | `scripts/t26/{creative,survival}.sh up / restart-console` (`tw_bot_runtime` in profile.sh), `scripts/t26/console.sh deploy / test N` | rust (host container) |
+| recorders | corpus/run.sh, pit_record.sh, fallthrough_live.sh, builder_sim.sh js, sim/parity.sh pass `BOT_RUNTIME=js` | js |
+
+**The binary** (`rust/aipbot/bin/aipbot`, gitignored): `scripts/bot/stamp.sh` hashes every file the release build reads (the Cargo files and src/ of
+aipbot and aipcore, tools/sim's src/ and data/); `build.sh` writes the stamp next to the binary; `ensure.sh` rebuilds only when the stamp differs
+(one build per checkout at a time, flock; about 4 minutes), `ensure.sh --check` only reports.
+
+**The consoles: one host container per world** (section 8's decision). `docker/tw/creative.yaml` / `survival.yaml` service `aipbot-<world>`
+(container `fabric121-aipbot-<world>`, compose profile `rust`): the node image running the mounted checkout's binary,
+`aipbot serve --socket /work/aipbot.sock --data /work --server <world>:25565 --rcon <world>:25575 --max-bots 24`, the RCON password only in its
+environment (`AIPBOT_RCON_PASSWORD`), no port, 2 GB / 2 CPUs. It shares the console's data directory (`/work`: state.json in the JS service's shape,
+jobs/, the socket, mode 0600), so the console's uploads (litematic, blueprints) are the host's files and `BOT_RUNTIME=js` runs on the same data. The
+console gets `BOT_RUNTIME`, `AIPBOT_SOCKET=/work/aipbot.sock` and `AIPBOT_SHARED=1`: remote.js then waits for the socket at start, attaches to a host
+that already runs its roster (restore answers conflict), retries a lost connection every 2 s and restores again (a restarted host container), fails
+calls fast while disconnected, and saves instead of stopping the host when the console stops. A host gives a newly connected client every bot's
+view at its next pass (before: only bots that changed afterwards). A test console (`console.sh test N`) gets `fabric121-aipbot-test-N` on a fresh
+`/mnt/data/forgeaip-play/aipbot/testN` (mode 700, removed at test-down). `/api/metrics` names the runtime and the host's own RSS and CPU.
+
+**How to switch back** (the data stays): `BOT_RUNTIME=js scripts/t26/creative.sh restart-console` (removes the host container; likewise survival.sh,
+`console.sh test N`), `scripts/t26/run.sh N test.js BOT_RUNTIME=js`, `scripts/sim/ci.sh CI_ENV="BOT_RUNTIME=js"`, `BOT_RUNTIME=js scripts/ci/regress.sh`.
+For good: remove "fabric 1.21.1" from runtime.json "rust".
+
+**Not served by the Rust host yet** (501 under rust, by design of the port, bot-rust/service.md section 6): the structure library (`createBuild` from a
+stored structure, the structures page), Litematica downloads through Syncmatica on the console side (`createBuildFromPlacement`, `syncPlacements`,
+`litematicPreview`), routines and stored scripts, the inventory / map / players / surface / ender-storage pages, kit / resume / leave-pit buttons, bot
+ranges for jobs, `trades`, `trade`, `break_bedrock`, `bridge`, `come`, `expert_*`. Served: the roster and views, every action-layer and work command
+the tests use, pit jobs, construct jobs (litematic upload), build jobs (`build_from`; the Place page's floors, walls and rooms since this switch),
+settings, sites, temps, notes. A console that needs a missing page runs `BOT_RUNTIME=js` (question 1 in 9.6).
+
+**Test console** (test world 4, Fabric 1.21.1, seed -9097216946899406364, the console and host of this branch, through the production hub on
+127.0.0.1:3020): bots join (3 online in 8 s), list and views (position, health, food), move_to (the server's position 0.2 blocks off), mine (the
+server's cell air), stop (the running move_to ends `cancelled`), a pit job (3 x 3 x 3, two bots: 27/27 cells air, 29 s), a build job from the Place
+page (`build_from`, a 3 x 3 cobblestone floor: 9/9 by the server, 7 s), remove: **16/16**. A console restart keeps the host's bots (attached); a host
+container restart: the console reconnects in 2 s and restores the roster. Security: loopback 200 and tailnet (100.77.246.23:3034) 200; forged
+CF-Connecting-IP, X-Forwarded-For, Forwarded, Cf-Access-Jwt-Assertion, X-Forwarded-Host refused 403 on both; POST without X-Work 403, a foreign
+Origin 403, a bad bot name 400, an unknown command 400, a foreign Host 421; the socket 0600 and its directory 0700 (coder); no published port on the
+host or console container; inside the host container's namespace the only TCP listener is docker's DNS 127.0.0.11; the RCON password is not in the
+host's arguments; `ss -ltn` with and without the world, its console and host: the only difference is the world's own game port 100.77.246.23:25624.
+
+### 9.2 Parity evidence by level (part docs and corpus as cited; numbers as measured there)
+
+| Level | Evidence |
+| :-- | :-- |
+| L1 codec | 2 770 fixtures over all 226 packets of 767 equal (proto-net §5); the corpus: 23 files, 1 651 304 packets equal, 0 different (8 474 `-0` writes of FORMAT 1 counted) |
+| L2 client state | client_l2: 546 179 ticks, 2 184 716 fields, 0 mismatches; inv L2: 623 567 ticks, 6 396 clicks, 0 mismatches; bot L2 (the whole bot): 53 files, 773 803 ticks, 474 944 packets equal, the only exceptions the 3 known JS fall-throughs (act §3.2, bot §4) |
+| L3 module | data (175 280 dig times, 266 840 table words), act (5 836 packets byte-equal), inv (30 513 clicks), skills (360 plans, 360 router decisions), nav (600 plans), experts (pit choose 69/69), rl (28 514 candidates, 0 differences; a live episode 125/125), work bot 36 748/36 748 + 20 278/20 278, builder 9 476/9 476, build crews (job 3 875 ops, crew.js 45 893 steps), the pit's scripted env 767/767 units: all exact |
+| L4 command | skills 14 766/14 767 (the one: ironfarm Bd7g, accepted); nav 769/770 on the per-slice recordings (negative control 762/770); work moves 300/300, journey 4/4, reflex windows 28/28; builder station 192/192, units 74/85 exact (79/85 the same result); crew claims 139/139; pit 257/260 packet-exact |
+| L5 verdict | the simulated CI (9.3); the T26 suites (9.5); earlier A/Bs: service_e2e 9/9 = 9/9, tags 2/2 = 2/2 (real), container_b 61/61 both, mine_b PASS both (real), build_t 10/10 = 10/10 (simulator) and 8/9 vs 10/10 (real, p = 0.47), place_c's real progress at or above the better of two JS runs |
+
+### 9.3 Tests run quickly: the simulated CI, JS vs Rust on one commit
+
+Step 1 of the switch (section 8; bot-rust/harness-clock.md section 5): `aipbot sim serve` answers the harness's RCON commands inside its pacing wait,
+and a grant of game time ends the wait at once, so a request costs its round trip, not a paced tick. **place_c on the simulator** (plan seed, 2 runs a
+side, e34d800c): verdict unchanged (FAIL timeout, the simulator's known limit for this test), progress 121-124 -> 121-122 of 1 288 cells by minute 15,
+WRONG 1 157 -> 1 156 / 1 157; wall 42 -> 18 s, the run's game time 1 457 -> 1 051 s (the judge's ~8 800 RCON commands no longer cost a tick each).
+
+`scripts/sim/ci.sh` (the plan's nine tests on their fixed seeds' cached worlds, one CPU and 2 GB per test container, JOBS 3, SIM_SPEED 20), commit
+c01a5924, 2026-12-03 01:32-01:39 JST, the host at load 9-11 of 12 CPUs (a 50-bot run on test world 4 at the same time). Seconds of wall per test
+container (verdict):
+
+| Test | JS 1 | JS 2 | Rust 1 | Rust 2 | Rust 3 | factor (medians) |
+| :-- | --: | --: | --: | --: | --: | --: |
+| move_a | 64 (4/4) | 62 (4/4) | 20 (4/4) | 20 (4/4) | 19 (4/4) | 3.1x |
+| move_b | 25 (0/1) | 24 (0/1) | 38 (1/1) | 8 (1/1) | 8 (1/1) | 3.1x |
+| mine_b | 26 (1/1) | 25 (1/1) | 7 (1/1) | 6 (1/1) | 6 (1/1) | 4.2x |
+| tags | 7 (2/2) | 7 (2/2) | 5 (2/2) | 4 (2/2) | 4 (2/2) | 1.8x |
+| place_a | 9 (4/4) | 9 (3/4) | 6 (4/4) | 4 (4/4) | 4 (4/4) | 2.2x |
+| place_b | 13 (1/1) | 13 (1/1) | 4 (1/1) | 4 (1/1) | 4 (1/1) | 3.2x |
+| place_c | 92 (0/1) | 97 (0/1) | 23 (0/1) | 21 (0/1) | 20 (0/1) | 4.5x |
+| build_t | 17 (1/1) | 18 (1/1) | 5 (1/1) | 5 (1/1) | 5 (1/1) | 3.5x |
+| container_b | 18 (1/1) | 16 (1/1) | 5 (1/1) | 5 (1/1) | 5 (1/1) | 3.4x |
+| **whole CI** | **127** | **131** | **43** | **33** | **32** | **3.9x** (129 vs 33) |
+| tests passed | 7/9 | 6/9 | 8/9 | 8/9 | 8/9 | |
+
+After the view-distance fix (9.5) the Rust CI once more on 0072b436: 8/9 (the same verdicts), 33 s. The small tests are bound by the container's start (about 3 s of node and the host); the Rust CI is bound by its slowest tests (move_a, place_c,
+about 20 s). Verdicts: Rust 8/9 in every run (and in the first run on 1b250e1e, 33 s); place_c fails on both runtimes (the simulator builds ~120 of
+1 288 cells for this test, bot-rust/builder.md section 5); the JS's move_b 0/1 is the JS front end's known outcome on this seed (harness-clock.md
+section 3: 1/8 and 3/8 before), place_a 3/4 the known BrE0 flake. Logs: /mnt/data/forgeaip-play/t26/out/simci-1203-01*-sw-*, the history in
+/mnt/data/forgeaip-play/t26/out/simci-switch/.
+
+**The 8-bot iron farm on the simulator** (iron-farm-34 with the real pit phase, seed -4836043745211547969, SITE_BOX=14,76,8, LIMIT_MIN 20 + WRAP_MIN 2,
+one CPU and 2 GB per container, JS and Rust side by side, two pairs; logs /mnt/data/forgeaip-play/t26/out/switch087/if-*):
+
+| | JS 1 | JS 2 | Rust 1 | Rust 2 | Rust before step 1 (build-crews §10) |
+| :-- | --: | --: | --: | --: | --: |
+| wall s (setup, two judges of 138 240 cells, the build) | 286 | 275 | **97** | **100** | 836 / 861 |
+| container CPU s | 280 | 269 | **92** | **95** | 219 / 240 |
+| container peak MB | 602 | 691 | **382** | **363** | 317 / 315 |
+| the bot process's RSS, MB | (most of the container) | | 195 | 199 | 219 / 231 |
+| pit phase, round 1 (2 448 units), game s | 882 | 870 | 839 | 779 | 840 / 840 |
+| wrong cells at the end | 8 977 | 8 879 | 8 801 | 8 704 | 8 800 / 8 859 |
+| the harness's RCON commands | | | 310 919 | 311 007 | ~311 000 |
+
+The iron farm is now 2.8x faster in wall time and takes 2.9x less CPU than the JS; its work is inside the JS's spread or slightly ahead (pit time,
+wrong cells).
+
+### 9.4 Targets (section 0), measured
+
+| Target | Result | Where / how |
+| :-- | :-- | :-- |
+| Existing tests stay consistent | **met, with two open differences**: the simulated CI Rust 8/9 in every run (the JS 7/9 and 6/9: its misses are known JS front-end outcomes); at the T26 standard (9.5), after two fixes the first pass found, the Rust equals the JS on the same seeds in move_a (12/12 = 12/12) and place_a (12/12 = 12/12), and passes tags 6/6 + 6/6, place_b 3/3 + 3/3, container_b 3/3, build_t 3/3 + 2/3 (the miss: the same on the JS); open: mine_b (a dirty bottom layer by water, 5/7 Rust runs pass, the JS 3/3 on the same seeds) and move_b (deep caves, 3/6; the JS 3/3 on shallower caves, 2/6 in its CI history); place_c fails in both | simulator on the plan seeds; real test worlds 1-3, Fabric 1.21.1 |
+| Memory per bot at most half | **met**: 8 bots on a real test world, the same script, one runtime after the other (after the view-distance fix, 9.5): the Rust host idle **41 MB (5.1 MB / bot)**, walking 46 MB peak (5.7 MB / bot), 0.012 / 0.036 core; the JS harness process (bots, service and the test) idle **276 MB (34.5 MB / bot)**, walking 323 MB peak (40.4 MB / bot), 0.064 / 0.273 core: about 1/7 of the memory and of the CPU (the Rust figure is the host process alone; the JS figure includes the test's own code, which shares the process with the bots; before the fix, with view 12: Rust 47 / 54 MB, JS 262 / 301 MB). The 8-bot iron farm (simulator): the host 195 / 199 MB against 602 / 691 MB JS containers (the JS's own record: 631 MB at 260 s) | test world 4, Fabric 1.21.1, x1, `scripts/t26/swarm.js BOTS=8 IDLE_MIN=3 WALK_MIN=3` (258 / 251 walks ok after the fix); 9.3 |
+| Tests 3x faster or more | **met**: the simulated CI 3.9x (129 -> 33 s; 7 of 9 tests 3x or more, tags 1.8x and place_a 2.2x are mostly the container's start); the iron farm 2.8x wall, 2.9x CPU | 9.3 |
+| 50 bots on this server | **met**: 50 bots in one host on a real test world: walking 10 min, 203 MB peak (4.1 MB / bot), 0.29 core, the server's tick 11.2 ms mean (the worst 30 s mean 24.1 ms: 20 TPS held); idle 124 MB (2.5 MB / bot), 0.06 core; one pit job of all 50 bots, 24 x 24 x 3: 1 699 of 1 728 cells dug in 8.1 min (62 / 64 units), 137 MB, 0.1 core, tick 6.6 ms mean | test world 4, Fabric 1.21.1, seed -1501374572409008891, x1, MAX_PLAYERS 60; 5 040 walks ok, 57 ended `stuck` (1.1 %), all 50 online throughout, joined in 12-17 s |
+| Same input, same result without rerunning JS | **met** by the corpus levels L1, L2, L4 (9.2), run by `scripts/bot/test.sh` in minutes | /mnt/data/forgeaip-play/corpus |
+
+### 9.5 Verdicts at the T26 standard (Rust default) against the JS history
+
+`scripts/t26/suite.sh <test> 3` (three NEW random-seed worlds, test worlds 1-3 in parallel, Fabric 1.21.1, the profile's speed per test, the plan's
+arguments of `scripts/ci/plan.txt`, REPLAY=0, no test consoles), 2026-12-03 02:08-05:00 JST, the host at load 7-11 of 12 CPUs (not quiet: other
+long jobs of the VPS ran; nothing else of this project). Then the JS on the same three seeds where the Rust missed (`SEEDS=...`, an equal-box
+comparison as far as a seed fixes the world; move_b's cave depends on the join point, so its boxes differ), and the Rust again on those seeds
+after the two fixes the first pass found. The owner's scale: 100 % success, 90 % WIP, 80 % or below failure; each test's required rate.
+
+| Test (plan args) | Rust, first pass (view 12) | JS, the same seeds | Rust after the fixes, the same seeds | JS CI history (test world 9, fixed seed, 6-7 runs of 11-28) |
+| :-- | :-- | :-- | :-- | :-- |
+| move_a (DIST 500) | 5/12 (7 `unreachable` at 144-155 s) | **12/12** | **12/12** (153-216 s a walk; JS 164-215 s) | 14/24 trials, 0/6 runs |
+| move_b | 1/3 | 3/3 (other, shallower caves: the join point moves) | 2/3 (w3: a cave 127 deep, "the same step failed four times: walk") | 2/6 |
+| mine_b (DEPTH 8) | 2/3 | **3/3** | 2/3: the same seed fails again (w1, 2990772076139838949: one dirty bottom layer y 57 in a box with 18 water cells; the JS cleans it); a third Rust run on that seed: **pass** | 6/6 |
+| tags | **6/6** | | **6/6** (new seeds, the fixed binary) | 13/14 |
+| place_a | 8/12 (w3: all four bridges stopped at cell 19 at the same moment, `not_confirmed`) | 12/12 | **12/12** | 26/28 |
+| place_b | **3/3** | | **3/3** (new seeds, the fixed binary) | 6/6 |
+| place_c | 0/3 (cells right at minute 14: 678, 686, 469 of 1 288) | | | 0/7 (as always at LIMIT 15) |
+| build_t (sorter cell) | **3/3** | | 2/3 (new seeds; w2 -6840899392829171019: a site by water, 15 cells wrong at the time limit; **the JS on that seed: the same, 16 wrong**) | 3/6 |
+| container_b | 0/3 (16/61: the harness clock's wall guard on a frozen world) | | **3/3** after the clock fix (new seeds) | 6/6 |
+
+**The two defects the first pass found** (both fixed in this branch, both "a bug has disappeared" for the switch):
+1. **The served bots' view distance** (Rust only): the host's bots asked for mineflayer's default 12 chunks (the server's 10: 441 columns per bot),
+   the JS work service's bots for 4. On new worlds four walkers ended `unreachable` 7 times at 144-155 s (on land and in water alike; the likely mechanism: the
+   walkers outran the terrain the server generated and sent for a view of 10), and four bridges at x4 lost their placement confirmations at
+   the same moment (place_a w3: a loaded server, likely the same cause). `host::service::work_link` now asks for 4; on the same seeds move_a 12/12 and place_a 12/12.
+   (The 50-bot and 8-bot measurements of 9.4 were taken with view 12 before the fix, then again with 4: both are in 9.4: the 8-bot figures fell (47 -> 41 MB idle); the 50-bot ones vary between the two runs and seeds (124 / 230 MB idle, 203 / 247 MB walking), all far under the JS's 33-40 MB per bot.)
+2. **The harness clock on a frozen world** (both runtimes; harness-clock.md): container_b freezes the server (`tick freeze`), and every
+   game-time wait ran into its 10x + 30 s guard (87 waits of 40 s). A wait now ends at its wall time once the world age has stood still for 5 s.
+
+**Verdict.** After the fixes the Rust runtime matches the JS on the same seeds in move_a, place_a and (with the JS CI's history) tags, place_b,
+build_t, container_b; place_c fails in both (the plan's LIMIT 15). Two differences stay open: **mine_b** on seed 2990772076139838949 leaves one
+dirty bottom layer in a box with water, twice (the JS 1/1 there): a pit-with-water difference (the pit L4 covers dry boxes only, pit-jobs.md
+section 6), not deterministic: on that seed the Rust passed 1 of 3 runs, the JS 1 of 1; over all Rust runs 5/7; **move_b** 3/6 over both Rust passes against the JS's 3/3 here (shallower caves) and 2/6 in the CI history: deep
+caves are hard for both runtimes; three worlds cannot separate them. Logs: /mnt/data/forgeaip-play/t26/out/sw-*-1203-*, swjs-*, swrs-*.
+
+### 9.6 Known differences (accepted by the owner, 2026-12-03), JS defects found, open
+
+**Known differences between the runtimes** (section 8; not chased further): ironfarm Bd7g cmd 2072 (another bot's temps, not recorded); the three
+FORMAT 5 walks (unreplayable, cause proven: the JS's sliced search sees packets between slices; the Rust host now parks between slices the same way);
+packets handled up to 10 ms after arrival (one worker pass); after-quit packets counted, not compared; pit units that differ only in wall-clock
+fields; Date.now stands still inside a Rust pass (front.js adds up to 50 ms of CPU time); the night rule's difficulty process-wide; the 3 s "no
+physics tick" timer in the host; build_t's redstone-block walk on the simulator (7 / 10 Rust runs retry it) and the barrel under leaves on a real
+world (Rust 8/9 vs JS 10/10, p = 0.47); the builder's 11 untraced unit-L4 differences; the pit's 3 rows units (Rust waits a tick where the JS jumps);
+place_c's real progress (Rust at or above the better JS run); the simulated host answers RCON between ticks (a RCON-heavy judge takes less game time;
+place_c's verdict and progress unchanged, 9.3).
+
+**JS defects the port found** (section 7 and the part docs; kept bit for bit for parity unless noted, to be fixed in both runtimes after the switch,
+each as one change with a re-recorded corpus): the 1.21.1 recipe list breaking `declare_recipes` (Rust decodes it); the cursor `set_slot` window 255
+(fixed in both); the attribute key miss (`minecraft:generic.movement_speed`); `difficulty` / `hardcore` / `oxygenLevel` / a stale `vehicle`; aipcore's
+`Mirror` cache aliasing columns (0,0) and (-1,-1), the cause of the place_a x4 "solid 0" flake (fixed, 822a4d49); place_a's bridge reported complete
+with 1-2 cells missing (open); the sliced searches racing with packets; `blockAtCursor` from the head top and blind at yaw / pitch 0, `block_dig`
+without a sequence (rl §4); the pit's shallow-copy failure detail, dead TREE_PASSES, NaN `bridged` (pit §3); the work bot's never-matching
+`/destination full/`, take_many's "pack full" for any failure, a swallowed cancel while centring (work-bot §5); the builder's `partition` cut at 0
+and duplicate `later` (builder §3); the build job's resurvey overriding `_finish` (build-crews §3); wall-clock deadlines in nav / skills (L16); inv's
+made-up craft result in slot 0 and `Item.equal` ignoring components (inv §4); minecraft-protocol's 32-bit `varlong` (Rust reads 64 bits).
+
+**Open after the switch**: mine_b's dirty bottom layer in a box with water (9.5: not deterministic; the pit L4 covers dry boxes only) and move_b in deep caves (9.5), both to be judged on more worlds; the console pages the host does not serve (9.1); build jobs and pit jobs are not rebuilt after a host restart (construct
+jobs are); the drive's driving parts have no L4; `zlib::inflate` without an output limit (proto-net §7; the game server is on the compose network or
+loopback); while a console is disconnected from its host (a host restart, seconds) its mirror shows the host's last state.
+
+**Questions for the owner** (each with the recommended answer):
+
+1. The standing consoles on rust lose the pages listed in 9.1 until they are ported. Switch them now? Recommended: yes for the survival world (its
+   bots work pits and builds; the missing pages are operator helpers), and keep the creative console on `BOT_RUNTIME=js` while the structure library
+   and the Syncmatica download are used there; one command either way, the data stays.
+2. mine_b (one dirty bottom layer by water in 2 of 3 Rust runs on one seed) and move_b (deep caves) are not shown equal at three worlds. Accept
+   the switch with them open, or hold the switch for those two tests? Recommended: accept (the owner's bar "nearly the same"; the JS's own CI
+   history has move_b 2/6), and run `scripts/t26/suite.sh mine_b 3` with a water box (POND or a lake seed) on both runtimes as the next check.
+3. Fix the JS defects the port found now in both runtimes, or one at a time when a test shows one? Recommended: one at a time (the cursor fix is in),
+   the bridge "complete with gaps" first.

@@ -82,6 +82,9 @@ services:
       WORK_STUCK_DIR: /stuck       # the stuck snapshots of the harness runs (src/debug/stuck.js, TASK-20261127-084): the Snapshots page, read-only; the one copy Nextcloud shows too
       WORK_CI_DIR: /ci             # the CI history (scripts/ci/history.js, TASK-20261125-080): the CI page, read-only
       WORK_MC_VERSION: ${TW_MC:?}
+      BOT_RUNTIME: ${BOT_RUNTIME:-}        # rust | js, decided by scripts/bot/runtime.sh in creative.sh (empty: src/work/service/runtime.js decides the same)
+      AIPBOT_SOCKET: /work/aipbot.sock     # rust: the host container's socket (aipbot-creative); the host outlives a console restart
+      AIPBOT_SHARED: "1"
     volumes:
       - creative_data:/world:ro
       - ${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}:/app:ro
@@ -90,6 +93,31 @@ services:
       - /mnt/data/forgeaip-play/t26/out/stuck:/stuck:ro
       - /mnt/data/forgeaip-play/t26/out/ci:/ci:ro
     # no published port since 2026-11-29: the one console (docker/tw/console.yaml, scripts/t26/console.sh) is the only door, on 100.77.246.23:3034, and reaches this one over the compose network
+
+  # The Rust bot host of this world's console (docs/implemented/BOT-RUST-v1.md; compose profile "rust", set by scripts/t26/creative.sh when BOT_RUNTIME is rust, the default
+  # on Fabric 1.21.1). It owns the bots (their game and RCON connections to the server on this compose network) and serves the console over a unix socket in the data
+  # directory both mount (/work/aipbot.sock, mode 0600; state.json, jobs/ are the host's there, in the JS service's shape, so BOT_RUNTIME=js runs on the same data).
+  # No port. The binary is the mounted checkout's rust/aipbot/bin/aipbot (gitignored; built or rebuilt from its sources by scripts/bot/ensure.sh in creative.sh and
+  # scripts/t26/console.sh deploy). The RCON password only in the environment (never an argument).
+  aipbot-creative:
+    image: ${NODE_IMG:?}
+    container_name: fabric121-aipbot-creative
+    profiles: [rust]
+    restart: unless-stopped
+    labels: { ai.forgeaip.world: "creative", ai.forgeaip.role: bothost, ai.forgeaip.kind: creative, ai.forgeaip.slot: "0" }
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+    mem_limit: 2g
+    cpus: 2
+    working_dir: /work
+    entrypoint: ["/app/rust/aipbot/bin/aipbot", "serve", "--socket", "/work/aipbot.sock", "--data", "/work", "--server", "creative:25565", "--rcon", "creative:25575", "--max-bots", "24"]
+    depends_on:
+      creative: { condition: service_healthy }
+    environment:
+      AIPBOT_RCON_PASSWORD: ${RCON_PASSWORD:?missing .env}
+      AIPBOT_MODELS: /app/models/experts
+    volumes:
+      - ${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}:/app:ro
+      - /mnt/data/forgeaip-play/creative121/console-data/creative:/work
 
 volumes:
   creative_data:

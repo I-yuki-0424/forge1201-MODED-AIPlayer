@@ -73,6 +73,8 @@ function fakeHost(sock) {
                 } else if (q.m === 'pause_job') { H.pause_job = a.id; ok({ id: a.id, kind: a.id === 'j5' ? 'pit' : 'construct', state: 'paused' }); }
                 else if (q.m === 'cancel_job' || q.m === 'wrap_job') { H[q.m] = a.id; ok({ ok: true }); }
                 else if (q.m === 'stop') { ok({ ok: true }); setTimeout(() => c.end(), 10); }
+                else if (q.m === 'restore') no('conflict', 'restore runs once, before any bot', 409);
+                else if (q.m === 'save') ok({ ok: true });
                 else no('bad_request', `unknown method ${q.m}`, 400);
             }
         });
@@ -211,6 +213,13 @@ function fakeHost(sock) {
     assert.strictEqual(bv.id, 'j4'); assert.ok(/^b\d+-2\.nbt$/.test(H.build.file));
     assert.deepStrictEqual(H.build, { file: H.build.file, origin: { x: 10, y: 64, z: -3 }, bots: ['Rem_1'], mode: 'area', window: 0, tile: 64, name: 'iron-farm', dim: 'overworld' });
     assert.deepStrictEqual(BP.cells(await BP.read(H.nbt)).map((c) => c.block), ['stone', 'oak_planks'], 'the host reads the blueprint the proxy wrote');
+    // the console's Place page (the JS service's own createLayout / previewLayout over the mirror) ends in the host's build_from
+    const pl = svc.previewLayout({ kind: 'floor', block: 'cobblestone', x0: 0, z0: 0, x1: 2, z1: 1, y: 64 });
+    assert.ok(pl.ok && pl.count === 6, JSON.stringify(pl));
+    assert.strictEqual(svc.previewLayout({ kind: 'floor', block: 'cobblestone', x0: 0, z0: 0, x1: 2, z1: 1, y: 900 }).ok, false);
+    const lv = await svc.createLayout({ kind: 'floor', block: 'cobblestone', x0: 0, z0: 0, x1: 2, z1: 1, y: 64, bots: ['Rem_1'] });
+    assert.strictEqual(lv.id, 'j4'); assert.strictEqual(H.build.name, 'floor cobblestone');
+    assert.strictEqual(BP.cells(await BP.read(H.nbt)).length, 6);
     await until(() => svc.jobs.get('j4').state === 'finished');
     svc.jobs.clear();
     assert.strictEqual(svc.status().runtime, 'rust');
@@ -230,13 +239,38 @@ function fakeHost(sock) {
     await assert.rejects(svc._call('status'), (e) => e.status === 503);
     H.server.close();
 
+    // a SHARED host (the consoles: a sibling container): restore attaches to a running roster, a lost connection is retried, stop saves and leaves the host running
+    {
+        const sock2 = path.join(dir, 'h2.sock'), H2 = await fakeHost(sock2); H2.dataDir = path.join(dir, 'data3');
+        H2.server.on('connection', (c) => { H2.conns = (H2.conns || []).concat([c]); });
+        const sh = new RemoteWorkService({ dataDir: path.join(dir, 'data3'), socket: sock2, shared: true });
+        assert.deepStrictEqual(await sh.restore(), { attached: true });
+        assert.ok(sh.log.some((l) => /attached to the running bot host/.test(l.msg)));
+        // the host container restarts: the connection drops, calls fail fast with 503, and the proxy connects again by itself
+        const hellos = H2.seen.filter((q) => q.m === 'hello').length;
+        for (const c of H2.conns) c.destroy();
+        await until(() => sh.log.some((l) => /bot host connection closed: retrying/.test(l.msg)));
+        await assert.rejects(sh._call('status'), (e) => e.status === 503);
+        await until(() => H2.seen.filter((q) => q.m === 'hello').length > hellos, 5000);
+        await until(() => sh.log.some((l) => /bot host connection back/.test(l.msg)));
+        await sh.stop();
+        assert.ok(H2.seen.some((q) => q.m === 'save') && !H2.seen.some((q) => q.m === 'stop'), 'a shared host is saved, never stopped');
+        H2.server.close();
+    }
+
     // the switch: BOT_RUNTIME=rust selects the proxy, anything else the JS service
     const probe = "const s = require('./src/work/service'); console.log(s.WorkService === s.RemoteWorkService ? 'rust' : s.WorkService === s.JsWorkService ? 'js' : '?')";
     const run = (env) => execFileSync(process.execPath, ['-e', probe], { cwd: path.join(__dirname, '..'), env: { ...process.env, BOT_RUNTIME: env } }).toString().trim();
-    assert.strictEqual(run('rust'), 'rust'); assert.strictEqual(run('js'), 'js'); assert.strictEqual(run(''), 'js');
+    assert.strictEqual(run('rust'), 'rust'); assert.strictEqual(run('js'), 'js'); assert.strictEqual(run('skills'), 'js');
+    // unset: runtime.js decides by platform and version (the Rust host on Fabric 1.21.1 only)
+    const runV = (v, p) => execFileSync(process.execPath, ['-e', probe], { cwd: path.join(__dirname, '..'), env: { ...process.env, BOT_RUNTIME: '', MC_VERSION: v, MC_PLATFORM: p } }).toString().trim();
+    assert.strictEqual(runV('1.21.1', 'fabric'), 'rust'); assert.strictEqual(runV('1.21.1', ''), 'rust'); assert.strictEqual(runV('26.1.2', 'fabric'), 'js'); assert.strictEqual(runV('1.20.1', ''), 'js'); assert.strictEqual(runV('1.20.1', 'forge'), 'js');
+    const { runtime } = require('../src/work/service/runtime');
+    assert.strictEqual(runtime({ MC_PLATFORM: 'fabric', MC_VERSION: '1.21.1' }), 'rust'); assert.strictEqual(runtime({ BOT_RUNTIME: 'js', MC_PLATFORM: 'fabric', MC_VERSION: '1.21.1' }), 'js');
+    assert.strictEqual(runtime({ MC_FORGE: '0', MC_VERSION: '1.21.1' }), 'rust'); assert.strictEqual(runtime({}), 'js'); assert.strictEqual(runtime({ MC_PLATFORM: 'fabric' }), 'js');
 
     // without a socket or a binary the proxy says what it needs
-    const bad = new RemoteWorkService({ dataDir: path.join(dir, 'data2') });
+    const bad = new RemoteWorkService({ dataDir: path.join(dir, 'data2'), bin: null });
     await assert.rejects(bad.ready, /AIPBOT_SOCKET/);
     clearInterval(bad._tempsTimer);
     fs.rmSync(dir, { recursive: true, force: true });

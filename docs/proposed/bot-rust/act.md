@@ -1,6 +1,6 @@
 # BOT-RUST act: the bot's body and its per-tick loop in Rust (mineflayer's physics loop, the native physics, the fall guard, body.js, bot.dig)
 
-`TASK-20261201-087` stage 2, part `act` (docs/proposed/BOT-RUST-v1.md section 2): `rust/aipbot/src/act/` is the body of one bot: what mineflayer's physics plugin,
+`TASK-20261201-087` stage 2, part `act` (docs/implemented/BOT-RUST-v1.md section 2): `rust/aipbot/src/act/` is the body of one bot: what mineflayer's physics plugin,
 src/native (physics, dig time, the sprint notice), src/build/fallguard.js, src/transport/time_scale.js, src/skills/body.js and mineflayer's `bot.dig` do on
 Fabric 1.21.1 today, ported call for call, with the JS as the oracle (the corpus, L2; generated cases, L3).
 

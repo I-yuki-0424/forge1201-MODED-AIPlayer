@@ -1,0 +1,4 @@
+{
+  "note": "The default bot runtime by '<platform> <version>' (src/work/service/runtime.js, scripts/bot/runtime.sh; docs/implemented/BOT-RUST-v1.md). Listed here: the Rust host; anything else: the JS runtime. BOT_RUNTIME=rust|js overrides.",
+  "rust": ["fabric 1.21.1"]
+}

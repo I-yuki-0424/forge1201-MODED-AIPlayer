@@ -22,14 +22,14 @@ WHY=${WHY:-manual}; [[ $WHY =~ ^(commit|nightly|manual)$ ]] || { echo "bad WHY" 
 export GIT_LFS_SKIP_SMUDGE=1
 [ -d "$SRC/.git" ] || git clone -q --no-checkout "$URL" "$SRC" || exit 1
 git -C "$SRC" fetch -q --prune origin '+refs/heads/*:refs/remotes/origin/*' || exit 1
-git -C "$SRC" checkout -q --detach --force "$REF" && git -C "$SRC" clean -qfdx -e node_modules || exit 1
+git -C "$SRC" checkout -q --detach --force "$REF" && git -C "$SRC" clean -qfdx -e node_modules -e rust/aipbot/bin || exit 1      # the host binary stays: ensure.sh rebuilds it when stale
 mkdir -p "$SRC/node_modules"                                                          # the mount point for the main checkout's modules (run.sh)
 SHA=$(git -C "$SRC" rev-parse HEAD); SHORT=${SHA:0:8}
 ID=$(TZ=Asia/Tokyo date +%m%d-%H%M)-$SHORT${LABEL:+-$LABEL}; OUT=/mnt/data/forgeaip-play/t26/out/ci-$ID; mkdir -p "$OUT"
 . "$SRC/scripts/t26/profile.sh"
 PLAN=$SRC/scripts/ci/plan.txt; [ -f "$PLAN" ] || PLAN=$HERE/scripts/ci/plan.txt              # an old commit without the plan is run with this one's
 START=$(date +%s)
-{ echo "id=$ID"; echo "sha=$SHA"; echo "ref=$REF"; echo "label=$LABEL"; echo "name=$NAME"; echo "why=$WHY"; echo "profile=$TW_PROFILE"; echo "started=$START"; git -C "$SRC" log -1 --format='subject=%s%ncommitted=%ct' HEAD; } > "$OUT/run.env"
+{ echo "id=$ID"; echo "sha=$SHA"; echo "ref=$REF"; echo "label=$LABEL"; echo "name=$NAME"; echo "why=$WHY"; echo "profile=$TW_PROFILE"; echo "runtime=$(BOT_RUNTIME=${BOT_RUNTIME:-} "$HERE/scripts/bot/runtime.sh" fabric "$TW_BOT")"; echo "started=$START"; git -C "$SRC" log -1 --format='subject=%s%ncommitted=%ct' HEAD; } > "$OUT/run.env"
 echo "CI run $ID: $REF = $SHORT ($(git -C "$SRC" log -1 --format=%s HEAD | cut -c1-100))"
 
 kill_runs() { for c in $(docker ps --format '{{.Names}}' | grep "^live-$TW_TAG-$SLOT-"); do docker kill "$c" >/dev/null 2>&1; done; }

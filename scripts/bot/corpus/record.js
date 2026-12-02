@@ -1,5 +1,5 @@
 'use strict';
-// Parity corpus recorder (TASK-20261201-087, docs/proposed/BOT-RUST-v1.md section 4, format: docs/proposed/bot-rust/corpus.md). Loaded with `node --require`
+// Parity corpus recorder (TASK-20261201-087, docs/implemented/BOT-RUST-v1.md section 4, format: docs/proposed/bot-rust/corpus.md). Loaded with `node --require`
 // BEFORE anything else, it hooks the protocol client (minecraft-protocol's createClient, its serializers and its packet parser), mineflayer's createBot (the
 // physics tick), the action layer (src/skills execute, src/skills/runner run) and the work service (WorkService methods), and writes per bot connection one
 // file <dir>/<username>.evl.gz: one stream of events in the order this Node process handled them (every inbound packet with its bytes and decoded object,

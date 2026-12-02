@@ -1,4 +1,4 @@
-//! See src/lib.rs and docs/proposed/BOT-RUST-v1.md section 2; this module: docs/proposed/bot-rust/client.md.
+//! See src/lib.rs and docs/implemented/BOT-RUST-v1.md section 2; this module: docs/proposed/bot-rust/client.md.
 //!
 //! The per-bot session and the client state, ported from mineflayer (the JS bot is the oracle, through the corpus):
 //! - [`Session`]: one `net::Conn` (or a recorded stream), the Registry from the configuration phase, the bot's place in the shared

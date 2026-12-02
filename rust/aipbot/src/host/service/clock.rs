@@ -8,18 +8,29 @@
 use crate::proto::json::Json;
 use crate::skills::runner::j;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 
-/// One pending grant (game ms; 0 = none) and whether the host follows grants at all.
+/// A call that wakes the simulation thread from its pacing wait.
+pub type Waker = Box<dyn Fn() + Send>;
+
+/// One pending grant (game ms; 0 = none), whether the host follows grants at all, and who is woken when a grant arrives.
 #[derive(Default)]
 pub struct Gate {
     until: AtomicU64,
     follow: AtomicBool,
+    waker: Mutex<Option<Waker>>,
 }
 
 impl Gate {
     /// The simulated host follows grants (`--pace follow`).
     pub fn enable(&self) {
         self.follow.store(true, Ordering::SeqCst);
+    }
+    /// Called on every grant: the simulated host's pacing wait ends at once instead of at its tick (a request costs its round trip).
+    pub fn set_waker(&self, w: Waker) {
+        if let Ok(mut g) = self.waker.lock() {
+            *g = Some(w);
+        }
     }
     pub fn follows(&self) -> bool {
         self.follow.load(Ordering::SeqCst)
@@ -29,6 +40,12 @@ impl Gate {
         let f = self.follows();
         if f {
             self.until.store(until.max(0.0).to_bits(), Ordering::SeqCst);
+            let w = self.waker.lock();
+            if let Ok(w) = w {
+                if let Some(wake) = w.as_ref() {
+                    wake();
+                }
+            }
         }
         j::o(vec![("t", j::n(now)), ("follow", j::b(f))])
     }
@@ -94,5 +111,22 @@ mod tests {
         assert!(acts_on(r#"{"ev":"cmd","d":{}}"#));
         assert!(acts_on(r#"{"ev":"script","d":{}}"#));
         assert!(!acts_on(r#"{"id":3,"ok":true,"r":{}}"#));
+    }
+
+    #[test]
+    fn a_grant_wakes_the_simulation_thread() {
+        let g = Gate::default();
+        let (tx, rx) = std::sync::mpsc::channel::<u8>();
+        g.set_waker(Box::new(move || {
+            let _ = tx.send(1);
+        }));
+        // not following: no grant, nobody woken
+        g.grant(500.0, 100.0);
+        assert!(rx.try_recv().is_err());
+        g.enable();
+        g.grant(500.0, 100.0);
+        assert_eq!(rx.try_recv().ok(), Some(1));
+        g.withdraw();
+        assert!(rx.try_recv().is_err());
     }
 }

@@ -43,6 +43,8 @@ module.exports = (service) => {
                 at: Date.now(), bots: bots.length, online: bots.filter((r) => r.state === 'online').length, jobsRunning: [...service.jobs.values()].filter((j) => j.state === 'running').length,
                 process: s.process, inference: s.inference.map((i) => ({ model: i.model, calls: i.calls, meanMs: i.meanMs, p95Ms: i.lastMin.p95Ms, callsPerMin: i.lastMin.calls, sharePct: i.lastMin.shareOfWallPct })),
                 walks: (s.experts.find((e) => e.kind === 'expert' && e.name === 'walk') || null), server: await serverTick(),
+                // BOT_RUNTIME=rust: the bots live in the Rust host (a sibling container): its own load (rssKb, cpuS, bots, ticks, passes, late)
+                ...(service.runtime === 'rust' && typeof service.metrics === 'function' ? { runtime: 'rust', host: await service.metrics().catch(() => null) } : { runtime: 'js' }),
             };
         }
         if (p.startsWith('/api/brain/') || p.startsWith('/api/metrics/')) throw new Problem('not found', 404);

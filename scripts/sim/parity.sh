@@ -8,7 +8,7 @@ RUN=${1:?recorded run under simrec/}; [[ $RUN =~ ^[A-Za-z0-9._-]{1,80}$ ]] || { 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd); OUT=/mnt/data/forgeaip-play/t26/out; REC=$OUT/simrec
 . "$HERE/scripts/t26/profile.sh"
 rm -rf "$REC/$RUN-sim"
-docker run --rm --name "sim-parity-$RUN" --network none --cpus 1 --memory 2g -v "$HERE":/app:ro -v "$HERE/node_modules":/app/node_modules:ro -v "$OUT":/out -w /app \
+docker run --rm --name "sim-parity-$RUN" --network none --cpus 1 --memory 2g -v "$HERE":/app:ro -v "$HERE/node_modules":/app/node_modules:ro -v "$OUT":/out -w /app -e BOT_RUNTIME=js \
   -e "TRACE=/out/simrec/$RUN" -e "SIMREC_DIR=/out/simrec/$RUN-sim" -e CAPTURE=/out/simrec/capture-1.21.1.jsonl -e "SIM_SPEED=${SIM_SPEED:-20}" -e MC_PLATFORM=fabric \
   -e "MC_VERSION=$TW_BOT" -e BOT_REGISTRY=vanilla -e TEMP_BLOCK=pumpkin -e SYNCMATICA=0 -e DISPLAY=0 \
   "$NODE_IMG" node --require ./scripts/sim/record.js --require ./scripts/sim/front.js scripts/sim/play.js > "$REC/$RUN-sim.log" 2>&1 || true

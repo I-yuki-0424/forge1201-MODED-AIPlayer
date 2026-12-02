@@ -1,4 +1,4 @@
-//! The host's RCON (docs/proposed/BOT-RUST-v1.md section 8, "one RCON client": `rl::rcon`): the server moves and the item clear the work env
+//! The host's RCON (docs/implemented/BOT-RUST-v1.md section 8, "one RCON client": `rl::rcon`): the server moves and the item clear the work env
 //! makes (env.js `lift`, `rejoin`, `goBack`, `back`; discard.js `makeClear`), as the JS service makes them with its RCON.
 //!
 //! One thread owns the connection (connected on first use, again after an error); a command is handed over with a channel and its reply

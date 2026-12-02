@@ -1,6 +1,6 @@
 # BOT-RUST client: the per-bot Session, the client State ported from mineflayer, the inventory and act hooks, the L2 replay
 
-`TASK-20261201-087`, stage 2 (docs/proposed/BOT-RUST-v1.md section 5). `rust/aipbot/src/client/` is one bot's session: its connection (or a recorded
+`TASK-20261201-087`, stage 2 (docs/implemented/BOT-RUST-v1.md section 5). `rust/aipbot/src/client/` is one bot's session: its connection (or a recorded
 stream), its Registry, its place in the shared world store, and every piece of client state except the body (`act`) and the inventory (`client/inv`).
 The JS bot is the oracle: mineflayer 4.39.0, prismarine-entity 2.6.0, minecraft-protocol 1.68.0, through the real-server corpus (corpus.md).
 

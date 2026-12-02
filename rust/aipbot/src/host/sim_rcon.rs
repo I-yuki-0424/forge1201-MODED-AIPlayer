@@ -14,16 +14,19 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// What the simulation thread is handed between ticks: an RCON command with the channel for its answer, or a wake-up (the harness granted game
+/// time: a pacing wait ends early, harness-clock.md section 5).
+pub enum SimReq {
+    Rcon(String, Sender<String>),
+    Wake,
+}
+
 /// Largest request body vanilla reads (RconClient: 1460-byte buffer less the header).
 pub const MAX_REQUEST: usize = 1446;
 const MAX_CLIENTS: usize = 4;
 
 /// Binds `addr` (loopback only) and serves RCON on a thread; every command goes to `to_sim` with a channel for its answer.
-pub fn start(
-    addr: &str,
-    password: &str,
-    to_sim: Sender<(String, Sender<String>)>,
-) -> Result<SocketAddr, String> {
+pub fn start(addr: &str, password: &str, to_sim: Sender<SimReq>) -> Result<SocketAddr, String> {
     let a: SocketAddr = addr
         .parse()
         .map_err(|_| format!("--rcon {addr}: ip:port"))?;
@@ -79,11 +82,7 @@ fn read_i32(s: &mut TcpStream) -> std::io::Result<i32> {
     Ok(i32::from_le_bytes(b))
 }
 
-fn client(
-    mut s: TcpStream,
-    password: &str,
-    to_sim: &Sender<(String, Sender<String>)>,
-) -> std::io::Result<()> {
+fn client(mut s: TcpStream, password: &str, to_sim: &Sender<SimReq>) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_secs(600)))?;
     let mut authed = false;
     loop {
@@ -103,7 +102,7 @@ fn client(
             }
             2 if authed => {
                 let (tx, rx) = channel();
-                if to_sim.send((text, tx)).is_err() {
+                if to_sim.send(SimReq::Rcon(text, tx)).is_err() {
                     return Ok(());
                 }
                 let out = rx.recv_timeout(Duration::from_secs(60)).unwrap_or_default();
@@ -141,12 +140,13 @@ mod tests {
     /// Auth (wrong, then right), a command answered by the simulation thread, a long answer in 4096-character parts, the marker.
     #[test]
     fn auth_commands_and_parts() {
-        let (tx, rx) = channel::<(String, Sender<String>)>();
+        let (tx, rx) = channel::<SimReq>();
         assert!(start("0.0.0.0:0", "pw", tx.clone()).is_err());
         assert!(start("127.0.0.1:0", "", tx.clone()).is_err());
         let a = start("127.0.0.1:0", "pw", tx).unwrap();
         std::thread::spawn(move || {
-            while let Ok((line, ans)) = rx.recv() {
+            while let Ok(r) = rx.recv() {
+                let SimReq::Rcon(line, ans) = r else { continue };
                 let _ = ans.send(if line == "long" {
                     "x".repeat(5000)
                 } else {

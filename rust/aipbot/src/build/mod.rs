@@ -1,4 +1,4 @@
-//! Port of src/build (docs/proposed/BOT-RUST-v1.md stage 3): the build's data model (docs/proposed/bot-rust/work-data.md). The behaviour that
+//! Port of src/build (docs/implemented/BOT-RUST-v1.md stage 3): the build's data model (docs/proposed/bot-rust/work-data.md). The behaviour that
 //! drives bots (job, drive, move, supply, pool, survey, place) is ported on top of it by the later stage-3 parts.
 //!
 //! - `state`, `rules`, `vanilla`, `pistons`: block states, recipes, vanilla's placement model, the other phase of a piston (pure)

@@ -1,4 +1,4 @@
-//! Port of src/experts (docs/proposed/BOT-RUST-v1.md stage 3; docs/proposed/bot-rust/nav-experts.md): the trained experts and their loops.
+//! Port of src/experts (docs/implemented/BOT-RUST-v1.md stage 3; docs/proposed/bot-rust/nav-experts.md): the trained experts and their loops.
 //!
 //! - `move3`: the learned cell-level walk (RL-MOVE-v3: spec, rules, obs, policy, view, walk, stats)
 //! - `pit`: the open-pit station planner (model, policy)

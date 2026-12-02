@@ -1,6 +1,6 @@
 # BOT-RUST proto and net: the protocol 767 codec generated from minecraft-data, and one connection per bot in the Rust host
 
-`TASK-20261201-087`, stage 1 (docs/proposed/BOT-RUST-v1.md section 2). `rust/aipbot/src/proto/` decodes and encodes every packet of protocol 767
+`TASK-20261201-087`, stage 1 (docs/implemented/BOT-RUST-v1.md section 2). `rust/aipbot/src/proto/` decodes and encodes every packet of protocol 767
 (Fabric/vanilla 1.21.1) with typed Rust values; `rust/aipbot/src/net/` runs one connection from the TCP handshake to play. Both are checked against
 minecraft-protocol (the JS bot's codec) on generated fixtures and on the recorded corpus, and the connection was tested on a real test world.
 

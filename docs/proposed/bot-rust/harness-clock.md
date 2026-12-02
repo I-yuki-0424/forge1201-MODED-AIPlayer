@@ -1,6 +1,6 @@
 # BOT-RUST harness clock: the T26 and CI test scripts wait on game time, so a simulated test runs as fast as the CPU allows
 
-`TASK-20261201-087`, stage 4 (docs/proposed/BOT-RUST-v1.md section 0 "tests 3x faster or more", section 8 "the JS harness's wall-clock waits move onto
+`TASK-20261201-087`, stage 4 (docs/implemented/BOT-RUST-v1.md section 0 "tests 3x faster or more", section 8 "the JS harness's wall-clock waits move onto
 the game clock (L16)"). Before this, a simulated test with `BOT_RUNTIME=rust` had two clocks (sim.md section 8): the host's game clock at SIM_SPEED x wall
 and the harness's own clock at the same factor (scripts/bot/sim_clock.js); neither could go faster than the harness could follow (above x50 the harness's
 real-time costs became game time and container_b changed its verdict). Now the harness has one clock, the game's, and the simulated game runs unpaced
@@ -157,9 +157,10 @@ not yet on the CI's total, which waits for the ports (jobs, place_c's share over
 
 ## 5. Open
 
-- The harness's requests still cost a paced tick each (one game tick, 2.5 ms of wall at x20). Answering RCON and socket requests within the pacing sleep
-  would make a request cost its real round trip x SIM_SPEED (well under a tick), and a RCON-heavy judge (place_c: ~9 000 commands, 450 game s, 22 s of
-  wall) nearly free; it changes the game time a judge takes, so it is a question (2), not done.
+- ~~The harness's requests still cost a paced tick each~~ **Done 2026-12-03** (question 2, decided in BOT-RUST-v1 section 8): `aipbot sim serve` answers
+  RCON inside its pacing wait and a grant ends the wait at once (`sim_rcon::SimReq`, `Gate::set_waker`). place_c before / after on the simulator
+  (2 runs each): the same verdict and progress (121-124 vs 121-122 cells, WRONG 1157 vs 1156/1157), wall 42 -> 18 s, the run's game time
+  1457 -> 1051 s; the 8-bot iron farm 836/861 -> 97/100 s of wall. Results: docs/implemented/BOT-RUST-v1.md section 9.
 - The host's reconnect back-off and the save debounce are wall time (`service::pass`); in a fast simulated run a reconnect waits more game time than
   at x20. No simulated test disconnects a bot today.
 - `Date.now`-based limits inside tests (`TOTAL_MIN`, `WRAP_MIN`, tags' `withTimeout`) are game time on the simulator and wall time on a real server,

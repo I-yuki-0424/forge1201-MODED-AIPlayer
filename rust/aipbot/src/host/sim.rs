@@ -23,6 +23,7 @@ use super::sched::{Brain, Clocks, Host};
 use super::service::brain::{Ctl, Order, SvcBrain};
 use super::service::{self, Service};
 use super::sim_front::{Capture, Front};
+use super::sim_rcon::SimReq;
 use crate::act::inputs::Frame;
 use crate::bot::{At, Bot, Kit, Link, Options};
 use crate::client::Shared;
@@ -35,7 +36,7 @@ use forgeaip_sim::data::Data;
 use forgeaip_sim::serve;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -286,6 +287,43 @@ fn hold(pace: Pace, t0: Instant, ticks: u64) {
         let el = t0.elapsed();
         if due > el {
             std::thread::sleep(due - el);
+        }
+    }
+}
+
+/// [`hold`] for `aipbot sim serve`: while the game waits for its pace, the harness's RCON commands are answered at once (between ticks, without
+/// stepping), so a command costs its round trip, not a paced tick; a grant of game time (`SimReq::Wake`) ends the wait early
+/// (docs/proposed/bot-rust/harness-clock.md section 5, BOT-RUST-v1 section 8).
+fn serve_pacing(
+    pace: Pace,
+    t0: Instant,
+    ticks: u64,
+    rx: &Receiver<SimReq>,
+    svc: &Service,
+    ls: &mut Lockstep,
+) {
+    let Pace::Speed(k) = pace else { return };
+    let due = t0 + Duration::from_secs_f64(ticks as f64 * 0.05 / k);
+    loop {
+        let now = Instant::now();
+        if now >= due {
+            return;
+        }
+        match rx.recv_timeout(due - now) {
+            Ok(SimReq::Rcon(line, answer)) => {
+                svc.gate.withdraw();
+                let _ = answer.send(ls.front.rcon(&line));
+            }
+            Ok(SimReq::Wake) => {
+                if svc.gate.until().is_some_and(|u| u > ls.now()) {
+                    return;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => return,
+            Err(RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                return;
+            }
         }
     }
 }
@@ -700,7 +738,16 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     let reg = Arc::new(Registry::try_vanilla()?);
     let mut ls = Lockstep::new(wo.open(reg)?);
     let svc = Service::with_host(cfg, ls.host())?;
-    let (rcon_tx, rcon_rx) = channel::<(String, Sender<String>)>();
+    // RCON commands and grant wake-ups reach the simulation thread on one channel, also inside its pacing wait (serve_pacing)
+    let (rcon_tx, rcon_rx) = channel::<SimReq>();
+    {
+        let wake = Mutex::new(rcon_tx.clone());
+        svc.gate.set_waker(Box::new(move || {
+            if let Ok(w) = wake.lock() {
+                let _ = w.send(SimReq::Wake);
+            }
+        }));
+    }
     if let Some(addr) = &rcon {
         let pw = std::env::var("RCON_PASSWORD").unwrap_or_default();
         super::sim_rcon::start(addr, &pw, rcon_tx)?;
@@ -783,10 +830,12 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             }
             _ => {}
         }
-        while let Ok((line, answer)) = rcon_rx.try_recv() {
-            // an RCON command is the harness acting: back to the pace
-            svc.gate.withdraw();
-            let _ = answer.send(ls.front.rcon(&line));
+        while let Ok(r) = rcon_rx.try_recv() {
+            if let SimReq::Rcon(line, answer) = r {
+                // an RCON command is the harness acting: back to the pace
+                svc.gate.withdraw();
+                let _ = answer.send(ls.front.rcon(&line));
+            }
         }
         let grant = svc.gate.until();
         if let Some(u) = grant.filter(|u| *u <= ls.now()) {
@@ -836,7 +885,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
                 behind_s += behind;
                 (base, tick0) = (Instant::now(), ls.counts.ticks);
             }
-            hold(pace, base, ls.counts.ticks - tick0);
+            serve_pacing(pace, base, ls.counts.ticks - tick0, &rcon_rx, &svc, &mut ls);
         }
     }
     if let Some(p) = pass {

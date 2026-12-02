@@ -1,6 +1,6 @@
 # BOT-RUST bot: the assembled Rust bot (one connection, client state, inventory, body), its scheduler, the whole-bot L2 and the L4 command replay
 
-`TASK-20261201-087`, stage 2b (docs/proposed/BOT-RUST-v1.md section 5). `rust/aipbot/src/host/bot.rs` puts the stage-1/2 parts together into one
+`TASK-20261201-087`, stage 2b (docs/implemented/BOT-RUST-v1.md section 5). `rust/aipbot/src/host/bot.rs` puts the stage-1/2 parts together into one
 runnable bot, `host/sched.rs` runs many of them in one process, `rec/follow.rs` drives one whole bot with a corpus file (L2) and replays every
 recorded action-layer command on a fork of it (L4), and `aipbot live` / `aipbot swarm` ran it on real Fabric 1.21.1 test worlds, every effect checked
 from the server. The JS bot stays the oracle (corpus.md).
