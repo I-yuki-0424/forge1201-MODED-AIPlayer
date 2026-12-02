@@ -3,6 +3,7 @@
 //! is ported on top of it by the later stage-3 parts.
 
 pub mod bot;
+pub mod builder;
 pub mod fixtures;
 pub mod jobs;
 pub mod js;
