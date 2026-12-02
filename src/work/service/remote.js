@@ -268,6 +268,9 @@ class RemoteWorkService extends EventEmitter {
     }
     harnessBots() { return this.harness ? this.harness.bots(Date.now(), new Set(this.bots.keys())) : []; }
 
+    /** The data dir's jobs/ the HOST reads job files from (its `hello` names its data dir; a host started elsewhere, sim_run.sh, has its own). */
+    _jobsDir() { return path.join((this._hello && this._hello.dataDir) || this.o.dataDir, 'jobs'); }
+
     // ---- the construct job (construct.js createConstruct, through the host: rust/aipbot/src/host/service/construct.rs) ----------------
 
     /**
@@ -280,7 +283,7 @@ class RemoteWorkService extends EventEmitter {
         need(spec && Buffer.isBuffer(spec.file), 'spec.file (the .litematic bytes) missing');
         need(spec.placement && spec.placement.pos && ['x', 'y', 'z'].every((k) => Number.isInteger(spec.placement.pos[k])), 'spec.placement.pos {x,y,z} (whole numbers) missing');
         need(Array.isArray(spec.bots) && spec.bots.length > 0 && spec.bots.every((n) => BOT_NAME.test(String(n))), 'spec.bots: the crew (BOT_RUNTIME=rust takes it at creation)');
-        const dir = path.join(this.o.dataDir, 'jobs');
+        await this.ready; const dir = this._jobsDir();
         fs.mkdirSync(dir, { recursive: true });
         const file = `c${Date.now()}-${++this._upload}.litematic`;
         fs.writeFileSync(path.join(dir, file), spec.file, { mode: 0o600 });
@@ -303,7 +306,7 @@ class RemoteWorkService extends EventEmitter {
         need(b && Array.isArray(b.blocks), 'blueprint missing');
         need(origin && ['x', 'y', 'z'].every((k) => Number.isInteger(origin[k])), 'origin {x,y,z} (whole numbers) missing');
         need(spec && Array.isArray(spec.bots) && spec.bots.length > 0 && spec.bots.every((n) => BOT_NAME.test(String(n))), 'spec.bots: the crew (BOT_RUNTIME=rust takes it at creation)');
-        const dir = path.join(this.o.dataDir, 'jobs');
+        await this.ready; const dir = this._jobsDir();
         fs.mkdirSync(dir, { recursive: true });
         const file = `b${Date.now()}-${++this._upload}.nbt`;
         fs.writeFileSync(path.join(dir, file), require('../jobs/blueprint').write(b), { mode: 0o600 });

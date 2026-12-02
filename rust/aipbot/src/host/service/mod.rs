@@ -1501,6 +1501,8 @@ impl Service {
                 "notPorted",
                 j::a(proto::NOT_PORTED.iter().map(|(m, _)| j::s(m)).collect()),
             ),
+            // where the host reads job files (`jobs/<file>`): the proxy on the same machine writes them there
+            ("dataDir", j::s(&self.cfg.data.display().to_string())),
         ])
     }
 

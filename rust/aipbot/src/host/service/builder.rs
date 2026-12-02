@@ -49,6 +49,9 @@ pub struct BBot {
     pub resume_at: Option<f64>,
     pub cool: u32,
     pub retired: Option<String>,
+    /// `_watchResume`: since when the bot has had no worker, and its automatic tries
+    pub idle_since: Option<f64>,
+    pub auto_tries: u32,
 }
 
 /// A build job of the host.
@@ -493,6 +496,8 @@ impl super::Service {
                     resume_at: None,
                     cool: 0,
                     retired: None,
+                    idle_since: None,
+                    auto_tries: 0,
                 })
                 .collect(),
             repairs: 0,
@@ -641,6 +646,10 @@ impl super::Service {
         let b = &mut jb.bots[bi];
         b.running = false;
         b.ended = Some(e.clone());
+        // a finished unit resets the supervisor's tries (workers.js: `rec.autoTries = 0` on every unit done)
+        if units > 0.0 {
+            b.auto_tries = 0;
+        }
         let mut line = format!("job {}: {bot} ended {e}", jb.id);
         if running_job && !b.cancel.is_set() {
             match e.as_str() {
@@ -710,6 +719,53 @@ impl super::Service {
                                     jb.id, jb.bots[bi].name
                                 ));
                             }
+                        }
+                    }
+                    // `_watchResume`: a bot of the running job with no worker, no script and no command is put back to work after a pause that
+                    // grows with each try (6 s, 12 s ... 2 min; 5 min while it waits for a tool); cooling bots have their own timer
+                    let finished = crate::work::bot::worker::Ledger::finished(
+                        &*crate::work::builder::job::lk(&jb.sh.ledger),
+                    );
+                    for bi in 0..jb.bots.len() {
+                        let b = &jb.bots[bi];
+                        let free = g.bots.get(&b.name).is_some_and(|r| {
+                            r.state == "online"
+                                && r.script.is_none()
+                                && !r.cmd.as_ref().is_some_and(|c| c.status == "running")
+                        });
+                        if b.running
+                            || b.resume_at.is_some()
+                            || !free
+                            || finished
+                            || b.cancel.is_set()
+                        {
+                            jb.bots[bi].idle_since = None;
+                            continue;
+                        }
+                        let Some(since) = b.idle_since else {
+                            jb.bots[bi].idle_since = Some(now);
+                            continue;
+                        };
+                        let waiting = b
+                            .retired
+                            .as_deref()
+                            .is_some_and(|r| r.starts_with("waiting"));
+                        let pause = if waiting {
+                            300000.0
+                        } else {
+                            (6000.0 * 2f64.powi(b.auto_tries.min(4) as i32)).min(120000.0)
+                        };
+                        if now - since < pause {
+                            continue;
+                        }
+                        jb.bots[bi].auto_tries += 1;
+                        jb.bots[bi].idle_since = None;
+                        let tries = jb.bots[bi].auto_tries;
+                        if self.order_worker(&mut g, jb, bi) {
+                            notes.push(format!(
+                                "bot {} was idle on running job {}: resumed automatically (try {tries})",
+                                jb.bots[bi].name, jb.id
+                            ));
                         }
                     }
                     if jb.repair_at.is_some_and(|t| now >= t) {

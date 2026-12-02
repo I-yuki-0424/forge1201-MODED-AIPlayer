@@ -31,7 +31,7 @@ const viewer = (svc) => { for (const n of names) { const r = svc.bots.get(n), d 
 let moves = {};
 
 /** Upload the file as a Syncmatica placement with a throw-away bot (what the owner's Litematica does with "share"); resolves the placement the server lists. */
-async function shareFile(file, pos, rotation, mirror) {
+async function shareFile(file, pos, rotation, mirror, keep = false) {
     const bot = createBot({ host: process.env.MC_HOST || 'localhost', port: Number(process.env.MC_PORT) || 25565, username: `Sh${T.WORLD}`, viewDistance: 2 });
     attachHandshake(bot, { registry: 'vanilla' });
     const c = bot.syncmatica;
@@ -40,9 +40,13 @@ async function shareFile(file, pos, rotation, mirror) {
     if (!c.ready) throw new Error('Syncmatica did not answer (is the mod on this server?)');
     const parsed = lit.parse(file);
     const p = await c.share({ file, name: parsed.meta.name || 'blueprint', pos, rotation, mirror, owner: '00000000-0000-0000-0000-0000000000a1', ownerName: bot.username, dataVersion: parsed.meta.dataVersion || 0 });
-    await sleep(1500); bot.quit(); await sleep(300);
+    await sleep(1500);
+    if (keep) return { p, c, bot };                       // BOT_RUNTIME=rust: the caller lists and downloads through this bot, then quits it
+    bot.quit(); await sleep(300);
     return p;
 }
+/** BOT_RUNTIME=rust: the bots live in the Rust host (src/work/service/remote.js); the job and its world are read through the service. */
+const REMOTE = process.env.BOT_RUNTIME === 'rust';
 
 /** Compare two boxes cell by cell by halving: the cells that differ (at most `max`). Each query is one `execute if blocks` on the server. */
 async function differing(S, a, b, size, max = 60) {
@@ -194,14 +198,19 @@ async function trial(k, S0, svc, seed, rep) {
             let found, f;
             if (process.env.NOSYNC === '1') { found = { id: 'nosync', pos, rotation: placement0.rotation, mirror: placement0.mirror, subRegions: [] }; f = file; shared = { id: 'nosync' }; got = { id: 'nosync', bytes: f.length, pos, hashOk: true, rotation: found.rotation, mirror: found.mirror }; }
             else {
-                shared = await shareFile(file, pos, placement0.rotation, placement0.mirror);
+                // BOT_RUNTIME=rust: the builders live in the Rust host and hold no Syncmatica client on this side; the sharing bot stays connected and
+                // lists and downloads the placement itself (the file still comes back through the server's Syncmatica list)
+                const sharer = REMOTE ? await shareFile(file, pos, placement0.rotation, placement0.mirror, true) : null;
+                shared = sharer ? sharer.p : await shareFile(file, pos, placement0.rotation, placement0.mirror);
                 // the builder bot has been in the world since before the upload: the server announces the new placement to it (register_metadata)
-                const c = viewer(svc).syncmatica;
-                if (!c || !c.ready) throw new Error('the builder bot has no Syncmatica list (is the mod on this server?)');
-                for (let i = 0; i < 40 && !c.placements.has(shared.id); i++) await sleep(500);
-                found = c.placements.get(shared.id);
-                if (!found) throw new Error(`the placement ${shared.id} did not reach the builder (${c.placements.size} placements; log: ${c.log.slice(-3).join(' | ')})`);
-                f = await c.fetch(found.id);
+                const c = sharer ? sharer.c : viewer(svc).syncmatica;
+                try {
+                    if (!c || !c.ready) throw new Error('the builder bot has no Syncmatica list (is the mod on this server?)');
+                    for (let i = 0; i < 40 && !c.placements.has(shared.id); i++) await sleep(500);
+                    found = c.placements.get(shared.id);
+                    if (!found) throw new Error(`the placement ${shared.id} did not reach the builder (${c.placements.size} placements; log: ${c.log.slice(-3).join(' | ')})`);
+                    f = await c.fetch(found.id);
+                } finally { if (sharer) { sharer.bot.quit(); await sleep(300); } }
                 got = { id: found.id, bytes: f.length, pos: found.pos, hashOk: sm.hashOf(f) === found.hash, rotation: found.rotation, mirror: found.mirror };
             }
             const pp = lit.place(lit.parse(f), found, { keepAir: false });
@@ -210,7 +219,11 @@ async function trial(k, S0, svc, seed, rep) {
             let lastLog = 0;
             for (const limit = T.budget(() => (svc.bots.get(names[0]) || {}).bot, LIMIT_MIN); !limit.over();) {
                 const j = svc.jobs.get(job.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; }
-                if (Date.now() - lastLog > 120000) {          // progress, read from the bot's own view of the world (a diagnostic, never the verdict)
+                if (REMOTE && Date.now() - lastLog > 120000) {          // BOT_RUNTIME=rust: the same progress line from the host's job detail (its world store; never the verdict)
+                    lastLog = Date.now();
+                    try { const d = await svc.jobDetail(job.id), p = d.progress || {}; console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] ${d.cells ? d.cells.right : '?'}/${d.cells ? d.cells.count : '?'} cells right; units done ${p.done} stuck ${p.stuck} leased ${p.leased} of ${p.total}`); } catch (e) { console.log('[progress] failed:', e.message); }
+                }
+                if (!REMOTE && Date.now() - lastLog > 120000) {          // progress, read from the bot's own view of the world (a diagnostic, never the verdict)
                     lastLog = Date.now();
                     try {
                         const bot = viewer(svc), miss = j.impl.diff(require('../../src/skills/world').fromBot(bot)), by = {};
