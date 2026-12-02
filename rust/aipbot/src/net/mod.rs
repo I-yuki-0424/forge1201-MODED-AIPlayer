@@ -291,6 +291,17 @@ impl Shared {
 }
 
 /// One connection, as the bot holds it.
+/// mineflayer's (and vanilla's) chunk-batch estimate: the running average of milliseconds per chunk after a batch of `n` chunks that took `ms`,
+/// each sample clamped to [avg / 3, avg * 3], the weight capped at 49. Returns (average, weight); the answer to the server is 7 / average.
+pub fn batch_average(avg: f64, weight: f64, ms: f64, n: i32) -> (f64, f64) {
+    let per = if n > 0 { ms / n as f64 } else { f64::INFINITY };
+    let clamped = per.max(avg / 3.0).min(avg * 3.0);
+    (
+        (avg * weight + clamped) / (weight + 1.0),
+        (weight + 1.0).min(49.0),
+    )
+}
+
 pub struct Conn<P: Protocol> {
     shared: Arc<Shared>,
     pub rx: Receiver<Incoming<P>>,
@@ -719,11 +730,8 @@ impl<P: Protocol> Session<P> {
                     .take()
                     .map(|t| t.elapsed().as_secs_f64() * 1000.0)
                     .unwrap_or(0.0);
-                let per = if n > 0 { ms / n as f64 } else { f64::INFINITY };
-                let clamped = per.max(self.batch_avg / 3.0).min(self.batch_avg * 3.0);
-                self.batch_avg =
-                    (self.batch_avg * self.batch_weight + clamped) / (self.batch_weight + 1.0);
-                self.batch_weight = (self.batch_weight + 1.0).min(49.0);
+                (self.batch_avg, self.batch_weight) =
+                    batch_average(self.batch_avg, self.batch_weight, ms, n);
                 self.out(Out::ChunkBatchReceived((7.0 / self.batch_avg) as f32))?;
             }
             Event::CustomPayload { channel, data } => {
@@ -760,6 +768,27 @@ impl<P: Protocol> Session<P> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn batch_average_is_mineflayers() {
+        // first batch from the start values (avg 2, weight 1): fast, slow and in-range samples
+        assert_eq!(
+            super::batch_average(2.0, 1.0, 0.0, 4),
+            ((2.0 + 2.0 / 3.0) / 2.0, 2.0)
+        );
+        assert_eq!(
+            super::batch_average(2.0, 1.0, 1000.0, 4),
+            ((2.0 + 6.0) / 2.0, 2.0)
+        );
+        assert_eq!(
+            super::batch_average(2.0, 1.0, 12.0, 4),
+            ((2.0 + 3.0) / 2.0, 2.0)
+        );
+        assert_eq!(
+            super::batch_average(2.0, 1.0, 5.0, 0),
+            ((2.0 + 6.0) / 2.0, 2.0)
+        );
+        assert_eq!(super::batch_average(2.0, 49.0, 8.0, 4).1, 49.0);
+    }
     use super::*;
     use crate::proto::v767::V767;
     use std::net::TcpListener;
@@ -889,8 +918,10 @@ mod tests {
             let last = &f[f.len() - 1];
             assert_eq!(last.0, 0x08); // chunk_batch_received
             let cpt = f32::from_be_bytes(last.1[..4].try_into().unwrap());
+            // the answer depends on how long the batch took on this machine (wall time): only its clamped range is fixed here;
+            // the formula itself is checked exactly by batch_average_is_mineflayers
             assert!(
-                cpt > 2.0 && cpt <= 7.0 / (2.0 / 3.0) + 0.01,
+                (7.0 / 6.0 - 0.01..=7.0 / (2.0 / 3.0) + 0.01).contains(&cpt),
                 "chunks per tick {cpt}"
             );
         });
