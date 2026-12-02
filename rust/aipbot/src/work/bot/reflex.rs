@@ -54,7 +54,7 @@ pub fn escape_cell(
                 if lava {
                     continue;
                 }
-                let d = f64::from(dx).hypot(f64::from(dz)) + f64::from(dy.abs());
+                let d = aipcore::jsmath::hypot2(f64::from(dx), f64::from(dz)) + f64::from(dy.abs());
                 if best.is_none_or(|b| d < b.1) {
                     best = Some(([x, y, z], d));
                 }

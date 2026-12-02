@@ -142,10 +142,10 @@ pub fn num_str(x: f64) -> String {
     format!("{m}e{}{}", if e < 0 { '-' } else { '+' }, e.abs())
 }
 
-/// `Math.hypot` of two or three values (JS computes it without overflow; for the work layer's coordinates the plain form is exact enough to
-/// compare, but the comparison of two hypots must use the same formula on both sides: callers compare hypots with hypots).
+/// `Math.hypot(a, b)` as V8 computes it (aipcore::jsmath: the libm hypot differs in the last bit, e.g. hypot(2, 3); work3 L3 found it in
+/// reflex.js `escapeCell`'s distances).
 pub fn hypot2(a: f64, b: f64) -> f64 {
-    a.hypot(b)
+    aipcore::jsmath::hypot2(a, b)
 }
 
 /// `Math.hypot(a, b, c)`.

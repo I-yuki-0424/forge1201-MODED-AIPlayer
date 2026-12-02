@@ -190,14 +190,31 @@ fn every_method_over_the_socket() {
         r#"{"bots":"all","command":"mine","args":{"x":1,"y":2,"z":3}}"#,
         "conflict",
     );
+    // journey and move_to with `dim` are the work env's (ported): an offline bot is refused, bad arguments make the request invalid
+    for a in [
+        r#"{"bots":["Svc_1"],"command":"journey","args":{"x":1,"z":3}}"#,
+        r#"{"bots":["Svc_1"],"command":"move_to","args":{"x":1,"y":2,"z":3,"dim":"nether"}}"#,
+    ] {
+        let r = c.call("run_command", a);
+        assert_eq!(
+            r.get("r").get("refused").items()[0].get("why").str(),
+            Some("offline"),
+            "{a}: {r}"
+        );
+    }
     c.err(
         "run_command",
-        r#"{"bots":["Svc_1"],"command":"journey","args":{"x":1,"z":3}}"#,
-        "not_ported",
+        r#"{"bots":["Svc_1"],"command":"journey","args":{"x":1.5,"z":3}}"#,
+        "invalid",
     );
     c.err(
         "run_command",
-        r#"{"bots":["Svc_1"],"command":"move_to","args":{"x":1,"y":2,"z":3,"dim":"nether"}}"#,
+        r#"{"bots":["Svc_1"],"command":"journey","args":{"x":1,"z":3,"dim":"mars"}}"#,
+        "invalid",
+    );
+    c.err(
+        "run_command",
+        r#"{"bots":["Svc_1"],"command":"trades","args":{}}"#,
         "not_ported",
     );
     c.err(

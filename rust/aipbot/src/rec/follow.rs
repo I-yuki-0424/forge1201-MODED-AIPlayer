@@ -439,6 +439,9 @@ pub struct Follow {
     recent: VecDeque<String>,
     /// a tick's position update not run yet (see `resolve_update`)
     pending_update: Option<At>,
+    /// inputs held while the pending update alone sends nothing (see `hold`): the next event tells on which side of the update they ran
+    held: Vec<(u64, Event)>,
+    replaying: bool,
 }
 
 /// What an [`Actor`] does with one recorded input or logic packet of its command.
@@ -981,6 +984,8 @@ impl Follow {
             owner: None,
             recent: VecDeque::new(),
             pending_update: None,
+            held: Vec::new(),
+            replaying: false,
         }
     }
 
@@ -1019,6 +1024,8 @@ impl Follow {
             owner: Some(Owner { ids, by_c, actor }),
             recent: self.recent.clone(),
             pending_update: self.pending_update,
+            held: self.held.clone(),
+            replaying: false,
         }
     }
 
@@ -1098,9 +1105,74 @@ impl Follow {
         }
     }
 
+    /// Whether an input event waits for the next event before the pending update is placed: an input that is not the command's while the
+    /// update alone would send nothing. A synchronous `physicsTick` listener's forced look makes the update send a `look` (JS: the reflex's
+    /// first look, corpus-1202-0921-move_a MvS8 k 4752); a look of a continuation after the update leaves it silent. The update's packet
+    /// coming next (a movement packet) puts the held inputs before it, anything else after it.
+    fn hold(&self, ev: &Event) -> bool {
+        let Some(at) = self.pending_update else {
+            return false;
+        };
+        if self.replaying {
+            return false;
+        }
+        let Event::Other { kind, obj } = ev else {
+            return false;
+        };
+        if !matches!(kind.as_str(), "ctl" | "look" | "call") {
+            return false;
+        }
+        if self.owner.is_some()
+            && self.owned(obj.get("c").int().and_then(|v| u64::try_from(v).ok()))
+        {
+            return false;
+        }
+        let mut b = self.bot.act.body.clone();
+        let mut o = Vec::new();
+        b.tick_update(&at.clock(), &mut o);
+        o.is_empty()
+    }
+
+    /// The held inputs, placed before or after the pending update by the event that follows them.
+    fn release_held(&mut self, ev: Option<&Event>) {
+        if self.held.is_empty() {
+            return;
+        }
+        let held = std::mem::take(&mut self.held);
+        let movement = matches!(ev, Some(Event::Out(p)) if p.state == "play" && group(&p.name, Some(&p.obj)) == Some("movement"));
+        if movement {
+            self.replaying = true;
+            for (l, e) in &held {
+                self.event(*l, e);
+            }
+            self.replaying = false;
+        } else {
+            if let Some(at) = self.pending_update.take() {
+                self.bot.update(at);
+                self.drain("update");
+            }
+            for (l, e) in &held {
+                self.event(*l, e);
+            }
+        }
+    }
+
     /// One event of the file (line number from 1), after `hello`.
     pub fn event(&mut self, line: u64, ev: &Event) {
-        self.resolve_update(ev);
+        if !self.replaying {
+            if !self.held.is_empty() && self.hold(ev) {
+                self.held.push((line, ev.clone()));
+                return;
+            }
+            self.release_held(Some(ev));
+            if self.hold(ev) {
+                self.held.push((line, ev.clone()));
+                return;
+            }
+        }
+        if !self.replaying {
+            self.resolve_update(ev);
+        }
         if self.recent.len() >= 16 {
             self.recent.pop_front();
         }
@@ -1207,6 +1279,7 @@ impl Follow {
 
     /// The end of the file (or of a command, L4): pairs what is left, the total order, the alive mirror.
     pub fn finish(&mut self) {
+        self.release_held(None);
         if let Some(at) = self.pending_update.take() {
             self.bot.update(at);
         }

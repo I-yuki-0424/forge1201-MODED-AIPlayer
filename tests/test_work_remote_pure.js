@@ -153,6 +153,12 @@ function fakeHost(sock) {
 
     // the harness wraps _moved and stop (scripts/t26/lib.js): both exist
     assert.strictEqual(typeof svc._moved, 'function');
+    // a server move the host made (its `moved` event) reaches _moved (the harness counts there) and the log, as bots.js `_moved`
+    const movedSeen = []; const om = svc._moved.bind(svc); svc._moved = (n, x) => { movedSeen.push([n, x.dist]); return om(n, x); };
+    svc._event('moved', { name: 'Rem_1', m: { kind: 'server_tp', from: { x: 1, y: 64, z: 2 }, to: { x: 4, y: 64, z: 6 }, dist: 5, purpose: 'job', why: 'back to the job (the station)' } });
+    assert.deepStrictEqual(movedSeen, [['Rem_1', 5]]);
+    assert.ok(svc.log.some((l) => /Rem_1 was moved by the server 5 blocks \(back to the job \(the station\)\): 1 64 2 -> 4 64 6/.test(l.msg)), 'the note');
+    assert.strictEqual(svc.bots.get('Rem_1').moves, 1);
     svc.removeBot('Rem_1'); assert.ok(!svc.bots.has('Rem_1'));
     await svc.stop();
     assert.ok(H.seen.some((q) => q.m === 'stop'));

@@ -15,6 +15,7 @@ use crate::skills::runner::{j, Cancel, Outcome, Reason};
 use crate::skills::{self, ExecOpts, Rules};
 use crate::stack::router::{self, Deps, Step, Travel};
 use crate::work::bot::env::{BotEnv, PerBot, Work};
+use crate::work::bot::watch::{Cx, Watcher};
 use crate::work::bot::Pack;
 use crate::work::shared::{read, write, WorkShared};
 use crate::work::temps::{clean_near, AddSpec};
@@ -61,6 +62,10 @@ pub struct WorkCtx {
     pub work: Arc<Mutex<Work>>,
     pub ws: Arc<WorkShared>,
     pub per_bot: PerBot,
+    /// the host's RCON (None: no `--rcon`): env.js's `rcon` option
+    pub rcon: Option<crate::work::bot::env::Rcon>,
+    /// env.js's `moved` option (the service's `_moved`)
+    pub moved: Option<crate::work::bot::env::Moved>,
 }
 
 impl WorkCtx {
@@ -71,21 +76,100 @@ impl WorkCtx {
             reserve: Vec::new(),
         };
         let work = lock(&self.work).clone();
-        BotEnv::new(io, rules, pack, cancel, work, self.per_bot.clone())
+        let mut env = BotEnv::new(io, rules, pack, cancel, work, self.per_bot.clone());
+        env.rcon = self.rcon.clone();
+        env.moved = self.moved.clone();
+        env
+    }
+}
+
+/// The service's site registry as the work env reads it.
+fn op_sites(env: &BotEnv) -> crate::work::sites::Sites {
+    match &env.work.ws {
+        Some(ws) => {
+            let g = read(&ws.sites);
+            crate::work::sites::Sites {
+                map: g.map.clone(),
+                migrated: Vec::new(),
+                reach: g.reach,
+            }
+        }
+        None => crate::work::sites::Sites::new(&[]),
     }
 }
 
 /// commands.js `_exec` for the operator commands the work env carries out ([`Kind::Op`]).
 pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
     match name {
+        // another dimension (the operator's `dim`): the same route as journey, through a tagged gate; never a server move
+        "move_to"
+            if args.get("dim").str().is_some_and(|d| {
+                crate::work::world::dimensions::canon(Some(d)) != Some(env.dimension())
+            }) =>
+        {
+            let a = j::o(vec![
+                ("x", args.get("x").clone()),
+                ("y", args.get("y").clone()),
+                ("z", args.get("z").clone()),
+                ("dim", args.get("dim").clone()),
+            ]);
+            let sites = op_sites(env);
+            crate::work::bot::journey::journey(env, &sites, &a).await
+        }
+        "journey" => {
+            let sites = op_sites(env);
+            crate::work::bot::journey::journey(env, &sites, args).await
+        }
+        // commands.js: gather {target, count = 16, radius = 32} with the operator's commands; obtain {item, count} = env.obtain
+        "gather" => {
+            let target = args.get("target").str().unwrap_or("").to_string();
+            let count = args.get("count").int().filter(|v| *v != 0).unwrap_or(16);
+            let radius = args.get("radius").int().filter(|v| *v != 0).unwrap_or(32);
+            crate::work::jobs::gather::gather(
+                env,
+                &target,
+                count,
+                radius,
+                crate::work::jobs::gather::Via::Command,
+            )
+            .await
+        }
+        // commands.js `_setSpawn`: the bed's line waits up to a quarter of an hour (20 bots at one bed)
+        "set_spawn" => match crate::work::bot::bed::check_args(args) {
+            Ok(at) => crate::work::bot::bed::set_spawn(env, at, 15.0 * 60000.0).await,
+            Err(e) => crate::work::bot::env::res_json(
+                false,
+                Some("invalid_args"),
+                j::o(vec![("why", j::s(&e))]),
+            ),
+        },
+        "obtain" => {
+            let item = args.get("item").str().unwrap_or("").to_string();
+            let count = args.get("count").int().unwrap_or(1);
+            let o = crate::stack::obtain::obtain(env, &item, count, 0).await;
+            crate::work::bot::env::out_json(&o)
+        }
         "move_to" => {
+            // the same dimension: `dim` is dropped (commands.js)
+            let plain;
+            let args = if args.get("dim").absent() {
+                args
+            } else {
+                plain = j::o(vec![
+                    ("x", args.get("x").clone()),
+                    ("y", args.get("y").clone()),
+                    ("z", args.get("z").clone()),
+                ]);
+                &plain
+            };
             let Some(t) = crate::work::bot::env::cell_of(args) else {
                 return crate::work::bot::env::out_json(
                     &env.execute("move_to", args, env.cancel.clone(), None).await,
                 );
             };
             let h = env.feet();
-            if f64::from(h[0] - t[0]).hypot(f64::from(h[2] - t[2])) > TRAVEL_FAR {
+            if aipcore::jsmath::hypot2(f64::from(h[0] - t[0]), f64::from(h[2] - t[2])) > TRAVEL_FAR
+            {
                 let r = env
                     .travel(
                         crate::nav::go::Target::cell(t),
@@ -186,7 +270,17 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
 pub const TRAVEL_FAR: f64 = 56.0;
 
 /// The operator commands [`run_op`] carries out (the rest of the work layer's commands are not ported yet).
-pub const OPS: [&str; 5] = ["move_to", "deposit", "withdraw", "build_bridge", "surface"];
+pub const OPS: [&str; 9] = [
+    "move_to",
+    "deposit",
+    "withdraw",
+    "build_bridge",
+    "surface",
+    "journey",
+    "gather",
+    "obtain",
+    "set_spawn",
+];
 
 /// What a bot looks like from outside, refreshed every [`SNAP_MS`] by its brain.
 #[derive(Clone, Debug, Default)]
@@ -216,6 +310,9 @@ pub struct Snap {
     pub spawn: [i32; 3],
     /// the host's real clock when it was taken
     pub at: f64,
+    /// the last reflex (kind, wall ms when it fired) and how many fired (bots.js `rec.reflex`, `rec.reflexes`)
+    pub reflex: Option<(String, f64)>,
+    pub reflexes: u64,
 }
 
 /// Shared by the service and the bot's worker.
@@ -230,6 +327,10 @@ pub struct Ctl {
     pub quit: AtomicBool,
     /// the world the bot is in (the shared store), for the service's block reads
     world: Mutex<Option<Arc<World>>>,
+    /// notes for the service's log (level, text): the reflexes' (bots.js `_reflexEvent`)
+    notes: Mutex<Vec<(&'static str, String)>>,
+    /// server moves made (env.js `moved(m)`), for the service's `moved` event
+    moves: Mutex<Vec<Json>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -246,7 +347,21 @@ impl Ctl {
             gone: AtomicBool::new(false),
             quit: AtomicBool::new(false),
             world: Mutex::new(None),
+            notes: Mutex::new(Vec::new()),
+            moves: Mutex::new(Vec::new()),
         })
+    }
+    /// A server move made (env.js `moved(m)`).
+    pub fn moved(&self, m: Json) {
+        lock(&self.moves).push(m);
+    }
+    /// Server moves since the last call.
+    pub fn take_moves(&self) -> Vec<Json> {
+        std::mem::take(&mut *lock(&self.moves))
+    }
+    /// Notes since the last call.
+    pub fn take_notes(&self) -> Vec<(&'static str, String)> {
+        std::mem::take(&mut *lock(&self.notes))
     }
     pub fn order(&self, o: Order) {
         lock(&self.orders).push(o);
@@ -388,6 +503,12 @@ pub struct SvcBrain {
     last_snap: f64,
     deaths: u64,
     was_alive: bool,
+    /// reflex.js `attach`: the watcher (every served bot has one, bots.js)
+    reflex: Watcher,
+    /// what the fall reflex's block choice reads (the operator's temporary blocks), refreshed every second
+    pack: Pack,
+    pack_at: f64,
+    last_reflex: Option<(String, f64)>,
 }
 
 impl SvcBrain {
@@ -401,7 +522,91 @@ impl SvcBrain {
             last_snap: f64::NEG_INFINITY,
             deaths: 0,
             was_alive: false,
+            reflex: Watcher::new(),
+            pack: Pack::default(),
+            pack_at: f64::NEG_INFINITY,
+            last_reflex: None,
         }
+    }
+
+    /// The reflex watcher's context for one moment (`Date.now()` = the bot's wall clock), its events after.
+    fn reflex_step(&mut self, bot: &mut Bot, at: At, f: impl FnOnce(&mut Watcher, &mut Cx<'_>)) {
+        if at.wall - self.pack_at >= 1000.0 {
+            self.pack_at = at.wall;
+            if let Some(w) = &self.work {
+                self.pack.temp_blocks = read(&w.ws.temp_blocks).clone();
+            }
+        }
+        let rules = lock(&self.rules).clone();
+        let mut events = Vec::new();
+        {
+            let mut cx = Cx {
+                bot,
+                rules: &rules,
+                pack: &self.pack,
+                now: at.wall.floor(),
+                events: &mut events,
+                view: None,
+            };
+            let fired = self.reflex.fired;
+            f(&mut self.reflex, &mut cx);
+            // `bot.__lastReflex` (env.js `resumable` asks again after a reflex's cancel)
+            if self.reflex.fired > fired {
+                if let Some(w) = &self.work {
+                    *lock(&w.per_bot.last_reflex) = at.wall;
+                }
+            }
+        }
+        for (name, d) in events {
+            self.reflex_event(&name, &d, at.wall);
+        }
+    }
+
+    /// bots.js `_reflexEvent(rec, name, d)`: the service's notes and the bot's view.
+    fn reflex_event(&mut self, name: &str, d: &Json, now: f64) {
+        let me = &self.ctl.name;
+        let note = match name {
+            "reflex" => {
+                let kind = d.get("kind").str().unwrap_or("");
+                self.last_reflex = Some((kind.to_string(), now));
+                let drop = d
+                    .get("drop")
+                    .int()
+                    .filter(|v| *v != 0)
+                    .map_or(String::new(), |v| format!(" ({v} blocks of air below)"));
+                let bucket = if kind == "fall" {
+                    if d.get("bucket").bool() == Some(true) {
+                        ", water bucket"
+                    } else {
+                        ", no bucket"
+                    }
+                } else {
+                    ""
+                };
+                let at = if d.has("at") {
+                    let a: Vec<String> =
+                        d.get("at").items().iter().map(|v| v.to_string()).collect();
+                    format!(" at {} by null last null", a.join(" "))
+                } else {
+                    String::new()
+                };
+                ("warn", format!("{me}: reflex {kind}{drop}{bucket}{at}"))
+            }
+            "reflex_end" => (
+                "info",
+                format!(
+                    "{me}: reflex {} over{}; the work goes on",
+                    d.get("name").str().unwrap_or(""),
+                    if d.get("error").bool() == Some(true) {
+                        " (failed)"
+                    } else {
+                        ""
+                    }
+                ),
+            ),
+            _ => return,
+        };
+        lock(&self.ctl.notes).push(note);
     }
 
     /// The brain with the work layer (scripts, the operator's work commands, the router over the work env).
@@ -488,6 +693,8 @@ impl SvcBrain {
                 },
             )
         };
+        // the JS's sliced searches: one slice per pass, each on the world as it is then (the packets of the pass in between)
+        task.io().set_slices(crate::skills::exec::Slices::Live);
         self.task = Some((o.id, task));
     }
 
@@ -558,6 +765,8 @@ impl SvcBrain {
             deaths: self.deaths,
             spawn: st.spawn_point,
             at: at.real,
+            reflex: self.last_reflex.clone(),
+            reflexes: self.reflex.fired,
         };
         *lock(&self.ctl.snap) = s;
         let w = bot.session.world().cloned();
@@ -580,7 +789,7 @@ impl SvcBrain {
 }
 
 impl Brain for SvcBrain {
-    fn tick(&mut self, bot: &mut Bot, _at: At, _ticked: bool) -> bool {
+    fn tick(&mut self, bot: &mut Bot, at: At, _ticked: bool) -> bool {
         if self.ctl.quit.load(Ordering::SeqCst) || bot.is_closed() {
             self.leave();
             return true;
@@ -588,6 +797,26 @@ impl Brain for SvcBrain {
         // mineflayer's physicsTick: the step ran the physics (the action layer's clock)
         if bot.stats.stepped > self.seen_steps {
             self.seen_steps = bot.stats.stepped;
+            // the reflex watcher is the first listener (bots.js attaches it when the bot is added; the runner's wait comes later)
+            self.reflex.enabled = self
+                .work
+                .as_ref()
+                .is_none_or(|w| lock(&w.work).settings.reflex);
+            self.reflex_step(bot, at, |w, cx| {
+                w.health(cx.bot, cx.now);
+                w.tick(cx);
+            });
+            // guard.js's health listener (a worker env's guard reads it)
+            if let Some(w) = &self.work {
+                let hp = bot.session.state.health.map(f64::from);
+                let mut h = lock(&w.per_bot.hurt);
+                if let (Some(last), Some(cur)) = (h.0, hp) {
+                    if cur < last {
+                        h.1 = at.wall.floor();
+                    }
+                }
+                h.0 = hp;
+            }
             if let Some((_, t)) = self.task.as_mut() {
                 t.physics_tick(bot);
             }
@@ -596,6 +825,10 @@ impl Brain for SvcBrain {
     }
 
     fn after(&mut self, bot: &mut Bot, at: At, _ticked: bool) {
+        // the reflex's microtasks were queued before the command's continuation; its timers and its dig as they came due
+        if self.reflex.active() {
+            self.reflex_step(bot, at, |w, cx| w.after(cx));
+        }
         let orders = std::mem::take(&mut *lock(&self.ctl.orders));
         for o in orders {
             self.start(bot, o);

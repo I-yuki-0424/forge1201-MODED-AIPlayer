@@ -1,4 +1,4 @@
-//! The work layer's commands (FORMAT 6 layer `work`: a `script`, the upkeep `maintain`) as the L4 replay's actor (rec::follow;
+//! The work layer's commands (FORMAT 6 layer `work`: a `script`, the upkeep `maintain`; FORMAT 7: the operator's `journey`) as the L4 replay's actor (rec::follow;
 //! docs/proposed/bot-rust/work-bot.md section 2.4): the command runs as the Rust script runner / upkeep over a [`BotEnv`] on the fork of the
 //! recorded bot. Its own action-layer commands and work moves (withdraw, takeUsable, depositMany ...) are the Rust ones (their packets are
 //! the fork's own and compared); the walks it asks for (nav `go`, which nav L4 checks on its own) are applied as recorded and their
@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Is this recorded command a work-layer command the replay runs?
 pub fn is_work(c: &Cmd) -> bool {
-    c.layer == "work" && matches!(c.name.as_str(), "script" | "maintain")
+    c.layer == "work" && matches!(c.name.as_str(), "script" | "maintain" | "journey")
 }
 
 /// What the replay knows of one recorded work command before it starts.
@@ -342,6 +342,13 @@ impl Actor for WorkActor {
                     BotEnv::new(io, rules, pack, Cancel::default(), work, PerBot::default());
                 env.feed = Box::new(ReplayFeed { sh });
                 env.sites = sites_of(opts.get("sites"));
+                if name == "journey" {
+                    let sites = env
+                        .sites
+                        .take()
+                        .unwrap_or_else(|| crate::work::sites::Sites::new(&[]));
+                    return super::journey::journey(&mut env, &sites, &args).await;
+                }
                 if name == "maintain" {
                     let p = super::upkeep::policy_of(&args);
                     return super::upkeep::maintain(&mut env, &p).await;
