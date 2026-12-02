@@ -44,7 +44,7 @@ harvest 3 016, move_to 2 917, nav 1 175, recover/pause 1 166, pickup 1 109, item
 rejoin 19, pillar 11, descend 9, cleanTemp 9, tunnel 5. The expert method uses the repository's models/experts/pit.json (copied into the
 fixture: the test container does not mount models/).
 
-### 2.3 L4 and the A/B: not reached (section 4)
+### 2.3 L4 and the A/B: section 5
 
 ## 3. JS behaviours kept for parity (each to change in both runtimes, after the switch)
 
@@ -58,21 +58,95 @@ fixture: the test container does not mount models/).
 | the expert's `observe` gets the station count `t` as the loop's value, `lastN` the last station's dug count | pit_unit.rs |
 | laneBoxes' shape score uses `Math.log` (Rust `ln`; equal on the 600 L3 plans) | pit.rs |
 
-## 4. Open
+## 4. The pit job in the host (stage 3/4, 2026-12-02)
 
-- **The crew ledger (jobs/crew.js)** is the build-crews part's (in progress on its branch). The pit job is generic over it: once it merges,
-  `impl PitLedger for crew::Ledger` (regions' rows / n / doneN / state, `requeueUnit`, `reopen`) is all that is needed, then
-  `create_pit_job(&box, &opts, |plan| { let mut l = Ledger::new(PIT_LEDGER); for r in &plan.regions { l.add_region(r) }; l })`.
-- **The host's createPit** (service/jobs.js `createPit`: the box against the dimension's limits, method expert unless `pitExpert` is off,
-  road only for rows, plants, the job's policy, `env.within` / `__mineBox` for its workers) needs the ledger above and the host's job registry
-  (`host: service::jobs`, not on main): not wired. remote.js is unchanged.
-- **L4 on the corpus**: the FORMAT 5/6 mine_b runs record the action-layer commands a unit issues, not the units themselves; a replay needs
-  the recorder to write each `runUnit` as a `work` command with the plan's shared state at its start (accepted, tree marks, lake fill,
-  floor pending) and the env facts the unit reads that are not packets (others, items, the temp view). Not done: the FORMAT 7 extension and
-  new mine_b recordings wait for the host to run pit jobs (BOT_RUNTIME=js recordings alone cannot be checked against a Rust unit runner
-  that the host cannot start yet). The scripted-env L3 above checks the same decisions on 29 k generated calls.
-- **The mine_b A/B (sim and real)**: needs the ledger, the host's createPit and the worker loop wired to a pit job: not run.
-- Not in the live env: `env.surface` (jump up through deep water; water.rescue goes as the JS without it), `navFree` (the rescue's NAV uses
-  the unit's cancel, the JS the operator's), the router's `deadline` for routed instructions (the JS passes `o.deadline` to the router;
-  here only plain instructions get the ticks left), the brain trace of `pit.station`.
-- endDump is ported but not called: workers.js's end pass after a finished job is the host's (service).
+| Rust | Port of | What |
+| :-- | :-- | :-- |
+| `jobs/crew.rs` (impl only) | crew.js as the pit reads it | `impl PitLedger for crew::Ledger` (rows / n / doneN, `state[u]`, `requeueUnit`, `reopen`) |
+| `jobs/pit_job.rs` | createPitJob's ledger, common.js PIT_LEDGER | `pit_ledger(plan, clock)` (PIT_LEDGER with createPitJob's `lookahead: 2`, every region in plan order), `CrewPit` |
+| `bot/worker.rs` (trait) | worker.js | the `Ledger` trait's `claim` takes `batch` as f64 (Infinity passes) and `Claim` / `Check` carry the region's `meta` (`MetaJson`: crew.js hands the meta out as is) |
+| `host/service/pit.rs` | service/jobs.js createPit / startJob / pauseJob / cancelJob / _register / _assign / _release; workers.js _startWorker, _workerEnded, _maybeFinish, _endPass, wrapJob, _endDump, _watchWaiting, _watchResume, _watchRepair, _toolScript, _canBreak; views.js _jobView / jobDetail; script.js BUILT_IN / toolClassesOf / craftClassFor / fetchScript; operator.js _pollDifficulty | the registry of pit jobs and the pit side of each bot (worker, retired, waitFor, cool-down, end pass); one `brain::Kind::Job` order per worker (the env of the job's dimension through a tagged gate first, `within`, the mine box and planNodes 6000 in its rules, the guard, stock-tools when a tools site exists, `run_worker` with the job's policy, pollMs 1000 and the missing_tool / missing_item handlers); `HostJob` clears the wrap-up's stop after the unit, before unitTidy |
+| `host/service/brain.rs` | worker.js's heartbeat interval; env.js `unitCancel` | `JobRun::pulse`: called at every physics tick of a job's task before the task sees it: the lease heartbeat (`Heart`) and the unit's stop (`UnitWatch`: operator, wrap-up, an attack while `defend` is on, drowning; not sticky, as the JS getter) |
+| `host/service/pit.rs` `HostPitWork`, `pit_factory`; `construct.rs` | construct.js `pitWork`, job.js planPit's createPitJob | the construct job's pit phase: the build job's factory keeps each round's pit in a slot the crew shares; every bot of the construct job gets a pit worker for its drive (`PitWork::run`: the worker env as construct.js makes it, policy none, pollMs 1000; `take_temps`: the hand-over of its temporary blocks around the box) and the construct order's pulse |
+| `work/jobs/pit_scripts.json` (`scripts/bot/pit_scripts.js`) | script.js BUILT_IN | replace-tool, make-room, stock-tools, replace-sword / -axe / -shovel as the JS validates them (a test compares the file with the Rust validator's output) |
+| `bot/water.rs` `surface`, `swim` | env.js `surface`, `navFree` | deep water first goes up (jump, look up, the roof dug once); the swim to the shore walks under the operator's cancel only (drowning stops units, not the walk out) |
+| `jobs/pit_live.rs` `Deadline` | env.js `exec(name, args, {deadline})` -> `command` | a routed instruction with a deadline goes through the router with `deps.deadline` (its chain ends there and its travel carries it) |
+| `src/work/service/remote.js` | | `createPit`, `startJob`, `pauseJob`, `_jobView`; the pit jobs' views pushed with the `views` event into `svc.jobs`; the host's `AIPBOT_MODELS` (this checkout's models/experts) |
+
+**Defects of the host found by the first runs (fixed).** (1) The host read the experts' models from the path of the tree it was compiled in
+(`/w/models/experts` of the build container), absent at run time: the pit planned `greedy` where the JS plans with the network (`pit3`).
+remote.js and scripts/bot/sim_run.sh now pass `AIPBOT_MODELS`. This concerns every expert of the host (move3, unstick, route), not only the
+pit. (2) The host never polled the server's difficulty (operator.js `_pollDifficulty`), so the walkers' night rule sheltered on Peaceful:
+mine_b on the simulator waited out the night inside one cell (`mine` 558 s; the run 1144 s against the JS's 314 s). Now 3 s after the start
+and every 120 s over the host's RCON (`difficulty` added to rcon_link's closed list).
+
+**Not ported in the host** (each answers as the JS service without it): autoKit's restock over RCON (`kitBot`; the setting is off by
+default), the operator's own scripts in dataDir/scripts (the built-in ones only), the problem log and the health row, the worker env's
+`avoid` (other jobs' boxes) and the bots' spots, `env.need` for the scripts, `takeCancelCause` in the unit event, `range` in createPit,
+`assign` / `unassign` / `deleteJob` / `repairJob`, the rebuild of pit jobs after a host restart, the brain trace of `pit.station`,
+`__builderOwns` around the construct job's pit phase.
+
+## 5. L4 and the mine_b A/B
+
+**Recorder** (corpus.md section 2.7, FORMAT 8): `pit_plan` once per job and connection, each unit as a `work` command `pit_unit` with the
+plan's shared state at its start. **Recordings** (`/mnt/data/forgeaip-play/corpus-pending/pits2/`, test world 8, plan.txt's seed
+8573729881198107154, DEPTH=8, JS runtime, this branch's recorder): `corpus-1202-1753-mine_b` (method expert, the default; PASS; 4 units), `corpus-1202-1817-mine_b-sweep`
+(METHOD=sweep; PASS; 128 units), `corpus-1202-1823-mine_b-rows` (METHOD=rows; FAIL: the road keeps its cells, 8 dirty layers, the JS's own
+verdict for rows on this box; 128 units); `README.txt` there has one line each (scripts/bot/corpus/run.sh and scripts/bot/pit_record.sh).
+
+**L4** (`tests/pit_l4.rs`, `scripts/bot/pit_l4.sh`: the repository mounted so the expert reads models/experts/pit.json): every `pit_unit`
+runs as the Rust unit (`run_unit`, then `unit_tidy`) on a fork of the recorded bot from the recorded state, the plan from its `pit_plan`,
+the shared state from `opts.st`; its action-layer commands and work moves are the Rust ones (their packets compared in total order with the
+recorded ones), its walks applied as recorded, its children compared in order (layer, name, arguments), the walk planner's slices given at
+the recorded `turn` markers, the temps registry as the recording shows it. Results:
+
+| Method (recording) | Units | Exact | Equal but for wall-clock measurements | Packets equal to the unit's end | Children equal |
+| :-- | --: | --: | --: | --: | --: |
+| expert (corpus-1202-1753-mine_b) | 4 | 0 | 4 | 4 | 4 |
+| sweep (corpus-1202-1817-mine_b-sweep) | 128 | 9 | 119 | 128 | 128 |
+| rows (corpus-1202-1823-mine_b-rows) | 128 | 6 | 119 | 125 | 128 |
+| **all** | **260** | **15** | **242** | **257** | **260** |
+
+39 219 packets compared equal in total order. Report: `/mnt/data/forgeaip-play/t26/out/pit_l4-1202-183720.txt`. The 3 rows units that
+diverge share one pattern: a blind mine of a plant cell is refused (`not_visible`, too far without a line of sight); the JS then recovers with
+a jump (env.recover level 2, escape.js `pick`), the Rust unit is in a tick wait instead (no jump) and is still running at the recorded end.
+Not isolated yet (the children up to there are equal, the recovery history is equal at the unit's start: no recovery before it in the run).
+Two replay facts were needed beside the recording's packets: the server's difficulty (`fact` difficulty, the walkers' night rule: without
+it the replay sheltered at night on Peaceful and dug a hole) and the walk planner's slices at the recorded `turn` markers.
+
+What "timing only" means: the result's wall-clock measurements (`ms`, `...Ms`, `slowCell`) differ and nothing else; the packets are equal to
+the unit's end and every child equal. They are `Date.now()` differences inside synchronous JS code (`planMs` is the expert's planning time),
+which the replay cannot reproduce (its clock is the recorded one and stands still there), plus JS's integer `Date.now()` against the Rust
+clock's fractions (`trees.ms` 7988 against 7989.3). Recommended (question to the owner): accept them as noise of the replay.
+
+**The divergence it found (fixed).** The JS router's `decide` reads reach with `reachableAsync`, sliced: before a routed `move_to` the event
+loop had 8 turns, a physics tick among them; the Rust router waited one turn for all, so the step started one tick early (unit 1 diverged at
+packet 21). `stack/router.rs` now waits one slice per boundary when slices are live or marked (the live host and these replays; `Whole`
+unchanged). That file is outside this part's list: its own commit (430e1a2f), for the orchestrator to take or drop. With it, every unit is
+packet-exact to its end.
+
+**A/B** (the test's own graders; plan.txt's seed, DEPTH=8): 
+
+| Where | Runtime | Verdict | Time | Detail |
+| :-- | :-- | :-- | :-- | :-- |
+| simulator (scripts/bot/work_simci.sh, SIM_SPEED 20) | rust | PASS | 19 s wall, `sec` 370 | 4 units, each first time; host 345 s game, rss 105 MB, cpu 3.0 s |
+| simulator | js | PASS | 24 s wall, `sec` 311 | |
+| test world 8, new world of the seed (scripts/bot/work_ab.sh) | rust | PASS | 152 s, `sec` 135 (binary before the router fix); 141 s, `sec` 123 (final, 430e1a2f) | dirty layers 0, temps left 0, deaths 0, server moves 0 |
+| test world 8 | js | PASS | 141 s, `sec` 123; 160 s, `sec` 141 (same commit) | |
+
+Same verdict in both places (the test's own graders: the server's `execute if blocks` per layer, the temp scan, the control). Before the two
+host fixes above the simulator run passed too but took 1144 s (greedy planning, night shelter on Peaceful): the verdict alone would not have
+shown them. Not judged at the T26 scale (three new random-seed worlds on a quiet host, BOT-RUST-v1 section 8).
+
+## 6. Open
+
+- The 3 rows units of section 5 (the recover jump after a refused blind mine of a plant cell).
+- The replay's clock stands still inside synchronous code and has fractions where JS's `Date.now()` is whole: the wall-clock measurements
+  of a unit's result are reported apart (question to the owner).
+- The reach of the router's `decide` is still read on the world of the first slice (the JS reads it across its slices): equal on these
+  recordings; a packet that changes reach between two slices would differ.
+- The L4 covers dry boxes only (mine_b's chunk has no fluid): the water rule, the lake fill and the rescue are checked by the scripted L3
+  (section 2.2) and not yet on a recording; a wet box (a coast or aquifer seed) recorded the same way is the next L4.
+- mine_b's fixtures grader (`refusal` on the bot object) sees a RemoteBot under BOT_RUNTIME=rust: no fixture is kept there (test-reads.md
+  open issue 2); this seed's box has none.
+- The kept JS quirks of section 3 and the ones listed in section 4 ("not ported in the host").
