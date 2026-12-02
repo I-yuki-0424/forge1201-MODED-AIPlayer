@@ -6,6 +6,9 @@ const fs = require('fs');
 const L = require('../real/lib');
 
 const sleep = L.sleep;
+// the harness's game clock (scripts/t26/clock.js, docs/proposed/bot-rust/harness-clock.md): `clock.sleep(ms)` for the waits that mean game time (the world and the bots go on),
+// `sleep` (wall) for the ones that protect against a hung process or wait for real-time work (a login, chunks sent after a teleport)
+const clock = require('./clock').makeClock();
 const strip = (s) => String(s).replace(/\x1b\[[0-9;]*m/g, '').replace(/§./g, '');
 let CURRENT_DIFFICULTY = null;
 let LAST_REPORT = null;                                    // the last reporter write of this run: the verdict its server replay is kept or deleted by (scripts/t26/replay.js)
@@ -48,7 +51,7 @@ async function onSurface(S, name, x, z) {
     await S.cmd(`forceload add ${x} ${z}`);
     const o = strip(await S.cmd(`spreadplayers ${x} ${z} 0 3 false ${name}`));
     await S.cmd(`forceload remove ${x} ${z}`);
-    await sleep(1500);
+    await clock.sleep(1500);
     const p = await L.posOf(S, name);
     return { said: o.slice(0, 120), at: p };
 }
@@ -93,12 +96,12 @@ function budget(bot, limitMin) {
 /** Run a console command on one bot and wait for it (or `limitMin` game minutes, `budget`); returns {result, sec, ticks, timeout}. CONTROL=noop sends nothing (the negative control). */
 async function command(svc, name, cmd, args, limitMin) {
     const t0 = Date.now(), rec = svc.bots.get(name), b = budget(() => (svc.bots.get(name) || {}).bot, limitMin);
-    if (CONTROL === 'noop') { await sleep(5000); return { result: null, sec: 5, control: true }; }
+    if (CONTROL === 'noop') { await clock.sleep(5000); return { result: null, sec: 5, control: true }; }
     const r = await svc.runCommand({ bots: [name], command: cmd, args });
     if (!r.started || !r.started.length) return { result: { ok: false, refused: r }, sec: 0 };
-    while (!b.over() && rec.cmd && rec.cmd.status === 'running') await sleep(1000);
+    while (!b.over() && rec.cmd && rec.cmd.status === 'running') await clock.sleep(1000);
     const timeout = !!(rec.cmd && rec.cmd.status === 'running');
-    if (timeout) { rec.cmd.cancel.cancelled = true; await sleep(3000); }
+    if (timeout) { rec.cmd.cancel.cancelled = true; await clock.sleep(3000); }
     return { result: rec.cmd && rec.cmd.result, sec: Math.round((Date.now() - t0) / 1000), ticks: b.ticks(), timeout };
 }
 
@@ -177,6 +180,7 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
     CURRENT_DIFFICULTY = diff; console.log(`[t26] difficulty ${diff}, profile ${PROFILE}, temporary block ${TEMP_BLOCK}`);
     // FALL_GUARD=0: the work service's fall guard off for one run (an A/B of the guard; never evidence of a pass)
     const svc = await L.openService(shared, names, { teleport: 'off', tempBlock: TEMP_BLOCK, ...(process.env.FALL_GUARD === '0' ? { fallGuard: false } : process.env.FALL_GUARD === '1' ? { fallGuard: true } : {}), ...settings });
+    clock.attach(svc);
     await serverHas(S, svc, names);
     // the console of this test world lists these bots as harness bots and shows their brain events (src/debug/harness_feed.js): a roster and an events file under /out/brain/w<N>/,
     // which scripts/t26/console.sh test N mounts read-only. BRAIN_OUT=<dir> writes elsewhere, BRAIN_OUT=0 not at all; without /out (not run by run.sh) nothing is written.
@@ -211,4 +215,4 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
     return { shared, S, svc, seed, difficulty: diff };
 }
 
-module.exports = { ...L, ...require('./reads'), serverHas, sleep, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems };
+module.exports = { ...L, ...require('./reads'), serverHas, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems };

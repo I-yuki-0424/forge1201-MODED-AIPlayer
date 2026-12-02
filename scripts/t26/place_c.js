@@ -115,7 +115,7 @@ async function trial(k, S0, svc, seed, rep) {
         for (const { b, p } of solids) if (p.props.waterlogged === 'true') await S.cmd(`setblock ${ref.x + b.x} ${ref.y + b.y} ${ref.z + b.z} ${stateStr(p)} replace`);
         for (const { b, p } of portals) await S.cmd(`setblock ${ref.x + b.x} ${ref.y + b.y} ${ref.z + b.z} ${stateStr(p)} replace`);
         // (the head half of a bed was placed by the foot's setblock)
-        await sleep(20000);                                                                                   // water and lava flow, redstone settles
+        await T.clock.sleep(20000);                                                                                   // water and lava flow, redstone settles
     }
     const bx = { a: M, b: ref, size: [sx, sy, sz] };
     const match = async () => /^Test passed/.test(strip(await S.cmd(`execute if blocks ${M.x} ${M.y} ${M.z} ${X1} ${Y1} ${Z1} ${ref.x} ${ref.y} ${ref.z} all`)));
@@ -133,7 +133,7 @@ async function trial(k, S0, svc, seed, rep) {
             await S.cmd(`setblock ${ax} ${ay} ${az} ${stateStr({ name: 'minecraft:' + c.block, props })} replace`);
             done.add(c.k);
         }
-        await sleep(15000);
+        await T.clock.sleep(15000);
         console.log(`[prefill] ${PRE} cells of the plan set by commands`);
     }
     // supply chests on the deck (tagged `free`), every item of the plan's material list
@@ -181,9 +181,9 @@ async function trial(k, S0, svc, seed, rep) {
     // the builders stand on the deck (it reaches 6 beyond the box; the third bot used to stand outside it and fell 136 blocks)
     // a bot that dies comes back on the deck (a bed beside the site), not at the world spawn 250 blocks away with no way up
     for (const [i, n] of names.entries()) { const bx0 = M.x - 5.5, bz0 = M.z - 3.5 + i; await S.must(`tp ${n} ${bx0} ${M.y} ${bz0}`); await S.must(`spawnpoint ${n} ${Math.floor(bx0)} ${M.y} ${Math.floor(bz0)}`); await T.kit(S, n, { blocks: process.env.CHEST_JSON ? 0 : 320, block: TEMP }); if (process.env.GM) await S.must(`gamemode ${process.env.GM} ${n}`); }
-    await sleep(4000);
+    await T.clock.sleep(4000);
     if (process.env.CHEST_JSON) svc.addSite({ name: 'anyitem', x: M.x - 3, y: M.y, z: M.z, purpose: 'tools', label: 'all' });
-    if (process.env.CHEST_JSON && process.env.STAGE === '1') { await sleep(2000); const st = await svc.stageMaterials(); console.log(`[place_c stage] ${st.staged} boxes into barrels, ${st.left} without room`); }          // STAGE=1: the console's "Unpack shulker boxes" before the build
+    if (process.env.CHEST_JSON && process.env.STAGE === '1') { await T.clock.sleep(2000); const st = await svc.stageMaterials(); console.log(`[place_c stage] ${st.staged} boxes into barrels, ${st.left} without room`); }          // STAGE=1: the console's "Unpack shulker boxes" before the build
     for (let i = 0; i < chests.length; i++) svc.addSite({ name: `supply${i}`, x: sup[i].x, y: sup[i].y, z: sup[i].z, purpose: process.env.SHULKER === '1' ? 'materials' : 'free' });      // after the bot sees the chunk
     console.log(`[place_c site] box minimum ${M.x} ${M.y} ${M.z}, size ${sx} x ${sy} x ${sz}; reference copy at ${ref.x} ${ref.y} ${ref.z}; supply chests at x ${M.x - 3}; /tp ${M.x + 22} ${M.y + 30} ${M.z + 22} to look down on it`);
     await T.say(S, `place_c: ${name} builds ${parsed.meta.name} (${probe.blocks.length} blocks) at ${M.x} ${M.y} ${M.z}, trial ${k + 1}/${TRIALS}`);
@@ -231,7 +231,7 @@ async function trial(k, S0, svc, seed, rep) {
                         if (all.length) console.log(`[stuck units ${all.length}] ${JSON.stringify(cnt)} first: ${all.slice(0, 10).map((x) => rel(x) + ' ' + JSON.stringify(x.detail && x.detail.nav || x.detail && x.detail.why || '').slice(0, 230)).join(' | ')}`);
                     } catch (e) { console.log('[progress] failed:', e.message); }
                 }
-                await sleep(3000);
+                await T.clock.sleep(3000);
             }
             if (state === 'control') state = 'timeout';
         } catch (e) { err = e.message; state = 'error'; console.error(e); }
@@ -248,7 +248,7 @@ async function trial(k, S0, svc, seed, rep) {
         const lg = L.log, t00 = lg.length ? lg[0].t : 0;          // who claimed what when (the ledger keeps the last 500 events): the timeline of every bot
         console.log(`[ledger log] ${lg.filter((e) => e.ev === 'claim' || e.ev === 'done' || e.ev === 'fail' || e.ev === 'release').map((e) => `${Math.round((e.t - t00) / 1000)}s ${e.bot || ''}${e.ev === 'claim' ? '+' + e.units.join(',') : e.ev === 'done' ? ' done u' + e.unit : e.ev === 'fail' ? ' FAIL u' + e.unit + ' ' + e.reason : ' rel u' + e.unit}`).join(' | ')}`);
     } catch (e) { console.log('[units left] failed:', e.message); }
-    await sleep(25000);                                                                                       // let the fluids and the circuit settle before judging
+    await T.clock.sleep(25000);                                                                                       // let the fluids and the circuit settle before judging
     const strict = await match();
     let wrong = [];
     if (!strict) {

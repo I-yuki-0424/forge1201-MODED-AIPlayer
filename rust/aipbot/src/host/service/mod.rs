@@ -11,6 +11,7 @@
 //! bots' moves (proto::NOT_PORTED names where each plugs in: a job runs as a second kind of [`brain::Order`] on the same brain).
 
 pub mod brain;
+pub mod clock;
 pub mod proto;
 pub mod socket;
 pub mod state;
@@ -170,6 +171,8 @@ pub struct Service {
     clients: Mutex<Vec<socket::Out>>,
     next_id: AtomicU32,
     pub stopping: AtomicBool,
+    /// the harness clock's grant (sim serve --pace follow)
+    pub gate: clock::Gate,
     started: Instant,
 }
 
@@ -327,6 +330,7 @@ impl Service {
             clients: Mutex::new(Vec::new()),
             next_id: AtomicU32::new(1),
             stopping: AtomicBool::new(false),
+            gate: clock::Gate::default(),
             started: t0,
         }))
     }
@@ -364,6 +368,11 @@ impl Service {
         c.len()
     }
     pub fn broadcast(&self, line: &str) {
+        // an event the harness may act on (a finished command, a script's end, a state change) ends a grant: the game waits at its pace
+        // for the harness's answer instead of running on to its next timer (clock.rs); views, notes and the clock itself do not
+        if clock::acts_on(line) {
+            self.gate.withdraw();
+        }
         let mut c = lock(&self.clients);
         c.retain(|x| x.send(line));
     }
@@ -1405,7 +1414,12 @@ impl Service {
         if self.stopping.load(Ordering::SeqCst) && m != Method::Stop {
             return Err(Error::new("unavailable", "the host is stopping"));
         }
+        // any request but `clock` is the harness acting: the simulated game goes back to its pace (clock.rs)
+        if !matches!(m, Method::Clock { .. }) {
+            self.gate.withdraw();
+        }
         match m {
+            Method::Clock { until } => Ok(self.gate.grant(until, self.clocks.real())),
             Method::Hello => Ok(self.hello()),
             Method::Status => Ok(self.status()),
             Method::AddBot { name, job } => {

@@ -47,11 +47,11 @@ async function withTimeout(p, ms) { let t; try { return await Promise.race([p, n
     await S.must(`tp ${name} ${c.x + 0.5} ${Y} ${c.z + 0.5}`);
     await S.cmd(`clear ${name}`);
     await S.must(`give ${name} minecraft:${T.TEMP_BLOCK} 64`); await S.must(`give ${name} minecraft:cooked_beef 16`);
-    await T.sleep(2500);
+    await T.clock.sleep(2500);
     await T.say(S, `tags: supply and storage by tag at ${c.x} ${Y} ${c.z}`);
 
     const run = async (sc, policy) => {
-        if (T.CONTROL === 'noop') { await T.sleep(3000); return { ok: null, control: true, sec: 3 }; }
+        if (T.CONTROL === 'noop') { await T.clock.sleep(3000); return { ok: null, control: true, sec: 3 }; }
         const t0 = Date.now(), cancel = { cancelled: false }, env = svc.envFactory(rec.bot, cancel);
         const senv = Object.assign(Object.create(env), { sites: svc.sites, policy });
         rec.script = { cancel, name: sc.name };
@@ -62,7 +62,7 @@ async function withTimeout(p, ms) { let t; try { return await Promise.race([p, n
 
     // 1. supply by tag
     const sup = await run({ name: 'ci-supply', steps: [{ take_tool: { class: 'pickaxe', from: 'tools' } }, { take: { item: 'torch', count: 16, from: 'free' } }, { return: 'ok' }] });
-    await T.sleep(1500);
+    await T.clock.sleep(1500);
     const s = { pickaxe: await T.holds(S, name, 'diamond_pickaxe'), torch: await T.holds(S, name, 'torch'), tools: await items(S, C.tools), free: await items(S, C.free), decoy: await items(S, C.ore) };
     const supOk = s.pickaxe >= 1 && s.torch === 16 && !s.tools.diamond_pickaxe && s.free.torch === 16 && s.decoy.torch === 16;
     const out = [[`${name}-supply`, supOk, { run: sup, server: s }]];
@@ -70,9 +70,9 @@ async function withTimeout(p, ms) { let t; try { return await Promise.race([p, n
     // 2. storage by tag
     const GIVE = { raw_iron: 32, coal: 20, gravel: 64, ender_pearl: 8 }, WANT = { raw_iron: 'ore', coal: 'ore', gravel: 'trash', ender_pearl: 'any' };
     for (const [it, n] of Object.entries(GIVE)) await S.must(`give ${name} minecraft:${it} ${n}`);
-    await T.sleep(1500);
+    await T.clock.sleep(1500);
     const sto = await run({ name: 'ci-store', steps: [{ put_away: true }, { return: 'ok' }] }, svc._pitPolicy(null));
-    await T.sleep(1500);
+    await T.clock.sleep(1500);
     const box = {}; for (const k of ['ore', 'trash', 'any']) box[k] = await items(S, C[k]);
     const left = {}; for (const it of Object.keys(GIVE)) left[it] = await T.holds(S, name, it);
     const wrong = [];

@@ -51,7 +51,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     if (process.env.POND) {
         const [pw, pd] = process.env.POND.split('x').map(Number), px = x0 + Math.floor((W - pw) / 2), pz = z0 + Math.floor((W - pw) / 2), g = colTop(px + (pw >> 1), pz + (pw >> 1));
         await S.must(`fill ${px} ${g - pd + 1} ${pz} ${px + pw - 1} ${g} ${pz + pw - 1} minecraft:water`);
-        pond = { px, pz, pw, pd, surface: g }; await T.sleep(2500);
+        pond = { px, pz, pw, pd, surface: g }; await T.clock.sleep(2500);
         top = Math.min(top, g + 2); bottom = g - pd; box.top = top; box.bottom = bottom;          // the smoke box is the pond's own layers (+ the air layers above), the rest is not the question
     }
     const refY = Math.max(top + 20, 200);
@@ -84,7 +84,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
       // empty pack, 83 levels under the chest, and could not climb out (mb075r w1, 1.21.1)
       await S.must(`spawnpoint ${name} ${Math.floor(p.x)} ${Math.floor(p.y)} ${Math.floor(p.z)}`);
       console.log(`[mine_b w${T.WORLD}] tools chest at ${cx} ${cy} ${cz}: ${spare.length * 2} tools`); }
-    await T.sleep(2000);
+    await T.clock.sleep(2000);
     await T.say(S, `mine_b: ${name} strip-mines ${JSON.stringify(box)} (${W * W * (top - bottom + 1)} cells)`);
     // temporary blocks (pumpkins) around the box before the job: the end scan counts only new ones (TASK-20261125-075)
     const TB = require('../../src/work/bot/tempblocks'), scanArea = { x0: x0 - 12, x1: x1 + 12, z0: z0 - 12, z1: z1 + 12, y0: bottom - 4, y1: top + 24 };
@@ -109,11 +109,11 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
         for (const limit = T.budget(() => (svc.bots.get(name) || {}).bot, LIMIT_MIN); !limit.over();) {
             const j = svc.jobs.get(pit.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; }
             // KILL_AT_END=1 when the job ends by itself: the ledger is finished and the worker's end pass (cleanup, nav's sweep) is running; the bot is killed in it (mb075k ended before the limit)
-            if (process.env.KILL_AT_END === '1' && !killed && j.impl && j.impl.ledger && j.impl.ledger.finished && j.impl.ledger.finished()) { killed = true; await T.sleep(Number(process.env.KILL_AFTER_MS || 4000)); console.log(`[wrap] killing ${name} during the job's own end (KILL_AT_END)`); await S.cmd(`kill ${name}`); }
+            if (process.env.KILL_AT_END === '1' && !killed && j.impl && j.impl.ledger && j.impl.ledger.finished && j.impl.ledger.finished()) { killed = true; await T.clock.sleep(Number(process.env.KILL_AFTER_MS || 4000)); console.log(`[wrap] killing ${name} during the job's own end (KILL_AT_END)`); await S.cmd(`kill ${name}`); }
             if (Date.now() - last > 120000) { last = Date.now(); const v = svc._jobView(j); const fg = ((svc.bots.get(name) || {}).bot || {}).__fallGuard; console.log(`[mine_b w${T.WORLD}] ${Math.round((Date.now() - t0) / 60000)} min ${JSON.stringify(v.progress || v.summary || {}).slice(0, 200)} temps ${svc.temps.size}${fg ? ` guard ${fg.stops} last ${JSON.stringify(fg.lastStop)}` : ''}${process.env.PLAN_STATS === '1' ? ` plans ${JSON.stringify(((svc.bots.get(name) || {}).bot || {}).__planStats || null)}` : ''}`); if (fg && fg.episodes) { for (const e of fg.episodes) if (e.at > (fg.__printed || 0)) console.log(`[guard w${T.WORLD}] ${e.n} stops from ${e.from} to ${e.to} by ${e.tag} under ${e.under}`); fg.__printed = Date.now(); } const b = (svc.bots.get(name) || {}).bot; if (b && b.entity) { const p = b.entity.position; console.log(`[where w${T.WORLD}] ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)} ground ${b.entity.onGround} ctl ${JSON.stringify(Object.keys(b.controlState || {}).filter((k) => b.controlState[k]))} tag ${JSON.stringify(b.__moveTag || null).slice(0, 300)}`); } }
             // WHERE=1: every 15 s while the bot has not moved for 15 s or more, its place, controls, the command moving it and what the service says it does (the 6-minute 'unit:walk' stalls)
             if (process.env.WHERE === '1' && Date.now() - (T.__w || 0) > 15000) { T.__w = Date.now(); const rec = svc.bots.get(name), b = rec && rec.bot; const av = rec && svc._actView(rec); if (b && b.entity && av && av.still >= 15) { const p = b.entity.position; console.log(`[still w${T.WORLD}] ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)} ground ${b.entity.onGround} ctl ${JSON.stringify(Object.keys(b.controlState || {}).filter((k) => b.controlState[k]))} tag ${JSON.stringify(b.__moveTag || null).slice(0, 240)} act ${JSON.stringify(av).slice(0, 240)}`); } }
-            await T.sleep(3000);
+            await T.clock.sleep(3000);
         }
         if (state === 'control') {
             state = 'timeout'; const j = svc.jobs.get(pit.id);
@@ -121,14 +121,14 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
             if (j && j.impl && j.impl.wrapUp && Number(process.env.WRAP_MIN ?? 5) > 0) {
                 if (svc.wrapJob) svc.wrapJob(pit.id); else j.impl.wrapUp(); const tw = Date.now();
                 // KILL_AT_END=1: the bot is killed a few seconds into the end's cleanup (the live negative test of TASK-075 item 4: the respawned bot must still take every block away)
-                if (process.env.KILL_AT_END === '1' && !killed) { await T.sleep(Number(process.env.KILL_AFTER_MS || 4000)); console.log(`[wrap] killing ${name} during the end (KILL_AT_END)`); await S.cmd(`kill ${name}`); }
-                while (Date.now() - tw < Number(process.env.WRAP_MIN ?? 5) * 60000) { const jj = svc.jobs.get(pit.id); if (!jj || jj.state !== 'running') break; await T.sleep(3000); }
+                if (process.env.KILL_AT_END === '1' && !killed) { await T.clock.sleep(Number(process.env.KILL_AFTER_MS || 4000)); console.log(`[wrap] killing ${name} during the end (KILL_AT_END)`); await S.cmd(`kill ${name}`); }
+                while (Date.now() - tw < Number(process.env.WRAP_MIN ?? 5) * 60000) { const jj = svc.jobs.get(pit.id); if (!jj || jj.state !== 'running') break; await T.clock.sleep(3000); }
                 console.log(`[wrap] ${Math.round((Date.now() - tw) / 1000)} s, job ${(svc.jobs.get(pit.id) || {}).state}, registered ${svc.temps.size}: ${JSON.stringify(((svc.jobs.get(pit.id) || {}).impl || {}).plan ? svc.jobs.get(pit.id).impl.plan.endReport || {} : {}).slice(0, 300)}`);
             }
             if (j && j.state === 'running' && svc.pauseJob) try { svc.pauseJob(pit.id); } catch (_) { /* best effort */ }
         }
     }
-    await T.sleep(3000);
+    await T.clock.sleep(3000);
     // fixtures kept (orchestrator ruling 2026-11-28): a cell mine refuses by rule (block.js refusal: a natural chest or barrel, a bed, a tagged block) is not dirty; its layer is clean when
     // nothing else is left in it, each such cell confirmed by the server and listed in the verdict
     // the names come from the SERVER (`execute if block`, fixtures_kept.serverNameAt), never from the bot's chunks: this decides whether a dirty layer is clean

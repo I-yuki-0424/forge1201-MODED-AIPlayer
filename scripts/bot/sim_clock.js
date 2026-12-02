@@ -5,5 +5,12 @@
 // (scripts/sim/front/clock.js, the same as on the JS front end), so its polls, settle waits and wall-minute budgets mean the same game
 // time as on front.js. The two clocks are not one: when the host falls behind its pace, this clock runs on (the host logs it).
 const SPEED = Math.max(1, Math.min(50, Number(process.env.SIM_SPEED || 20)));
-require('../sim/front/clock').install(SPEED, () => {});
-console.log(`[sim-clock] harness clock x${SPEED} (BOT_RUNTIME=rust on the simulator)`);
+// SIM_PACE=follow (scripts/sim/front/follow.js, docs/proposed/bot-rust/harness-clock.md): one clock, the host's; the game runs unpaced
+// while the harness only waits. The host must run with the same SIM_PACE (aipbot sim serve reads it).
+if (process.env.SIM_PACE === 'follow' && process.env.AIPBOT_SOCKET) {
+    require('../sim/front/follow').follow({ socket: process.env.AIPBOT_SOCKET, speed: SPEED });
+    console.log(`[sim-clock] harness clock = the host's game clock (SIM_PACE=follow, x${SPEED} while the harness acts)`);
+} else {
+    require('../sim/front/clock').install(SPEED, () => {});
+    console.log(`[sim-clock] harness clock x${SPEED} (BOT_RUNTIME=rust on the simulator)`);
+}
