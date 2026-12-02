@@ -807,7 +807,8 @@ pub struct Breath {
     pc: u8,
     t0: f64,
     dug: bool,
-    aim: Option<[i32; 3]>,
+    /// the last aim: the air cell and the swim's steps (airNear's answer)
+    aim: Option<([i32; 3], u32)>,
     aim_at: f64,
     /// looks queued as `Promise.resolve().then(() => bot.look(..))`: (yaw or None = `bot.entity.yaw` when it runs, pitch)
     looks: Vec<(Option<f64>, f64)>,
@@ -841,8 +842,8 @@ impl Breath {
                     if cx.now - self.aim_at > 500.0 {
                         self.aim_at = cx.now;
                         let p = cx.pos();
-                        self.aim = air_near(&mut cx.names(), p, 600, 10).map(|x| x.0);
-                        match self.aim {
+                        self.aim = air_near(&mut cx.names(), p, 600, 10);
+                        match self.aim.map(|x| x.0) {
                             Some(a)
                                 if a[0] != p[0].floor() as i32 || a[2] != p[2].floor() as i32 =>
                             {
@@ -885,8 +886,11 @@ impl Breath {
                     cx.ctl(Key::Forward, false);
                     self.pc = 99;
                     let mut d = vec![("name", j::s("breath"))];
-                    if let Some(a) = self.aim {
-                        d.push(("swamTo", j::cell(a)));
+                    if let Some((a, steps)) = self.aim {
+                        d.push((
+                            "swamTo",
+                            j::merge(j::cell(a), j::o(vec![("steps", j::i(i64::from(steps)))])),
+                        ));
                     }
                     cx.event("reflex_end", j::o(d));
                     return Wait::Done;

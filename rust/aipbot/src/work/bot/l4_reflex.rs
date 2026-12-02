@@ -52,6 +52,8 @@ pub struct ReflexReport {
     /// FORMAT 7 onEvent records compared / differing
     pub events: u64,
     pub events_bad: u64,
+    /// the first differing onEvent records (recorded | rust)
+    pub event_diffs: Vec<String>,
 }
 
 fn bad_total(r: &Report) -> u64 {
@@ -152,6 +154,9 @@ impl State {
             rep.events += 1;
             if g != r {
                 rep.events_bad += 1;
+                if rep.event_diffs.len() < 8 {
+                    rep.event_diffs.push(format!("recorded {r} | rust {g}"));
+                }
                 self.note(format!("onEvent: recorded {r} | rust {g}"));
             }
         }

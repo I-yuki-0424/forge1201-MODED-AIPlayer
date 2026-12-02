@@ -109,6 +109,9 @@ fn reflexes_l4_on_the_corpus() {
             r.follow.body_bad,
             r.follow.client_bad
         );
+        for d in &r.event_diffs {
+            let _ = writeln!(rep, "  onEvent differs: {d}");
+        }
         for c in &r.runs {
             let kind = c
                 .rec_kind

@@ -683,6 +683,8 @@ impl SvcBrain {
                 },
             )
         };
+        // the JS's sliced searches: one slice per pass, each on the world as it is then (the packets of the pass in between)
+        task.io().set_slices(crate::skills::exec::Slices::Live);
         self.task = Some((o.id, task));
     }
 
