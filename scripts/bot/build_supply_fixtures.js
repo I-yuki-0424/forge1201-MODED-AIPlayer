@@ -247,7 +247,7 @@ const out = { registry: REG, supply: [], temps: [], room: [], near: [], pool: []
             const live = [];
             for (let i = 0; i < 220; i++) {
                 const r = rnd(), nm = pick(names), op = {};
-                if (r < 0.12) { op.op = 'tick'; op.ms = pick([10, 10, 50, 50, 300, 499, 501, 1400, 1600, 2400, 2600, 3100, 9000, 11000, 16000, DESPAWN_MS, DESPAWN_MS + 5]); clock += op.ms; }
+                if (r < 0.12) { op.op = 'tick'; op.ms = pick([10, 10, 50, 50, 300, 499, 501, 1400, 1600, 2400, 2600, 3100, 9000, 11000, 16000, DESPAWN_MS - 600, DESPAWN_MS, DESPAWN_MS + 5]); clock += op.ms; }
                 else if (r < 0.2) { op.op = 'toss'; op.by = nm; op.pos = pos(); op.why = pick(['hand-over', 'drop']); W.tossed(op.by, op.pos, op.why); }
                 else if (r < 0.28) { op.op = 'dig'; op.by = nm; op.c = cellR(); recent.push(op.c); if (recent.length > 6) recent.shift(); op.free = ri(0, 36); W.dug(op.by, op.c, op.free); }
                 else if (r < 0.38) { op.op = 'block'; op.c = cellR(); recent.push(op.c); if (recent.length > 6) recent.shift(); op.old = pick([null, '', 'smooth_stone', 'repeater', 'air', 'cave_air', 'glass', 'water']); op.new = pick([null, 'air', 'cave_air', 'water', 'moving_piston', 'stone', 'repeater']); W.block(op.c, op.old, op.new); }
