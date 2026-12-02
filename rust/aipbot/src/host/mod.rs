@@ -11,5 +11,7 @@ pub mod service;
 pub mod sim;
 pub mod sim_front;
 pub mod sim_rcon;
+pub mod sim_sync;
+pub mod sim_tcp;
 
 pub use crate::bot::{At, Bot, Kit, Note, Options};

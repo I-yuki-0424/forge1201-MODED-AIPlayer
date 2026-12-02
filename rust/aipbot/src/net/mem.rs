@@ -238,6 +238,45 @@ pub(super) fn connect<P: Protocol>(
     })
 }
 
+/// The client side of an in-memory connection run by someone outside this process's net (the simulator's TCP game port bridges a socket
+/// in): the bridge writes the client's whole frames with [`External::write`] and forwards what the server sent from [`External::take`].
+pub struct External(Arc<Link>);
+
+impl External {
+    /// The client's frames (whole frames only: a partial one would end the server's [`Peer::take`]).
+    pub fn write(&self, frames: &[u8]) -> io::Result<()> {
+        self.0.to_server(frames)
+    }
+    /// What the server sent since the last call (whole frames).
+    pub fn take(&self) -> Vec<u8> {
+        lock(&self.0.to_client).drain(..).collect()
+    }
+    /// The client went away.
+    pub fn close(&self) {
+        self.0.client_close();
+    }
+    /// The server closed the connection.
+    pub fn server_closed(&self) -> bool {
+        self.0.server_closed.load(Ordering::SeqCst)
+    }
+}
+
+/// Connects an external client to the in-process listener on `addr` (its name until login: `name`); the server sees an ordinary [`Peer`]
+/// whose pump does nothing (the bridge forwards the frames itself).
+pub fn external(addr: &str, name: &str) -> io::Result<External> {
+    let server = find(addr)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::ConnectionRefused, addr.to_string()))?;
+    let link = Arc::new(Link::default());
+    server
+        .send(Peer {
+            link: link.clone(),
+            name: name.to_string(),
+            pump: Box::new(|| {}),
+        })
+        .map_err(|_| io::Error::new(io::ErrorKind::ConnectionRefused, "listener gone"))?;
+    Ok(External(link))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

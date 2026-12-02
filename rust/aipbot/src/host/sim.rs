@@ -705,6 +705,14 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         let pw = std::env::var("RCON_PASSWORD").unwrap_or_default();
         super::sim_rcon::start(addr, &pw, rcon_tx)?;
     }
+    // a TCP game port for clients outside the host (place_c's own sharing bot): loopback only, inside the test container
+    if let Some(gp) = std::env::var("SIM_GAME_PORT")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
+        super::sim_tcp::start(&gp, &wo.addr)?;
+        println!("[host] simulated: game port {gp} for outside clients");
+    }
     let listener = service::socket::bind(&svc.cfg.socket)
         .map_err(|e| format!("socket {}: {e}", svc.cfg.socket.display()))?;
     println!(

@@ -10,7 +10,8 @@
 //!
 //! Differences from server.js, all of them below the bot: login and configuration are the real exchange (server.js hands mineflayer a
 //! client already in play and only replays the configuration packets), packets are encoded to bytes and decoded by the bot's own net
-//! (server.js passes objects), the Syncmatica server side (front/syncmatica.js) is not ported (its payloads are dropped; place_c needs it).
+//! (server.js passes objects). The Syncmatica server side (front/syncmatica.js) is [`super::sim_sync`]; clients outside the process reach
+//! the front end through the TCP game port ([`super::sim_tcp`]).
 
 use crate::data::Registry;
 use crate::net::mem::{Listener, Peer};
@@ -448,6 +449,8 @@ pub struct Front {
     hashes: BTreeMap<String, (u64, u64)>,
     /// SIM_TRACE=1: every packet's name both ways to stderr (diagnosis)
     trace: bool,
+    /// the Syncmatica server side (front/syncmatica.js)
+    sync: super::sim_sync::SyncServer,
 }
 
 const ITEM_META: i64 = 8; // EntityType.ITEM's DATA_ITEM (minecraft-data metadataIxOfItem)
@@ -568,6 +571,7 @@ impl Front {
             hash: false,
             hashes: BTreeMap::new(),
             trace: std::env::var("SIM_TRACE").is_ok_and(|v| v == "1"),
+            sync: super::sim_sync::SyncServer::default(),
         }
     }
 
@@ -668,6 +672,7 @@ impl Front {
             }
             if self.clients[ci].peer.client_closed() {
                 let c = self.clients.remove(ci);
+                self.sync.leave(&c.name);
                 if c.joined {
                     let a = self
                         .srv
@@ -736,6 +741,13 @@ impl Front {
                 self.clients[ci].state = State::Play;
                 self.join(ci);
             }
+            Packet::PlayS(crate::proto::v767::play_s::Packet::CustomPayload(c))
+                if c.channel == crate::net::syncmatica::CHANNEL =>
+            {
+                let who = self.clients[ci].name.clone();
+                self.sync.receive(&who, &c.data);
+                self.flush_sync();
+            }
             Packet::PlayS(p) => {
                 use crate::proto::v767::play_s;
                 let name = p.name();
@@ -767,6 +779,26 @@ impl Front {
         self.send(ci, &Packet::PlayC(play_c::Packet::Login(login)));
         self.clients[ci].joined = true;
         self.deliver(&a);
+        // the Syncmatica server greets the player after its join (server.js: `p.chain.then(() => this.sync.join(p.name))`)
+        self.sync.join(&name);
+        self.flush_sync();
+    }
+
+    /// The Syncmatica server's payloads to their players (custom_payload on `syncmatica:main`), its errors logged once each.
+    fn flush_sync(&mut self) {
+        for e in std::mem::take(&mut self.sync.errors) {
+            self.log_once(e);
+        }
+        for (to, data) in std::mem::take(&mut self.sync.out) {
+            let Some(ci) = self.clients.iter().position(|c| c.joined && c.name == to) else {
+                continue;
+            };
+            let p = Packet::PlayC(play_c::Packet::CustomPayload(play_c::CustomPayload {
+                channel: crate::net::syncmatica::CHANNEL.to_string(),
+                data,
+            }));
+            self.send(ci, &p);
+        }
     }
 
     /// A client play packet -> a serve request (server.js `onPacket`); the answer delivered at once.
