@@ -240,10 +240,17 @@ impl Service {
 
     /// The service over a given scheduler (host::sim hands it one whose bots it drives in lockstep with the simulated server).
     pub fn with_host(cfg: Config, host: Host) -> Result<Arc<Service>, String> {
-        let rcon = match (&cfg.rcon, std::env::var("AIPBOT_RCON_PASSWORD")) {
-            (Some((h, p)), Ok(pw)) if !pw.is_empty() => {
-                Some(Arc::new(rcon_link::RconLink::new(h.clone(), *p, pw)))
-            }
+        // the password from the environment only (remote.js sets AIPBOT_RCON_PASSWORD; a harness container has RCON_PASSWORD)
+        let pw = std::env::var("AIPBOT_RCON_PASSWORD")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .or_else(|| {
+                std::env::var("RCON_PASSWORD")
+                    .ok()
+                    .filter(|p| !p.is_empty())
+            });
+        let rcon = match (&cfg.rcon, pw) {
+            (Some((h, p)), Some(pw)) => Some(Arc::new(rcon_link::RconLink::new(h.clone(), *p, pw))),
             _ => None,
         };
         let reg = Arc::new(Registry::try_vanilla()?);
