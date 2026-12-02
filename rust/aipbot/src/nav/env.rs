@@ -159,6 +159,17 @@ pub trait Env: Send {
             }
         })
     }
+    /// Whether the walker's plans run one slice per event-loop turn, each slice on the world as it is then ([`Env::next_slice`] between
+    /// them); false: every slice on one reading, [`Env::plan_turns`] after it. By default the task's choice (`Io::slices`).
+    fn sliced(&self) -> bool {
+        self.io().slices() == crate::skills::exec::Slices::Live
+    }
+    /// The wait between two slices of a sliced plan (`await setImmediate`): by default one [`crate::skills::exec::Slice`] (the driver's next
+    /// pass, its packets applied, comes in between)
+    fn next_slice<'a>(&'a mut self) -> Step<'a, ()> {
+        let io = self.io().clone();
+        Box::pin(async move { crate::skills::exec::Slice::next(&io).await })
+    }
     /// whether the env has its own `env.nav` (sweep walks through it then: the work layer's trace)
     fn has_nav(&self) -> bool {
         false

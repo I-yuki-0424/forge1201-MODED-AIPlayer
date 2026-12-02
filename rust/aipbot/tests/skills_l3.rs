@@ -183,7 +183,7 @@ fn jcell(j: &Json) -> String {
 fn world_geometry_motion_block_planner() {
     let kit = kit();
     let rules = Rules::default();
-    let table = Rc::new(kit.table.clone());
+    let table = std::sync::Arc::new(kit.table.clone());
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for (wi, l) in lines("skills_world.jsonl.gz").iter().enumerate() {
         let wd = tw(l.get("world"));
@@ -488,7 +488,7 @@ fn rec_step(j: &Json) -> String {
 fn router_decide() {
     let kit = kit();
     let rules = Rules::default();
-    let table = Rc::new(kit.table.clone());
+    let table = std::sync::Arc::new(kit.table.clone());
     let aim = aim_table(&kit.reg);
     let (mut n, mut by) = (0, HashMap::<String, usize>::new());
     for (wi, l) in lines("skills_decide.jsonl.gz").iter().enumerate() {
