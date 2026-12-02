@@ -580,7 +580,7 @@ struct Todo {
 }
 
 impl Service {
-    fn pit_wctx(&self, r: &super::Rec) -> WorkCtx {
+    pub(super) fn pit_wctx(&self, r: &super::Rec) -> WorkCtx {
         let ctl = r.ctl.clone();
         WorkCtx {
             work: self.work.clone(),
@@ -2286,6 +2286,299 @@ fn _send_check(p: Pulse) {
 #[allow(dead_code)]
 fn _pit_ledger(l: &dyn PitLedger) -> Option<(i64, i64, i64)> {
     l.region("")
+}
+
+// ---- the construct job's pit phase (construct.js `pitWork`, build/drive.rs `PitWork`) ---------------------------------------------------
+
+/// The pit job of a construct job's pit phase, shared by its crew: the build job's factory (job.js `planPit`) puts each round's pit here.
+pub type PitSlot = Arc<Mutex<Option<CrewPit>>>;
+
+/// The build job's handle on its pit (job.rs `PitHandle`).
+struct Handle(Option<CrewPit>);
+impl crate::build::job::PitHandle for Handle {
+    fn wrap_up(&mut self) {
+        if let Some(p) = &self.0 {
+            p.wrap_up();
+        }
+    }
+    fn progress(&self) -> String {
+        self.0
+            .as_ref()
+            .map_or("{}".into(), |p| progress_json(p).to_string())
+    }
+    fn regions(&self) -> usize {
+        self.0.as_ref().map_or(0, |p| p.plan.regions.len())
+    }
+}
+
+/// job.js `planPit`'s `pit.createPitJob(box, PIT_LEDGER, {lanes, method, road: false, plants: true})`, kept in `slot` for the crew's workers.
+pub fn pit_factory(
+    slot: PitSlot,
+    clock: crate::build::ledger::Clock,
+) -> crate::build::job::PitFactory {
+    Arc::new(
+        move |b: crate::build::job::PitBox, lanes: usize, method: &str| {
+            let bx = PitBox {
+                x0: b.x0,
+                z0: b.z0,
+                x1: b.x1,
+                z1: b.z1,
+                top: b.top,
+                bottom: b.bottom,
+            };
+            let m = Method::parse(method).unwrap_or(Method::Sweep);
+            let c = clock.clone();
+            let made = create_pit_job(
+                &bx,
+                &PitOpts {
+                    lanes,
+                    method: m,
+                    tile: crate::work::jobs::pit::TILE,
+                    road: false,
+                    plants: true,
+                },
+                |plan| pit_ledger(plan, c),
+            );
+            // (the JS throws out of planPit on a plan error, the unit cap of a huge site: no pit then, the drive ends the phase, PitWork::run None)
+            let job = made.ok();
+            *lock(&slot) = job.clone();
+            Box::new(Handle(job)) as Box<dyn crate::build::job::PitHandle>
+        },
+    )
+}
+/// One bot's pit work for its construct job's drive (construct.js `work`: the bot's worker env and the worker's options).
+pub struct HostPitWork {
+    pub slot: PitSlot,
+    pub wctx: WorkCtx,
+    pub name: String,
+    /// the job's dimension (`env.jobDim`, canonical)
+    pub dim: Option<String>,
+    pub scripts_on: bool,
+    pub defend: bool,
+    pub reg: Arc<crate::data::Registry>,
+    /// a note for the service's log (construct.js's `onEvent` notes)
+    pub note: Arc<dyn Fn(&str) + Send + Sync>,
+    /// the running worker's heartbeat, unit stop and the drive's cancel token (pulsed by the brain)
+    live: Mutex<Option<(worker::Heart, UnitWatch, crate::build::drive::Tok)>>,
+    /// the box of the pit the last run worked (take_temps)
+    last: Mutex<Option<(PitBox, String)>>,
+}
+
+impl HostPitWork {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        slot: PitSlot,
+        wctx: WorkCtx,
+        name: &str,
+        dim: Option<String>,
+        scripts_on: bool,
+        defend: bool,
+        reg: Arc<crate::data::Registry>,
+        note: Arc<dyn Fn(&str) + Send + Sync>,
+    ) -> HostPitWork {
+        HostPitWork {
+            slot,
+            wctx,
+            name: name.to_string(),
+            dim,
+            scripts_on,
+            defend,
+            reg,
+            note,
+            live: Mutex::new(None),
+            last: Mutex::new(None),
+        }
+    }
+    /// The brain's pulse of the construct order: the pit worker's heartbeat and unit stop while one runs.
+    pub fn pulse(&self, bot: &Bot, rules: &Rules, now: f64) {
+        let l = lock(&self.live);
+        if let Some((h, w, tok)) = l.as_ref() {
+            h.pulse(now);
+            if tok.is(now) {
+                w.op.cancel();
+            }
+            w.refresh(bot, rules, now);
+        }
+    }
+}
+
+impl crate::build::drive::run::PitWork for HostPitWork {
+    fn run<'a>(
+        &'a self,
+        dx: &'a crate::build::drive::Dx,
+        cancel: crate::build::drive::Tok,
+    ) -> Step<'a, Option<String>> {
+        Box::pin(async move {
+            let pit = lock(&self.slot).clone()?;
+            let bx = pit.plan.box_;
+            let op = Cancel::default();
+            let watch = UnitWatch {
+                unit: Cancel::default(),
+                op: op.clone(),
+                stop: Arc::new(AtomicBool::new(false)),
+                defend: self.defend,
+                since: Arc::new(Mutex::new(f64::INFINITY)),
+                hurt: self.wctx.per_bot.hurt.clone(),
+            };
+            let mut job = HostJob {
+                job: pit,
+                watch: watch.clone(),
+            };
+            let (heart, working) = worker::heart_of(&job, &self.name);
+            let mut rules = (*dx.rules).clone();
+            rules.mine_box = Some(crate::skills::options::MineBox {
+                x0: bx.x0,
+                x1: bx.x1,
+                z0: bx.z0,
+                z1: bx.z1,
+                top: bx.top,
+                bottom: bx.bottom,
+            });
+            rules.opts.plan_nodes = PLAN_NODES;
+            let mut env = self.wctx.env(dx.io.clone(), Arc::new(rules), op.clone());
+            env.sites = Some(sites_of(&self.wctx.ws));
+            env.job_dim = self.dim.clone();
+            env.within = Some(bx.to_json());
+            env.unit = watch.unit.clone();
+            env.work.worker = true;
+            env.guard = Some(Guard::default());
+            env.guard_since = env.now();
+            *lock(&watch.since) = env.guard_since;
+            *lock(&self.last) = Some((bx, env.dimension()));
+            *lock(&self.live) = Some((heart, watch.clone(), cancel));
+            let reg = self.reg.clone();
+            let handlers: Vec<(String, worker::Handler)> = if self.scripts_on {
+                vec![
+                    (
+                        "missing_tool".into(),
+                        Box::new(move |r: &Json| {
+                            tool_script(&reg, r.get("detail").get("block").str())
+                        }) as worker::Handler,
+                    ),
+                    (
+                        "missing_item".into(),
+                        Box::new(|r: &Json| fetch_script(r.get("detail"))) as worker::Handler,
+                    ),
+                ]
+            } else {
+                Vec::new()
+            };
+            let note = self.note.clone();
+            let mut o = worker::Opts {
+                policy: None,
+                poll_ms: 1000.0,
+                batch: 1.0,
+                backoff: worker::backoff_ms,
+                handlers,
+                on_event: Box::new(move |ev: &str, d: Json| {
+                    if let Some(m) = construct_pit_note(ev, &d) {
+                        note(&m);
+                    }
+                }),
+            };
+            let e = worker::run_worker(&mut job, &self.name, &mut env, &mut o, &working).await;
+            *lock(&self.live) = None;
+            Some(e.ended)
+        })
+    }
+
+    fn take_temps(&self, name: &str, margin: i32) -> Vec<(crate::build::ledger::Cell, String)> {
+        let Some((b, dim)) = lock(&self.last).clone() else {
+            return Vec::new();
+        };
+        let mut t = crate::work::shared::write(&self.wctx.ws.temps);
+        let hits: Vec<(crate::build::ledger::Cell, String)> = t
+            .list(|q| {
+                q.by.as_deref() == Some(name)
+                    && *q.dim == *dim
+                    && q.x >= b.x0 - margin
+                    && q.x <= b.x1 + margin
+                    && q.z >= b.z0 - margin
+                    && q.z <= b.z1 + margin
+                    && q.y >= b.bottom - margin
+                    && q.y <= b.top + margin
+            })
+            .into_iter()
+            .map(|q| ((q.x, q.y, q.z), q.kind.to_string()))
+            .collect();
+        for (c, _) in &hits {
+            t.remove(&dim, *c);
+        }
+        hits
+    }
+}
+
+/// construct.js `_driveConstruct`'s `onEvent` notes for its pit workers.
+fn construct_pit_note(ev: &str, d: &Json) -> Option<String> {
+    let txt = |v: &Json| -> String {
+        match v {
+            Json::Str(s) => s.clone(),
+            x if x.absent() => "undefined".into(),
+            x => x.to_string(),
+        }
+    };
+    let det = d.get("detail");
+    match ev {
+        "parked" => Some(format!(
+            "{} parked pit {} u{} ({}{}{})",
+            txt(d.get("id")),
+            txt(d.get("region")),
+            txt(d.get("unit")),
+            txt(d.get("reason")),
+            det.get("stage")
+                .str()
+                .map_or(String::new(), |s| format!(" at {s}")),
+            det.get("why").str().map_or(String::new(), |s| format!(
+                ": {}",
+                s.chars().take(120).collect::<String>()
+            ))
+        )),
+        "unit"
+            if d.get("ok").bool() != Some(true) && d.get("reason").str() != Some("cancelled") =>
+        {
+            let pick = |k: &'static str| (k, det.get(k).clone());
+            let mut o = Vec::new();
+            for k in [
+                "why",
+                "item",
+                "block",
+                "stage",
+                "cell",
+                "unmet",
+                "routeFail",
+                "liftFail",
+                "at",
+            ] {
+                let (k, v) = pick(k);
+                if !v.absent() {
+                    o.push((k, v));
+                }
+            }
+            let tail = if det.absent() || det.is_null() {
+                String::new()
+            } else {
+                format!(
+                    ": {}",
+                    j::o(o).to_string().chars().take(400).collect::<String>()
+                )
+            };
+            Some(format!(
+                "{} pit {} u{} {}{tail}",
+                txt(d.get("id")),
+                txt(d.get("region")),
+                txt(d.get("unit")),
+                txt(d.get("reason"))
+            ))
+        }
+        "script" => Some(format!(
+            "{} script {} for {}: {}",
+            txt(d.get("id")),
+            txt(d.get("name")),
+            txt(d.get("reason")),
+            txt(d.get("ended"))
+        )),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
