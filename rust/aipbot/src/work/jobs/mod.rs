@@ -1,6 +1,7 @@
-//! Port of src/work/jobs: the blueprint data (blueprint, litematic, orient, layout), the open pit (pit*).
+//! Port of src/work/jobs: the blueprint data (blueprint, litematic, orient, layout), the crew ledger (crew), gather, the open pit (pit*).
 
 pub mod blueprint;
+pub mod crew;
 pub mod gather;
 pub mod layout;
 pub mod litematic;

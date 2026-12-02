@@ -12,6 +12,7 @@
 
 pub mod brain;
 pub mod clock;
+pub mod construct;
 pub mod proto;
 pub mod rcon_link;
 pub mod socket;
@@ -187,6 +188,8 @@ pub struct Service {
     started: Instant,
     /// the RCON link (`--rcon` with AIPBOT_RCON_PASSWORD set)
     rcon: Option<Arc<rcon_link::RconLink>>,
+    /// the construct jobs (construct.rs)
+    constructs: Mutex<construct::Registry>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -359,6 +362,7 @@ impl Service {
             gate: clock::Gate::default(),
             started: t0,
             rcon,
+            constructs: Mutex::new(construct::Registry::default()),
         }))
     }
 
@@ -710,6 +714,7 @@ impl Service {
     }
 
     fn status(&self) -> Json {
+        let cjobs: Vec<Json> = self.construct_views();
         let g = lock(&self.inner);
         let counts = read(&self.ws.temps).counts();
         let (host, port) = self
@@ -745,7 +750,15 @@ impl Service {
                 "bots",
                 j::a(g.bots.values().map(|r| self.view(&g, r)).collect()),
             ),
-            ("jobs", j::a(g.jobs.iter().map(kept_job_view).collect())),
+            (
+                "jobs",
+                j::a(
+                    cjobs
+                        .into_iter()
+                        .chain(g.jobs.iter().map(kept_job_view))
+                        .collect(),
+                ),
+            ),
             ("harness", j::a(vec![])),
             ("log", {
                 let l: Vec<Json> = g
@@ -1369,6 +1382,7 @@ impl Service {
     // ---- state.json ------------------------------------------------------------------------------------------------------------------
 
     pub fn save(&self) -> Result<(), Error> {
+        let cj: Vec<Json> = self.construct_saved();
         let v = {
             let mut g = lock(&self.inner);
             g.dirty = None;
@@ -1386,7 +1400,10 @@ impl Service {
                 &placed,
                 &read(&self.ws.temps),
                 &bots,
-                &g.jobs,
+                &cj.iter()
+                    .chain(g.jobs.iter())
+                    .cloned()
+                    .collect::<Vec<Json>>(),
             )
         };
         state::save(&self.cfg.data, &v).map_err(|e| Error::new("internal", format!("save: {e}")))
@@ -1590,6 +1607,10 @@ impl Service {
                 drop(g);
                 r.map(|_| j::o(vec![("ok", j::b(true))]))
             }
+            Method::CreateConstruct(spec) => self.create_construct(&spec),
+            Method::JobDetail { id } => self.job_detail(&id),
+            Method::CancelJob { id } => self.cancel_job(&id),
+            Method::WrapJob { id } => self.wrap_job(&id),
             Method::NotPorted { method, port } => Err(Error::new(
                 "not_ported",
                 format!("{method} is not ported to BOT_RUNTIME=rust yet ({port})"),
@@ -1601,6 +1622,7 @@ impl Service {
 
     /// States, reconnects, finished commands, view events, the delayed save. Called every `view_ms`.
     pub fn pass(self: &Arc<Self>) {
+        self.construct_notes();
         let now = Instant::now();
         let mut reconnect = Vec::new();
         let mut notes: Vec<(&str, String)> = Vec::new();
@@ -1621,6 +1643,11 @@ impl Service {
                 }
                 let done = g.bots.get(n).map(|r| r.ctl.take_done()).unwrap_or_default();
                 for (id, o) in done {
+                    // a construct job's bot ended its drive (construct.rs)
+                    if let Some(line) = lock(&self.constructs).ended(n, id, &o) {
+                        notes.push(("info", line));
+                        continue;
+                    }
                     let script = g
                         .bots
                         .get_mut(n)
