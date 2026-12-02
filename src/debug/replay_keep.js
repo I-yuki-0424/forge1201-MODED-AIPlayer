@@ -59,6 +59,7 @@ function decide(index, cand, strays = [], now = Date.now(), opts = {}) {
     const c = { ...cand, size: sizeOf(cand) };
     if (!c.files || !c.files.length) why = 'no replay file';
     else if (c.control) { why = 'a negative control is never kept'; drop(c); }
+    else if (c.pin) { entries.push({ ...c, kind: 'pin' }); kept = true; why = `pinned (REPLAY_PIN=${c.pin}): kept whatever its verdict, never replaced and never removed by the cap`; }     // opt-in, for a run made for the video (2026-12-02: the 8-bot iron-farm builds were deleted as "not better" than a short passing build_t)
     else if (c.verdict === 'none') { why = 'no report: the verdict is unknown'; drop(c); }
     else if (isCi(c.run)) {
         const g = ciGroup(c.test);

@@ -95,7 +95,7 @@ function start(S, names, { world, run, script } = {}) {
                     fs.renameSync(f.p, dst); try { fs.chownSync(dst, 0, 0); fs.chmodSync(dst, 0o644); } catch (_) { /* not root: leave it */ }
                     files.push({ name, bot: f.bot, size: fs.statSync(dst).size, sha256: sha256(dst) });
                 }
-                const cand = { test, run: runId, world, seed: report && report.seed != null ? ((/-?\d{2,}/.exec(String(report.seed)) || [String(report.seed)])[0]) : null, control: (report && report.control) || null, date: Date.now(),
+                const cand = { test, run: runId, world, seed: report && report.seed != null ? ((/-?\d{2,}/.exec(String(report.seed)) || [String(report.seed)])[0]) : null, control: (report && report.control) || null, pin: process.env.REPLAY_PIN || null, date: Date.now(),
                     profile: (report && report.profile) || process.env.TW_PROFILE || null, sha: process.env.RUN_SHA || null, result: report && report.json || null, ...sum, files };
                 const ix = readIndex(), named = new Set(ix.entries.flatMap((e) => (e.files || []).map((f) => f.name)).concat(files.map((f) => f.name)));
                 // strays: unindexed files in the kept folder, and raw files only once they are old (a raw file may be another world's recording in progress)

@@ -109,4 +109,17 @@ assert.strictEqual(K.zipNames(good.subarray(0, good.length - 10)), null, 'trunca
 assert.strictEqual(K.zipNames(Buffer.from('not a zip at all, just text '.repeat(4))), null);
 assert.strictEqual(K.zipNames(good.subarray(good.length - 30), good.length), null, 'a tail that does not reach the central directory says so (null), the caller reads more');
 
+// REPLAY_PIN: a pinned run is kept whatever its verdict, does not compete with the best run, is not replaced by a later better run and survives the disk cap; a pinned control is still dropped
+{
+    const pinned = run({ test: 'build_t', run: 'farm', verdict: 'fail', passed: 0, total: 1, rate: 0, wrong: 60, pin: 'video', size: 5 * GB });
+    let d = K.decide({ v: 1, entries: [] }, pinned, [], clock);
+    assert.ok(d.kept && d.remove.length === 0, 'a failing pinned run is kept');
+    d = K.decide(d.index, run({ test: 'build_t', run: 'small', verdict: 'pass', passed: 1, total: 1, rate: 1 }), [], clock);
+    assert.deepStrictEqual(names(d.index), ['best:build_t:small', 'pin:build_t:farm'], 'a later passing run is kept beside the pin, not instead of it');
+    d = K.decide(d.index, run({ test: 'build_t', run: 'later', verdict: 'fail', passed: 0, total: 1, rate: 0, wrong: 1 }), [], clock, { capBytes: 1 * GB });
+    assert.ok(d.index.entries.some((e) => e.kind === 'pin'), 'the cap never removes a pin');
+    assert.ok(!K.decide({ v: 1, entries: [] }, run({ pin: 'video', control: 'noop' }), [], clock).kept, 'a pinned negative control is not kept');
+    assert.ok(K.decide({ v: 1, entries: [] }, run({ pin: 'video', verdict: 'none' }), [], clock).kept, 'a pinned run without a report is kept (its replay is the point)');
+}
+
 console.log('test_replay_keep_pure: all passed');
