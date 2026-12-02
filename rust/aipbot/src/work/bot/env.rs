@@ -1898,7 +1898,23 @@ impl Deps for BotEnv {
                 }
                 _ => self.expert_escape(None).await,
             };
-            // (travel.js digOut, the staircase after a failed escape: not ported)
+            if r.get("ok").bool() == Some(true) {
+                return outcome_of(&r);
+            }
+            // a staircase dug up out of the hole (travel.js digOut); under a ceiling toward the target
+            let h = self.feet();
+            let (to, to_y) = match (ceiling, target) {
+                (true, Some(t)) => (t, Some(t[1])),
+                _ => ([h[0] + 40, h[1], h[2]], None),
+            };
+            let d = super::travel::dig_out(self, to, to_y, 60, ceiling).await;
+            let steps = d.get("steps").num().unwrap_or(0.0);
+            if d.get("ok").bool() == Some(true) && steps > 0.0 {
+                return outcome_of(&j::o(vec![
+                    ("ok", j::b(true)),
+                    ("detail", j::o(vec![("dugOut", j::n(steps))])),
+                ]));
+            }
             outcome_of(&r)
         }))
     }
