@@ -11,7 +11,7 @@ use aipbot::host::Kit;
 use aipbot::rec::corpus;
 use aipbot::rec::follow::{l4, Actor};
 use aipbot::skills::options::{NoSite, Rules};
-use aipbot::work::jobs::pit_l4::{is_pit_unit, prescan, UnitActor};
+use aipbot::work::jobs::pit_l4::{is_pit_unit, prescan, UnitActor, TIMING_ONLY};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -92,9 +92,9 @@ fn pit_units_l4_on_the_corpus() {
     let mut rs = results.into_inner().unwrap_or_default();
     rs.sort_by(|a, b| a.0.cmp(&b.0));
     let mut text = String::new();
-    // per method (rows / sweep / expert) and per check: (units, exact, packets equal, result equal, children equal)
-    let mut by: BTreeMap<String, [u64; 5]> = BTreeMap::new();
-    let (mut total, mut exact) = (0u64, 0u64);
+    // per method (rows / sweep / expert) and per check: (units, exact, packets equal, result equal, children equal, exact but for the clock)
+    let mut by: BTreeMap<String, [u64; 6]> = BTreeMap::new();
+    let (mut total, mut exact, mut timing) = (0u64, 0u64, 0u64);
     let mut all: Vec<String> = Vec::new();
     for (f, r) in &rs {
         let (r, p) = match r {
@@ -122,6 +122,10 @@ fn pit_units_l4_on_the_corpus() {
             let res = c.result.as_deref().unwrap_or("");
             if c.result.is_none() || res.starts_with("result equal") {
                 e[3] += 1;
+            }
+            if c.divergence.is_none() && res.starts_with(TIMING_ONLY) {
+                timing += 1;
+                e[5] += 1;
             }
             if c.result.is_none() || !res.contains("misses [\"") {
                 e[4] += 1;
@@ -159,20 +163,23 @@ fn pit_units_l4_on_the_corpus() {
     }
     let _ = writeln!(
         text,
-        "\nby method: units, exact, packets equal to the result, result equal, children equal"
+        "\nby method: units, exact, exact but for wall-clock measurements, packets equal to the result, result equal, children equal"
     );
     for (m, v) in &by {
         let _ = writeln!(
             text,
-            "  {m}: {} units, {} exact, {} packets, {} results, {} children",
-            v[0], v[1], v[2], v[3], v[4]
+            "  {m}: {} units, {} exact, {} timing only, {} packets, {} results, {} children",
+            v[0], v[1], v[5], v[2], v[3], v[4]
         );
     }
     let _ = writeln!(text, "\nevery divergence (at most 300):");
     for a in &all {
         let _ = writeln!(text, "  {a}");
     }
-    let _ = writeln!(text, "L4 pit units: {exact} of {total} exact");
+    let _ = writeln!(
+        text,
+        "L4 pit units: {exact} of {total} exact, {timing} more equal but for wall-clock measurements"
+    );
     eprintln!("{text}");
     if let Ok(p) = std::env::var("AIPBOT_L4_REPORT") {
         let _ = std::fs::write(p, &text);

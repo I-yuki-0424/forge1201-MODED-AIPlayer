@@ -484,6 +484,9 @@ impl Actor for UnitActor {
                 res
             })
         });
+        // the walk planner's slices (the router's preconditions, the action layer's walks): one at each recorded `turn` marker, as the JS
+        // sliced search went on there (FORMAT 6/8 marks them in the unit's own context too)
+        t.io().set_slices(crate::skills::exec::Slices::Marked);
         if t.resume(bot) {
             self.outcome = t.take();
         } else {
@@ -491,12 +494,29 @@ impl Actor for UnitActor {
         }
     }
 
-    fn input_of(&mut self, kind: &str, _ev: &Json, c: Option<u64>, bot: &mut Bot, _at: At) -> Use {
-        if c.is_some_and(|c| self.recorded.contains(&c)) || kind == "timer" {
+    fn input_of(&mut self, kind: &str, ev: &Json, c: Option<u64>, bot: &mut Bot, _at: At) -> Use {
+        if c.is_some_and(|c| self.recorded.contains(&c)) {
+            return Use::Recorded;
+        }
+        if kind == "timer" {
+            if ev.get("kind").str() == Some("turn") {
+                if let Some(t) = self.task.as_mut() {
+                    if t.run_slice(bot, 64) {
+                        self.outcome = t.take();
+                        self.task = None;
+                    }
+                }
+            }
             return Use::Recorded;
         }
         self.resume(bot);
         Use::Own
+    }
+
+    fn inbound(&mut self, bot: &mut Bot) {
+        if let Some(t) = self.task.as_mut() {
+            t.observe(bot);
+        }
     }
 
     fn event(&mut self, ev: &Event, bot: &mut Bot, _at: At) {
@@ -557,8 +577,12 @@ impl Actor for UnitActor {
             g.execs.len() + g.runs.len() + g.navs.len()
         };
         let d = crate::skills::l4::diff(&kept(rec), &kept(mine), "r");
+        // the wall-clock measurements of the unit (Date.now differences inside synchronous JS code: the replay's clock is the recorded
+        // one, which stands still there) apart: `timing only` when nothing else differs
+        let dt = crate::skills::l4::diff(&untimed(&kept(rec)), &untimed(&kept(mine)), "r");
         match (d, misses.is_empty() && left == 0) {
             (None, true) => None,
+            (Some(d), true) if dt.is_none() => Some(format!("{TIMING_ONLY}: {d}")),
             (d, _) => Some(format!(
                 "{}; rust {}; misses {:?}; recorded children not issued {left}",
                 d.unwrap_or_else(|| "result equal".into()),
@@ -566,5 +590,22 @@ impl Actor for UnitActor {
                 misses.iter().take(6).collect::<Vec<_>>()
             )),
         }
+    }
+}
+
+/// The start of an [`Actor::end`] answer whose only difference is in wall-clock measurements.
+pub const TIMING_ONLY: &str = "timing only";
+
+/// A unit's result without its wall-clock measurements (`ms` and `...Ms` keys, `slowCell`: the slowest cell by its time).
+pub fn untimed(v: &Json) -> Json {
+    match v {
+        Json::Obj(o) => Json::Obj(
+            o.iter()
+                .filter(|(k, _)| !(k == "ms" || k.ends_with("Ms") || k == "slowCell"))
+                .map(|(k, x)| (k.clone(), untimed(x)))
+                .collect(),
+        ),
+        Json::Arr(a) => Json::Arr(a.iter().map(untimed).collect()),
+        other => other.clone(),
     }
 }
