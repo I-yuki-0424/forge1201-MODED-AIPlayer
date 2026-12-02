@@ -50,14 +50,15 @@ one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its 
              -e REGIONS=/world/region -e "SIM_SPAWN=$spawn" -e "SIM_SEED=$seed" -e "SIM_SPEED=$SPEED" -e "SIM_R=$rad" -e SIM_BIN=/app/tools/sim/target/bookworm/release/forgeaip-sim
              -e CAPTURE=/out/simrec/capture-1.21.1.jsonl -e "RUN=ci-$ID-fixed" -e REPLAY=0 -e "RUN_SHA=$SHA")
   local req="--require ./scripts/sim/front.js"; [ "${RECORD:-0}" = 1 ] && { req="--require ./scripts/sim/record.js $req"; env+=(-e "SIMREC_DIR=/out/simrec/simci-$ID-$name"); }
-  local cmd=(node $req "scripts/t26/$script")
-  # the Rust host instead of front.js: no SIM_BIN (remote.js refuses it), the host and the test in one container (scripts/bot/sim_run.sh)
+  local cmd=(node $req "scripts/t26/$script") xh=()
+  # the Rust host instead of front.js: no SIM_BIN (remote.js refuses it), the host and the test in one container (scripts/bot/sim_run.sh); clients of the
+  # test's own (place_c's sharing bot, createBot to MC_HOST=sim) reach the host's loopback game port (SIM_GAME_PORT, `sim` -> 127.0.0.1 in the container)
   if [ "$RUST" = 1 ]; then
     local k; for k in "${!env[@]}"; do [[ ${env[$k]} == SIM_BIN=* ]] && env[k]=SIM_BIN_UNUSED=1; done
-    env+=(-e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575 -e "SIM_PACE=$PACE"); cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script")
+    env+=(-e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575 -e "SIM_PACE=$PACE" -e SIM_GAME_PORT=127.0.0.1:25565); cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script"); xh=(--add-host sim:127.0.0.1)
   fi
   local a; for a in $CI_ENV "$@"; do env+=(-e "$a"); done
-  timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "sim-ci-$ID-$name" --network none --cpus 1 --memory 2g \
+  timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "sim-ci-$ID-$name" --network none --cpus 1 --memory 2g "${xh[@]}" \
     -v "$SRC":/app:ro -v "$HERE/node_modules":/app/node_modules:ro -v "$w":/world:ro -v "$OUTROOT":/out -w /app "${env[@]}" \
     "$NODE_IMG" "${cmd[@]}" > "$OUT/$name-fixed.log" 2>&1; local rc=$?
   docker kill "sim-ci-$ID-$name" >/dev/null 2>&1
