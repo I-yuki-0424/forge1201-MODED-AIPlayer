@@ -1,0 +1,653 @@
+//! drive.js's temporary blocks: `release` (a step's end), `leaving`, `backOntoTall`, `unscaffold`, `toTerrain`, `fixture`,
+//! `adoptWorkTemps`.
+
+use super::bot as B;
+use super::hooks::{Bw, DriveHooks};
+use super::pure;
+use super::work::{click, under_crew};
+use super::{stat_add, time_add, Dx, Tok, RUBBLE};
+use crate::build::facts::{box_dist, eye_of};
+use crate::build::ledger::{Cell, Entry, State};
+use crate::build::mover::plan::GoalCx;
+use crate::build::mover::{bot_world, DigTool, GotoOpts, Mover, LEAN_DEPTH};
+use crate::build::place;
+use crate::build::state::{self as S, St};
+use crate::build::task::{Kind, Task};
+use crate::work::js;
+
+/// `P.clickable(P.botWorld(bot), c, me)` now.
+fn clickable_now(dx: &Dx, c: Cell, me: Cell) -> bool {
+    let bot = dx.io.bot();
+    let w = place::BotWorld::new(Bw(bot_world(&bot)), &bot.kit.reg);
+    place::clickable(&w, [c.0, c.1, c.2], [me.0, me.1, me.2], place::REACH, None).is_some()
+}
+fn holds_fluid_now(dx: &Dx, c: Cell) -> bool {
+    let bot = dx.io.bot();
+    let mut l = B::BotLook::new(&bot);
+    pure::holds_fluid(&mut l, c.0, c.1, c.2)
+}
+fn crew_route(dx: &Dx, c: Cell) -> bool {
+    super::work::crew_or_route(dx, c)
+}
+/// `h = seen(bot, c); if (h) L.check(c, h.name)`
+fn check_seen(dx: &Dx, c: Cell) {
+    let h = B::seen(&dx.io.bot(), c);
+    if let Some(h) = h {
+        dx.crew.job().f.ledger.check(c, &h.name);
+    }
+}
+fn entry(dx: &Dx, c: Cell) -> Option<Entry> {
+    dx.crew.job().f.ledger.get(c).cloned()
+}
+fn ledger_fail(dx: &Dx, c: Cell, why: &str) {
+    dx.crew.job().f.ledger.fail(c, why);
+}
+fn reach(dx: &Dx) -> f64 {
+    dx.crew.job().o.reach
+}
+fn eye(dx: &Dx) -> [f64; 3] {
+    eye_of(B::pos(&dx.io.bot()), false)
+}
+
+/// `ownLife(e)`: seals, fills, scaffolds and fixtures live by their own task, not by the step.
+fn own_life(e: &Entry) -> bool {
+    matches!(&*e.how, "seal" | "fill" | "scaffold" | "fixture")
+}
+
+/// `release(job, name, bot, mv, cancel, next, label)`: the bot's step is over; its own temporary blocks go first. Returns the blocks dug.
+pub async fn release(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    cancel: &Tok,
+    next: Option<Cell>,
+    label: &str,
+) -> usize {
+    let name = dx.name.clone();
+    {
+        let mut job = dx.crew.job();
+        if !job
+            .f
+            .ledger
+            .of(&name)
+            .iter()
+            .any(|e| e.released.is_none() && e.orphan.is_none())
+        {
+            job.f.ledger.begin(&name, label);
+            return 0;
+        }
+    }
+    let f0 = B::feet(&dx.io.bot());
+    let on_own = entry(dx, (f0.0, f0.1 - 1, f0.2)).is_some_and(|e| *e.by == *name);
+    let mut same_col = next.is_some_and(|n| n.0 == f0.0 && n.2 == f0.2) && on_own;
+    if same_col && mv.onto_column(&mut |_, _| true).await {
+        same_col = false;
+        stat_add(&mut dx.crew.job(), "ontoColumnRelease", 1.0);
+    }
+    let tr = dx.now();
+    let mut wb: Option<usize> = None;
+    let mut up: Option<usize> = None;
+    if !same_col {
+        wb = Some(mv.walk_back(&cancel.c).await);
+        let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
+        up = Some(mv.unpillar(None, &mut never, &cancel.c, false).await);
+    }
+    if !same_col && wb == Some(0) && up == Some(0) && !dx.is(cancel) {
+        if let Some(r) = back_onto_tall(dx, mv, cancel).await {
+            up = Some(r);
+        }
+    }
+    let me = B::feet(&dx.io.bot());
+    let eye = eye(dx);
+    let column = |e: &Entry| same_col && e.c.0 == me.0 && e.c.2 == me.2 && e.c.1 < me.1;
+    let mut n = 0;
+    let cells: Vec<Cell> = {
+        let job = dx.crew.job();
+        let mut l: Vec<(Cell, i32)> = job
+            .f
+            .ledger
+            .of(&name)
+            .iter()
+            .map(|e| (e.c, e.c.1))
+            .collect();
+        l.sort_by(|a, b| b.1.cmp(&a.1));
+        l.into_iter().map(|x| x.0).collect()
+    };
+    let rch = reach(dx);
+    for c in cells {
+        if dx.is(cancel) {
+            break;
+        }
+        let Some(e) = entry(dx, c) else {
+            continue;
+        };
+        if e.released.is_some() || e.orphan.is_some() || own_life(&e) || column(&e) {
+            continue;
+        }
+        check_seen(dx, c);
+        let e = match entry(dx, c) {
+            Some(e) if e.state != State::Pending => e,
+            _ => continue,
+        };
+        if e.c.0 == me.0 && e.c.2 == me.2 && e.c.1 == me.1 - 1 {
+            ledger_fail(dx, c, "under its placer (no way down)");
+            continue;
+        }
+        if &*e.how == "pillar" {
+            let mut b0 = e.c.1;
+            {
+                let job = dx.crew.job();
+                while job
+                    .f
+                    .ledger
+                    .get((e.c.0, b0 - 1, e.c.2))
+                    .is_some_and(|q| *q.by == *name)
+                {
+                    b0 -= 1;
+                }
+            }
+            if b0 < me.1 - 1 - 4 {
+                ledger_fail(dx, c, "a tall column: from its top");
+                continue;
+            }
+        }
+        if box_dist(eye, c) > rch {
+            continue;
+        }
+        if crew_route(dx, c) {
+            ledger_fail(dx, c, "a crew member on it");
+            continue;
+        }
+        if holds_fluid_now(dx, c) {
+            ledger_fail(dx, c, "holds a fluid back");
+            continue;
+        }
+        if !clickable_now(dx, c, me) {
+            ledger_fail(dx, c, "no face in sight");
+            continue;
+        }
+        if mv.dig([c.0, c.1, c.2], DigTool::Auto).await {
+            let mut job = dx.crew.job();
+            job.drop_temp(c);
+            job.inc("untemp");
+            n += 1;
+        } else {
+            ledger_fail(dx, c, "the dig failed");
+        }
+    }
+    let why = format!("{label} begins");
+    let left = {
+        let mut job = dx.crew.job();
+        let stay = |e: &Entry| own_life(e) || column(e);
+        job.f.ledger.release(&name, Some(&stay), &why)
+    };
+    {
+        let now = dx.now();
+        // (insertion order: the first entry of a column keys it)
+        let mut cols: Vec<((i32, i32), i32, usize, String, f64)> = Vec::new();
+        for e in &left {
+            if &*e.how != "pillar" {
+                continue;
+            }
+            let ck = (e.c.0, e.c.2);
+            match cols.iter_mut().find(|q| q.0 == ck) {
+                Some(c0) if e.c.1 > c0.1 => {
+                    let n0 = c0.2;
+                    *c0 = (
+                        ck,
+                        e.c.1,
+                        n0 + 1,
+                        e.step.to_string(),
+                        aipcore::jsmath::round((now - e.at) / 1000.0),
+                    );
+                }
+                Some(c0) => c0.2 += 1,
+                None => cols.push((
+                    ck,
+                    e.c.1,
+                    1,
+                    e.step.to_string(),
+                    aipcore::jsmath::round((now - e.at) / 1000.0),
+                )),
+            }
+        }
+        let wk = if wb.is_none() && up.is_none() {
+            "the next stance on the column it stands on: this one beside it left".to_string()
+        } else {
+            mv.unpillar_why.clone().unwrap_or_else(|| {
+                if wb.unwrap_or(0) > 0 {
+                    "walked back, not all dug".into()
+                } else {
+                    "not beside or on it".into()
+                }
+            })
+        };
+        for c in &cols {
+            if c.2 >= 2 {
+                super::stat_bump(&mut dx.crew.job(), "columnsLeft", &wk, c.2 as f64);
+            }
+        }
+        for c in &cols {
+            if c.2 < 2 {
+                continue;
+            }
+            let k = {
+                let mut ds = dx.crew.ds();
+                ds.left_log += 1.0;
+                ds.left_log
+            };
+            if k > 120.0 {
+                continue;
+            }
+            let tr4: Vec<String> = mv.trace.iter().rev().take(4).rev().cloned().collect();
+            let opt = |v: Option<usize>| v.map_or("null".to_string(), |x| x.to_string());
+            dx.say(&format!(
+                "[temps] {name} leaves a column of {} at {},{} (top {}, placed in step {} {} s ago) as {label} begins, standing at {},{},{}; walkBack {}{} unpillar {}{}; last moves {}",
+                c.2,
+                c.0 .0,
+                c.0 .1,
+                c.1,
+                c.3,
+                js::num_str(c.4),
+                me.0,
+                me.1,
+                me.2,
+                opt(wb),
+                mv.walk_back_why.as_ref().map_or(String::new(), |w| format!(" ({w})")),
+                opt(up),
+                mv.unpillar_why.as_ref().map_or(String::new(), |w| format!(" ({w})")),
+                tr4.join(" | ")
+            ));
+        }
+    }
+    let t2 = dx.now();
+    let mut job = dx.crew.job();
+    if !left.is_empty() {
+        let now = job.ms();
+        job.offer_temps(now, true);
+    }
+    job.f.ledger.begin(&name, label);
+    time_add(&mut job, "walk", t2 - tr);
+    n
+}
+
+/// `leaving(job, name, bot, mv)`: a bot leaves the crew alive: its own blocks go as at a step's end. None: it does not apply.
+pub async fn leaving(dx: &Dx, mv: &mut Mover<DriveHooks>) -> Option<usize> {
+    let name = dx.name.clone();
+    {
+        let bot = dx.io.bot();
+        let job = dx.crew.job();
+        if !B::has_entity(&bot)
+            || B::ended(&bot)
+            || !(B::health(&bot) > 0.0)
+            || !job.f.ledger.of(&name).iter().any(|e| e.orphan.is_none())
+        {
+            return None;
+        }
+    }
+    let never = Tok::of(&Default::default());
+    let cancel = dx.within(&never, super::LEAVE_MS);
+    let mut n = release(dx, mv, &cancel, None, "leave").await;
+    let f = B::feet(&dx.io.bot());
+    let under = entry(dx, (f.0, f.1 - 1, f.2));
+    if under.is_some_and(|u| *u.by == *name) && !dx.is(&cancel) {
+        let cells: std::collections::HashSet<Cell> =
+            dx.crew.job().f.ledger.map.keys().copied().collect();
+        let mut g = Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
+            !cells.contains(&(x, y - 1, z))
+                && js::hypot2(f64::from(x - f.0), f64::from(z - f.2)) <= 6.0
+        });
+        let r = mv
+            .goto(
+                [f.0, f.1, f.2],
+                GotoOpts {
+                    goal: Some(&mut *g),
+                    cancel: cancel.c.clone(),
+                    max_nodes: 2000.0,
+                    tries: 1,
+                    ..GotoOpts::default()
+                },
+            )
+            .await;
+        if r.ok {
+            let me = B::feet(&dx.io.bot());
+            let eye = eye(dx);
+            let cells: Vec<Cell> = {
+                let job = dx.crew.job();
+                let mut l: Vec<(Cell, i32)> = job
+                    .f
+                    .ledger
+                    .of(&name)
+                    .iter()
+                    .filter(|q| {
+                        q.orphan.is_none()
+                            && q.state != State::Pending
+                            && &*q.how != "seal"
+                            && &*q.how != "fill"
+                    })
+                    .map(|e| (e.c, e.c.1))
+                    .collect();
+                l.sort_by(|a, b| b.1.cmp(&a.1));
+                l.into_iter().map(|x| x.0).collect()
+            };
+            let rch = reach(dx);
+            for c in cells {
+                if dx.is(&cancel) {
+                    break;
+                }
+                if box_dist(eye, c) > rch
+                    || (c.0 == me.0 && c.2 == me.2 && c.1 == me.1 - 1)
+                    || under_crew(dx, c)
+                    || holds_fluid_now(dx, c)
+                    || !clickable_now(dx, c, me)
+                {
+                    continue;
+                }
+                if mv.dig([c.0, c.1, c.2], DigTool::Auto).await {
+                    let mut job = dx.crew.job();
+                    job.drop_temp(c);
+                    job.inc("untemp");
+                    n += 1;
+                } else {
+                    ledger_fail(dx, c, "the dig failed");
+                }
+            }
+        }
+    }
+    stat_add(&mut dx.crew.job(), "leaveRelease", n as f64);
+    Some(n)
+}
+
+/// `backOntoTall(job, name, bot, mv, cancel)`: back onto the top of a column of its own taller than the landing takes back, and down it.
+/// None when there is no such column.
+pub async fn back_onto_tall(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -> Option<usize> {
+    let name = dx.name.clone();
+    let f = B::feet(&dx.io.bot());
+    let best = {
+        let job = dx.crew.job();
+        let l = &job.f.ledger;
+        let mut tops: Vec<((i32, i32), Cell)> = Vec::new();
+        for e in l.of(&name) {
+            if &*e.how != "pillar"
+                || e.released.is_some()
+                || e.orphan.is_some()
+                || e.state == State::Pending
+            {
+                continue;
+            }
+            let ck = (e.c.0, e.c.2);
+            match tops.iter_mut().find(|t| t.0 == ck) {
+                Some(t) if e.c.1 > t.1 .1 => t.1 = e.c,
+                Some(_) => {}
+                None => tops.push((ck, e.c)),
+            }
+        }
+        let mut best: Option<(Cell, i32, i32)> = None;
+        for (_, t) in tops {
+            let d = (t.0 - f.0).abs() + (t.2 - f.2).abs();
+            if d == 0 || d > 3 || (t.1 + 1 - f.1).abs() > 1 {
+                continue;
+            }
+            let mut h = 0;
+            while h < 64 && l.get((t.0, t.1 - h, t.2)).is_some_and(|q| *q.by == *name) {
+                h += 1;
+            }
+            if f64::from(h) > LEAN_DEPTH && best.is_none_or(|b| d < b.1) {
+                best = Some((t, d, h));
+            }
+        }
+        best
+    };
+    let (t, _, h) = best?;
+    let to = [t.0, t.1 + 1, t.2];
+    let r = mv
+        .goto(
+            to,
+            GotoOpts {
+                cancel: cancel.c.clone(),
+                tries: 2,
+                max_nodes: 3000.0,
+                budget_ms: 1000.0,
+                ..GotoOpts::default()
+            },
+        )
+        .await;
+    super::stat_bump(&mut dx.crew.job(), "tallBack", "tried", 1.0);
+    let at = B::feet(&dx.io.bot());
+    if !r.ok || at.0 != to[0] || at.2 != to[2] {
+        dx.say(&format!(
+            "[temps] {name} could not get back onto its column of {h} at {},{} (top {}) from {},{},{}: {}",
+            t.0,
+            t.2,
+            t.1,
+            f.0,
+            f.1,
+            f.2,
+            r.why.clone().filter(|w| !w.is_empty()).unwrap_or_else(|| "not there".into())
+        ));
+        return Some(0);
+    }
+    super::stat_bump(&mut dx.crew.job(), "tallBack", "on", 1.0);
+    let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
+    Some(mv.unpillar(None, &mut never, &cancel.c, false).await)
+}
+
+/// `unscaffold(job, bot, mv)`: scaffolds whose block stands (or was parked) dug from here when their face is in sight.
+pub async fn unscaffold(dx: &Dx, mv: &mut Mover<DriveHooks>) -> usize {
+    let me = B::feet(&dx.io.bot());
+    let eye = eye(dx);
+    let rch = reach(dx);
+    let mut n = 0;
+    let list: Vec<Cell> = dx
+        .crew
+        .job()
+        .f
+        .ledger
+        .list(|q| &*q.how == "scaffold" && q.released.is_some())
+        .iter()
+        .map(|e| e.c)
+        .collect();
+    for c in list {
+        check_seen(dx, c);
+        let Some(e) = entry(dx, c) else { continue };
+        if e.state == State::Pending || box_dist(eye, c) > rch {
+            continue;
+        }
+        if me.0 == c.0 && me.2 == c.2 && me.1 == c.1 + 1 {
+            continue;
+        }
+        if crew_route(dx, c) {
+            ledger_fail(dx, c, "scaffold: a crew member on it");
+            continue;
+        }
+        if holds_fluid_now(dx, c) {
+            ledger_fail(dx, c, "holds a fluid back");
+            continue;
+        }
+        if !clickable_now(dx, c, me) {
+            continue;
+        }
+        if mv.dig([c.0, c.1, c.2], DigTool::Auto).await {
+            let mut job = dx.crew.job();
+            job.drop_temp(c);
+            let k = e.k();
+            job.scaffolds.remove(&k);
+            if let Some(t) = job.task(&k) {
+                let (after, kind) = {
+                    let g = t.get();
+                    (g.after, g.kind)
+                };
+                if let Some(a) = after {
+                    job.set_kind(&t, a);
+                    t.get().after = None;
+                } else if matches!(kind, Kind::Clear | Kind::Untemp) {
+                    job.del_task(&k);
+                }
+            }
+            job.inc("untemp");
+            n += 1;
+        } else {
+            ledger_fail(dx, c, "scaffold: the dig failed");
+        }
+    }
+    n
+}
+
+/// `toTerrain(job, name, bot, mv, tk)`: a temporary block that holds a fluid back at the end becomes the box's own rubble.
+pub async fn to_terrain(dx: &Dx, mv: &mut Mover<DriveHooks>, tk: &Task) -> (bool, Option<String>) {
+    let only = dx.crew.temp_only.clone();
+    let item = {
+        let bot = dx.io.bot();
+        RUBBLE
+            .iter()
+            .find(|n| {
+                !only.iter().any(|o| o == *n) && !dx.crew.builds_with(n) && B::carries(&bot, n)
+            })
+            .map(|s| s.to_string())
+    };
+    let Some(item) = item else {
+        return (false, Some("to terrain: no rubble in the pack".into()));
+    };
+    let c = (tk.x, tk.y, tk.z);
+    let h = B::seen(&dx.io.bot(), c);
+    let converted = |dx: &Dx| {
+        let mut job = dx.crew.job();
+        job.drop_temp(c);
+        stat_add(&mut job, "converted", 1.0);
+        drop(job);
+        dx.crew.ds().ledger_converted += 1.0;
+    };
+    match &h {
+        None => {
+            dx.crew.job().drop_temp(c);
+            return (true, None);
+        }
+        Some(h) if S::is_air(&h.name) => {
+            dx.crew.job().drop_temp(c);
+            return (true, None);
+        }
+        _ => {}
+    }
+    if under_crew(dx, c) {
+        return (false, Some("skipped".into()));
+    }
+    if h.as_ref().is_some_and(|h| h.name == item) {
+        converted(dx);
+        return (true, None);
+    }
+    let me = B::feet(&dx.io.bot());
+    let want = St::new(&item, Vec::new());
+    let way0 = |dx: &Dx| {
+        let bot = dx.io.bot();
+        let mut over = std::collections::HashMap::new();
+        over.insert(c, Some(place::air()));
+        let w = place::BotWorld::with_over(Bw(bot_world(&bot)), &bot.kit.reg, over);
+        place::ways(
+            &w,
+            [c.0, c.1, c.2],
+            &want,
+            &item,
+            &[place::Station::at([me.0, me.1, me.2])],
+            &place::WaysOpts::default(),
+        )
+        .into_iter()
+        .next()
+    };
+    if way0(dx).is_none() {
+        return (
+            false,
+            Some("to terrain: no face to put the rubble against".into()),
+        );
+    }
+    if !mv.dig([c.0, c.1, c.2], DigTool::Auto).await {
+        return (false, Some("to terrain: the dig failed".into()));
+    }
+    let way = {
+        let bot = dx.io.bot();
+        let w = place::BotWorld::new(Bw(bot_world(&bot)), &bot.kit.reg);
+        place::ways(
+            &w,
+            [c.0, c.1, c.2],
+            &want,
+            &item,
+            &[place::Station::at([me.0, me.1, me.2])],
+            &place::WaysOpts::default(),
+        )
+        .into_iter()
+        .next()
+    }
+    .or_else(|| way0(dx));
+    if !mv.hold(&item).await {
+        return (false, Some("to terrain: could not hold the rubble".into()));
+    }
+    if let Some(w) = &way {
+        click(mv, w).await;
+    }
+    for _ in 0..10 {
+        if B::seen(&dx.io.bot(), c).is_some_and(|q| q.name == item) {
+            break;
+        }
+        dx.sleep(50.0, "other: drive sleep").await;
+    }
+    let q = B::seen(&dx.io.bot(), c);
+    if !q.as_ref().is_some_and(|q| q.name == item) {
+        return (
+            false,
+            Some(format!(
+                "to terrain: the rubble did not go in ({})",
+                q.map_or("?".into(), |q| q.name)
+            )),
+        );
+    }
+    converted(dx);
+    (true, None)
+}
+
+/// `fixture(job, name, c, item)`: the crew's spawn bed or respawn anchor, a temporary block whose step is the whole build.
+pub fn fixture(dx: &Dx, c: Cell, item: &str) {
+    let mut job = dx.crew.job();
+    job.add_temp(c, "fixture", &dx.name, Some(item));
+    job.f.ledger.observe(c, item);
+}
+
+/// `adoptWorkTemps(job, name, bot, box)`: the work layer's blocks of this bot around the pit's box become released entries of the build's
+/// ledger. `reg`: (cell, kind) of the work layer's list for this bot in its dimension within the margin; `remove` takes one out of it.
+pub fn adopt_work_temps(dx: &Dx, reg: Vec<(Cell, String)>, remove: &mut dyn FnMut(Cell)) -> usize {
+    let mut n = 0;
+    for (c, kind) in reg {
+        let h = B::seen(&dx.io.bot(), c);
+        remove(c);
+        let Some(h) = h else { continue };
+        if S::is_air(&h.name) || pure::fluid(Some(&h)) {
+            continue;
+        }
+        let mut job = dx.crew.job();
+        let how = if kind == "bridge" { "bridge" } else { "pillar" };
+        job.f.ledger.intend(c, &h.name, how, &dx.name);
+        job.f.ledger.observe(c, &h.name);
+        let now = job.f.ledger.now();
+        let mut rel = false;
+        if let Some(e) = job.f.ledger.map.get_mut(&c) {
+            if e.released.is_none() {
+                e.released = Some(crate::build::ledger::Mark {
+                    at: now,
+                    why: "left by the pit".into(),
+                });
+                rel = true;
+            }
+        }
+        if rel {
+            job.f.ledger.n.released += 1.0;
+        }
+        n += 1;
+    }
+    if n > 0 {
+        dx.say(&format!(
+            "{}: {n} blocks of the pit's movement still standing are the build's to take away now",
+            dx.name
+        ));
+        let mut job = dx.crew.job();
+        let now = job.ms();
+        job.offer_temps(now, true);
+    }
+    n
+}

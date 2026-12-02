@@ -256,6 +256,8 @@ pub struct Mover<H: MoverHooks> {
     lean_from: Option<[i32; 3]>,
     pub walk_back_why: Option<String>,
     pub unpillar_why: Option<String>,
+    /// a copy of the trace for a reader outside the mover's task (build/drive.rs: the pump's death and stall reports)
+    pub trace_sink: Option<Arc<std::sync::Mutex<VecDeque<String>>>>,
     behind_log: u32,
     no_start_log: u32,
     diag_at: f64,
@@ -352,6 +354,7 @@ impl<H: MoverHooks> Mover<H> {
             lean_from: None,
             walk_back_why: None,
             unpillar_why: None,
+            trace_sink: None,
             behind_log: 0,
             no_start_log: 0,
             diag_at: 0.0,
@@ -727,6 +730,16 @@ impl<H: MoverHooks> Mover<H> {
         if self.trace.len() > 14 {
             self.trace.pop_front();
         }
+        if let Some(s) = &self.trace_sink {
+            *s.lock().unwrap_or_else(|e| e.into_inner()) = self.trace.clone();
+        }
+    }
+
+    /// The temporary blocks this mover placed, replaced as a whole (drive.js: `m.mine = mv.mine` shares one Map between two movers,
+    /// `mv.mine.clear()` at a death).
+    pub fn set_mine(&mut self, m: HashMap<Cell, String>) {
+        self.mine_set = m.keys().copied().collect();
+        self.mine = m;
     }
 
     // ---- inputs ------------------------------------------------------------------------------------------------------------------------
