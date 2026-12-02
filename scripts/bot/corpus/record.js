@@ -15,7 +15,10 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 
-const FORMAT = 6;                             // 6: the work layer's scripts as commands (layer `work`: script, maintain; opts: the sites, the policy), the job's
+const FORMAT = 7;                             // 7: the reflexes (work/bot/reflex.js): their timers when they fire (`timer` kind sleep with `rx`, also the timers of
+                                              // src/skills/inputs.js they await), what they report (`fact` reflex: onEvent's name and detail) and the rules that switch them
+                                              // off (`bot` __builderOwns, __noReflexUntil); the operator's journey as a `work` command;
+                                              // 6: the work layer's scripts as commands (layer `work`: script, maintain; opts: the sites, the policy), the job's
                                               // hold-back of materials (`bot` __reserve, a Map as an object) and the walkers' event-loop turns (`timer` kind turn);
                                               // 5: the layers above the action layer as commands (layer `nav`: go, sweep, shelter, walk3, route, drive; layer `expert`: the
                                               // learned policies' decisions), the temporary-block registry's changes in every connection file (`temps`), the work layer's
@@ -37,6 +40,8 @@ const { AsyncLocalStorage } = require('async_hooks');
 /** FORMAT 4: the innermost recorded command of the same connection whose async context an input, a frame, a timer or an out packet runs in (field `c`, its
  *  cmd id; absent: reflexes, the crew's own calls, the service, net housekeeping, or another bot's command). */
 const CMD = new AsyncLocalStorage();
+/** FORMAT 7: the connection of the bot whose reflex fired, entered by the `__preempt` hook in the reflex watcher's synchronous run (its timers' file). */
+const RX = new AsyncLocalStorage();
 const cmdOf = (conn) => { const x = CMD.getStore(); return x && x.conn === conn ? `"c":${x.id},` : ''; };
 function enc(v, b, depth = 0, seen = null) {
     switch (typeof v) {
@@ -356,6 +361,14 @@ function hookTimers() {
             const k = x.conn, id = x.id;
             return st.call(this, function corpusSleep(...b) { if (!k.sink.closed) k.ev('timer', `{"e":"timer","t":${now()},"k":${k.k},"c":${id},"kind":"sleep","ms":${enc(ms)}}`); return fn.apply(this, b); }, ms, ...a);
         }
+        // FORMAT 7: a wait of a reflex (reflex.js `sleep`, and inputs.js `tick` / `sleep` it awaits): when it fires, in the reflex's bot's file. The reflexes
+        // run outside any command (no `c`); which bot: the async context the `__preempt` hook entered when the reflex fired (RX)
+        const rx = typeof fn === 'function' && !x ? RX.getStore() : null;
+        if (rx) {
+            const by = reflexArm();
+            const k = by && rx.conn;
+            if (k && !k.sink.closed) return st.call(this, function corpusReflexTimer(...b) { if (!k.sink.closed) k.ev('timer', `{"e":"timer","t":${now()},"k":${k.k},"kind":"sleep","rx":1,"by":"${by}","ms":${enc(ms)}}`); return fn.apply(this, b); }, ms, ...a);
+        }
         return st.call(this, fn, ms, ...a);
     };
     // FORMAT 6: the walkers' event-loop turns (`await setImmediate`: a sliced search's slice boundaries): when each fires, in the walker's file. Between two
@@ -376,6 +389,17 @@ function hookTimers() {
         if (typeof fn === 'function' && ms === 350 && S.digConn && /swingArm/.test(Function.prototype.toString.call(fn))) return si.call(this, mark(fn, 'swing', S.digConn), ms, ...a);
         return si.call(this, fn, ms, ...a);
     };
+}
+/** FORMAT 7: which reflex code arms a timer: 'reflex' (work/bot/reflex.js), 'inputs' (src/skills/inputs.js called from a reflex), else null. From the call stack
+ *  (with V8's async frames: an inputs.js wait awaited by a reflex names reflex.js further down). */
+const REFLEX_JS = /[/\\]src[/\\]work[/\\]bot[/\\]reflex\.js:/, INPUTS_JS = /[/\\]src[/\\]skills[/\\]inputs\.js:/;
+function reflexArm() {
+    const st = new Error().stack || '';
+    if (!REFLEX_JS.test(st)) return null;
+    // the timer's own arming code must be the reflex's `sleep` or an inputs.js wait it awaits; a timer some helper arms on its own behalf (mineflayer's equip:
+    // a 500 ms window timeout the reflex never waits for) is not the reflex's
+    const first = st.split('\n').slice(2).find((l) => /\.js:\d+/.test(l) && !/record\.js:/.test(l)) || '';
+    return INPUTS_JS.test(first) ? 'inputs' : REFLEX_JS.test(first) ? 'reflex' : null;
 }
 /** src/skills/body.js: each frame after it was applied, with the held item it read (before Q / F changed it) and the crosshair hits it computed. */
 function hookBody(Body) {
@@ -463,6 +487,22 @@ function wrapService(WorkService) {
             return p;
         } });
     }
+    // FORMAT 7: the operator's journey (commands.js `_journey(rec, cancel, args)`) as a command of layer `work` in its bot's file (`opts`: the sites route.js reads)
+    const jr = WorkService.prototype._journey;
+    if (typeof jr === 'function') {
+        let svcNow = null;
+        const w = wrapLayer('work', 'journey', jr, (a) => a[0] && a[0].bot, -1, (a) => a[2], () => ({ sites: sitesOf(svcNow && svcNow.sites) }));
+        WorkService.prototype._journey = function corpusJourney(...a) { svcNow = this; return w.apply(this, a); };
+    }
+    // FORMAT 7: what a reflex reports (bots.js `_reflexEvent(rec, name, detail)`), in its bot's file, no command
+    const re = WorkService.prototype._reflexEvent;
+    if (typeof re === 'function') {
+        WorkService.prototype._reflexEvent = function corpusReflex(rec, name, d) {
+            const k = rec && connOf(rec.bot);
+            if (k && !k.sink.closed) { try { k.ev('fact', `{"e":"fact","t":${now()},"k":"reflex","v":${encCap({ n: name, d })}}`); } catch (_) { /* never stop the reflex */ } }
+            return re.apply(this, arguments);
+        };
+    }
 }
 
 // ---- FORMAT 5: the walkers and the experts (docs/proposed/bot-rust/nav-experts.md). What a replay of nav's `go` needs besides the inbound stream: the
@@ -497,7 +537,7 @@ function hookTemps(Temps) {
     P.load = function corpusTempsLoad() { const id = idOf(this), r = load.apply(this, arguments); allConns((c) => c.ev('temps', tempsSnap(id, this))); return r; };
 }
 
-const BOT_RULES = ['__avoidFloor', '__keep', '__noCollect', '__maxDrop', '__noVines', '__mineBox', '__preempt', '__reserve'];
+const BOT_RULES = ['__avoidFloor', '__keep', '__noCollect', '__maxDrop', '__noVines', '__mineBox', '__preempt', '__reserve', '__builderOwns', '__noReflexUntil'];
 /** The work layer's per-bot rules: every assignment (`bot` event; a function as {fn: id}); the structure's cells (`__keep`) answer once per cell and function (`fact` keep). */
 function hookBotRules(bot) {
     for (const name of BOT_RULES) {
@@ -518,6 +558,7 @@ function hookBotRules(bot) {
             }
             cur = v;
             const k = connOf(bot);
+            if (name === '__preempt' && v === true && k) RX.enterWith({ conn: k });          // FORMAT 7: the reflex about to start runs in this bot's context
             if (k && !k.sink.closed) { try { k.ev('bot', `{"e":"bot","t":${now()},"k":${k.k},${cmdOf(k)}"n":"${name}","v":${encCap(rec === undefined ? null : rec)}}`); } catch (_) { /* never stop the bot */ } }
         } });
     }

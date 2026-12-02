@@ -115,7 +115,7 @@ pub async fn walk_to(
     strict: bool,
 ) -> Option<Json> {
     let h = env.here();
-    let d = (f64::from(chest[0] - h[0])).hypot(f64::from(chest[2] - h[2]));
+    let d = aipcore::jsmath::hypot2(f64::from(chest[0] - h[0]), f64::from(chest[2] - h[2]));
     if env.nav_on() && (d > 6.0 || (chest[1] - h[1]).abs() > 3) {
         let t = Target {
             x: chest[0],

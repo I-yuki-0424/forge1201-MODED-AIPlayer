@@ -1496,6 +1496,124 @@ impl<M: Clone> Ledger<M> {
     }
 }
 
+/// The worker's view of the ledger (work/bot/worker.rs `Ledger`, the calls worker.js makes). Region ids travel as JSON strings, positions
+/// as `[x, z]`; a unit's `data` is the JS unit object `{unit, layer, row}`; `fail`'s undefined (bot-side, or not this bot's unit) is the
+/// default `FailInfo` (nothing parked, nothing held), as worker.js reads `fi && fi.parked` / `fi && fi.held`.
+impl<M: Clone + Send> crate::work::bot::worker::Ledger for Ledger<M> {
+    fn join(&mut self, id: &str) {
+        Ledger::join(self, id)
+    }
+    fn leave(&mut self, id: &str, now: f64) {
+        Ledger::leave(self, id, now)
+    }
+    fn heartbeat(&mut self, id: &str, now: f64) {
+        Ledger::heartbeat(self, id, now)
+    }
+    fn lease_ms(&self) -> f64 {
+        self.lease_ms
+    }
+    fn claim(
+        &mut self,
+        id: &str,
+        pos: [f64; 2],
+        now: f64,
+        batch: usize,
+    ) -> Option<crate::work::bot::worker::Claim> {
+        let c = Ledger::claim(
+            self,
+            id,
+            Pos {
+                x: pos[0],
+                z: pos[1],
+            },
+            now,
+            batch as f64,
+        )?;
+        Some(crate::work::bot::worker::Claim {
+            region: Json::Str(c.region.clone()),
+            role: s(c.role()),
+            units: c
+                .units
+                .iter()
+                .map(|u| crate::work::bot::worker::Unit {
+                    unit: u.unit as i64,
+                    data: obj(vec![
+                        ("unit", num(u.unit)),
+                        ("layer", num(u.layer)),
+                        ("row", num(u.row)),
+                    ]),
+                })
+                .collect(),
+        })
+    }
+    fn gate(&self) -> bool {
+        self.gate
+    }
+    fn need_check(&mut self, id: &str, now: f64) -> Option<crate::work::bot::worker::Check> {
+        let c = Ledger::need_check(self, id, now)?;
+        Some(crate::work::bot::worker::Check {
+            region: Json::Str(c.region),
+            layer: c.layer as i64,
+        })
+    }
+    fn check_done(&mut self, id: &str, region: &Json, layer: i64, now: f64, ok: bool) {
+        if let (Some(r), Ok(l)) = (region.str(), usize::try_from(layer)) {
+            Ledger::check_done(self, id, r, l, now, ok);
+        }
+    }
+    fn finished(&self) -> bool {
+        Ledger::finished(self)
+    }
+    fn leased(&self) -> usize {
+        self.progress().leased as usize
+    }
+    fn check_busy(&self, now: f64) -> bool {
+        Ledger::check_busy(self, now)
+    }
+    fn take_in_way(&mut self, id: &str, now: f64) -> Option<Json> {
+        let w = Ledger::take_in_way(self, id, now)?;
+        Some(obj(vec![
+            ("at", Json::Num(w.at)),
+            ("by", s(&w.by)),
+            ("cell", w.cell),
+        ]))
+    }
+    fn release(&mut self, id: &str, region: &Json, unit: i64, now: f64, hold_ms: f64) {
+        if let (Some(r), Ok(u)) = (region.str(), usize::try_from(unit)) {
+            Ledger::release(self, id, r, u, now, hold_ms);
+        }
+    }
+    fn done(&mut self, id: &str, region: &Json, unit: i64, now: f64) {
+        if let (Some(r), Ok(u)) = (region.str(), usize::try_from(unit)) {
+            Ledger::done(self, id, r, u, now);
+        }
+    }
+    fn fail(
+        &mut self,
+        id: &str,
+        region: &Json,
+        unit: i64,
+        reason: &str,
+        now: f64,
+        detail: &Json,
+    ) -> crate::work::bot::worker::FailInfo {
+        let (Some(r), Ok(u)) = (region.str(), usize::try_from(unit)) else {
+            return Default::default();
+        };
+        match Ledger::fail(self, id, r, u, reason, now, detail) {
+            None => Default::default(),
+            Some(f) => crate::work::bot::worker::FailInfo {
+                parked: f.parked,
+                held: f.held == Some(true),
+                why: f.why.map_or(Json::Null, s),
+            },
+        }
+    }
+    fn forfeit(&mut self, id: &str, now: f64) -> bool {
+        Ledger::forfeit(self, id, now, 600000.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! The Ledger cases of tests/test_work_pure.js, test_work_gate_pure.js, test_work_posts_pure.js and the ledger part of
@@ -1945,5 +2063,34 @@ mod tests {
             "stuck",
             &j(r#"{"unmet":[null,{"need":"no_player_on_it"}]}"#)
         ));
+    }
+
+    #[test]
+    fn the_worker_trait_drives_the_same_ledger() {
+        use crate::work::bot::worker::Ledger as W;
+        let mut l = mk(Opts {
+            gate: true,
+            hold_ms: 2000.0,
+            ..Opts::default()
+        });
+        add(&mut l, "r", 3.0, 2, 1);
+        let w: &mut dyn W = &mut l;
+        let c = w.claim("A", [0.0, 4.0], 0.0, 1).unwrap();
+        assert_eq!((c.region.str(), c.role.str()), (Some("r"), Some("owner")));
+        assert_eq!(c.units[0].data.get("layer").num(), Some(0.0));
+        assert_eq!(w.leased(), 1);
+        let f = w.fail("A", &c.region, 0, "stuck", 1.0, NO);
+        assert!(!f.parked && f.held);
+        let f = w.fail("A", &c.region, 0, "died", 1.0, NO);
+        assert_eq!(f, Default::default(), "the JS undefined");
+        let c = w.claim("A", [0.0, 4.0], 3000.0, 1).unwrap();
+        w.done("A", &c.region, c.units[0].unit, 3001.0);
+        let ck = w.need_check("B", 3002.0).unwrap();
+        assert_eq!(ck.layer, 0);
+        w.check_done("B", &ck.region, ck.layer, 3003.0, true);
+        let c = w.claim("A", [0.0, 4.0], 3004.0, 1).unwrap();
+        assert_eq!(c.units[0].unit, 1);
+        assert!(w.forfeit("A", 3005.0));
+        assert!(!w.finished());
     }
 }

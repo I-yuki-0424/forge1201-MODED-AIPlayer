@@ -2,6 +2,7 @@
 
 pub mod blueprint;
 pub mod crew;
+pub mod gather;
 pub mod layout;
 pub mod litematic;
 pub mod orient;

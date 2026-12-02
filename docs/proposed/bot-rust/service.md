@@ -234,3 +234,19 @@ in trash, torches + pearls in any, nothing left). Logs: /mnt/data/forgeaip-play/
   grading: either the tests read the world from RCON / `await svc.blockAt` (a change of the tests) or the mirror gets a block-update stream of
   watched areas (a protocol addition). Asked below.
 - Console deployment (a sibling `aipbot` container per world, section 4) is the orchestrator's.
+
+## 11. Work bot part 3 (2026-12-02, work-bot.md section 8)
+
+- **RCON in the host**: `aipbot serve ... --rcon host:port`; the password only from the environment (`AIPBOT_RCON_PASSWORD`, else
+  `RCON_PASSWORD`), never an argument. remote.js passes `--rcon` when the service has RCON (its own options, or the harness's
+  `RCON_HOST` / `RCON_PORT` / `RCON_PASSWORD` when the harness injected its shared client), the password in the child's environment only.
+  `aipbot sim serve` points the host's client at the simulated server's RCON. One connection on its own thread (`rcon_link.rs`); a bot's
+  task waits for the reply tick by tick. **Closed forms only** (`rcon_link::allowed`): `tp <bot> <x> <y> <z>`, rejoin's
+  `execute in <dim> if block … minecraft:air if block … minecraft:air run tp …`, the server jump's `execute in <dim> run tp …`,
+  `clear <bot> <item>[{Damage:N}] <n>`, `data get entity <bot> SpawnX|SpawnY|SpawnZ`; names, items and numbers checked; anything else is
+  refused before it reaches the server. `status().rcon` is true with it. The host listens on nothing new.
+- **Events**: `moved {name, m}` (a server move the work env made: lift, back, goBack, rejoin); remote.js calls `_moved` (the harness's
+  counter) and notes it as bots.js does. Reflex notes (`<bot>: reflex fight …`, `… over; the work goes on`) and the view's `reflex`.
+- **Ported commands** (Kind::Op over the work env, argument checks as commands.js `_checkArgs`): `journey`, `move_to` with `dim`, `gather`,
+  `obtain`, `set_spawn`; still `not_ported`: `trades`, `trade`, `break_bedrock`, `bridge`, `come`, `expert_*`, `say`, `teleport`, and the
+  jobs.

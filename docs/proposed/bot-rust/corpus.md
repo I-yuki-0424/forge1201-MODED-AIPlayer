@@ -28,7 +28,7 @@ tick, and the commands' arguments and results; Math.random returns the same valu
 
 ## 2. The file
 
-`FORMAT = 5` (history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
+`FORMAT = 7` (sections 2.4, 2.5; history: 1 = the first recording, which wrote negative zero as `0`; 2 writes it as `{"$f": "-0"}`, which L1 needs: 8 474 outbound packets of
 the FORMAT 1 runs differed from the Rust encoder only by the sign of a zero; 3 = 2 plus the body's input events, section 2.1; 4 = 3 plus read boundaries
 and command attribution, section 2.2; 5 = 4 plus the walkers and the experts, section 2.3. The reader reads all five; every field and event a format adds is optional, older files read as before). A file is a chain of gzip members (RFC 1952). Each member has FLG.FEXTRA with one subfield `AB` (SI1 = 0x41, SI2 = 0x42, LEN = 4) holding the
 member's total size in bytes (u32 LE), so a reader steps from member to member without inflating to find the end (BGZF's idea; `zcat` reads the file as one
@@ -144,6 +144,22 @@ The L2/L4 replays treat a `sleep` timer as no body input. Recorded 2026-12-02 04
 Readers: `rec::corpus::FORMAT` = 6; rec::follow forks on layer `work` too; act L2, rec::follow and nav L4 treat `timer` kind `turn` as no body input; nav L4's
 prescan treats a walk inside a `work` command as top-level. Recorded 2026-12-02 on test world 7 (commit 20db7e8a's recorder, without the `turn` markers):
 corpus-1202-0638-tags (2/2), corpus-1202-*-place_c (`README.txt`).
+
+### 2.5 FORMAT 7: the reflexes, the operator's journey (work bot part 3, docs/proposed/bot-rust/work-bot.md section 8)
+
+What a replay of the reflex watcher (work/bot/reflex.js) needs besides FORMAT 6: when its own waits end, what it reported, the rules that switch it
+off; and the operator's `journey` as a command (record.js `hookTimers`, `wrapService`, `BOT_RULES`):
+
+| `e` | Fields | Written when |
+| :-- | :-- | :-- |
+| `timer` kind `sleep` with `rx: 1` | `by` (`reflex`: reflex.js `sleep`; `inputs`: a src/skills/inputs.js wait the reflex awaits), `ms`; no `c` | a timer armed by the reflex's own waiting code fires (the arming frame is reflex.js or inputs.js; a helper's own timer, e.g. mineflayer equip's 500 ms, is not one). The bot: the async context the `__preempt` hook entered when the reflex fired |
+| `fact` k `reflex` | `v` {n: onEvent's name (`reflex`, `reflex_end`, `reflex_placed`), d: its detail}; no `c` | bots.js `_reflexEvent` |
+| `bot` `__builderOwns`, `__noReflexUntil` | as section 2.3 | a structure builder takes / gives back a bot's fall and breath rules; service/force.js's forced fall |
+| `cmd` / `res` layer `work` name `journey` | `args` the journey's arguments, `opts` {sites} | commands.js `_journey` |
+
+All are info for older readers (`timer` sleep is no body input, `fact` and `bot` without `c` are info-only). Readers: `rec::corpus::FORMAT` = 7.
+Recorded 2026-12-02 on test world 5 and 6 (the branch's recorder, `corpus-pending/work3`): corpus-1202-1033-move_b (1/1; 14 reflex falls),
+corpus-1202-1104-move_a (2/4 as the seed's history; 11 fights, 3 breaths, 4 journeys).
 
 ### Order and timing notes for the replayers
 
