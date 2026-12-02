@@ -790,11 +790,22 @@ impl Service {
         let ported = crate::skills::COMMANDS.contains(&command)
             || command == "stop"
             || OPS.contains(&command);
-        if !ported || (command == "move_to" && args.has("dim")) {
+        if !ported {
             return Err(Error::new(
                 "not_ported",
                 format!("command {command} is not ported to BOT_RUNTIME=rust (the work layer: src/work/service/commands.js)"),
             ));
+        }
+        if command == "journey" {
+            crate::work::bot::journey::check_args(&args).map_err(Error::invalid)?;
+        }
+        if command == "move_to" && !args.get("dim").absent() {
+            let ok = crate::work::world::dimensions::is_dim(args.get("dim").str());
+            if !ok {
+                return Err(Error::invalid(
+                    "dim: overworld, nether, end, or a dimension id such as twilightforest:twilight_forest",
+                ));
+            }
         }
         let (args, via) = self.link(command, args)?;
         let raw = {
@@ -853,12 +864,22 @@ impl Service {
                 "deposit" | "withdraw" => ["x", "y", "z"]
                     .iter()
                     .all(|k| args.get(k).num().is_some_and(|v| v.fract() == 0.0)),
-                "build_bridge" | "surface" => true,
+                "build_bridge" | "surface" | "journey" => true,
                 _ => false,
             };
             let skills_cmd = crate::skills::COMMANDS.contains(&command);
+            // the operator's `dim` of move_to is the work env's (commands.js: another dimension -> journey, the same one -> dropped)
+            let checked = if command == "move_to" && !args.get("dim").absent() {
+                j::o(vec![
+                    ("x", args.get("x").clone()),
+                    ("y", args.get("y").clone()),
+                    ("z", args.get("z").clone()),
+                ])
+            } else {
+                args.clone()
+            };
             if let Some(f) = skills_cmd
-                .then(|| crate::skills::validate_args(command, &args).err())
+                .then(|| crate::skills::validate_args(command, &checked).err())
                 .flatten()
             {
                 let why = f

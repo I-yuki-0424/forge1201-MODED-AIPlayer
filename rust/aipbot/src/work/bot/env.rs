@@ -1983,7 +1983,7 @@ fn removed_of(reply: &str) -> Option<i64> {
 }
 
 /// The reply text without ANSI colour codes (discard.js `reply.replace(/\x1b\[[0-9;]*m/g, '')`).
-fn strip_ansi(s: &str) -> String {
+pub(crate) fn strip_ansi(s: &str) -> String {
     let b: Vec<char> = s.chars().collect();
     let mut out = String::new();
     let mut i = 0;

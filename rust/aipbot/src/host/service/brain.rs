@@ -83,10 +83,56 @@ impl WorkCtx {
     }
 }
 
+/// The service's site registry as the work env reads it.
+fn op_sites(env: &BotEnv) -> crate::work::sites::Sites {
+    match &env.work.ws {
+        Some(ws) => {
+            let g = read(&ws.sites);
+            crate::work::sites::Sites {
+                map: g.map.clone(),
+                migrated: Vec::new(),
+                reach: g.reach,
+            }
+        }
+        None => crate::work::sites::Sites::new(&[]),
+    }
+}
+
 /// commands.js `_exec` for the operator commands the work env carries out ([`Kind::Op`]).
 pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
     match name {
+        // another dimension (the operator's `dim`): the same route as journey, through a tagged gate; never a server move
+        "move_to"
+            if args.get("dim").str().is_some_and(|d| {
+                crate::work::world::dimensions::canon(Some(d)) != Some(env.dimension())
+            }) =>
+        {
+            let a = j::o(vec![
+                ("x", args.get("x").clone()),
+                ("y", args.get("y").clone()),
+                ("z", args.get("z").clone()),
+                ("dim", args.get("dim").clone()),
+            ]);
+            let sites = op_sites(env);
+            crate::work::bot::journey::journey(env, &sites, &a).await
+        }
+        "journey" => {
+            let sites = op_sites(env);
+            crate::work::bot::journey::journey(env, &sites, args).await
+        }
         "move_to" => {
+            // the same dimension: `dim` is dropped (commands.js)
+            let plain;
+            let args = if args.get("dim").absent() {
+                args
+            } else {
+                plain = j::o(vec![
+                    ("x", args.get("x").clone()),
+                    ("y", args.get("y").clone()),
+                    ("z", args.get("z").clone()),
+                ]);
+                &plain
+            };
             let Some(t) = crate::work::bot::env::cell_of(args) else {
                 return crate::work::bot::env::out_json(
                     &env.execute("move_to", args, env.cancel.clone(), None).await,
@@ -194,7 +240,14 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
 pub const TRAVEL_FAR: f64 = 56.0;
 
 /// The operator commands [`run_op`] carries out (the rest of the work layer's commands are not ported yet).
-pub const OPS: [&str; 5] = ["move_to", "deposit", "withdraw", "build_bridge", "surface"];
+pub const OPS: [&str; 6] = [
+    "move_to",
+    "deposit",
+    "withdraw",
+    "build_bridge",
+    "surface",
+    "journey",
+];
 
 /// What a bot looks like from outside, refreshed every [`SNAP_MS`] by its brain.
 #[derive(Clone, Debug, Default)]

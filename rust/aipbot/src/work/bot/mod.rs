@@ -12,6 +12,7 @@ pub mod env;
 pub mod escape;
 pub mod force;
 pub mod janitor;
+pub mod journey;
 pub mod l4;
 pub mod l4_reflex;
 pub mod l4_work;

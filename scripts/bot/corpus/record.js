@@ -17,7 +17,7 @@ const zlib = require('zlib');
 
 const FORMAT = 7;                             // 7: the reflexes (work/bot/reflex.js): their timers when they fire (`timer` kind sleep with `rx`, also the timers of
                                               // src/skills/inputs.js they await), what they report (`fact` reflex: onEvent's name and detail) and the rules that switch them
-                                              // off (`bot` __builderOwns, __noReflexUntil);
+                                              // off (`bot` __builderOwns, __noReflexUntil); the operator's journey as a `work` command;
                                               // 6: the work layer's scripts as commands (layer `work`: script, maintain; opts: the sites, the policy), the job's
                                               // hold-back of materials (`bot` __reserve, a Map as an object) and the walkers' event-loop turns (`timer` kind turn);
                                               // 5: the layers above the action layer as commands (layer `nav`: go, sweep, shelter, walk3, route, drive; layer `expert`: the
@@ -481,6 +481,13 @@ function wrapService(WorkService) {
             done(p, null);
             return p;
         } });
+    }
+    // FORMAT 7: the operator's journey (commands.js `_journey(rec, cancel, args)`) as a command of layer `work` in its bot's file (`opts`: the sites route.js reads)
+    const jr = WorkService.prototype._journey;
+    if (typeof jr === 'function') {
+        let svcNow = null;
+        const w = wrapLayer('work', 'journey', jr, (a) => a[0] && a[0].bot, -1, (a) => a[2], () => ({ sites: sitesOf(svcNow && svcNow.sites) }));
+        WorkService.prototype._journey = function corpusJourney(...a) { svcNow = this; return w.apply(this, a); };
     }
     // FORMAT 7: what a reflex reports (bots.js `_reflexEvent(rec, name, detail)`), in its bot's file, no command
     const re = WorkService.prototype._reflexEvent;

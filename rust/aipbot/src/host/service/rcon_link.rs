@@ -4,7 +4,7 @@
 //! One thread owns the connection (connected on first use, again after an error); a command is handed over with a channel and its reply
 //! comes back on one, so a bot's task waits for it tick by tick without blocking the worker that drives the other bots. Only the command
 //! forms the work env writes are sent (closed validation: `tp <bot> <x> <y> <z>`, the `execute in <dim> if block ... run tp ...` of rejoin,
-//! `clear <bot> <item>[{Damage:N}] <n>`); anything else is refused before it reaches the server. The password comes from the environment
+//! the `execute in <dim> run tp ...` of the server jump, `clear <bot> <item>[{Damage:N}] <n>`); anything else is refused before it reaches the server. The password comes from the environment
 //! (`AIPBOT_RCON_PASSWORD`), never from the command line.
 
 use crate::rl::rcon::Rcon;
@@ -70,6 +70,10 @@ pub fn allowed(cmd: &str) -> bool {
                 && coord(x)
                 && int(y)
                 && coord(z)
+        }
+        // commands.js `_serverJump`: `<x>.5` as the JS writes it
+        ["execute", "in", d, "run", "tp", b, x, y, z] => {
+            dim_id(d) && bot_name(b) && coord(x) && int(y) && coord(z)
         }
         ["clear", b, it, n] => {
             let it_ok = match it.split_once('{') {
@@ -154,6 +158,7 @@ mod tests {
             "execute in minecraft:the_nether if block 1 70 2 minecraft:air if block 1 71 2 minecraft:air run tp Bd9a 1.5 70 2.5",
             "clear Pit1 minecraft:stone_pickaxe{Damage:130} 1",
             "clear Pit1 minecraft:cobblestone 64",
+            "execute in twilightforest:twilight_forest run tp Pit1 -3.5 70 12.5",
         ] {
             assert!(allowed(ok), "{ok}");
         }
