@@ -18,7 +18,7 @@ plug in later without rework.
 | Existing tests stay consistent (pure randomness excepted, e.g. flint from gravel) | the T26 tests and the simulated CI give the same verdicts with `BOT_RUNTIME=rust`; every ported module has a parity test against its JS original |
 | Memory per bot at most half of today's | RSS of the 8-bot iron farm (today 631 MB at 260 s) and of N idle bots, Rust host vs Node |
 | Tests 3x faster or more | wall time of `scripts/sim/ci.sh` and of the iron farm on the simulator, same seeds |
-| 50 bots on this server | 50 bots in one host on the simulator and on a test world, CPU and RSS recorded |
+| 50 bots on this server | **met**: 50 bots in one host on a real test world, two runs. After the view-distance fix (seed -7666191104526269987): joined in 15 s, idle 3 min 230 MB, 0.075 core; walking 10 min 247 MB peak (4.9 MB / bot), 0.23 core, 5 045 walks ok and 51 ended `stuck` (1 %); one pit job of all 50 bots, 24 x 24 x 3: 1 709 of 1 728 cells dug in 8 min (62 / 64 units); the server's tick 9.4 ms mean, the worst 30 s mean 19.8 ms (20 TPS held throughout). Before the fix (view 12, seed -1501374572409008891): walking 203 MB, 0.29 core, tick 11.2 ms mean (24.1 worst); idle 124 MB, 0.06 core; the pit 1 699 / 1 728 in 8.1 min, 137 MB. All 50 online throughout both | test world 4, Fabric 1.21.1, x1, MAX_PLAYERS 60, `scripts/t26/swarm.js BOTS=50 IDLE_MIN=3 WALK_MIN=10 PIT_MIN=8`; RSS from the host's own `metrics`, the tick from RCON `tick query` every 30 s |
 | Same input from a real Fabric server gives the same result in JS and Rust, without rerunning JS each time | the corpus (section 4): recorded once from the JS bot on a real server, replayed into Rust as often as needed |
 
 ## 1. Decisions
@@ -268,7 +268,7 @@ container (verdict):
 | **whole CI** | **127** | **131** | **43** | **33** | **32** | **3.9x** (129 vs 33) |
 | tests passed | 7/9 | 6/9 | 8/9 | 8/9 | 8/9 | |
 
-The small tests are bound by the container's start (about 3 s of node and the host); the Rust CI is bound by its slowest tests (move_a, place_c,
+After the view-distance fix (9.5) the Rust CI once more on 0072b436: 8/9 (the same verdicts), 33 s. The small tests are bound by the container's start (about 3 s of node and the host); the Rust CI is bound by its slowest tests (move_a, place_c,
 about 20 s). Verdicts: Rust 8/9 in every run (and in the first run on 1b250e1e, 33 s); place_c fails on both runtimes (the simulator builds ~120 of
 1 288 cells for this test, bot-rust/builder.md section 5); the JS's move_b 0/1 is the JS front end's known outcome on this seed (harness-clock.md
 section 3: 1/8 and 3/8 before), place_a 3/4 the known BrE0 flake. Logs: /mnt/data/forgeaip-play/t26/out/simci-1203-01*-sw-*, the history in
@@ -294,15 +294,46 @@ wrong cells).
 
 | Target | Result | Where / how |
 | :-- | :-- | :-- |
-| Existing tests stay consistent | **met**: the simulated CI Rust 8/9 in every run, the JS 7/9 and 6/9 (its misses are known JS front-end outcomes); the T26 suites in 9.5; every ported module has its parity level (9.2) | simulator on the plan seeds; real test worlds |
-| Memory per bot at most half | **met**: <<MEM8>> | test world 4, `scripts/t26/swarm.js`; 9.3 |
+| Existing tests stay consistent | **met, with two open differences**: the simulated CI Rust 8/9 in every run (the JS 7/9 and 6/9: its misses are known JS front-end outcomes); at the T26 standard (9.5), after two fixes the first pass found, the Rust equals the JS on the same seeds in move_a (12/12 = 12/12) and place_a (12/12 = 12/12), and passes tags 6/6 + 6/6, place_b 3/3 + 3/3, container_b 3/3, build_t 3/3 + 2/3 (the miss: the same on the JS); open: mine_b (a dirty bottom layer by water, 5/7 Rust runs pass, the JS 3/3 on the same seeds) and move_b (deep caves, 3/6; the JS 3/3 on shallower caves, 2/6 in its CI history); place_c fails in both | simulator on the plan seeds; real test worlds 1-3, Fabric 1.21.1 |
+| Memory per bot at most half | **met**: 8 bots on a real test world, the same script, one runtime after the other (after the view-distance fix, 9.5): the Rust host idle **41 MB (5.1 MB / bot)**, walking 46 MB peak (5.7 MB / bot), 0.012 / 0.036 core; the JS harness process (bots, service and the test) idle **276 MB (34.5 MB / bot)**, walking 323 MB peak (40.4 MB / bot), 0.064 / 0.273 core: about 1/7 of the memory and of the CPU (the Rust figure is the host process alone; the JS figure includes the test's own code, which shares the process with the bots; before the fix, with view 12: Rust 47 / 54 MB, JS 262 / 301 MB). The 8-bot iron farm (simulator): the host 195 / 199 MB against 602 / 691 MB JS containers (the JS's own record: 631 MB at 260 s) | test world 4, Fabric 1.21.1, x1, `scripts/t26/swarm.js BOTS=8 IDLE_MIN=3 WALK_MIN=3` (258 / 251 walks ok after the fix); 9.3 |
 | Tests 3x faster or more | **met**: the simulated CI 3.9x (129 -> 33 s; 7 of 9 tests 3x or more, tags 1.8x and place_a 2.2x are mostly the container's start); the iron farm 2.8x wall, 2.9x CPU | 9.3 |
 | 50 bots on this server | **met**: 50 bots in one host on a real test world: walking 10 min, 203 MB peak (4.1 MB / bot), 0.29 core, the server's tick 11.2 ms mean (the worst 30 s mean 24.1 ms: 20 TPS held); idle 124 MB (2.5 MB / bot), 0.06 core; one pit job of all 50 bots, 24 x 24 x 3: 1 699 of 1 728 cells dug in 8.1 min (62 / 64 units), 137 MB, 0.1 core, tick 6.6 ms mean | test world 4, Fabric 1.21.1, seed -1501374572409008891, x1, MAX_PLAYERS 60; 5 040 walks ok, 57 ended `stuck` (1.1 %), all 50 online throughout, joined in 12-17 s |
 | Same input, same result without rerunning JS | **met** by the corpus levels L1, L2, L4 (9.2), run by `scripts/bot/test.sh` in minutes | /mnt/data/forgeaip-play/corpus |
 
 ### 9.5 Verdicts at the T26 standard (Rust default) against the JS history
 
-<<T26>>
+`scripts/t26/suite.sh <test> 3` (three NEW random-seed worlds, test worlds 1-3 in parallel, Fabric 1.21.1, the profile's speed per test, the plan's
+arguments of `scripts/ci/plan.txt`, REPLAY=0, no test consoles), 2026-12-03 02:08-05:00 JST, the host at load 7-11 of 12 CPUs (not quiet: other
+long jobs of the VPS ran; nothing else of this project). Then the JS on the same three seeds where the Rust missed (`SEEDS=...`, an equal-box
+comparison as far as a seed fixes the world; move_b's cave depends on the join point, so its boxes differ), and the Rust again on those seeds
+after the two fixes the first pass found. The owner's scale: 100 % success, 90 % WIP, 80 % or below failure; each test's required rate.
+
+| Test (plan args) | Rust, first pass (view 12) | JS, the same seeds | Rust after the fixes, the same seeds | JS CI history (test world 9, fixed seed, 6-7 runs of 11-28) |
+| :-- | :-- | :-- | :-- | :-- |
+| move_a (DIST 500) | 5/12 (7 `unreachable` at 144-155 s) | **12/12** | **12/12** (153-216 s a walk; JS 164-215 s) | 14/24 trials, 0/6 runs |
+| move_b | 1/3 | 3/3 (other, shallower caves: the join point moves) | 2/3 (w3: a cave 127 deep, "the same step failed four times: walk") | 2/6 |
+| mine_b (DEPTH 8) | 2/3 | **3/3** | 2/3: the same seed fails again (w1, 2990772076139838949: one dirty bottom layer y 57 in a box with 18 water cells; the JS cleans it); a third Rust run on that seed: **pass** | 6/6 |
+| tags | **6/6** | | **6/6** (new seeds, the fixed binary) | 13/14 |
+| place_a | 8/12 (w3: all four bridges stopped at cell 19 at the same moment, `not_confirmed`) | 12/12 | **12/12** | 26/28 |
+| place_b | **3/3** | | **3/3** (new seeds, the fixed binary) | 6/6 |
+| place_c | 0/3 (cells right at minute 14: 678, 686, 469 of 1 288) | | | 0/7 (as always at LIMIT 15) |
+| build_t (sorter cell) | **3/3** | | 2/3 (new seeds; w2 -6840899392829171019: a site by water, 15 cells wrong at the time limit; **the JS on that seed: the same, 16 wrong**) | 3/6 |
+| container_b | 0/3 (16/61: the harness clock's wall guard on a frozen world) | | **3/3** after the clock fix (new seeds) | 6/6 |
+
+**The two defects the first pass found** (both fixed in this branch, both "a bug has disappeared" for the switch):
+1. **The served bots' view distance** (Rust only): the host's bots asked for mineflayer's default 12 chunks (the server's 10: 441 columns per bot),
+   the JS work service's bots for 4. On new worlds four walkers ended `unreachable` 7 times at 144-155 s (on land and in water alike; the likely mechanism: the
+   walkers outran the terrain the server generated and sent for a view of 10), and four bridges at x4 lost their placement confirmations at
+   the same moment (place_a w3: a loaded server, likely the same cause). `host::service::work_link` now asks for 4; on the same seeds move_a 12/12 and place_a 12/12.
+   (The 50-bot and 8-bot measurements of 9.4 were taken with view 12 before the fix, then again with 4: both are in 9.4: the 8-bot figures fell (47 -> 41 MB idle); the 50-bot ones vary between the two runs and seeds (124 / 230 MB idle, 203 / 247 MB walking), all far under the JS's 33-40 MB per bot.)
+2. **The harness clock on a frozen world** (both runtimes; harness-clock.md): container_b freezes the server (`tick freeze`), and every
+   game-time wait ran into its 10x + 30 s guard (87 waits of 40 s). A wait now ends at its wall time once the world age has stood still for 5 s.
+
+**Verdict.** After the fixes the Rust runtime matches the JS on the same seeds in move_a, place_a and (with the JS CI's history) tags, place_b,
+build_t, container_b; place_c fails in both (the plan's LIMIT 15). Two differences stay open: **mine_b** on seed 2990772076139838949 leaves one
+dirty bottom layer in a box with water, twice (the JS 1/1 there): a pit-with-water difference (the pit L4 covers dry boxes only, pit-jobs.md
+section 6), not deterministic: on that seed the Rust passed 1 of 3 runs, the JS 1 of 1; over all Rust runs 5/7; **move_b** 3/6 over both Rust passes against the JS's 3/3 here (shallower caves) and 2/6 in the CI history: deep
+caves are hard for both runtimes; three worlds cannot separate them. Logs: /mnt/data/forgeaip-play/t26/out/sw-*-1203-*, swjs-*, swrs-*.
 
 ### 9.6 Known differences (accepted by the owner, 2026-12-03), JS defects found, open
 
@@ -325,7 +356,7 @@ without a sequence (rl §4); the pit's shallow-copy failure detail, dead TREE_PA
 and duplicate `later` (builder §3); the build job's resurvey overriding `_finish` (build-crews §3); wall-clock deadlines in nav / skills (L16); inv's
 made-up craft result in slot 0 and `Item.equal` ignoring components (inv §4); minecraft-protocol's 32-bit `varlong` (Rust reads 64 bits).
 
-**Open after the switch**: the console pages the host does not serve (9.1); build jobs and pit jobs are not rebuilt after a host restart (construct
+**Open after the switch**: mine_b's dirty bottom layer in a box with water (9.5: not deterministic; the pit L4 covers dry boxes only) and move_b in deep caves (9.5), both to be judged on more worlds; the console pages the host does not serve (9.1); build jobs and pit jobs are not rebuilt after a host restart (construct
 jobs are); the drive's driving parts have no L4; `zlib::inflate` without an output limit (proto-net §7; the game server is on the compose network or
 loopback); while a console is disconnected from its host (a host restart, seconds) its mirror shows the host's last state.
 
@@ -334,5 +365,8 @@ loopback); while a console is disconnected from its host (a host restart, second
 1. The standing consoles on rust lose the pages listed in 9.1 until they are ported. Switch them now? Recommended: yes for the survival world (its
    bots work pits and builds; the missing pages are operator helpers), and keep the creative console on `BOT_RUNTIME=js` while the structure library
    and the Syncmatica download are used there; one command either way, the data stays.
-2. Fix the JS defects the port found now in both runtimes, or one at a time when a test shows one? Recommended: one at a time (the cursor fix is in),
+2. mine_b (one dirty bottom layer by water in 2 of 3 Rust runs on one seed) and move_b (deep caves) are not shown equal at three worlds. Accept
+   the switch with them open, or hold the switch for those two tests? Recommended: accept (the owner's bar "nearly the same"; the JS's own CI
+   history has move_b 2/6), and run `scripts/t26/suite.sh mine_b 3` with a water box (POND or a lake seed) on both runtimes as the next check.
+3. Fix the JS defects the port found now in both runtimes, or one at a time when a test shows one? Recommended: one at a time (the cursor fix is in),
    the bridge "complete with gaps" first.
