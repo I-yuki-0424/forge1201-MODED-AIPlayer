@@ -15,11 +15,18 @@
 // stretch a budget by the tick rate are already in game time here.
 const { performance } = require('perf_hooks');
 
-function install(SPEED, onTick) {
+/**
+ * `opts.external` (scripts/sim/front/follow.js): no driver of its own; the clock moves only when `advance(t)` is called with the game time
+ * of the server it follows (the Rust host under BOT_RUNTIME=rust), and `external.ref()` / `unref()` stand for the driver's keep-alive.
+ */
+function install(SPEED, onTick, opts = {}) {
     const real = { now: performance.now.bind(performance), setTimeout: global.setTimeout, clearTimeout: global.clearTimeout, setInterval: global.setInterval, clearInterval: global.clearInterval, Date: global.Date };
-    let game = real.now(), stepAt = real.now(), last = 0;
+    let game = opts.external ? 0 : real.now(), stepAt = real.now(), last = 0;
     const epoch = real.Date.now() - game;
-    const sub = () => Math.min(49.999, Math.max(0, real.now() - stepAt));
+    let timerHook = null;
+    // what the harness's T.clock (scripts/t26/clock.js) asks: this process's Date.now and timers are a game clock already
+    global.__aipGameClock = { kind: opts.external ? 'host' : 'front', speed: SPEED, real };
+    const sub =() => Math.min(49.999, Math.max(0, real.now() - stepAt));
     const vnow = () => game + sub();
     const dateNow = () => { const t = Math.floor(epoch + vnow()); if (t > last) last = t; return last; };
     performance.now = () => game;
@@ -47,6 +54,7 @@ function install(SPEED, onTick) {
         ms = Math.max(1, Number(ms) || 0);
         const t = { id: seq, seq: seq++, due: vnow() + ms, ms, fn, args, repeat, ref: true, dead: false };
         live.set(t.id, t); refs++; push(t); keepAlive(); arm();
+        if (timerHook) timerHook();
         return new Handle(t);
     };
     const cancel = (h) => {
@@ -92,6 +100,14 @@ function install(SPEED, onTick) {
     Object.assign(timers, { setTimeout: global.setTimeout, setInterval: global.setInterval, clearTimeout: global.clearTimeout, clearInterval: global.clearInterval });
 
     let ticks = 0;
+    if (opts.external) {
+        // a clock that follows: one jump to the server's time t (the timers due by then fire in order), no physics polls (the bots are elsewhere)
+        stepAt = real.now();
+        driver = opts.external; keepAlive();
+        const advance = (t) => { if (!(t > game)) return; game = t; stepAt = real.now(); ticks++; fire(); const n = ticks; setImmediate(() => onTick(n)); };
+        const nextDue = () => { while (heap.length && heap[0].dead) pop(); return heap.length ? heap[0].due : null; };
+        return { get ticks() { return ticks; }, get game() { return game; }, vnow, real, advance, nextDue, keepAlive, onTimer: (fn) => { timerHook = fn; } };
+    }
     driver = real.setInterval(() => {
         game += 50; stepAt = real.now(); ticks++;
         for (const fn of [...polls.values()]) { try { fn(); } catch (e) { console.error('[front] physics poll', e && e.message); } }

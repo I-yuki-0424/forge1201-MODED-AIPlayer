@@ -126,7 +126,7 @@ class RemoteWorkService extends EventEmitter {
             s.once('error', reject);
             s.setEncoding('utf8');
             s.on('data', (d) => this._data(d));
-            s.on('close', () => { this._sock = null; for (const p of this._pending.values()) p.reject(new Problem('the bot host closed the connection', 503)); this._pending.clear(); if (!this._closed) this.note('error', 'bot host connection closed'); });
+            s.on('close', () => { this._sock = null; process.emit('aipbot:clock', null); for (const p of this._pending.values()) p.reject(new Problem('the bot host closed the connection', 503)); this._pending.clear(); if (!this._closed) this.note('error', 'bot host connection closed'); });
         });
         for (const l of this._queue.splice(0)) this._sock.write(l);
         const h = await this._call('hello', { v: PROTOCOL, client: 'remote.js' });
@@ -197,6 +197,10 @@ class RemoteWorkService extends EventEmitter {
         } else if (ev === 'sites') {
             const s = new Sites(d); if (Number.isInteger(this._settings.reachChunks)) try { s.setReach(this._settings.reachChunks); } catch (_) { /* default reach */ }
             this.sites = s;
+        } else if (ev === 'clock') {
+            // the simulated host's game time (aipbot sim serve --pace follow): the harness clock (scripts/sim/front/follow.js) advances only as far as this
+            // connection has read, so the views before it are in the mirror when a timer fires (docs/proposed/bot-rust/harness-clock.md)
+            process.emit('aipbot:clock', d && d.t);
         } else if (ev === 'removed') {
             this.bots.delete(d.name);
         }
