@@ -52,7 +52,13 @@ function fakeHost(sock) {
                     if (a.script.name === 'hang') { H.hang = id; continue; }
                     // the outcome may come in the same chunk as the answer: the proxy keeps it for its waiter
                     push('script', { name: a.name, id, result: { ok: true, ended: 'ok', steps: a.script.steps.length, log: ['took torch from ci-free'] } });
-                } else if (q.m === 'stop') { ok({ ok: true }); setTimeout(() => c.end(), 10); }
+                } else if (q.m === 'create_construct') {
+                    H.construct = a; const f = path.join(H.dataDir, 'jobs', a.file);
+                    if (!/^[\w.-]+\.litematic$/.test(a.file) || !fs.existsSync(f)) no('not_found', `no file jobs/${a.file}`, 404);
+                    else { H.bytes = fs.readFileSync(f); ok({ id: 'j3', kind: 'construct', name: a.name || 'litematic', state: 'running', bots: a.bots, progress: { total: 10, done: 0 } }); }
+                } else if (q.m === 'job_detail') { if (a.id === 'j3') ok({ id: 'j3', kind: 'construct', state: 'running', history: [], parked: [], stats: {} }); else no('not_found', `no construct job ${a.id}`, 404); }
+                else if (q.m === 'cancel_job' || q.m === 'wrap_job') { H[q.m] = a.id; ok({ ok: true }); }
+                else if (q.m === 'stop') { ok({ ok: true }); setTimeout(() => c.end(), 10); }
                 else no('bad_request', `unknown method ${q.m}`, 400);
             }
         });
@@ -63,6 +69,7 @@ function fakeHost(sock) {
 (async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-')), sock = path.join(dir, 'h.sock');
     const H = await fakeHost(sock);
+    H.dataDir = path.join(dir, 'data');
     const svc = new RemoteWorkService({ dataDir: path.join(dir, 'data'), socket: sock, host: 'mc', port: 25565, maxBots: 4 });
 
     // addBot is synchronous as in JS (checked here first), then the host's view arrives
@@ -146,8 +153,23 @@ function fakeHost(sock) {
     assert.throws(() => env.exec('mine', {}), (e) => e.status === 501);
     assert.throws(() => svc.envFactory({ username: 'Nobody' }), (e) => e.status === 404);
 
-    for (const m of ['createPit', 'createConstruct', '_buildFrom', 'pauseJob', 'jobDetail', 'runScript', 'stageMaterials']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
+    for (const m of ['createPit', '_buildFrom', 'pauseJob', 'runScript', 'stageMaterials']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
     assert.strictEqual(svc.jobs.size, 0);
+    // the construct job through the host: the bytes go to the data dir's jobs/ (the host reads the file by name), the view into `jobs`
+    await assert.rejects(svc.createConstruct({ file: 'x', placement: { pos: { x: 1, y: 2, z: 3 } }, bots: ['Rem_1'] }), (e) => e.status === 400 && /spec.file/.test(e.message));
+    await assert.rejects(svc.createConstruct({ file: Buffer.from('L'), placement: { pos: { x: 1.5, y: 2, z: 3 } }, bots: ['Rem_1'] }), (e) => e.status === 400 && /placement/.test(e.message));
+    await assert.rejects(svc.createConstruct({ file: Buffer.from('L'), placement: { pos: { x: 1, y: 2, z: 3 } } }), (e) => e.status === 400 && /bots/.test(e.message));
+    const bytes = Buffer.from([0x1f, 0x8b, 1, 2, 3]);
+    const jv = await svc.createConstruct({ file: bytes, placement: { pos: { x: 1, y: 64, z: -3 }, rotation: 'CLOCKWISE_90' }, bots: ['Rem_1'], name: 'farm <2>' });
+    assert.strictEqual(jv.id, 'j3'); assert.ok(H.bytes.equals(bytes), 'the host read the bytes the proxy wrote');
+    assert.deepStrictEqual(H.construct.placement, { pos: { x: 1, y: 64, z: -3 }, rotation: 'CLOCKWISE_90', mirror: 'NONE' }); assert.strictEqual(H.construct.name, 'farm 2');
+    assert.ok(/^c\d+-1\.litematic$/.test(H.construct.file)); assert.ok(!('file' in H.construct && Buffer.isBuffer(H.construct.file)));
+    assert.strictEqual(svc.jobs.get('j3').state, 'running'); assert.strictEqual(svc.status().jobs.length, 1);
+    assert.strictEqual((await svc.jobDetail('j3')).kind, 'construct');
+    await assert.rejects(svc.jobDetail('j9'), (e) => e.status === 404);
+    await svc.wrapJob('j3'); assert.strictEqual(H.wrap_job, 'j3');
+    await svc.cancelJob('j3'); assert.strictEqual(H.cancel_job, 'j3'); assert.strictEqual(svc.jobs.get('j3').state, 'cancelled');
+    svc.jobs.clear();
     assert.strictEqual(svc.status().runtime, 'rust');
     assert.ok(svc.catalog().some((c) => c.name === 'mine'));
 

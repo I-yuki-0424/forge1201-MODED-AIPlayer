@@ -52,6 +52,27 @@ pub enum Kind {
         policy: Option<Json>,
         sites: Option<Json>,
     },
+    /// a job's bot (the construct job's drive, service/construct.rs): the job makes the task's future
+    Job(JobRun),
+}
+
+/// A job's run of one bot: makes its future over the bot's Io, its world rules and the order's cancel.
+#[derive(Clone)]
+pub struct JobRun {
+    pub make: JobMake,
+}
+/// The future of a job's bot.
+pub type JobMake =
+    Arc<dyn Fn(Arc<Io>, Arc<Rules>, Cancel) -> crate::skills::exec::Fut<Outcome> + Send + Sync>;
+impl std::fmt::Debug for JobRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("JobRun")
+    }
+}
+impl PartialEq for JobRun {
+    fn eq(&self, o: &JobRun) -> bool {
+        Arc::ptr_eq(&self.make, &o.make)
+    }
 }
 
 /// The work layer of a served bot's brain: what env.js `botEnv` is given by the service (shared by the bots of the host), and what the
@@ -625,13 +646,18 @@ impl SvcBrain {
         }
         let rules = lock(&self.rules).clone();
         let wk = self.work.clone();
-        let task = if let (Some(w), true) = (wk.clone(), o.kind != Kind::Instr || o.routed) {
+        let task = if let Kind::Job(r) = &o.kind {
+            let (make, cancel) = (r.make.clone(), o.cancel.clone());
+            Task::new(bot, move |io| make(io, rules, cancel))
+        } else if let (Some(w), true) = (wk.clone(), o.kind != Kind::Instr || o.routed) {
             let (name, args, cancel, kind) = (o.name, o.args, o.cancel, o.kind);
             Task::new(bot, move |io| {
                 Box::pin(async move {
                     let mut env = w.env(io, rules, cancel);
                     match kind {
                         Kind::Instr => env.command(&name, args).await,
+                        // (started above, never here)
+                        Kind::Job(_) => Outcome::failed(Reason::Internal, j::o(vec![])),
                         Kind::Op => {
                             crate::work::bot::env::outcome_of(&run_op(&mut env, &name, &args).await)
                         }

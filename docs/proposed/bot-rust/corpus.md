@@ -161,6 +161,17 @@ All are info for older readers (`timer` sleep is no body input, `fact` and `bot`
 Recorded 2026-12-02 on test world 5 and 6 (the branch's recorder, `corpus-pending/work3`): corpus-1202-1033-move_b (1/1; 14 reflex falls),
 corpus-1202-1104-move_a (2/4 as the seed's history; 11 fights, 3 breaths, 4 journeys).
 
+### 2.6 FORMAT 7, builder kinds: the station builder's decisions (builder L4, docs/proposed/bot-rust/builder.md)
+
+Same FORMAT number (7), kinds of their own; older readers skip them, rec::follow treats them as info only (`info_only`: they write nothing
+and say nothing about a tick's update). In the file of the unit's bot (record.js `hookBuilder`):
+
+| `e` | Fields | When |
+| :-- | :-- | :-- |
+| `bplan` | `id` (the build job's number in the process), `digest`, `spec` {cells [[x, y, z, block, [[k, v]...]]...], origin, zones, mode, window, groundTop, weights (policy.fromEnv() when the job gave none), unknown (the blueprint's blocks `known` refused), units (plan seqs), sups} | before the first unit of that job on that connection |
+| `bunit` | `ph` begin (`plan`, `unit`, `here`) / end (`plan`, `unit`, `r`: the unit's result) | around run.js `runUnit` |
+| `bstation` | `plan`, `todo` (plan seqs), `from`, `avoid`, `skip`, `lateOk`, `diag`, `reach` ([x, y, z, answer] in the order the predicate was asked, null without one), `r` (the station: S, kind, serves [[seq, sup, temp, jump]], base, bridge [g, x, y, z, far], score), `dg` | after each `chooseStation` call made inside a unit |
+
 ### Order and timing notes for the replayers
 
 - `in` order is minecraft-protocol's emit order. Bundles (`bundle_delimiter` ... `bundle_delimiter`) are emitted together when the closing delimiter arrives,

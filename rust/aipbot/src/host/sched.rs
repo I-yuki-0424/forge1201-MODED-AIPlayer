@@ -61,6 +61,10 @@ impl Clocks {
             None => self.start.elapsed().as_secs_f64() * 1000.0,
         }
     }
+    /// `At::wall` without a bot (the build job's clock: the same as its bots' `Date.now()`).
+    pub fn wall(&self) -> f64 {
+        self.wall0 + self.real()
+    }
     pub fn at(&self, bot: &Bot) -> At {
         let real = self.real();
         At {

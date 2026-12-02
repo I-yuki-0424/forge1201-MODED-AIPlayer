@@ -90,14 +90,10 @@ pub const METHODS: [&str; 37] = [
 ];
 
 /// The methods of the work layer that are not ported, each with the module of src/ the port replaces (and where it plugs in on the host).
-pub const NOT_PORTED: [(&str, &str); 14] = [
+pub const NOT_PORTED: [(&str, &str); 10] = [
     (
         "create_pit",
         "src/work/jobs/pit.js + service/jobs.js (host: service::jobs, a Brain per worker)",
-    ),
-    (
-        "create_construct",
-        "src/build/ + service/construct.js (host: service::jobs)",
     ),
     (
         "create_build",
@@ -113,12 +109,6 @@ pub const NOT_PORTED: [(&str, &str); 14] = [
     ),
     ("start_job", "service/jobs.js (host: service::jobs)"),
     ("pause_job", "service/jobs.js (host: service::jobs)"),
-    ("cancel_job", "service/jobs.js (host: service::jobs)"),
-    ("wrap_job", "service/jobs.js (host: service::jobs)"),
-    (
-        "job_detail",
-        "service/views.js _jobView (host: service::jobs)",
-    ),
     (
         "stage_materials",
         "service/litematic.js (host: service::jobs)",
@@ -399,6 +389,160 @@ pub enum Method {
         method: &'static str,
         port: &'static str,
     },
+    /// construct.js `createConstruct(spec)`: the .litematic is a file of the service's data dir (`jobs/<file>`, written there first by
+    /// the caller, as construct.js stores it): no bytes over the socket
+    CreateConstruct(ConstructSpec),
+    JobDetail {
+        id: String,
+    },
+    CancelJob {
+        id: String,
+    },
+    WrapJob {
+        id: String,
+    },
+}
+
+/// The checked arguments of `create_construct`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConstructSpec {
+    pub file: String,
+    pub pos: [i32; 3],
+    pub rotation: String,
+    pub mirror: String,
+    pub name: Option<String>,
+    pub bots: Vec<String>,
+    pub dim: Option<String>,
+}
+
+/// A .litematic file name in the data dir's `jobs/`: plain, `.litematic`, at most 80 bytes, no leading dot.
+pub fn litematic_name_ok(s: &str) -> bool {
+    s.len() <= 80
+        && s.len() > ".litematic".len()
+        && s.ends_with(".litematic")
+        && !s.starts_with('.')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+}
+
+fn construct_args(a: &Json) -> Result<ConstructSpec, Error> {
+    let o = args_of(a, &["file", "placement", "name", "bots", "dim"])?;
+    let file = match get(o, "file").str() {
+        Some(s) if litematic_name_ok(s) => s.to_string(),
+        _ => {
+            return Err(Error::invalid(
+                "file: a .litematic name in the data dir's jobs/",
+            ))
+        }
+    };
+    let p = match get(o, "placement") {
+        Json::Obj(p) => p.as_slice(),
+        _ => {
+            return Err(Error::invalid(
+                "placement: {pos: {x, y, z}, rotation?, mirror?}",
+            ))
+        }
+    };
+    for (k, _) in p {
+        need(
+            ["pos", "rotation", "mirror"].contains(&k.as_str()),
+            "placement: pos, rotation, mirror only",
+        )?;
+    }
+    let pos = match get(p, "pos") {
+        Json::Obj(q) => {
+            for (k, _) in q {
+                need(
+                    ["x", "y", "z"].contains(&k.as_str()),
+                    "placement.pos: x, y, z only",
+                )?;
+            }
+            [
+                int_in(get(q, "x"), -COORD, COORD, "pos.x")? as i32,
+                int_in(get(q, "y"), -MAX_Y, MAX_Y, "pos.y")? as i32,
+                int_in(get(q, "z"), -COORD, COORD, "pos.z")? as i32,
+            ]
+        }
+        _ => {
+            return Err(Error::invalid(
+                "placement.pos {x,y,z} (whole numbers) missing",
+            ))
+        }
+    };
+    let one_of = |v: &Json, l: &[&str], what: &str| -> Result<String, Error> {
+        match v {
+            Json::Null => Ok("NONE".into()),
+            Json::Str(s) if l.contains(&s.as_str()) => Ok(s.clone()),
+            _ => Err(Error::invalid(format!("{what}: one of {}", l.join(", ")))),
+        }
+    };
+    let rotation = one_of(
+        get(p, "rotation"),
+        &[
+            "NONE",
+            "CLOCKWISE_90",
+            "CLOCKWISE_180",
+            "COUNTERCLOCKWISE_90",
+        ],
+        "rotation",
+    )?;
+    let mirror = one_of(
+        get(p, "mirror"),
+        &["NONE", "LEFT_RIGHT", "FRONT_BACK"],
+        "mirror",
+    )?;
+    let name = match get(o, "name") {
+        Json::Null => None,
+        Json::Str(s)
+            if s.chars().count() <= 40
+                && s.chars().all(|c| c.is_alphanumeric() || " _.-".contains(c)) =>
+        {
+            Some(s.clone())
+        }
+        _ => {
+            return Err(Error::invalid(
+                "name: at most 40 letters, digits, space, _ . -",
+            ))
+        }
+    };
+    let bots = match get(o, "bots") {
+        Json::Arr(l) if !l.is_empty() && l.len() <= MAX_BOTS => {
+            let mut v: Vec<String> = Vec::new();
+            for n in l {
+                match n.str() {
+                    Some(s) if bot_name_ok(s) && !v.iter().any(|x| x == s) => v.push(s.to_string()),
+                    _ => return Err(Error::invalid("bots: distinct bot names")),
+                }
+            }
+            v
+        }
+        _ => return Err(Error::invalid(format!("bots: 1..{MAX_BOTS} bot names"))),
+    };
+    let dim = match get(o, "dim") {
+        Json::Null => None,
+        Json::Str(s)
+            if ["overworld", "the_nether", "the_end", "nether", "end"].contains(&s.as_str()) =>
+        {
+            Some(s.clone())
+        }
+        _ => return Err(Error::invalid("dim: overworld, the_nether or the_end")),
+    };
+    Ok(ConstructSpec {
+        file,
+        pos,
+        rotation,
+        mirror,
+        name,
+        bots,
+        dim,
+    })
+}
+fn job_id_arg(a: &Json) -> Result<String, Error> {
+    let o = args_of(a, &["id"])?;
+    match get(o, "id").str() {
+        Some(s) if plain_ok(s, 24) => Ok(s.to_string()),
+        _ => Err(Error::invalid("id: a job id")),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -642,6 +786,10 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
                 job,
             }
         }
+        "create_construct" => Method::CreateConstruct(construct_args(a)?),
+        "job_detail" => Method::JobDetail { id: job_id_arg(a)? },
+        "cancel_job" => Method::CancelJob { id: job_id_arg(a)? },
+        "wrap_job" => Method::WrapJob { id: job_id_arg(a)? },
         "remove_bot" => Method::RemoveBot {
             name: name_arg(args_of(a, &["name"])?)?,
         },
@@ -1032,6 +1180,13 @@ mod tests {
             ("remove_bot", r#"{"name":"Bot_1"}"#),
             ("bot_detail", r#"{"name":"Bot_1"}"#),
             (
+                "create_construct",
+                r#"{"file":"j3.litematic","placement":{"pos":{"x":1,"y":64,"z":-2},"rotation":"CLOCKWISE_90"},"bots":["Bd1","Bd2"],"name":"farm 2"}"#,
+            ),
+            ("job_detail", r#"{"id":"j3"}"#),
+            ("cancel_job", r#"{"id":"j3"}"#),
+            ("wrap_job", r#"{"id":"j3"}"#),
+            (
                 "run_command",
                 r#"{"bots":["Bot_1"],"command":"mine","args":{"x":1,"y":2,"z":3}}"#,
             ),
@@ -1095,6 +1250,31 @@ mod tests {
         // (block_at is listed three times and blocks twice above: the extra forms carry `dim` / `bot`; clock twice: a grant and its withdrawal)
         assert_eq!(ok.len() - 4 + NOT_PORTED.len(), METHODS.len());
         let bad = [
+            (
+                "create_construct",
+                r#"{"file":"../state.json.litematic","placement":{"pos":{"x":1,"y":64,"z":-2}},"bots":["Bd1"]}"#,
+            ),
+            (
+                "create_construct",
+                r#"{"file":"a/b.litematic","placement":{"pos":{"x":1,"y":64,"z":-2}},"bots":["Bd1"]}"#,
+            ),
+            (
+                "create_construct",
+                r#"{"file":"j.litematic","placement":{"pos":{"x":1.5,"y":64,"z":-2}},"bots":["Bd1"]}"#,
+            ),
+            (
+                "create_construct",
+                r#"{"file":"j.litematic","placement":{"pos":{"x":1,"y":64,"z":-2},"rotation":"SIDEWAYS"},"bots":["Bd1"]}"#,
+            ),
+            (
+                "create_construct",
+                r#"{"file":"j.litematic","placement":{"pos":{"x":1,"y":64,"z":-2}},"bots":[]}"#,
+            ),
+            (
+                "create_construct",
+                r#"{"file":"j.litematic","placement":{"pos":{"x":1,"y":64,"z":-2}},"bots":["Bd1"],"bytes":"AAAA"}"#,
+            ),
+            ("job_detail", r#"{"id":"j/../x"}"#),
             ("add_bot", r#"{"name":"x"}"#),
             ("add_bot", r#"{"name":"Bot1","host":"evil:25565"}"#),
             ("run_command", r#"{"bots":["Bot1"],"command":"rm"}"#),
