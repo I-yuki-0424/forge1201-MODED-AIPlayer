@@ -4,7 +4,7 @@
 // synchronously (svc.bots records, rec.bot.entity.position, rec.cmd, svc.sites, svc.temps, svc.settings, svc.log), refreshed from the host's pushed views.
 // Staleness of the mirror: a bot's snapshot is at most SNAP_MS (50) old when the host pushes it, pushes come every viewMs (100), plus one worker pass (10 ms)
 // and the socket: a value read here is at most ~160 ms behind the host (temps: refreshed once a second). Writes go to the host; nothing here runs a bot.
-// Not ported yet (jobs, scripts, the work bots' moves, the world reads of the bot object): those members throw a Problem with status 501 that says so.
+// The work bot's scripts run in the host (envFactory -> runRemote, run_script). Not ported yet (jobs, routines, the world reads of the bot object): those members throw a Problem with status 501 that says so.
 // The host: AIPBOT_SOCKET=<path> connects to a running one (a console deployment); else AIPBOT_BIN=<binary> starts one for this process (the harness),
 // socket <dataDir>/aipbot.sock, killed with the service.
 const fs = require('fs');
@@ -28,7 +28,7 @@ class RemoteBot extends EventEmitter {
         this.username = name; this.version = process.env.MC_VERSION || '1.21.1';
         this.entity = null; this.health = null; this.food = null; this.foodSaturation = null; this.isAlive = false; this.quickBarSlot = 0;
         this.game = { dimension: null, gameMode: null, minY: null, height: null }; this.time = { age: null, timeOfDay: null };
-        this._items = []; this._deaths = 0; this._ticks = 0; this.at = 0;
+        this._items = []; this._deaths = 0; this._ticks = 0; this.at = 0; this.spawnPoint = null;
         const self = this;
         this.inventory = {
             get slots() { const s = new Array(46).fill(null); for (const i of self._items) if (i.slot >= 0 && i.slot < 46) s[i.slot] = i; return s; },
@@ -48,10 +48,11 @@ class RemoteBot extends EventEmitter {
         this.time = { age: raw.age, timeOfDay: raw.timeOfDay };
         this._items = (raw.items || []).map(([slot, name, count, damage, max]) => ({ slot, name, count, type: null, durabilityUsed: damage, maxDurability: max, stackSize: undefined })).sort((a, b) => a.slot - b.slot);
         this._ticks = raw.ticks; this.at = Date.now();
+        if (Array.isArray(raw.spawnPoint)) this.spawnPoint = vec(raw.spawnPoint[0], raw.spawnPoint[1], raw.spawnPoint[2]);          // mineflayer's spawn_position (0 0 0 before it)
         if (raw.deaths > this._deaths) { this._deaths = raw.deaths; this.emit('death'); }
         if (!was && this.isAlive && raw.state === 'online') this.emit('spawn');
     }
-    blockAt() { throw notPorted('bot.blockAt (the world stays in the host; await svc.blockAt(x, y, z))'); }
+    blockAt() { throw notPorted('bot.blockAt (the world stays in the host; await svc.blockAt(x, y, z) / svc.blocks(box) / readRegion(svc, box), docs/proposed/bot-rust/test-reads.md)'); }
     findBlocks() { throw notPorted('bot.findBlocks'); }
     chat() { throw notPorted('bot.chat'); }
     quit() { /* the host owns the connection: svc.removeBot */ }
@@ -98,6 +99,7 @@ class RemoteWorkService extends EventEmitter {
         this.settings = new Proxy(this._settings, {
             set(t, k, v) { t[k] = v; self._call('set_settings', { [k]: v }).catch((e) => self.note('warn', `setting ${String(k)} refused by the host: ${e.message}`)); return true; },
         });
+        this._scripts = new Map(); this._scriptDone = new Map();          // run_script: waiters and outcomes that came before their waiter, by "name#id"
         this._id = 0; this._pending = new Map(); this._queue = []; this._buf = ''; this._sock = null; this._child = null; this._closed = false;
         this.ready = this._open();
         this.ready.catch((e) => this.note('error', `bot host: ${e.message}`));
@@ -126,7 +128,7 @@ class RemoteWorkService extends EventEmitter {
             s.once('error', reject);
             s.setEncoding('utf8');
             s.on('data', (d) => this._data(d));
-            s.on('close', () => { this._sock = null; for (const p of this._pending.values()) p.reject(new Problem('the bot host closed the connection', 503)); this._pending.clear(); if (!this._closed) this.note('error', 'bot host connection closed'); });
+            s.on('close', () => { this._sock = null; for (const p of this._pending.values()) p.reject(new Problem('the bot host closed the connection', 503)); this._pending.clear(); this._endScripts('disconnected'); if (!this._closed) this.note('error', 'bot host connection closed'); });
         });
         for (const l of this._queue.splice(0)) this._sock.write(l);
         const h = await this._call('hello', { v: PROTOCOL, client: 'remote.js' });
@@ -197,6 +199,9 @@ class RemoteWorkService extends EventEmitter {
         } else if (ev === 'sites') {
             const s = new Sites(d); if (Number.isInteger(this._settings.reachChunks)) try { s.setReach(this._settings.reachChunks); } catch (_) { /* default reach */ }
             this.sites = s;
+        } else if (ev === 'script') {
+            const k = `${d.name}#${d.id}`, w = this._scripts.get(k);
+            if (w) { this._scripts.delete(k); w(d.result); } else { this._scriptDone.set(k, d.result); if (this._scriptDone.size > 64) this._scriptDone.delete(this._scriptDone.keys().next().value); }
         } else if (ev === 'removed') {
             this.bots.delete(d.name);
         }
@@ -270,8 +275,10 @@ class RemoteWorkService extends EventEmitter {
     }
     isFixture(name, x, y, z) { const fx = require('../../skills/fixtures'); return fx.isBox(name) || fx.isBed(name) || !!this.sites.at(x, y, z); }
 
-    /** The block at a cell from the host's world store (null when no bot has the chunk). */
-    blockAt(x, y, z) { return this._call('block_at', { x, y, z }); }
+    /** The block at a cell from the host's world store (null when no bot has the chunk); `o.dim` / `o.bot`: only bots in that dimension / only that bot's world. Same shape as the JS service (library.js). */
+    async blockAt(x, y, z, o = {}) { const R = require('./region'); R.checkBox({ x0: x, x1: x, y0: y, y1: y, z0: z, z1: z }); return this._call('block_at', { x, y, z, ...R.scopeArgs(R.checkScope(o)) }); }
+    /** A box as `{palette, runs}` (region.js; at most MAX_CELLS cells: `readRegion(svc, box)` asks in slabs), from the host's world store. Same shape as the JS service. */
+    async blocks(box, o = {}) { const R = require('./region'), b = R.checkBox(box); return this._call('blocks', { ...b, ...R.scopeArgs(R.checkScope(o)) }); }
     metrics() { return this._call('metrics', {}); }
     problemsView() { return this._call('problems', {}); }
 
@@ -281,11 +288,59 @@ class RemoteWorkService extends EventEmitter {
     async restore() { await this.ready; return this._call('restore', {}); }
     save() { return this._call('save', {}); }
 
+    // ---- the work bot (its env and its scripts run in the host) ------------------------------------------------------------------------
+
+    /**
+     * The work env of a bot as the harness uses it (tags.js: `Object.assign(Object.create(svc.envFactory(bot, cancel)), {sites, policy})`, then
+     * script.js `runScript(script, env, {cancel})`): runScript hands the script to `runRemote`, which runs it in the host on the bot's work env
+     * (run_script) with the env's sites and policy, and resolves with the script's outcome ({ok, ended, steps, log, reason?, detail?}). The rest
+     * of the env lives in the host: the other members throw 501.
+     */
+    envFactory(bot, cancel = { cancelled: false }) {
+        const svc = this, name = bot && bot.username;
+        need(typeof name === 'string' && this.bots.has(name), `no bot ${name}`, 404);
+        const env = {
+            bot, cancel, remote: true, sites: this.sites, policy: null, stations: {},
+            here() { const p = bot.entity && bot.entity.position; return p ? { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) } : null; },
+            runRemote(script, { cancel: c = cancel } = {}) { return svc._runScript(name, script, this.sites, this.policy, c); },
+            dispose() {},
+        };
+        for (const m of ['exec', 'run', 'travel', 'command', 'climb', 'lift', 'back', 'goBack', 'inv', 'have', 'obtain', 'gather']) env[m] = () => { throw notPorted(`env.${m} (the work env runs in the host: scripts through runScript)`); };
+        return env;
+    }
+
+    /** jobs.js `_pitPolicy(depot)`: the upkeep policy (pure: janitor.pitPolicy over this service's sites and settings). */
+    _pitPolicy(depot) {
+        return require('../bot/janitor').pitPolicy({ ...(depot ? { depot, storeMin: depot.minValue || 0 } : {}), sites: () => this.sites, discardWorn: () => this.settings.discardWorn !== false });
+    }
+
+    async _runScript(name, script, sites, policy, cancel) {
+        await this.ready;
+        const a = { name, script: { name: script.name, steps: script.steps } };
+        if (sites && typeof sites.list === 'function') a.sites = { reach: sites.reach, list: sites.list().map(siteWire) };
+        if (policy) a.policy = policyWire(policy);
+        let r;
+        try { r = await this._call('run_script', a); } catch (e) { return { ok: false, ended: 'error', steps: 0, log: [], reason: e.code || 'refused', detail: { why: String(e.message).slice(0, 200) } }; }
+        const k = `${name}#${r.id}`;
+        if (this._scriptDone.has(k)) { const v = this._scriptDone.get(k); this._scriptDone.delete(k); return v; }
+        return new Promise((resolve) => {
+            let sent = false;
+            const t = setInterval(() => { if (cancel && cancel.cancelled && !sent) { sent = true; this._call('cancel', { name, id: r.id }).catch(() => {}); } }, 100);
+            if (t.unref) t.unref();
+            this._scripts.set(k, (res) => { clearInterval(t); resolve(res); });
+        });
+    }
+
+    _endScripts(reason) {
+        for (const [k, w] of [...this._scripts]) { this._scripts.delete(k); w({ ok: false, ended: 'cancelled', steps: 0, log: [], reason }); }
+    }
+
     async stop() {
         if (this._closed) return;
         clearInterval(this._tempsTimer);
         try { await Promise.race([this._call('stop', {}), new Promise((r) => setTimeout(r, 10000))]); } catch (_) { /* gone already */ }
         this._closed = true;
+        this._endScripts('disconnected');
         const child = this._child;
         if (child) await new Promise((r) => { const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } r(); }, 8000); child.once('exit', () => { clearTimeout(t); r(); }); });
         if (this._sock) this._sock.end();
@@ -293,7 +348,14 @@ class RemoteWorkService extends EventEmitter {
 }
 
 // The members of WorkService that need the work layer (jobs, scripts, the work bot's env) or the world on this side: not ported.
-for (const m of ['envFactory', '_envFor', '_command', '_pitPolicy', '_jobView', '_actView', '_buildFrom', 'createPit', 'createConstruct', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
+/** A site as the host's protocol takes it (closed keys). */
+const SITE_KEYS = ['name', 'x', 'y', 'z', 'purpose', 'tags', 'dim', 'twin', 'leads', 'ender', 'label', 'via'];
+function siteWire(s) { const o = {}; for (const k of SITE_KEYS) if (s[k] !== undefined && s[k] !== null) o[k] = s[k]; return o; }
+/** janitor.pitPolicy as plain data (its functions read now, `sites` left out: the script's sites go separately). */
+const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep', 'dumpAll', 'storeMin', 'discardWorn', 'food', 'foodItem', 'depot', 'tempReserve', 'value', 'stack'];
+function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
+
+for (const m of ['_envFor', '_command', '_jobView', '_actView', '_buildFrom', 'createPit', 'createConstruct', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
     'startJob', 'pauseJob', 'cancelJob', 'wrapJob', 'deleteJob', 'repairJob', 'jobDetail', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
     'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
@@ -301,4 +363,4 @@ for (const m of ['envFactory', '_envFor', '_command', '_pitPolicy', '_jobView', 
     Object.defineProperty(RemoteWorkService.prototype, m, { value() { throw notPorted(m); }, writable: true, configurable: true });
 }
 
-module.exports = { RemoteWorkService, RemoteBot, RemoteTemps, PROTOCOL };
+module.exports = { RemoteWorkService, RemoteBot, RemoteTemps, PROTOCOL, siteWire, policyWire };

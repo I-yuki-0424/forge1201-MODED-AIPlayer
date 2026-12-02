@@ -23,15 +23,17 @@ use crate::proto::json::Json;
 use crate::skills::options::{Opts, Rules, ToolPolicy, TIERS};
 use crate::skills::runner::{j, Cancel};
 use crate::stack::router::ROUTED;
+use crate::work::bot::env::{Misses, OthersFn, PerBot, Settings as WorkSettings, Work};
+use crate::work::bot::queue::{Gates, GatesO};
 use crate::work::shared::{read, write, WorkShared};
 use crate::work::sites::Sites;
 use crate::work::tempblocks::TempBlocks;
 use crate::work::temps::{Other, Temps};
-use brain::{Ctl, HostSite, Order, Snap, SvcBrain};
+use brain::{Ctl, HostSite, Kind, Order, Snap, SvcBrain, WorkCtx, OPS};
 use proto::{Bots, Error, Method};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -132,6 +134,10 @@ struct Rec {
     error: Option<String>,
     since: f64,
     snap: Snap,
+    /// a running work-layer script (`run_script`): its id and cancel
+    script: Option<(u64, Cancel)>,
+    /// what the bot keeps across its envs (`bot.__stations`)
+    per_bot: PerBot,
 }
 
 struct Inner {
@@ -154,6 +160,10 @@ pub struct Service {
     kit: Arc<Kit>,
     shared: Arc<Shared>,
     pub ws: Arc<WorkShared>,
+    /// what every bot's work env is given (env.js botEnv's options: lines, misses, other bots, settings)
+    work: Arc<Mutex<Work>>,
+    /// the setting chestSlots (index.js `_slotsFor`)
+    chest_slots: Arc<AtomicUsize>,
     placed: Arc<Mutex<HashSet<[i32; 3]>>>,
     inner: Mutex<Inner>,
     roster: Arc<Mutex<Vec<Arc<Ctl>>>>,
@@ -258,7 +268,43 @@ impl Service {
             );
         }
         std::fs::create_dir_all(&cfg.data).map_err(|e| format!("data dir: {e}"))?;
+        // the lines at containers (bot/queue.js; index.js: holdMs 60 s, waitMs 180 s, `_slotsFor`)
+        let chest_slots = Arc::new(AtomicUsize::new(3));
+        let gates = {
+            let (ws2, cs) = (ws.clone(), chest_slots.clone());
+            Gates::new(GatesO {
+                hold_ms: 60000.0,
+                wait_ms: 180000.0,
+                slots_for: Some(Arc::new(move |key: &str| slots_for(&ws2, &cs, key))),
+            })
+        };
+        let others: OthersFn = {
+            let r3 = roster.clone();
+            Arc::new(move |me: &str| {
+                lock(&r3)
+                    .iter()
+                    .filter(|c| c.name != me && !c.gone.load(Ordering::SeqCst))
+                    .filter_map(|c| {
+                        let s = c.snap();
+                        s.online.then(|| crate::nav::env::Spot {
+                            name: c.name.clone(),
+                            pos: s.pos,
+                        })
+                    })
+                    .collect()
+            })
+        };
+        let work = Arc::new(Mutex::new(Work {
+            ws: Some(ws.clone()),
+            gates: Some(gates),
+            stock_miss: Some(Misses::new(120000.0)),
+            others: Some(others),
+            settings: work_settings(&state::default_settings()),
+            worker: false,
+        }));
         Ok(Arc::new(Service {
+            work,
+            chest_slots,
             cfg,
             host: Mutex::new(Some(host)),
             clocks,
@@ -358,7 +404,7 @@ impl Service {
     // ---- the roster ------------------------------------------------------------------------------------------------------------------
 
     fn connect(self: &Arc<Self>, name: &str) {
-        let (ctl, rules, fall_guard) = {
+        let (ctl, rules, fall_guard, per_bot) = {
             let mut g = lock(&self.inner);
             let settings = g.settings.clone();
             let Some(r) = g.bots.get_mut(name) else {
@@ -372,7 +418,13 @@ impl Service {
                 r.ctl.clone(),
                 r.rules.clone(),
                 settings.get("fallGuard").bool() != Some(false),
+                r.per_bot.clone(),
             )
+        };
+        let wctx = WorkCtx {
+            work: self.work.clone(),
+            ws: self.ws.clone(),
+            per_bot,
         };
         {
             let mut ro = lock(&self.roster);
@@ -402,7 +454,9 @@ impl Service {
                     Ok(bot) => {
                         let mut h = lock(&me.host);
                         match h.as_mut() {
-                            Some(h) => h.add(bot, Box::new(SvcBrain::new(ctl, rules))),
+                            Some(h) => {
+                                h.add(bot, Box::new(SvcBrain::new(ctl, rules).with_work(wctx)))
+                            }
                             None => ctl.gone.store(true, Ordering::SeqCst),
                         }
                     }
@@ -449,6 +503,8 @@ impl Service {
                     error: None,
                     since: wall(),
                     snap: Snap::default(),
+                    script: None,
+                    per_bot: PerBot::default(),
                 },
             );
             Self::dirty(&mut g);
@@ -693,7 +749,9 @@ impl Service {
 
     fn run_command(&self, bots: Bots, command: &str, args: Json) -> Result<Json, Error> {
         // the meta commands are the work layer's (journey, gather, bridge ...): not ported
-        let ported = crate::skills::COMMANDS.contains(&command) || command == "stop";
+        let ported = crate::skills::COMMANDS.contains(&command)
+            || command == "stop"
+            || OPS.contains(&command);
         if !ported || (command == "move_to" && args.has("dim")) {
             return Err(Error::new(
                 "not_ported",
@@ -732,7 +790,8 @@ impl Service {
                 refused.push(refuse(r.state.into()));
                 continue;
             }
-            let running = r.cmd.as_ref().is_some_and(|c| c.status == "running");
+            let running =
+                r.cmd.as_ref().is_some_and(|c| c.status == "running") || r.script.is_some();
             if command == "stop" {
                 if let Some(c) = r.cmd.as_ref().filter(|c| c.status == "running") {
                     c.cancel.cancel();
@@ -741,11 +800,29 @@ impl Service {
                 continue;
             }
             if running {
-                let busy = r.cmd.as_ref().map_or("", |c| c.name.as_str()).to_string();
+                let busy = match (&r.cmd, &r.script) {
+                    (_, Some(_)) => "a script".to_string(),
+                    (Some(c), None) => c.name.clone(),
+                    (None, None) => String::new(),
+                };
                 refused.push(refuse(format!("busy with {busy} (send Stop first)")));
                 continue;
             }
-            if let Err(f) = crate::skills::validate_args(command, &args) {
+            // commands.js: the operator's move_to climbs / walks in legs, a container verb at a cell goes through its line, build_bridge and
+            // surface are the work env's (the work port); the rest of the action layer's commands go to the router or the instruction
+            let op = match command {
+                "move_to" => true,
+                "deposit" | "withdraw" => ["x", "y", "z"]
+                    .iter()
+                    .all(|k| args.get(k).num().is_some_and(|v| v.fract() == 0.0)),
+                "build_bridge" | "surface" => true,
+                _ => false,
+            };
+            let skills_cmd = crate::skills::COMMANDS.contains(&command);
+            if let Some(f) = skills_cmd
+                .then(|| crate::skills::validate_args(command, &args).err())
+                .flatten()
+            {
                 let why = f
                     .detail
                     .get("why")
@@ -771,6 +848,7 @@ impl Service {
                 args: args.clone(),
                 routed: !raw && ROUTED.contains(&command),
                 cancel,
+                kind: if op { Kind::Op } else { Kind::Instr },
             });
             if let Some(c) = &r.cmd {
                 cmds.push((n.clone(), Self::cmd_view(c)));
@@ -799,7 +877,17 @@ impl Service {
         if let Some(c) = hit {
             c.cancel.cancel();
         }
-        Ok(j::o(vec![("cancelled", j::b(hit.is_some()))]))
+        let sc = r
+            .script
+            .as_ref()
+            .filter(|(sid, _)| id.is_none_or(|i| i == *sid));
+        if let Some((_, c)) = sc {
+            c.cancel();
+        }
+        Ok(j::o(vec![(
+            "cancelled",
+            j::b(hit.is_some() || sc.is_some()),
+        )]))
     }
 
     /// A finished command (commands.js `_exec`'s `finish`).
@@ -862,6 +950,44 @@ impl Service {
         Some(view)
     }
 
+    /// `run_script`: script.js `runScript(script, env)` on one bot's work env (remote.js's `envFactory(bot).runRemote`); answers the id at
+    /// once, the outcome comes as a `script` event {name, id, result}.
+    fn run_script(
+        &self,
+        name: &str,
+        script: Json,
+        policy: Option<Json>,
+        sites: Option<Json>,
+    ) -> Result<Json, Error> {
+        let mut g = lock(&self.inner);
+        let seq = g.cmd_seq + 1;
+        let Some(r) = g.bots.get_mut(name) else {
+            return Err(Error::new("not_found", format!("no bot {name}")));
+        };
+        if r.state != "online" {
+            return Err(Error::new("conflict", format!("bot {name} is {}", r.state)));
+        }
+        if r.script.is_some() || r.cmd.as_ref().is_some_and(|c| c.status == "running") {
+            return Err(Error::new("conflict", format!("bot {name} is busy")));
+        }
+        let cancel = Cancel::default();
+        r.script = Some((seq, cancel.clone()));
+        r.ctl.order(Order {
+            id: seq,
+            name: "script".into(),
+            args: Json::Null,
+            routed: false,
+            cancel,
+            kind: Kind::Script {
+                script,
+                policy,
+                sites,
+            },
+        });
+        g.cmd_seq = seq;
+        Ok(j::o(vec![("id", j::i(seq as i64))]))
+    }
+
     // ---- settings, sites, temps ------------------------------------------------------------------------------------------------------
 
     fn set_settings(&self, patch: &[(String, Json)]) -> Result<Json, Error> {
@@ -887,6 +1013,7 @@ impl Service {
             s = j::merge(s, Json::Obj(vec![(k.clone(), v)]));
         }
         g.settings = s.clone();
+        self.sync_work(&s);
         let rules = self.rules_of(&s);
         for r in g.bots.values() {
             let mut cur = lock(&r.rules);
@@ -902,19 +1029,74 @@ impl Service {
         Ok(s)
     }
 
+    /// The settings every work env reads (and the line's chest slots), from the service's settings.
+    fn sync_work(&self, s: &Json) {
+        lock(&self.work).settings = work_settings(s);
+        let n = s.get("chestSlots").int().unwrap_or(3).clamp(1, 6) as usize;
+        self.chest_slots.store(n, Ordering::SeqCst);
+    }
+
     /// library.js `_blockName`: the block at a cell from any online bot's world (null when nobody has the chunk).
     fn block_name(&self, x: i32, y: i32, z: i32) -> Option<String> {
-        let worlds: Vec<_> = lock(&self.roster)
+        self.block_name_in(x, y, z, &proto::Scope::default())
+    }
+
+    /// The worlds of the online bots (each once), only those of the bot / the bots in the dimension the scope names.
+    fn worlds_in(&self, sc: &proto::Scope) -> Vec<Arc<crate::world::World>> {
+        let dim = sc.dim.as_deref();
+        let mut out: Vec<Arc<crate::world::World>> = Vec::new();
+        for c in lock(&self.roster)
             .iter()
             .filter(|c| !c.gone.load(Ordering::SeqCst))
-            .filter_map(|c| c.world())
-            .collect();
-        for w in worlds {
+        {
+            if sc.bot.as_deref().is_some_and(|b| b != c.name) {
+                continue;
+            }
+            if let Some(d) = dim {
+                if crate::skills::options::dim_of(c.snap().dim.as_deref()) != d {
+                    continue;
+                }
+            }
+            if let Some(w) = c.world() {
+                if !out.iter().any(|o| Arc::ptr_eq(o, &w)) {
+                    out.push(w);
+                }
+            }
+        }
+        out
+    }
+
+    /// `block_name` for the bots of one dimension (a test that builds in the Nether must not read the Overworld's cell at the same coordinates).
+    fn block_name_in(&self, x: i32, y: i32, z: i32, sc: &proto::Scope) -> Option<String> {
+        for w in self.worlds_in(sc) {
             if let Some(s) = w.state(x, y, z) {
                 return Some(self.kit.reg.state_name(s).to_string());
             }
         }
         None
+    }
+
+    /// `blocks {x0..z1, dim?}`: the box x outer, z middle, y inner (ascending) as runs `[palette index, length, ...]`; -1 = no bot has the chunk.
+    /// The palette holds the block names; a waterlogged state is its own entry, `name[waterlogged=true]` (the one property tests read).
+    /// Each cell comes from the first world that holds it, as `block_name` does.
+    fn blocks(&self, a: proto::Area, sc: &proto::Scope) -> Json {
+        let worlds = self.worlds_in(sc);
+        let mut snaps: Vec<_> = worlds.iter().map(|w| w.snapshot()).collect();
+        let reg = &self.kit.reg;
+        proto::encode_blocks(
+            &a,
+            |x, y, z| snaps.iter_mut().find_map(|s| s.state(x, y, z)),
+            |st| {
+                let mut name = reg.state_name(st).to_string();
+                if matches!(
+                    reg.state_property(st, "waterlogged"),
+                    Some(crate::data::PropValue::Bool(true))
+                ) {
+                    name.push_str("[waterlogged=true]");
+                }
+                name
+            },
+        )
     }
 
     fn list_sites(&self) -> Json {
@@ -1145,6 +1327,7 @@ impl Service {
             g.seq = st.seq;
             g.jobs = st.jobs.clone();
         }
+        self.sync_work(&st.settings);
         {
             let tb = st.settings.get("tempBlock").str().unwrap_or("").to_string();
             if !tb.is_empty() && write(&self.ws.temp_blocks).set_extra_str(&tb).is_err() {
@@ -1284,6 +1467,12 @@ impl Service {
             Method::ListSites => Ok(self.list_sites()),
             Method::AddSite { site } => self.add_site(&site),
             Method::RemoveSite { name } => self.remove_site(&name),
+            Method::RunScript {
+                name,
+                script,
+                policy,
+                sites,
+            } => self.run_script(&name, script, policy, sites),
             Method::Temps { by, area } => Ok(self.temps(by.as_deref(), area)),
             Method::TempsSample { dt } => Ok(self.temps_sample(dt)),
             Method::Notes { n } => {
@@ -1292,9 +1481,10 @@ impl Service {
                 Ok(j::a(g.log.iter().skip(k).cloned().collect()))
             }
             Method::Problems => Ok(j::o(vec![("list", j::a(vec![]))])),
-            Method::BlockAt { x, y, z } => {
-                Ok(self.block_name(x, y, z).map_or(Json::Null, |b| j::s(&b)))
-            }
+            Method::BlockAt { x, y, z, scope } => Ok(self
+                .block_name_in(x, y, z, &scope)
+                .map_or(Json::Null, |b| j::s(&b))),
+            Method::Blocks { area, scope } => Ok(self.blocks(area, &scope)),
             Method::Metrics => Ok(self.metrics()),
             Method::Save => self.save().map(|_| j::o(vec![("ok", j::b(true))])),
             Method::Restore => self.restore(),
@@ -1305,6 +1495,9 @@ impl Service {
                 for r in g.bots.values() {
                     if let Some(c) = &r.cmd {
                         c.cancel.cancel();
+                    }
+                    if let Some((_, c)) = &r.script {
+                        c.cancel();
                     }
                     r.ctl.quit.store(true, Ordering::SeqCst);
                 }
@@ -1333,6 +1526,34 @@ impl Service {
             for n in &names {
                 let done = g.bots.get(n).map(|r| r.ctl.take_done()).unwrap_or_default();
                 for (id, o) in done {
+                    let script = g
+                        .bots
+                        .get_mut(n)
+                        .filter(|r| r.script.as_ref().is_some_and(|s| s.0 == id))
+                        .map(|r| r.script.take());
+                    if script.is_some() {
+                        // the outcome of a script ({ok, ended, steps, log, reason?, detail?}); a disconnect before it ended: cancelled
+                        let result = if o.detail.has("ended") {
+                            o.detail.clone()
+                        } else {
+                            j::o(vec![
+                                ("ok", j::b(false)),
+                                ("ended", j::s("cancelled")),
+                                ("steps", j::i(0)),
+                                ("log", j::a(vec![])),
+                                ("reason", o.reason.map_or(Json::Null, |r| j::s(r.as_str()))),
+                            ])
+                        };
+                        events.push(proto::event(
+                            "script",
+                            j::o(vec![
+                                ("name", j::s(n)),
+                                ("id", j::i(id as i64)),
+                                ("result", result),
+                            ]),
+                        ));
+                        continue;
+                    }
                     if let Some(v) = self.finished(&mut g, n, id, &o) {
                         notes.push((
                             "debug",
@@ -1366,6 +1587,9 @@ impl Service {
                         r.retry_at = Some(now + Duration::from_millis(wait as u64));
                         if let Some(c) = &r.cmd {
                             c.cancel.cancel();
+                        }
+                        if let Some((_, c)) = &r.script {
+                            c.cancel();
                         }
                         notes.push((
                             "warn",
@@ -1433,6 +1657,34 @@ impl Service {
                 b.close();
             }
         }
+    }
+}
+
+/// index.js `_slotsFor(key)`: a tools or free chest serves two at a time, other containers `chestSlots` (default 3), the rest one.
+fn slots_for(ws: &WorkShared, chest_slots: &AtomicUsize, key: &str) -> usize {
+    let Some(rest) = key.strip_prefix("box:") else {
+        return 1;
+    };
+    let c: Vec<i32> = rest.split(',').filter_map(|v| v.parse().ok()).collect();
+    if c.len() != 3 {
+        return 1;
+    }
+    let purpose = read(&ws.sites)
+        .at(c[0], c[1], c[2])
+        .map(|s| s.purpose.clone());
+    if matches!(purpose.as_deref(), Some("tools" | "free")) {
+        return 2;
+    }
+    chest_slots.load(Ordering::SeqCst).clamp(1, 6)
+}
+
+/// The settings a work env reads (index.js envFactory: experts, navigator, stackJobs, teleport).
+fn work_settings(s: &Json) -> WorkSettings {
+    WorkSettings {
+        experts: s.get("experts").bool() != Some(false),
+        nav: s.get("navigator").str() != Some("legacy"),
+        stack_jobs: s.get("stackJobs").bool() == Some(true),
+        teleport: s.get("teleport").str().unwrap_or("off").to_string(),
     }
 }
 

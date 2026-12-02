@@ -17,6 +17,25 @@ pub const VERSION: i64 = 1;
 pub const MAX_LINE: usize = 64 * 1024;
 /// The largest `args` of a command, as JSON text.
 pub const MAX_ARGS: usize = 4096;
+/// The largest script or site list of `run_script`, as JSON text.
+pub const MAX_SCRIPT: usize = 16 * 1024;
+/// janitor.js `pitPolicy`'s keys (`run_script`'s `policy`).
+pub const POLICY_KEYS: [&str; 14] = [
+    "freeLow",
+    "surplusTrip",
+    "freeTarget",
+    "neverToss",
+    "keep",
+    "dumpAll",
+    "storeMin",
+    "discardWorn",
+    "food",
+    "foodItem",
+    "depot",
+    "tempReserve",
+    "value",
+    "stack",
+];
 /// The most bots one host serves (the console's `maxBots` is lower; this is the protocol's own bound).
 pub const MAX_BOTS: usize = 64;
 /// Highest id (JS's safe integers).
@@ -26,7 +45,7 @@ pub const COORD: i64 = 29_999_000;
 pub const MAX_Y: i64 = 4096;
 
 /// Every method the host knows (closed). `not_ported` ones are answered with that error and say where they will plug in.
-pub const METHODS: [&str; 35] = [
+pub const METHODS: [&str; 36] = [
     "hello",
     "restore",
     "status",
@@ -44,6 +63,7 @@ pub const METHODS: [&str; 35] = [
     "notes",
     "problems",
     "block_at",
+    "blocks",
     "metrics",
     "save",
     "stop",
@@ -66,7 +86,7 @@ pub const METHODS: [&str; 35] = [
 ];
 
 /// The methods of the work layer that are not ported, each with the module of src/ the port replaces (and where it plugs in on the host).
-pub const NOT_PORTED: [(&str, &str); 15] = [
+pub const NOT_PORTED: [(&str, &str); 14] = [
     (
         "create_pit",
         "src/work/jobs/pit.js + service/jobs.js (host: service::jobs, a Brain per worker)",
@@ -98,10 +118,6 @@ pub const NOT_PORTED: [(&str, &str); 15] = [
     (
         "stage_materials",
         "service/litematic.js (host: service::jobs)",
-    ),
-    (
-        "run_script",
-        "src/work/bot/script.js + env.js (host: the work bot, service::brain)",
     ),
     (
         "start_routine",
@@ -271,6 +287,39 @@ pub struct Area {
     pub z1: i32,
 }
 
+impl Area {
+    /// The number of cells (64-bit: a box may span 2^31 per axis).
+    pub fn cells(&self) -> u64 {
+        (i64::from(self.x1) - i64::from(self.x0) + 1) as u64
+            * (i64::from(self.y1) - i64::from(self.y0) + 1) as u64
+            * (i64::from(self.z1) - i64::from(self.z0) + 1) as u64
+    }
+}
+
+/// The most cells one `blocks` request may ask for (the answer is run-length coded, so it is bounded by this too).
+pub const MAX_CELLS: u64 = 131_072;
+
+/// Whose chunks answer a world read: `dim` = only bots in that dimension ("overworld", "nether", "end": fixtures.js `dimOf`), `bot` = only that bot's world; both absent = any bot's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Scope {
+    pub dim: Option<String>,
+    pub bot: Option<String>,
+}
+
+fn scope_arg(o: &[(String, Json)]) -> Result<Scope, Error> {
+    let dim = match get(o, "dim") {
+        Json::Null => None,
+        Json::Str(s) if matches!(s.as_str(), "overworld" | "nether" | "end") => Some(s.clone()),
+        _ => return Err(Error::invalid("dim: overworld, nether or end")),
+    };
+    let bot = match get(o, "bot") {
+        Json::Null => None,
+        Json::Str(s) if bot_name_ok(s) => Some(s.clone()),
+        _ => return Err(Error::invalid("bot: a bot name")),
+    };
+    Ok(Scope { dim, bot })
+}
+
 /// A validated request.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Method {
@@ -305,6 +354,13 @@ pub enum Method {
     RemoveSite {
         name: String,
     },
+    /// a work-layer script on one bot (script.js `runScript` over the work env; the result comes as a `script` event)
+    RunScript {
+        name: String,
+        script: Json,
+        policy: Option<Json>,
+        sites: Option<Json>,
+    },
     Temps {
         by: Option<String>,
         area: Option<Area>,
@@ -320,6 +376,12 @@ pub enum Method {
         x: i32,
         y: i32,
         z: i32,
+        scope: Scope,
+    },
+    /// A box of the world store as runs of palette indexes (at most `MAX_CELLS` cells).
+    Blocks {
+        area: Area,
+        scope: Scope,
     },
     Metrics,
     Save,
@@ -650,6 +712,64 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
                 site: get(o, "site").clone(),
             }
         }
+        "run_script" => {
+            let o = args_of(a, &["name", "script", "policy", "sites"])?;
+            let name = name_arg(o)?;
+            let script = get(o, "script");
+            need(matches!(script, Json::Obj(_)), "script: an object")?;
+            need(size(script) <= MAX_SCRIPT, "script: too large")?;
+            if let Err(e) = crate::work::bot::script::validate(script) {
+                return Err(Error::invalid(format!(
+                    "script: {}",
+                    e.chars().take(200).collect::<String>()
+                )));
+            }
+            let policy = match get(o, "policy") {
+                Json::Null => None,
+                p @ Json::Obj(kv) => {
+                    need(size(p) <= MAX_ARGS, "policy: too large")?;
+                    for (k, _) in kv {
+                        need(
+                            POLICY_KEYS.contains(&k.as_str()),
+                            &format!(
+                                "policy: unknown key {}",
+                                k.chars().take(24).collect::<String>()
+                            ),
+                        )?;
+                    }
+                    Some(p.clone())
+                }
+                _ => return Err(Error::invalid("policy: an object")),
+            };
+            let sites = match get(o, "sites") {
+                Json::Null => None,
+                x @ Json::Obj(_) => {
+                    args_of(x, &["reach", "list"])?;
+                    need(size(x) <= MAX_SCRIPT, "sites: too large")?;
+                    match x.get("reach") {
+                        Json::Null => {}
+                        Json::Num(r) if r.is_finite() && *r >= 0.0 && *r <= 100_000.0 => {}
+                        _ => return Err(Error::invalid("sites.reach: blocks, 0..100000")),
+                    }
+                    let list = match x.get("list") {
+                        Json::Arr(v) => v,
+                        _ => return Err(Error::invalid("sites.list: a list")),
+                    };
+                    need(list.len() <= 256, "sites.list: too long")?;
+                    for st in list {
+                        check_site(st)?;
+                    }
+                    Some(x.clone())
+                }
+                _ => return Err(Error::invalid("sites: {reach, list}")),
+            };
+            Method::RunScript {
+                name,
+                script: script.clone(),
+                policy,
+                sites,
+            }
+        }
         "remove_site" => {
             let o = args_of(a, &["name"])?;
             match get(o, "name").str() {
@@ -706,11 +826,37 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
             Method::Problems
         }
         "block_at" => {
-            let o = args_of(a, &["x", "y", "z"])?;
+            let o = args_of(a, &["x", "y", "z", "dim", "bot"])?;
             Method::BlockAt {
                 x: int_in(get(o, "x"), -COORD, COORD, "x")? as i32,
                 y: int_in(get(o, "y"), -MAX_Y, MAX_Y, "y")? as i32,
                 z: int_in(get(o, "z"), -COORD, COORD, "z")? as i32,
+                scope: scope_arg(o)?,
+            }
+        }
+        "blocks" => {
+            let o = args_of(a, &["x0", "x1", "y0", "y1", "z0", "z1", "dim", "bot"])?;
+            let c = |k: &str, lim: i64| int_in(get(o, k), -lim, lim, k).map(|v| v as i32);
+            let area = Area {
+                x0: c("x0", COORD)?,
+                x1: c("x1", COORD)?,
+                y0: c("y0", MAX_Y)?,
+                y1: c("y1", MAX_Y)?,
+                z0: c("z0", COORD)?,
+                z1: c("z1", COORD)?,
+            };
+            if area.x0 > area.x1 || area.y0 > area.y1 || area.z0 > area.z1 {
+                return Err(Error::invalid("the box: x0 <= x1, y0 <= y1, z0 <= z1"));
+            }
+            if area.cells() > MAX_CELLS {
+                return Err(Error::invalid(format!(
+                    "the box holds {} cells, at most {MAX_CELLS} (ask in slabs)",
+                    area.cells()
+                )));
+            }
+            Method::Blocks {
+                area,
+                scope: scope_arg(o)?,
             }
         }
         "metrics" => {
@@ -746,6 +892,59 @@ pub fn refuse(id: u64, e: &Error) -> String {
     ])
     .to_string()
 }
+/// The `blocks` answer: the box x outer, z middle, y inner (ascending) as runs `[palette index, length, ...]` (-1: the cell is not loaded) and the palette of names.
+/// `state_at` gives a cell's state (None: not loaded), `name_of` the palette text of a state; equal texts share an entry.
+pub fn encode_blocks(
+    a: &Area,
+    mut state_at: impl FnMut(i32, i32, i32) -> Option<u32>,
+    name_of: impl Fn(u32) -> String,
+) -> Json {
+    let mut palette: Vec<String> = Vec::new();
+    let mut by_name: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut by_state: std::collections::HashMap<u32, i64> = std::collections::HashMap::new();
+    let mut runs: Vec<Json> = Vec::new();
+    let (mut cur, mut len) = (i64::MIN, 0i64);
+    for x in a.x0..=a.x1 {
+        for z in a.z0..=a.z1 {
+            for y in a.y0..=a.y1 {
+                let idx = match state_at(x, y, z) {
+                    None => -1,
+                    Some(st) => match by_state.get(&st) {
+                        Some(&i) => i,
+                        None => {
+                            let name = name_of(st);
+                            let i = *by_name.entry(name.clone()).or_insert_with(|| {
+                                palette.push(name);
+                                palette.len() as i64 - 1
+                            });
+                            by_state.insert(st, i);
+                            i
+                        }
+                    },
+                };
+                if idx == cur {
+                    len += 1;
+                } else {
+                    if len > 0 {
+                        runs.push(j::i(cur));
+                        runs.push(j::i(len));
+                    }
+                    cur = idx;
+                    len = 1;
+                }
+            }
+        }
+    }
+    if len > 0 {
+        runs.push(j::i(cur));
+        runs.push(j::i(len));
+    }
+    j::o(vec![
+        ("palette", j::a(palette.iter().map(|p| j::s(p)).collect())),
+        ("runs", j::a(runs)),
+    ])
+}
+
 /// `{"ev":name,"d":...}`
 pub fn event(name: &str, d: Json) -> String {
     j::o(vec![("ev", j::s(name)), ("d", d)]).to_string()
@@ -757,6 +956,54 @@ mod tests {
 
     fn req(m: &str, a: &str) -> String {
         format!(r#"{{"v":1,"id":7,"m":"{m}","a":{a}}}"#)
+    }
+
+    #[test]
+    fn blocks_runs_palette_and_unloaded() {
+        // a 2 x 3 x 2 box: column (0,0) air 1, 1 stone x2 / water-logged slab 3; column x1 not loaded; palette entries shared by text
+        let a = Area {
+            x0: 0,
+            x1: 1,
+            y0: 0,
+            y1: 2,
+            z0: 0,
+            z1: 1,
+        };
+        assert_eq!(a.cells(), 12);
+        let r = encode_blocks(
+            &a,
+            |x, y, z| match (x, z) {
+                (1, _) => None,
+                (0, 0) => Some([1, 2, 2][y as usize]),
+                _ => Some(if y == 2 { 3 } else { 4 }),
+            },
+            |s| match s {
+                1 => "air".to_string(),
+                2 => "stone".to_string(),
+                3 => "oak_slab[waterlogged=true]".to_string(),
+                _ => "stone".to_string(),
+            },
+        );
+        let pal: Vec<_> = r
+            .get("palette")
+            .items()
+            .iter()
+            .map(|v| v.to_string())
+            .collect();
+        assert_eq!(
+            pal,
+            [r#""air""#, r#""stone""#, r#""oak_slab[waterlogged=true]""#]
+        );
+        let runs: Vec<f64> = r
+            .get("runs")
+            .items()
+            .iter()
+            .filter_map(|v| v.num())
+            .collect();
+        // x0 z0: air, stone, stone | x0 z1: stone, stone, slab | x1 z0: 3 unloaded | x1 z1: 3 unloaded
+        assert_eq!(runs, [0.0, 1.0, 1.0, 4.0, 2.0, 1.0, -1.0, 6.0]);
+        let total: f64 = runs.chunks(2).map(|c| c[1]).sum();
+        assert_eq!(total as u64, a.cells());
     }
 
     #[test]
@@ -783,6 +1030,10 @@ mod tests {
             ),
             ("remove_site", r#"{"name":"ci-tools"}"#),
             (
+                "run_script",
+                r#"{"name":"Bot_1","script":{"name":"s","steps":[{"put_away":true},{"return":"ok"}]},"policy":{"freeLow":6,"keep":{"dirt":{"min":0,"max":32}}},"sites":{"reach":800,"list":[{"name":"ci-ore","x":3,"y":96,"z":-2,"purpose":"ore","tags":["ore"]}]}}"#,
+            ),
+            (
                 "temps",
                 r#"{"by":"Bot_1","area":{"x0":0,"x1":1,"y0":0,"y1":1,"z0":0,"z1":1}}"#,
             ),
@@ -790,6 +1041,16 @@ mod tests {
             ("notes", r#"{"n":10}"#),
             ("problems", "{}"),
             ("block_at", r#"{"x":1,"y":-64,"z":3}"#),
+            ("block_at", r#"{"x":1,"y":-64,"z":3,"dim":"nether"}"#),
+            ("block_at", r#"{"x":1,"y":-64,"z":3,"bot":"Bot_1"}"#),
+            (
+                "blocks",
+                r#"{"x0":0,"x1":15,"y0":-64,"y1":319,"z0":0,"z1":15}"#,
+            ),
+            (
+                "blocks",
+                r#"{"x0":-5,"x1":5,"y0":0,"y1":10,"z0":-5,"z1":5,"dim":"end","bot":"Bot_1"}"#,
+            ),
             ("metrics", "{}"),
             ("save", "{}"),
             ("restore", "{}"),
@@ -812,7 +1073,8 @@ mod tests {
                 "{m}"
             );
         }
-        assert_eq!(ok.len() + NOT_PORTED.len(), METHODS.len());
+        // (block_at is listed three times and blocks twice above: the extra forms carry `dim` / `bot`)
+        assert_eq!(ok.len() - 3 + NOT_PORTED.len(), METHODS.len());
         let bad = [
             ("add_bot", r#"{"name":"x"}"#),
             ("add_bot", r#"{"name":"Bot1","host":"evil:25565"}"#),
@@ -828,8 +1090,37 @@ mod tests {
             ("set_settings", r#"{"reachChunks":1000}"#),
             ("set_settings", r#"{"toolPolicy":{"wood":"keep"}}"#),
             ("add_site", r#"{"site":{"name":"a","cmd":"x"}}"#),
+            (
+                "run_script",
+                r#"{"name":"Bot_1","script":{"name":"s","steps":[{"rm":1}]}}"#,
+            ),
+            ("run_script", r#"{"name":"Bot_1","script":[1]}"#),
+            (
+                "run_script",
+                r#"{"name":"Bot_1","script":{"name":"s","steps":[{"return":"ok"}]},"policy":{"shell":1}}"#,
+            ),
+            (
+                "run_script",
+                r#"{"name":"Bot_1","script":{"name":"s","steps":[{"return":"ok"}]},"sites":{"list":[{"name":"a","cmd":"x"}]}}"#,
+            ),
             ("block_at", r#"{"x":1.5,"y":0,"z":0}"#),
             ("block_at", r#"{"x":1,"y":99999,"z":0}"#),
+            ("block_at", r#"{"x":1,"y":1,"z":0,"dim":"mars"}"#),
+            ("block_at", r#"{"x":1,"y":1,"z":0,"bot":"x y"}"#),
+            (
+                "blocks",
+                r#"{"x0":0,"x1":1,"y0":0,"y1":1,"z0":0,"z1":1,"bot":7}"#,
+            ),
+            ("blocks", r#"{"x0":0,"x1":15,"y0":0,"y1":10}"#),
+            ("blocks", r#"{"x0":5,"x1":4,"y0":0,"y1":10,"z0":0,"z1":1}"#),
+            (
+                "blocks",
+                r#"{"x0":0,"x1":99,"y0":0,"y1":99,"z0":0,"z1":99}"#,
+            ),
+            (
+                "blocks",
+                r#"{"x0":0,"x1":1,"y0":0,"y1":1,"z0":0,"z1":1,"cmd":1}"#,
+            ),
             ("temps_sample", r#"{"dt":-1}"#),
             ("notes", r#"{"n":100000}"#),
             ("status", r#"{"x":1}"#),
