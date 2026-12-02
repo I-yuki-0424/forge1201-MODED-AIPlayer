@@ -135,6 +135,10 @@ pub type Moved = Arc<dyn Fn(Json) + Send + Sync>;
 #[derive(Clone, Default)]
 pub struct PerBot {
     pub stations: Arc<Mutex<Stations>>,
+    /// gather.js `bot.__deadOre`: cells a pick failed on (cell -> when), skipped for ten minutes
+    pub dead_ore: Arc<Mutex<HashMap<[i32; 3], f64>>>,
+    /// `bot.__lastReflex`: when the reflex watcher last fired (the host's brain sets it)
+    pub last_reflex: Arc<Mutex<f64>>,
 }
 
 /// How the env's children run: live, the action layer and the moves as they are; the L4 replay gives them the recorded bodies and
@@ -1688,9 +1692,120 @@ impl Env for BotEnv {
     }
 }
 
+impl BotEnv {
+    /// env.js `resumable(call)`: an answer `cancelled` that a reflex caused (it fired within the last minute) is asked again once the reflex
+    /// has let go, up to four calls. `routed`: through the router (`env.command`), else the instruction with the unit's cancel.
+    pub async fn resumable(&mut self, name: &str, args: Json, routed: bool) -> Outcome {
+        let mut r = Outcome::failed(Reason::Cancelled, j::o(vec![]));
+        for _ in 0..4 {
+            r = if routed {
+                self.command(name, args.clone()).await
+            } else {
+                let c = self.unit.clone();
+                self.execute(name, &args, c, None).await
+            };
+            let last = *self
+                .per_bot
+                .last_reflex
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if !(!r.ok && r.reason == Some(Reason::Cancelled))
+                || self.unit.is_set()
+                || self.now() - last >= 60000.0
+            {
+                return r;
+            }
+            for _ in 0..300 {
+                if !self.rules.preempted() {
+                    break;
+                }
+                self.sleep_ms(100.0).await;
+            }
+        }
+        r
+    }
+}
+
+/// env.js `obtain`'s deps (src/stack/obtain.js over the work env): every instruction through the router and resumed after a reflex, gather
+/// with the planner's reach, the survey and the nearest ore from gather.js.
+impl crate::stack::explore::Goals for BotEnv {
+    fn command<'a>(&'a mut self, name: &'a str, args: Json) -> Step<'a, Outcome> {
+        Box::pin(async move { self.resumable(name, args, true).await })
+    }
+    fn gather<'a>(
+        &'a mut self,
+        target: &'a str,
+        count: i64,
+        radius: i64,
+    ) -> Option<Step<'a, Outcome>> {
+        Some(Box::pin(async move {
+            let r = crate::work::jobs::gather::gather(
+                self,
+                target,
+                count,
+                radius,
+                crate::work::jobs::gather::Via::Obtain,
+            )
+            .await;
+            outcome_of(&r)
+        }))
+    }
+    fn survey(&mut self, target: &str, radius: i64) -> Option<i64> {
+        crate::work::jobs::gather::survey(self, target, radius)
+            .get("total")
+            .int()
+    }
+    fn workable<'a>(&'a mut self, target: &'a str, radius: i64) -> Step<'a, Option<i64>> {
+        Box::pin(async move {
+            let spec = {
+                let b = self.io.bot();
+                crate::work::jobs::gather::resolve(&b.kit.reg, target)
+            };
+            let Some(spec) = spec else {
+                return Some(0);
+            };
+            let all = crate::work::jobs::gather::find(self, &spec, radius, &[]);
+            let reach = crate::work::jobs::gather::reach_of(self);
+            Some(crate::work::jobs::gather::workable(self, &all, Some(&reach)).len() as i64)
+        })
+    }
+    fn nearest_ore<'a>(
+        &'a mut self,
+        item: &'a str,
+        radius: i64,
+    ) -> Option<Step<'a, Option<[i32; 3]>>> {
+        Some(Box::pin(async move {
+            let spec = {
+                let b = self.io.bot();
+                crate::work::jobs::gather::resolve(&b.kit.reg, item)
+            }?;
+            let mut c: Vec<_> = crate::work::jobs::gather::find(self, &spec, radius, &[])
+                .into_iter()
+                .filter(|q| !q.wet)
+                .collect();
+            c.sort_by(|a, b| {
+                a.dist
+                    .partial_cmp(&b.dist)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            c.first().map(|q| q.c)
+        }))
+    }
+    fn say(&mut self, msg: &str) {
+        println!("[obtain] {} {msg}", self.me);
+    }
+    fn can_survey(&self) -> bool {
+        true
+    }
+}
+
 impl Deps for BotEnv {
     fn io(&self) -> &Arc<Io> {
         &self.io
+    }
+    /// env.js `obtain(item, n)`: the goal layer (the router asks it when `place` has no item)
+    fn obtain<'a>(&'a mut self, item: &'a str, count: i64) -> Option<Step<'a, Outcome>> {
+        Some(crate::stack::obtain::obtain(self, item, count, 0))
     }
     fn rules(&self) -> &Arc<Rules> {
         &self.rules
@@ -1911,14 +2026,16 @@ impl ScriptEnv for BotEnv {
             Res::of(&super::upkeep::maintain(self, &p).await)
         })
     }
-    fn gather<'a>(
-        &'a mut self,
-        _target: &'a str,
-        _count: i64,
-        _radius: i64,
-    ) -> Option<Step<'a, Res>> {
-        // jobs/gather.js is not ported: "no gathering here"
-        None
+    fn gather<'a>(&'a mut self, target: &'a str, count: i64, radius: i64) -> Option<Step<'a, Res>> {
+        // env.js `gather`: the router for its commands when the setting stackJobs is on, else the instruction straight
+        let via = if self.work.settings.stack_jobs {
+            crate::work::jobs::gather::Via::Command
+        } else {
+            crate::work::jobs::gather::Via::Raw
+        };
+        Some(Box::pin(async move {
+            Res::of(&crate::work::jobs::gather::gather(self, target, count, radius, via).await)
+        }))
     }
     fn leave_pit<'a>(&'a mut self) -> Option<Step<'a, Res>> {
         // exit.js is not ported; a host script has no pit's box ("not in a pit job")

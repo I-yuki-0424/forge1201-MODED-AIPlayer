@@ -120,6 +120,26 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
             let sites = op_sites(env);
             crate::work::bot::journey::journey(env, &sites, args).await
         }
+        // commands.js: gather {target, count = 16, radius = 32} with the operator's commands; obtain {item, count} = env.obtain
+        "gather" => {
+            let target = args.get("target").str().unwrap_or("").to_string();
+            let count = args.get("count").int().filter(|v| *v != 0).unwrap_or(16);
+            let radius = args.get("radius").int().filter(|v| *v != 0).unwrap_or(32);
+            crate::work::jobs::gather::gather(
+                env,
+                &target,
+                count,
+                radius,
+                crate::work::jobs::gather::Via::Command,
+            )
+            .await
+        }
+        "obtain" => {
+            let item = args.get("item").str().unwrap_or("").to_string();
+            let count = args.get("count").int().unwrap_or(1);
+            let o = crate::stack::obtain::obtain(env, &item, count, 0).await;
+            crate::work::bot::env::out_json(&o)
+        }
         "move_to" => {
             // the same dimension: `dim` is dropped (commands.js)
             let plain;
@@ -240,13 +260,15 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
 pub const TRAVEL_FAR: f64 = 56.0;
 
 /// The operator commands [`run_op`] carries out (the rest of the work layer's commands are not ported yet).
-pub const OPS: [&str; 6] = [
+pub const OPS: [&str; 8] = [
     "move_to",
     "deposit",
     "withdraw",
     "build_bridge",
     "surface",
     "journey",
+    "gather",
+    "obtain",
 ];
 
 /// What a bot looks like from outside, refreshed every [`SNAP_MS`] by its brain.
@@ -515,7 +537,14 @@ impl SvcBrain {
                 events: &mut events,
                 view: None,
             };
+            let fired = self.reflex.fired;
             f(&mut self.reflex, &mut cx);
+            // `bot.__lastReflex` (env.js `resumable` asks again after a reflex's cancel)
+            if self.reflex.fired > fired {
+                if let Some(w) = &self.work {
+                    *lock(&w.per_bot.last_reflex) = at.wall;
+                }
+            }
         }
         for (name, d) in events {
             self.reflex_event(&name, &d, at.wall);

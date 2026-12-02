@@ -1119,7 +1119,9 @@ impl Follow {
         if !matches!(kind.as_str(), "ctl" | "look" | "call") {
             return false;
         }
-        if self.owner.is_some() && self.owned(obj.get("c").int().and_then(|v| u64::try_from(v).ok())) {
+        if self.owner.is_some()
+            && self.owned(obj.get("c").int().and_then(|v| u64::try_from(v).ok()))
+        {
             return false;
         }
         let mut b = self.bot.act.body.clone();
