@@ -1423,8 +1423,13 @@ impl Service {
             g.restored = true;
             g.settings = st.settings.clone();
             g.seq = st.seq;
-            g.jobs = st.jobs.clone();
         }
+        // construct jobs are rebuilt from their .litematic and placement (construct.rs); the other kinds are kept as they were (not ported)
+        let kept = self.construct_restore(
+            &st.jobs,
+            st.settings.get("resumeJobs").bool() != Some(false),
+        );
+        lock(&self.inner).jobs = kept;
         self.sync_work(&st.settings);
         {
             let tb = st.settings.get("tempBlock").str().unwrap_or("").to_string();
@@ -1456,7 +1461,7 @@ impl Service {
         self.note(
             "info",
             &format!(
-                "restored {n} bots, {} jobs (jobs are not ported to BOT_RUNTIME=rust: kept as they were)",
+                "restored {n} bots, {} jobs (construct jobs rebuilt from their .litematic; the other kinds are not ported to BOT_RUNTIME=rust: kept as they were)",
                 st.jobs.len()
             ),
         );
@@ -1489,6 +1494,8 @@ impl Service {
             ("maxBots", j::i(self.cfg.max_bots as i64)),
             ("viewMs", j::i(self.cfg.view_ms as i64)),
             ("snapMs", j::n(brain::SNAP_MS)),
+            // the data dir (a construct job's .litematic is written to its jobs/ by the caller: the same file system, construct.rs)
+            ("data", j::s(&self.cfg.data.to_string_lossy())),
             ("settings", lock(&self.inner).settings.clone()),
             ("sites", self.sites_raw()),
             (
@@ -1608,7 +1615,8 @@ impl Service {
                 r.map(|_| j::o(vec![("ok", j::b(true))]))
             }
             Method::CreateConstruct(spec) => self.create_construct(&spec),
-            Method::JobDetail { id } => self.job_detail(&id),
+            Method::JobDetail { id, build } => self.job_detail(&id, build.as_ref()),
+            Method::PauseJob { id } => self.pause_job(&id),
             Method::CancelJob { id } => self.cancel_job(&id),
             Method::WrapJob { id } => self.wrap_job(&id),
             Method::NotPorted { method, port } => Err(Error::new(
@@ -1628,6 +1636,7 @@ impl Service {
         let mut notes: Vec<(&str, String)> = Vec::new();
         let mut events = Vec::new();
         let mut changed = Vec::new();
+        let mut onlined = Vec::new();
         {
             let mut g = lock(&self.inner);
             let names: Vec<String> = g.bots.keys().cloned().collect();
@@ -1731,6 +1740,7 @@ impl Service {
                     r.attempts = 0;
                     r.since = wall();
                     notes.push(("info", format!("bot {n} online")));
+                    onlined.push(n.clone());
                 }
                 if was != r.state {
                     Self::dirty(&mut g);
@@ -1762,6 +1772,8 @@ impl Service {
         for n in reconnect {
             self.connect(&n);
         }
+        // bots.js: a bot that comes online goes back to its job (workers.js `_resume`; construct jobs: construct.rs)
+        self.construct_resume(&onlined);
         let due = lock(&self.inner)
             .dirty
             .is_some_and(|t| t.elapsed() >= Duration::from_millis(500));

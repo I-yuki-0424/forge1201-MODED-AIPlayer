@@ -34,9 +34,10 @@ pub fn keep_rubble(dx: &Dx) -> KeepRubble {
 
 /// `needsFor(job, bot, need)` now.
 pub fn needs_for(dx: &Dx, need: &Counts) -> Counts {
+    // (the pack first: `carried` reads the bot through its own lock, which the guard below would hold)
+    let have = dx.hands.carried();
     let (have, tools, stack) = {
         let bot = dx.io.bot();
-        let have = dx.hands.carried();
         let tools: Vec<(String, bool)> = bot
             .inv
             .inventory
