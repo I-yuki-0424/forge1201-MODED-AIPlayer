@@ -393,8 +393,10 @@ const REFLEX_JS = /[/\\]src[/\\]work[/\\]bot[/\\]reflex\.js:/, INPUTS_JS = /[/\\
 function reflexArm() {
     const st = new Error().stack || '';
     if (!REFLEX_JS.test(st)) return null;
+    // the timer's own arming code must be the reflex's `sleep` or an inputs.js wait it awaits; a timer some helper arms on its own behalf (mineflayer's equip:
+    // a 500 ms window timeout the reflex never waits for) is not the reflex's
     const first = st.split('\n').slice(2).find((l) => /\.js:\d+/.test(l) && !/record\.js:/.test(l)) || '';
-    return INPUTS_JS.test(first) ? 'inputs' : 'reflex';
+    return INPUTS_JS.test(first) ? 'inputs' : REFLEX_JS.test(first) ? 'reflex' : null;
 }
 /** src/skills/body.js: each frame after it was applied, with the held item it read (before Q / F changed it) and the crosshair hits it computed. */
 function hookBody(Body) {
