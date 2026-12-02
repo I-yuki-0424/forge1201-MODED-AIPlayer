@@ -90,6 +90,8 @@ const RC = require(path.join(ROOT, 'src/build/recover'));
 RC.getBack = (b, block, item) => (H(strH(b.username), strH(block), strH(item)) % 3 !== 0 ? { ok: true, tool: null } : { ok: false, why: 'needs Silk Touch' });
 
 const { BuildJob } = require(path.join(ROOT, 'src/build/job'));
+const CD = require(path.join(ROOT, 'scripts/bot/corpus/crew_dump'));
+const DUMPS = process.argv.includes('--dumps') ? [] : null;
 const L = require(path.join(ROOT, 'src/work/jobs/litematic'));
 const { Target } = require(path.join(ROOT, 'src/build/target'));
 const S = require(path.join(ROOT, 'src/build/state'));
@@ -202,9 +204,9 @@ async function run() {
             bots.push({ username: name, __feet: f, feet0: [f.x, f.y, f.z], pack, last: null });
         }
         if (style === 8) job.pitRounds = 3;
-        const ops = [];
+        const ops = []; let nd = 0;
         const mark = () => { const l = logs.splice(0); return l; };
-        const step = (op, args, out) => { const st = state(job); ops.push({ op, args, out, t: T, stage: st[0], state: st.map(fnv), logs: mark() }); };
+        const step = (op, args, out) => { const st = state(job); ops.push({ op, args, out, t: T, stage: st[0], state: st.map(fnv), logs: mark() }); if (DUMPS && scenarios.length % 3 === 0 && nd < 4 && (ops.length % 7 === 1 || op === 'claim')) { nd++; DUMPS.push(JSON.stringify({ s: scenarios.length, op: ops.length - 1, d: CD.dump(job) })); } };
         const sv0 = SURVEYS.length;
         await job.resurvey(bots[0], `${bots[0].username}: start`);
         step('survey', { bot: 0 }, { sv: SURVEYS.length - sv0 });
@@ -301,6 +303,9 @@ async function run() {
         scenarios.push({ file, rotation, style, pitRounds: job.pitRounds === 3 && style === 8 ? 3 : 0, avail, tempItem: job.tempItem || null, ownBlock: !!job.ownBlock, bots: bots.map((x) => ({ name: x.username, pack: Object.entries(x.pack), feet: x.feet0 })), palette, world: world0, hpal: HPAL, surveys: SURVEYS, ops });
     }
     fs.mkdirSync(OUT, { recursive: true });
+    // --dumps: the job's state as data after ops (every fourth and every claim; scripts/bot/corpus/crew_dump.js), for rust/aipbot/tests/build_load_l3.rs: a Rust job built from
+    // each dump has the same 21 state digests as the JS job at that op (the generator and build_job.json.gz are unchanged by it: the dump only reads); JSON lines
+    if (DUMPS) { const f2 = path.join(OUT, 'build_load.json.gz'); fs.writeFileSync(f2, zlib.gzipSync(DUMPS.join('\n'), { level: 9 })); console.log(`wrote ${f2}: ${DUMPS.length} dumps, ${fs.statSync(f2).size} bytes`); }
     const file = path.join(OUT, 'build_job.json.gz');
     fs.writeFileSync(file, zlib.gzipSync(JSON.stringify({ seed: 0x0b1d70b5, scenarios }), { level: 9 }));
     const n = scenarios.reduce((a, s2) => a + s2.ops.length, 0);

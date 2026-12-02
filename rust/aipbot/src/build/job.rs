@@ -595,6 +595,7 @@ pub fn state_str(w: &St) -> String {
 }
 
 mod claim;
+pub mod load;
 mod stage;
 mod work;
 pub use claim::{bridge_from, Done, Prev};
