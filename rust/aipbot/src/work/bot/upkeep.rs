@@ -145,10 +145,16 @@ fn js_round(x: f64) -> f64 {
     (x + 0.5).floor()
 }
 
-/// discard.js `dispose(env, item, count)`: out of the game (RCON `clear`: not in the host), else a dump spot (a worker's env only), else a
+/// discard.js `dispose(env, item, count)`: out of the game (RCON `clear`, when the host has RCON), else a dump spot (a worker's env only), else a
 /// plain toss.
 pub async fn dispose(env: &mut BotEnv, item: &str, count: f64) -> Json {
-    // env.discard (makeClear) needs RCON: none in the host. env.dumpSpot exists only for a worker (its `avoid`): not ported yet.
+    // env.dumpSpot exists only for a worker (its `avoid`): not ported yet
+    if let Some(f) = env.discard(item, count as i64, None) {
+        let r = f.await;
+        if r.get("ok").bool() == Some(true) {
+            return r;
+        }
+    }
     let t = env
         .exec_o(
             "toss",
@@ -276,7 +282,12 @@ pub async fn maintain(env: &mut BotEnv, policy: &Policy) -> Json {
     }
     for o in ops.iter().filter(|x| x.op == "toss") {
         if o.damage.is_some() {
-            // a worn-out tool: out of the game only (env.discard: RCON, none in the host)
+            // a worn-out tool: out of the game, that exact stack; never a plain toss (it would pick any stack of the name)
+            if let Some(f) = env.discard(&o.item, 1, o.damage) {
+                if f.await.get("ok").bool() == Some(true) {
+                    done.push(op_json(o));
+                }
+            }
             continue;
         }
         let r = dispose(env, &o.item, o.count).await;

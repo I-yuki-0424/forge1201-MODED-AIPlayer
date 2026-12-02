@@ -117,7 +117,15 @@ class RemoteWorkService extends EventEmitter {
             sock = path.join(this.o.dataDir, 'aipbot.sock');
             const { spawn } = require('child_process');
             const args = ['serve', '--socket', sock, '--data', this.o.dataDir, '--server', `${this.o.host}:${this.o.port}`, '--max-bots', String(Math.min(64, this.o.maxBots)), '--reconnect-ms', String(Math.max(100, Math.min(60000, this.o.reconnectMs)))];
-            this._child = spawn(bin, args, { stdio: ['ignore', 'inherit', 'inherit'] });
+            // the host's RCON (the work env's server moves and clears, as this service's own): host:port on the command line, the password in the
+            // child's environment only (never in its arguments). An injected client ({command}: the harness's shared connection) is this process's;
+            // the host then opens its own to the same server (RCON_HOST / RCON_PORT / RCON_PASSWORD, as the harness's own was opened)
+            const rc = this.o.rcon, env = { ...process.env };
+            delete env.AIPBOT_RCON_PASSWORD;
+            const own = rc && typeof rc.command !== 'function' && rc.password ? { host: rc.host || this.o.host, port: rc.port || 25575, password: rc.password }
+                : rc && process.env.RCON_PASSWORD ? { host: process.env.RCON_HOST || this.o.host, port: Number(process.env.RCON_PORT) || 25575, password: process.env.RCON_PASSWORD } : null;
+            if (own) { args.push('--rcon', `${own.host}:${own.port}`); env.AIPBOT_RCON_PASSWORD = String(own.password); }
+            this._child = spawn(bin, args, { stdio: ['ignore', 'inherit', 'inherit'], env });
             this._child.on('exit', (code, sig) => { this._child = null; if (!this._closed) this.note('error', `bot host exited (${code ?? sig})`); });
             process.once('exit', () => { try { if (this._child) this._child.kill('SIGKILL'); } catch (_) { /* gone */ } });
             for (let i = 0; i < 200 && !fs.existsSync(sock); i++) await new Promise((r) => setTimeout(r, 50));
@@ -204,6 +212,8 @@ class RemoteWorkService extends EventEmitter {
             if (w) { this._scripts.delete(k); w(d.result); } else { this._scriptDone.set(k, d.result); if (this._scriptDone.size > 64) this._scriptDone.delete(this._scriptDone.keys().next().value); }
         } else if (ev === 'removed') {
             this.bots.delete(d.name);
+        } else if (ev === 'moved') {
+            this._moved(d.name, d.m);
         }
     }
 
@@ -282,8 +292,12 @@ class RemoteWorkService extends EventEmitter {
     metrics() { return this._call('metrics', {}); }
     problemsView() { return this._call('problems', {}); }
 
-    /** The server moved a bot (the harness wraps this to count server moves; the host does not move bots by RCON). */
-    _moved(name, m) { this.note('info', `${name} was moved by the server ${m && m.dist} blocks`); }
+    /** The server moved a bot (the host's `moved` event; the harness wraps this to count server moves): bots.js `_moved`'s note. */
+    _moved(name, m) {
+        const rec = this.bots.get(name); if (rec) { rec.lastMove = { ...m, at: Date.now() }; rec.moves = (rec.moves || 0) + 1; }
+        const c = (v) => (v ? `${v.x} ${v.y} ${v.z}` : '?');
+        this.note('info', `${name} was moved by the server ${m && m.dist} blocks (${m && m.why}): ${c(m && m.from)} -> ${c(m && m.to)}`);
+    }
 
     async restore() { await this.ready; return this._call('restore', {}); }
     save() { return this._call('save', {}); }

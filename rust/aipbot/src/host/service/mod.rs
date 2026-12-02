@@ -12,6 +12,7 @@
 
 pub mod brain;
 pub mod proto;
+pub mod rcon_link;
 pub mod socket;
 pub mod state;
 
@@ -51,6 +52,8 @@ pub struct Config {
     pub workers: usize,
     /// how often bot views are pushed (ms): the second part of the mirror's staleness bound
     pub view_ms: u64,
+    /// the game server's RCON, host:port (`--rcon`; the password from AIPBOT_RCON_PASSWORD): the work env's server moves and clears
+    pub rcon: Option<(String, u16)>,
 }
 
 fn host_ok(h: &str) -> bool {
@@ -61,7 +64,7 @@ fn host_ok(h: &str) -> bool {
 }
 
 impl Config {
-    /// `--socket P --data D --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N]`
+    /// `--socket P --data D --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N] [--rcon host:port]`
     pub fn from_args(a: &[String]) -> Result<Config, String> {
         let mut c = Config {
             socket: PathBuf::new(),
@@ -71,6 +74,7 @@ impl Config {
             reconnect_ms: 3000.0,
             workers: 1,
             view_ms: 100,
+            rcon: None,
         };
         let mut i = 0;
         while i < a.len() {
@@ -97,6 +101,13 @@ impl Config {
                 "--reconnect-ms" => c.reconnect_ms = num(100, 60000)? as f64,
                 "--workers" => c.workers = num(1, 16)? as usize,
                 "--view-ms" => c.view_ms = num(20, 2000)?,
+                "--rcon" => {
+                    let (h, p) = v.rsplit_once(':').ok_or("--rcon host:port")?;
+                    match p.parse::<u16>() {
+                        Ok(p) if host_ok(h) && p > 0 => c.rcon = Some((h.to_string(), p)),
+                        _ => return Err("--rcon host:port".into()),
+                    }
+                }
                 o => return Err(format!("unknown option {o}")),
             }
             i += 2;
@@ -171,6 +182,8 @@ pub struct Service {
     next_id: AtomicU32,
     pub stopping: AtomicBool,
     started: Instant,
+    /// the RCON link (`--rcon` with AIPBOT_RCON_PASSWORD set)
+    rcon: Option<Arc<rcon_link::RconLink>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -227,6 +240,12 @@ impl Service {
 
     /// The service over a given scheduler (host::sim hands it one whose bots it drives in lockstep with the simulated server).
     pub fn with_host(cfg: Config, host: Host) -> Result<Arc<Service>, String> {
+        let rcon = match (&cfg.rcon, std::env::var("AIPBOT_RCON_PASSWORD")) {
+            (Some((h, p)), Ok(pw)) if !pw.is_empty() => {
+                Some(Arc::new(rcon_link::RconLink::new(h.clone(), *p, pw)))
+            }
+            _ => None,
+        };
         let reg = Arc::new(Registry::try_vanilla()?);
         let kit = Arc::new(Kit::new(reg.clone())?);
         let shared = Arc::new(Shared::with_vanilla(reg));
@@ -328,6 +347,7 @@ impl Service {
             next_id: AtomicU32::new(1),
             stopping: AtomicBool::new(false),
             started: t0,
+            rcon,
         }))
     }
 
@@ -425,6 +445,14 @@ impl Service {
             work: self.work.clone(),
             ws: self.ws.clone(),
             per_bot,
+            rcon: self
+                .rcon
+                .clone()
+                .map(|l| Arc::new(move |c: &str| l.command(c)) as crate::work::bot::env::Rcon),
+            moved: {
+                let c = ctl.clone();
+                Some(Arc::new(move |m: Json| c.moved(m)) as crate::work::bot::env::Moved)
+            },
         };
         {
             let mut ro = lock(&self.roster);
@@ -684,7 +712,7 @@ impl Service {
                 ]),
             ),
             ("settings", g.settings.clone()),
-            ("rcon", j::b(false)),
+            ("rcon", j::b(self.rcon.is_some())),
             (
                 "temps",
                 Json::Obj(
@@ -1536,6 +1564,12 @@ impl Service {
             for n in &names {
                 if let Some(r) = g.bots.get(n) {
                     notes.extend(r.ctl.take_notes());
+                    for m in r.ctl.take_moves() {
+                        events.push(proto::event(
+                            "moved",
+                            j::o(vec![("name", j::s(n)), ("m", m)]),
+                        ));
+                    }
                 }
                 let done = g.bots.get(n).map(|r| r.ctl.take_done()).unwrap_or_default();
                 for (id, o) in done {
@@ -1728,7 +1762,7 @@ pub fn serve(a: &[String]) -> i32 {
     let cfg = match Config::from_args(a) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("aipbot serve: {e}\nusage: aipbot serve --socket PATH --data DIR --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N]");
+            eprintln!("aipbot serve: {e}\nusage: aipbot serve --socket PATH --data DIR --server host:port [--max-bots N] [--reconnect-ms N] [--workers N] [--view-ms N] [--rcon host:port (password: AIPBOT_RCON_PASSWORD)]");
             return 2;
         }
     };

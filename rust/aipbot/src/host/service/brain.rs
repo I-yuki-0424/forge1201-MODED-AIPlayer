@@ -62,6 +62,10 @@ pub struct WorkCtx {
     pub work: Arc<Mutex<Work>>,
     pub ws: Arc<WorkShared>,
     pub per_bot: PerBot,
+    /// the host's RCON (None: no `--rcon`): env.js's `rcon` option
+    pub rcon: Option<crate::work::bot::env::Rcon>,
+    /// env.js's `moved` option (the service's `_moved`)
+    pub moved: Option<crate::work::bot::env::Moved>,
 }
 
 impl WorkCtx {
@@ -72,7 +76,10 @@ impl WorkCtx {
             reserve: Vec::new(),
         };
         let work = lock(&self.work).clone();
-        BotEnv::new(io, rules, pack, cancel, work, self.per_bot.clone())
+        let mut env = BotEnv::new(io, rules, pack, cancel, work, self.per_bot.clone());
+        env.rcon = self.rcon.clone();
+        env.moved = self.moved.clone();
+        env
     }
 }
 
@@ -236,6 +243,8 @@ pub struct Ctl {
     world: Mutex<Option<Arc<World>>>,
     /// notes for the service's log (level, text): the reflexes' (bots.js `_reflexEvent`)
     notes: Mutex<Vec<(&'static str, String)>>,
+    /// server moves made (env.js `moved(m)`), for the service's `moved` event
+    moves: Mutex<Vec<Json>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -253,7 +262,16 @@ impl Ctl {
             quit: AtomicBool::new(false),
             world: Mutex::new(None),
             notes: Mutex::new(Vec::new()),
+            moves: Mutex::new(Vec::new()),
         })
+    }
+    /// A server move made (env.js `moved(m)`).
+    pub fn moved(&self, m: Json) {
+        lock(&self.moves).push(m);
+    }
+    /// Server moves since the last call.
+    pub fn take_moves(&self) -> Vec<Json> {
+        std::mem::take(&mut *lock(&self.moves))
     }
     /// Notes since the last call.
     pub fn take_notes(&self) -> Vec<(&'static str, String)> {
