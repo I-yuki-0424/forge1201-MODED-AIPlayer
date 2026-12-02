@@ -222,6 +222,12 @@ impl Actor for SkillActor {
         }
     }
 
+    fn inbound(&mut self, bot: &mut Bot) {
+        if let Some(t) = self.task.as_mut() {
+            t.observe(bot);
+        }
+    }
+
     fn end(&mut self, res: &Res, bot: &mut Bot) -> Option<String> {
         self.resume(bot);
         if self.debug {

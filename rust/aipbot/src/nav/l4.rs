@@ -857,7 +857,9 @@ impl Actor for NavActor {
         );
         let (name, args, opts) = (cmd.name.clone(), cmd.args.clone(), cmd.opts.clone());
         let rust_moves = self.rust_moves;
-        let turns = self.known.turns;
+        // (AIPBOT_NAV_SLICES=whole: every slice on the world of the plan's start, the negative control of the markers)
+        let turns =
+            self.known.turns && std::env::var("AIPBOT_NAV_SLICES").map_or(true, |v| v != "whole");
         let mut pack = crate::work::bot::l4::corpus_pack();
         pack.reserve = r.reserve.clone();
         let t: Task<Json> = Task::new(bot, move |io| {
@@ -1004,6 +1006,12 @@ impl Actor for NavActor {
     fn tick(&mut self, bot: &mut Bot, _at: At) {
         if let Some(t) = self.task.as_mut() {
             t.physics_tick(bot);
+        }
+    }
+
+    fn inbound(&mut self, bot: &mut Bot) {
+        if let Some(t) = self.task.as_mut() {
+            t.observe(bot);
         }
     }
 
