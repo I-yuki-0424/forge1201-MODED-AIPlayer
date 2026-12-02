@@ -20,7 +20,7 @@ const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIR
         await S.must(`tp ${names[i]} ${c.x + dx + 0.5} ${Y + 1} ${c.z + dz + 0.5}`);
         await T.kit(S, names[i]);
     }
-    await T.sleep(3000);
+    await T.clock.sleep(3000);
     await T.say(S, `place_a: 4 bots bridge ${LEN} blocks E/W/S/N from the platform at ${c.x} ${Y} ${c.z}`);
     await Promise.all(names.map((n, i) => (async () => {
         const [d, dx, dz] = DIRS[i], e = { x: c.x + dx * (1 + LEN), z: c.z + dz * (1 + LEN) };       // the last bridge cell

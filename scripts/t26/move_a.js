@@ -12,7 +12,7 @@ const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIR
     const deaths = T.countDeaths(svc, names, S), moves = T.countMoves(svc);
     const p0 = await T.posOf(S, names[0]), sp = { x: Math.floor(p0.x), z: Math.floor(p0.z) };
     for (const n of names) { await T.onSurface(S, n, sp.x, sp.z); await T.kit(S, n); }
-    await T.sleep(3000);
+    await T.clock.sleep(3000);
     // The cells that turned into a temporary-block kind during the run, as the bots' worlds saw them change (a placement, never a chunk load): the end scan counts only these.
     // Pumpkins grow wild: ma075s (seed 7601, 97ac3537) counted 10 'left' at x 663-675 y 67, and the same 10 cells are pumpkins in the untouched world (scan.js on a new world of that seed).
     // Found by polling the work service's world reads (T.watchTemps, every 500 ms around each bot), not by the bots' blockUpdate events: a Rust bot has none (docs/proposed/bot-rust/test-reads.md).

@@ -206,7 +206,7 @@ async function main() {
     // ---- the crew: beside the chest, survival; the materials chest tagged for the console ----
     for (const [i, n] of names.entries()) await srv.must(`tp ${n} ${C.x + 0.3 + (i % 2) * 0.9} ${C.y + 1} ${C.z + 0.5}`);
     await S0.must(`gamemode survival ${names[0]}`);          // on top of the chest (two cells of air were checked there); players do not collide
-    await sleep(5000);
+    await T.clock.sleep(5000);
     for (const [i, ch] of chests.entries()) svc.addSite({ name: `mats${i}`, x: ch.x, y: ch.y, z: ch.z, purpose: 'materials', ...(NETHER ? { dim: 'nether' } : {}) });
     if (gates) { svc.addSite({ name: 'gate_n', ...gates.n, purpose: 'portal', dim: 'nether', leads: 'overworld', twin: 'gate_ow' }); svc.addSite({ name: 'gate_ow', ...gates.o, purpose: 'portal', dim: 'overworld', leads: 'nether', twin: 'gate_n' }); }
     // JUDGE=0: a smoke run (the temporary-block scan only): no cell-by-cell judge before or after (each takes minutes on a 48 x 60 x 48 box); such a trial never passes
@@ -237,7 +237,7 @@ async function main() {
             while (!limit.over()) {
                 if (job.state === 'finished' || job.state === 'cancelled') { state = job.state; break; }
                 if (Date.now() - last > 60000) { last = Date.now(); const s = job.impl.build.status(); const lagMs = (lag.max / 1e6).toFixed(0), lagP = (lag.percentile(99) / 1e6).toFixed(0); lag.reset(); console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] lag max ${lagMs} ms p99 ${lagP} ms stage ${s.stage} right ${s.right}/${s.total} work ${JSON.stringify(s.work)} claimed ${s.claimed} parked ${s.parked} frontier ${s.frontier} time ${JSON.stringify(s.time)} stats ${JSON.stringify(s.stats)} temps ${tempsLine(job.impl.build)}${(() => { const P = job.impl.build.pitPhase; if (!P) return ''; const g = P.impl.ledger.progress(); return ` pit ${JSON.stringify({ round: job.impl.build.pitRounds, done: P.done, units: g.total, done: g.done, stuck: g.stuck, leased: g.leased, regionsDone: g.regionsDone })}`; })()}`); console.log(`[pauses ${Math.round((Date.now() - t0) / 60000)} min] ${JSON.stringify(PZ.table({ since: Date.now() - 60000 }))}`); }
-                await sleep(2000);
+                await T.clock.sleep(2000);
             }
             if (state === 'control') state = 'timeout';
             // the time is over before the build: the crew takes its temporary blocks away first (WRAP_MIN, default 10; owner list 5 Large 1: a clean site at the end of every run)
@@ -249,17 +249,17 @@ async function main() {
                 while (Date.now() - tw < Number(process.env.WRAP_MIN ?? 10) * 60000 && job.state !== 'finished' && quiet < 5) {
                     quiet = B.ledger.list((e) => !e.keep).length ? 0 : quiet + 1;
                     if ((Date.now() - tw) % 60000 < 2100) console.log(`[wrap ${Math.round((Date.now() - tw) / 60000)} min] temps ${tempsLine(B)} work ${JSON.stringify(B.status().work)}`);
-                    await sleep(2000);
+                    await T.clock.sleep(2000);
                 }
-                if (job.state === 'running' && svc.pauseJob) { try { svc.pauseJob(job.id); await sleep(3000); } catch (_) { /* informational */ } }
+                if (job.state === 'running' && svc.pauseJob) { try { svc.pauseJob(job.id); await T.clock.sleep(3000); } catch (_) { /* informational */ } }
                 // (each bot takes its own blocks away as it leaves the crew, drive.js LEAVE_MS: until the ledger has not changed for 6 s, at most 40 s)
-                { const tp = Date.now(); let n0 = -1, same = 0; while (Date.now() - tp < 40000 && same < 3) { const n1 = B.ledger.list((e) => !e.keep).length; same = n1 === n0 ? same + 1 : 0; n0 = n1; await sleep(2000); } }
+                { const tp = Date.now(); let n0 = -1, same = 0; while (Date.now() - tp < 40000 && same < 3) { const n1 = B.ledger.list((e) => !e.keep).length; same = n1 === n0 ? same + 1 : 0; n0 = n1; await T.clock.sleep(2000); } }
                 console.log(`[wrap] ${Math.round((Date.now() - tw) / 1000)} s: ${B.ledger.list((e) => !e.keep).length} temporary blocks left in the ledger, job ${job.state}`);
             }
         } catch (e) { err = e.message; state = 'error'; console.error(e); }
     }
     for (const l of svc.log.filter((e) => /job j/.test(e.msg || e.message || '')).slice(-40)) console.log(`[log] ${l.msg || l.message}`);
-    await sleep(8000);                                                                                     // the circuit and the fluids settle
+    await T.clock.sleep(8000);                                                                                     // the circuit and the fluids settle
     // ---- the judge: every cell of the box, asked of the server ----
     const J = NOJUDGE ? skip : await judge(srv, target), wrong = J.wrong, dynamic = J.dynamic, strict = J.wrong.length === 0 && J.dynamic.length === 0;
     const wrongBy = {}; for (const w of wrong) { const k = w.want.replace(/\[.*$/, ''); wrongBy[k] = (wrongBy[k] || 0) + 1; }

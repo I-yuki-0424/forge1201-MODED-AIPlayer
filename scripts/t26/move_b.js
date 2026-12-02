@@ -20,7 +20,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 20), name = `Cave${T.WORLD}`;
     if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) { const old = findCaveBot(svc.bots.get(name).bot, sp); console.log(`[reads] cross-check cave: bot ${JSON.stringify(old)} service ${JSON.stringify(cave)} -> ${JSON.stringify(old) === JSON.stringify(cave) ? 'SAME' : 'DIFFERENT'}`); await T.crossCheckBox(svc, name, { x0: cave.x - 24, x1: cave.x + 24, y0: cave.y - 8, y1: cave.y + 60, z0: cave.z - 24, z1: cave.z + 24 }, 'around the cave'); }
     await S.must(`tp ${name} ${cave.x + 0.5} ${cave.y} ${cave.z + 0.5}`);
     await S.must(`gamemode survival ${name}`);
-    await T.sleep(2500);
+    await T.clock.sleep(2500);
     await T.kit(S, name);
     const start = await T.posOf(S, name);
     const skyAtStart = await T.seesSky(S, cave.x, cave.y, cave.z);

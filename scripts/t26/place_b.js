@@ -50,15 +50,15 @@ function cottage() {
     await T.kit(S, name);
     const need = {}; for (const q of cells) need[q.block] = (need[q.block] || 0) + 1;
     for (const [b, n] of Object.entries(need)) for (let k = n; k > 0; k -= 64) await S.must(`give ${name} minecraft:${b} ${Math.min(64, k)}`);
-    await T.sleep(2500);
+    await T.clock.sleep(2500);
     await T.say(S, `place_b: ${name} builds a 7x7 cottage at ${o.x} ${o.y} ${o.z} (${cells.length} blocks)`);
     const t0 = Date.now(); let state = 'control';
     if (!T.CONTROL) {
         const job = await svc._buildFrom(bp.fromCells(cells), o, { name: 'cottage', bots: [name], start: true }, null, { dim: 'overworld' });
-        for (const limit = T.budget(() => (svc.bots.get(name) || {}).bot, LIMIT_MIN); !limit.over();) { const j = svc.jobs.get(job.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; } await T.sleep(2000); }
+        for (const limit = T.budget(() => (svc.bots.get(name) || {}).bot, LIMIT_MIN); !limit.over();) { const j = svc.jobs.get(job.id); if (!j || j.state === 'finished' || j.state === 'cancelled') { state = j ? j.state : 'gone'; break; } await T.clock.sleep(2000); }
         if (state === 'control') state = 'timeout';
     }
-    await T.sleep(2000);
+    await T.clock.sleep(2000);
     const ok = await match();
     let wrong = [];
     if (!ok) for (const q of cells) { if (wrong.length >= 15) break; if (!/^Test passed/.test(T.strip(await S.cmd(`execute if block ${o.x + q.x} ${o.y + q.y} ${o.z + q.z} minecraft:${q.block}`)))) wrong.push([q.x, q.y, q.z, q.block]); }
