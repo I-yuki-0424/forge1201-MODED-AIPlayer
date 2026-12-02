@@ -44,6 +44,8 @@ pub struct PlanSpec {
 #[derive(Clone, Debug, Default)]
 pub struct UnitKnown {
     pub rules: BotRules,
+    /// the server's difficulty as the service last polled it (`fact` difficulty: the walkers' night rule)
+    pub difficulty: Option<String>,
     pub temps: Replica,
     pub plan: Option<PlanSpec>,
     /// its children (direct, or inside a work command nested in it), in order
@@ -85,6 +87,7 @@ pub fn prescan(path: &std::path::Path) -> Result<UnitPrescan, String> {
     let mut rules = BotRules::default();
     let mut temps = Replica::default();
     let mut plans: HashMap<i64, PlanSpec> = HashMap::new();
+    let mut difficulty: Option<String> = None;
     // open commands: (id, layer, the unit they are in)
     let mut open: Vec<(u64, String, Option<u64>)> = Vec::new();
     let mut where_: HashMap<u64, (u64, usize)> = HashMap::new();
@@ -103,6 +106,7 @@ pub fn prescan(path: &std::path::Path) -> Result<UnitPrescan, String> {
                         c.id,
                         UnitKnown {
                             rules: rules.clone(),
+                            difficulty: difficulty.clone(),
                             temps: temps.clone(),
                             plan,
                             ..UnitKnown::default()
@@ -146,6 +150,9 @@ pub fn prescan(path: &std::path::Path) -> Result<UnitPrescan, String> {
             Event::Other { kind, obj } => match kind.as_str() {
                 "bot" => rules.apply(obj.get("n").str().unwrap_or(""), obj.get("v")),
                 "temps" => temps.apply(&obj),
+                "fact" if obj.get("k").str() == Some("difficulty") => {
+                    difficulty = obj.get("v").str().map(str::to_string);
+                }
                 "pit_plan" => {
                     if let (Some(i), Some(s)) = (obj.get("id").int(), plan_spec(&obj)) {
                         plans.insert(i, s);
@@ -411,6 +418,8 @@ pub fn job_of(spec: &PlanSpec, st: &Json) -> Result<CrewPit, String> {
 
 impl Actor for UnitActor {
     fn start(&mut self, cmd: &Cmd, bot: &mut Bot) {
+        // the night rule reads the server's difficulty (process-wide, as shelter.js's module state): the one the service last polled
+        crate::nav::shelter::set_difficulty(self.known.difficulty.as_deref());
         let site = Arc::new(ReplayTemps {
             reg: Mutex::new(self.known.temps.clone()),
             avoid: self.known.rules.avoid,
@@ -541,6 +550,11 @@ impl Actor for UnitActor {
                     self.resume(bot);
                 }
             }
+            Event::Other { kind, obj }
+                if kind == "fact" && obj.get("k").str() == Some("difficulty") =>
+            {
+                crate::nav::shelter::set_difficulty(obj.get("v").str());
+            }
             Event::Other { kind, obj } if kind == "temps" => {
                 if let Some(s) = &self.site {
                     s.apply(obj);
@@ -564,8 +578,10 @@ impl Actor for UnitActor {
         self.resume(bot);
         let misses = self.misses();
         let Some(mine) = self.outcome.as_ref() else {
+            let wait = self.task.as_ref().map(|t| format!("{:?}", t.waiting()));
+            let issued = self.issued();
             return Some(format!(
-                "rust: the unit is still running at the recorded result; misses {:?}",
+                "rust: the unit is still running at the recorded result (waiting {wait:?}, children issued {issued:?}); misses {:?}",
                 misses.iter().take(6).collect::<Vec<_>>()
             ));
         };
