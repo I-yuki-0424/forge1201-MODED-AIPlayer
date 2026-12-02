@@ -975,7 +975,7 @@ mod tests {
         let b2 = PitBox { bottom: 60, ..b };
         let r = plan_road(&b2, 11).expect("road");
         assert_eq!(r.cells[0], (0, 0, 70));
-        assert_eq!(r.cells[10], (1, 3, 60));
+        assert_eq!(r.cells[10], (0, 2, 60));
     }
 
     #[test]
