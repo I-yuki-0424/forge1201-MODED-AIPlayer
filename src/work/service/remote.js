@@ -15,6 +15,8 @@ const { Sites } = require('../bot/sites');
 const { need, BOT_NAME, DEFAULT_KIT, Problem } = require('./common');
 
 const PROTOCOL = 1;
+/** Cells per job_detail call that classifies temporary blocks (each [x, y, z] up to ~24 bytes of JSON: under the host's 4 KiB argument cap). */
+const CLASSIFY_CELLS = 150;
 
 /** A Vec3 when the module is there (the harness reads .x/.y/.z and calls .floored(), .offset(), .distanceTo()). */
 function vec(x, y, z) { try { const { Vec3 } = require('vec3'); return new Vec3(x, y, z); } catch (_) { return { x, y, z }; } }
@@ -278,7 +280,9 @@ class RemoteWorkService extends EventEmitter {
         need(spec && Buffer.isBuffer(spec.file), 'spec.file (the .litematic bytes) missing');
         need(spec.placement && spec.placement.pos && ['x', 'y', 'z'].every((k) => Number.isInteger(spec.placement.pos[k])), 'spec.placement.pos {x,y,z} (whole numbers) missing');
         need(Array.isArray(spec.bots) && spec.bots.length > 0 && spec.bots.every((n) => BOT_NAME.test(String(n))), 'spec.bots: the crew (BOT_RUNTIME=rust takes it at creation)');
-        const dir = path.join(this.o.dataDir, 'jobs');
+        await this.ready;
+        // the host's data dir (hello: a host started elsewhere, sim_run.sh's, has its own); this service's when the host does not say
+        const dir = path.join(this._hello && typeof this._hello.data === 'string' && this._hello.data ? this._hello.data : this.o.dataDir, 'jobs');
         fs.mkdirSync(dir, { recursive: true });
         const file = `c${Date.now()}-${++this._upload}.litematic`;
         fs.writeFileSync(path.join(dir, file), spec.file, { mode: 0o600 });
@@ -290,8 +294,30 @@ class RemoteWorkService extends EventEmitter {
         this.jobs.set(view.id, view);
         return view;
     }
-    /** `jobDetail(id)`: the host's view of the job (history, parked, stats). */
-    async jobDetail(id) { const v = await this._call('job_detail', { id: String(id) }); this.jobs.set(v.id, v); return v; }
+    /**
+     * `jobDetail(id, o)`: the host's view of the job (history, parked, stats); `o.build` adds what a test harness reads of the build (construct.js buildDetail:
+     * reset, sinceMs, leftover, cells, items). `o.cells` go in calls of at most CLASSIFY_CELLS (the host's 4 KiB argument cap), their answers joined.
+     */
+    async jobDetail(id, o = {}) {
+        const a = { id: String(id) };
+        if (o && o.build) {
+            a.build = true;
+            for (const k of ['reset', 'items']) if (o[k]) a[k] = true;
+            if (o.sinceMs) a.sinceMs = Math.max(0, Math.round(Number(o.sinceMs)));
+            if (o.leftover) a.leftover = typeof o.leftover === 'string' ? o.leftover : true;
+        }
+        const cells = o && o.build && Array.isArray(o.cells) ? o.cells : null;
+        if (cells && cells.length <= CLASSIFY_CELLS) a.cells = cells;
+        const v = await this._call('job_detail', a);
+        if (cells && cells.length > CLASSIFY_CELLS) {
+            v.build.classified = [];
+            for (let i = 0; i < cells.length; i += CLASSIFY_CELLS) v.build.classified.push(...(await this._call('job_detail', { id: String(id), build: true, cells: cells.slice(i, i + CLASSIFY_CELLS) })).build.classified);
+        }
+        this.jobs.set(v.id, v);
+        return v;
+    }
+    /** `pauseJob(id)`: every bot's drive stops (each takes its own temporary blocks away first, as JS `_stopWorker` + drive.js leaving); the job is `paused`. */
+    async pauseJob(id) { const v = await this._call('pause_job', { id: String(id) }); this.jobs.set(v.id, v); return v; }
     /** `cancelJob(id)`: every bot's drive is cancelled (each takes its own temporary blocks away first). */
     async cancelJob(id) { const r = await this._call('cancel_job', { id: String(id) }); const j = this.jobs.get(id); if (j && j.state === 'running') j.state = 'cancelled'; return r; }
     /** `wrapJob(id)`: the build's wrap-up (only the temporary blocks are work from now on). */
@@ -410,7 +436,7 @@ const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep'
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
 for (const m of ['_envFor', '_command', '_jobView', '_actView', '_buildFrom', 'createPit', 'createBuild', 'createBuildFromPlacement', 'createLayout', 'previewLayout',
-    'startJob', 'pauseJob', 'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
+    'startJob', 'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
     'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
     'deleteStructure', 'generate', 'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {

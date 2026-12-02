@@ -215,4 +215,14 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
     return { shared, S, svc, seed, difficulty: diff };
 }
 
-module.exports = { ...L, ...require('./reads'), serverHas, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems };
+/**
+ * The cause table of src/build/temps.js `table(cells)` over cells already classified ({cause, why} each, the ledger's `classify` answers as the work service's
+ * jobDetail gives them): { total, a, b, c, d, why: {'c: unreachable': n ...} }. Kept equal to temps.js by tests/test_t26_build_reads_pure.js.
+ */
+function tempTable(rs) {
+    const t = { total: 0, a: 0, b: 0, c: 0, d: 0, why: {} };
+    for (const r of rs) { t.total++; t[r.cause]++; const w = `${r.cause}: ${r.why.replace(/-?\d+/g, '#').replace(/step \S+/, 'step').slice(0, 70)}`; t.why[w] = (t.why[w] || 0) + 1; }
+    return t;
+}
+
+module.exports = { ...L, ...require('./reads'), serverHas, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems, tempTable };

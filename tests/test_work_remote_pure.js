@@ -56,7 +56,12 @@ function fakeHost(sock) {
                     H.construct = a; const f = path.join(H.dataDir, 'jobs', a.file);
                     if (!/^[\w.-]+\.litematic$/.test(a.file) || !fs.existsSync(f)) no('not_found', `no file jobs/${a.file}`, 404);
                     else { H.bytes = fs.readFileSync(f); ok({ id: 'j3', kind: 'construct', name: a.name || 'litematic', state: 'running', bots: a.bots, progress: { total: 10, done: 0 } }); }
-                } else if (q.m === 'job_detail') { if (a.id === 'j3') ok({ id: 'j3', kind: 'construct', state: 'running', history: [], parked: [], stats: {} }); else no('not_found', `no construct job ${a.id}`, 404); }
+                } else if (q.m === 'job_detail') {
+                    H.details = (H.details || 0) + 1; H.detailArgs = (H.detailArgs || []).concat([a]);
+                    if (a.id !== 'j3') no('not_found', `no construct job ${a.id}`, 404);
+                    else if (JSON.stringify(a).length > 4096) no('invalid_args', 'args: too large', 400);
+                    else ok({ id: 'j3', kind: 'construct', state: 'running', history: [], parked: [], stats: {}, ...(a.build ? { build: { open: 2, ...(a.cells ? { classified: a.cells.map(([x, y, z]) => ({ cause: 'c', why: `at ${x},${y},${z}` })) } : {}) } } : {}) });
+                } else if (q.m === 'pause_job') { H.pause_job = a.id; ok({ id: a.id, kind: 'construct', state: 'paused' }); }
                 else if (q.m === 'cancel_job' || q.m === 'wrap_job') { H[q.m] = a.id; ok({ ok: true }); }
                 else if (q.m === 'stop') { ok({ ok: true }); setTimeout(() => c.end(), 10); }
                 else no('bad_request', `unknown method ${q.m}`, 400);
@@ -153,7 +158,7 @@ function fakeHost(sock) {
     assert.throws(() => env.exec('mine', {}), (e) => e.status === 501);
     assert.throws(() => svc.envFactory({ username: 'Nobody' }), (e) => e.status === 404);
 
-    for (const m of ['createPit', '_buildFrom', 'pauseJob', 'runScript', 'stageMaterials']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
+    for (const m of ['createPit', '_buildFrom', 'runScript', 'stageMaterials']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
     assert.strictEqual(svc.jobs.size, 0);
     // the construct job through the host: the bytes go to the data dir's jobs/ (the host reads the file by name), the view into `jobs`
     await assert.rejects(svc.createConstruct({ file: 'x', placement: { pos: { x: 1, y: 2, z: 3 } }, bots: ['Rem_1'] }), (e) => e.status === 400 && /spec.file/.test(e.message));
@@ -168,6 +173,16 @@ function fakeHost(sock) {
     assert.strictEqual((await svc.jobDetail('j3')).kind, 'construct');
     await assert.rejects(svc.jobDetail('j9'), (e) => e.status === 404);
     await svc.wrapJob('j3'); assert.strictEqual(H.wrap_job, 'j3');
+    // build_t's reads (BOT-RUST-v1 section 8): the build's detail; cells to classify in calls under the 4 KiB cap, their answers joined in order
+    H.details = 0; H.detailArgs = [];
+    assert.strictEqual((await svc.jobDetail('j3', { build: true, reset: true, sinceMs: 60000, leftover: 'Rem_1' })).build.open, 2);
+    assert.deepStrictEqual(H.detailArgs[0], { id: 'j3', build: true, reset: true, sinceMs: 60000, leftover: 'Rem_1' });
+    const many = Array.from({ length: 400 }, (_, i) => [-29000000 + i, -64, 29000000 - i]);
+    H.details = 0; const cl = (await svc.jobDetail('j3', { build: true, cells: many })).build.classified;
+    assert.strictEqual(cl.length, 400); assert.strictEqual(cl[399].why, `at ${many[399].join(',')}`); assert.ok(H.details >= 4, 'several calls');
+    assert.strictEqual((await svc.jobDetail('j3', { build: true, cells: [] })).build.classified.length, 0);
+    assert.strictEqual((await svc.pauseJob('j3')).state, 'paused'); assert.strictEqual(H.pause_job, 'j3'); assert.strictEqual(svc.jobs.get('j3').state, 'paused');
+    svc.jobs.get('j3').state = 'running';
     await svc.cancelJob('j3'); assert.strictEqual(H.cancel_job, 'j3'); assert.strictEqual(svc.jobs.get('j3').state, 'cancelled');
     svc.jobs.clear();
     assert.strictEqual(svc.status().runtime, 'rust');
