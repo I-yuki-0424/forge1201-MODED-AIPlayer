@@ -9,8 +9,14 @@
 //! subTickOrder shared with the block ticks; level.rs runs them right after the block ticks and ticks the item entities in its entity phase.
 //! Every write goes through Level.setBlock with vanilla's flags (`redstone::level_set`). Nothing scans the world.
 //!
-//! Simplified (documented, not fitted): item entities collide with block collision boxes but are not pushed by flowing water nor pushed out of
-//! blocks (moveTowardsClosestSpace); fire, basalt from blue ice is kept, lava's random fire spread (random ticks: a later unit) is not; drops
+//! Item entities tick as ItemEntity.tick (Entity.baseTick, Entity.move): water and lava push them (FlowingFluid.getFlow,
+//! Entity.updateFluidHeightAndDoFluidPushing, twice a tick), the vanilla float constants, moveTowardsClosestSpace out of a block, fire and
+//! lava damage from the second tick, the void; merging by item and components (`key`); one item at a time in the level's entity phase, so a
+//! move that ends in a hopper hands over to the server (HopperBlock.entityInside) before the item's tick goes on. Containers.dropItemStack
+//! for spilled containers. Not modelled for items: the supporting block's x / z for the friction cell, block speed factors (soul sand,
+//! honey), stuck multipliers (cobweb, berries, powder snow), slime / bed bounces, cactus and fire blocks, bubble columns, pistons moving them.
+//!
+//! Simplified (documented, not fitted): fire, basalt from blue ice is kept, lava's random fire spread (random ticks: a later unit) is not; drops
 //! broken by water are the block's first table drop (no loot-table chances); a bucket ray hits a fluid source as a box of the fluid's height;
 //! kelp / seagrass do not take the bucket's target as a container; every waterlogged state, kelp, seagrass and bubble column schedules its
 //! water on any shape update (vanilla: each block's updateShape, a few only when they survive).
@@ -40,9 +46,12 @@ enum Hold { Free, Wall, Logger(bool) }
 struct St { fs: Option<FS>, solid: bool, motion: bool, hold: Hold, liquid: bool }
 const WALL: St = St { fs: None, solid: true, motion: true, hold: Hold::Wall, liquid: false };
 
-/// An item entity (ItemEntity): `pos` is the bottom centre of its 0.25 box; `delay` the pickup delay; `age` counts to the 6000-tick despawn.
+/// An item entity (ItemEntity): `pos` is the bottom centre of its 0.25 box; `delay` the pickup delay; `age` counts to the 6000-tick despawn;
+/// `key` stands for its stack's components (0: none; the server sets it, items merge only with equal keys); `fire` remainingFireTicks,
+/// `first` firstTick, `water` wasTouchingWater, `fh` the fluid heights of the last push (water, lava).
 #[derive(Clone, Debug)]
-pub struct ItemEnt { pub id: u32, pub item: String, pub n: u32, pub pos: [f64; 3], pub vel: [f64; 3], pub ground: bool, pub delay: i32, pub age: i32, pub ticks: i64, hp: f64 }
+pub struct ItemEnt { pub id: u32, pub item: String, pub n: u32, pub pos: [f64; 3], pub vel: [f64; 3], pub ground: bool, pub delay: i32, pub age: i32, pub ticks: i64, hp: f64,
+    pub key: u64, fire: i32, first: bool, water: bool, fh: [f64; 2] }
 /// What the server must tell the clients: an item entity appeared, went (picked up whole, merged away, burnt, despawned), or its count changed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ItemEv { Spawn(u32), Gone(u32), Count(u32, u32) }
@@ -60,6 +69,10 @@ pub struct Fluids {
     /// The fluid ticks (ServerLevel.fluidTicks; their subTickOrder comes from the block ticks' counter, Rs::next_sub).
     pub ticks: LevelTicks<u8>,
     pub items: Vec<ItemEnt>, pub ev: Vec<ItemEv>,
+    /// The entity phase in progress (level.rs): the next item, the end of the list when the phase began (EntityTickList: entities added
+    /// while it ticks wait a tick), an item between its move and the rest of its tick, the hopper cells its move ended inside (in
+    /// Entity.checkInsideBlocks order) for the server's HopperBlock.entityInside.
+    cursor: usize, end: usize, mid: Option<([f64; 3], bool)>, pub inside: Vec<[i32; 3]>,
     tab: Option<Rc<Vec<St>>>,
 }
 impl Fluids {
@@ -81,7 +94,7 @@ fn set(s: &mut Sim, p: [i32; 3], st: u16, flags: u32) -> bool { crate::redstone:
 fn add(p: [i32; 3], f: usize) -> [i32; 3] { [p[0] + FACES[f][0], p[1] + FACES[f][1], p[2] + FACES[f][2]] }
 const DOWN: usize = 0; const UP: usize = 1;
 /// Collision boxes of a state in cell coordinates (a full cube for a solid block of tables without shapes).
-fn coll(d: &Data, id: u16) -> &[[f64; 6]] {
+pub(crate) fn coll(d: &Data, id: u16) -> &[[f64; 6]] {
     const FULL: [[f64; 6]; 1] = [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]];
     let b = d.block(id);
     if b.coll != NO_SHAPE { d.shapes.get(b.coll as usize).map_or(&[], |v| v.as_slice()) } else if b.kind == Kind::Solid { &FULL } else { &[] }
@@ -314,7 +327,7 @@ pub(crate) fn tick_scheduled(s: &mut Sim, p: [i32; 3], ty: u8) {
     if fs.ty() == ty { r.tick(s, p, fs); }
 }
 /// The item entities' part of the level's entity phase (ItemEntity.tick of each, in the order they were added).
-pub(crate) fn tick_entities(s: &mut Sim) { if s.fl.items.is_empty() { return; } let r = R::of(s); tick_items(&r, s); }
+
 /// Block.dropResources of a block a fluid washes away: its table drop as an item entity (Block.popResource).
 fn drop_block(s: &mut Sim, p: [i32; 3]) {
     let Some(id) = s.blk(p[0], p[1], p[2]) else { return };
@@ -448,12 +461,12 @@ pub fn fill_bucket(s: &mut Sim, p: [i32; 3]) -> Option<&'static str> {
 // ---- item entities (ItemEntity) ----
 
 const HALF: f64 = 0.125; const TALL: f64 = 0.25;                      // EntityType.ITEM sized(0.25, 0.25)
-fn bbox(p: [f64; 3]) -> [f64; 6] { [p[0] - HALF, p[1], p[2] - HALF, p[0] + HALF, p[1] + TALL, p[2] + HALF] }
-fn meets(a: &[f64; 6], b: &[f64; 6]) -> bool { (0..3).all(|i| a[i] < b[i + 3] && a[i + 3] > b[i]) }   // AABB.intersects
+pub fn bbox(p: [f64; 3]) -> [f64; 6] { [p[0] - HALF, p[1], p[2] - HALF, p[0] + HALF, p[1] + TALL, p[2] + HALF] }
+pub fn meets(a: &[f64; 6], b: &[f64; 6]) -> bool { (0..3).all(|i| a[i] < b[i + 3] && a[i + 3] > b[i]) }   // AABB.intersects
 /// An item entity with the given motion and pickup delay; returns its id (from `Sim::next_id`, shared with the mobs).
 pub fn spawn(s: &mut Sim, item: &str, n: u32, pos: [f64; 3], vel: [f64; 3], delay: i32) -> u32 {
     let id = s.next_id; s.next_id += 1;
-    s.fl.items.push(ItemEnt { id, item: item.to_string(), n, pos, vel, ground: false, delay, age: 0, ticks: 0, hp: 5.0 });
+    s.fl.items.push(ItemEnt { id, item: item.to_string(), n, pos, vel, ground: false, delay, age: 0, ticks: 0, hp: 5.0, key: 0, fire: 0, first: true, water: false, fh: [0.0; 2] });
     s.fl.ev.push(ItemEv::Spawn(id));
     id
 }
@@ -481,17 +494,94 @@ pub fn drop_pack(s: &mut Sim, eye: [f64; 3], stacks: &[(String, u32)]) -> Vec<u3
         spawn(s, item, *n, [eye[0], eye[1] - 0.3, eye[2]], [-a.sin() * m, 0.2, a.cos() * m], 40)
     }).collect()
 }
-/// Entity.getFluidHeight over the cells the box overlaps: how far fluid `f` reaches above the box's bottom (None = not in it).
-fn in_fluid(r: &R, s: &Sim, b: &[f64; 6], f: Fl) -> Option<f64> {
-    let mut best: Option<f64> = None;
-    for x in (b[0] + 0.001).floor() as i32..=(b[3] - 0.001).floor() as i32 { for y in (b[1] + 0.001).floor() as i32..=(b[4] - 0.001).floor() as i32 { for z in (b[2] + 0.001).floor() as i32..=(b[5] - 0.001).floor() as i32 {
-        if let Some(fs) = r.fs(s, [x, y, z]).filter(|o| o.f == f) {
-            let top = y as f64 + r.height(s, [x, y, z], fs);
-            if top >= b[1] + 0.001 { best = Some(best.unwrap_or(0.0).max(top - b[1])); }
+// ---- the fluids' push on entities (FlowingFluid.getFlow, Entity.updateFluidHeightAndDoFluidPushing) ----
+
+fn v_len(v: [f64; 3]) -> f64 { (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() }
+/// Vec3.normalize: zero under a length of 1e-4.
+fn v_norm(v: [f64; 3]) -> [f64; 3] { let d = v_len(v); if d < 1.0e-4 { [0.0; 3] } else { [v[0] / d, v[1] / d, v[2] / d] } }
+fn v_scale(v: [f64; 3], k: f64) -> [f64; 3] { [v[0] * k, v[1] * k, v[2] * k] }
+fn v_add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { [a[0] + b[0], a[1] + b[1], a[2] + b[2]] }
+/// Direction.Plane.HORIZONTAL's order: north, east, south, west (FACES indices).
+const PLANE: [usize; 4] = [2, 5, 3, 4];
+impl R {
+    /// FlowingFluid.getOwnHeight, a float: amount / 9 (no fluid: 0).
+    fn own(fs: Option<FS>) -> f32 { fs.map_or(0.0, |x| x.amount as f32 / 9.0) }
+    /// FlowingFluid.getHeight, a float: 1 under the same fluid, else getOwnHeight.
+    fn height32(&self, s: &Sim, p: [i32; 3], fs: FS) -> f32 { if self.fs(s, add(p, UP)).map_or(false, |a| a.f == fs.f) { 1.0 } else { Self::own(Some(fs)) } }
+    /// FlowingFluid.isSolidFace: never for the same fluid nor for ice (IceBlock: ice, frosted ice); always UP; else the neighbour's face
+    /// `dir` (the one facing away from the fluid, as vanilla asks) is sturdy.
+    fn solid_face(&self, s: &Sim, p: [i32; 3], dir: usize, f: Fl) -> bool {
+        if self.fs(s, p).map_or(false, |x| x.f == f) { return false; }
+        if dir == UP { return true; }
+        let id = self.id(s, p);
+        !matches!(self.d.block(id).name.as_str(), "ice" | "frosted_ice") && self.d.sturdy(id, dir)
+    }
+    /// FlowingFluid.getFlow: over N, E, S, W the height difference to each neighbour of the same fluid or none (an empty cell that does not
+    /// block motion looks at the cell below it, against 8/9), in floats; a falling fluid beside a solid face turns down (-6); normalised.
+    fn flow(&self, s: &Sim, p: [i32; 3], fs: FS) -> [f64; 3] {
+        let affects = |o: Option<FS>| o.map_or(true, |x| x.f == fs.f);
+        let (mut dx, mut dz) = (0.0f64, 0.0f64);
+        for &dir in &PLANE {
+            let q = add(p, dir);
+            let nf = self.fs(s, q);
+            if !affects(nf) { continue; }
+            let mut f = Self::own(nf);
+            let mut g = 0.0f32;
+            if f == 0.0 {
+                if !self.st(s, q).motion {
+                    let b = self.fs(s, add(q, DOWN));
+                    if affects(b) { f = Self::own(b); if f > 0.0 { g = Self::own(Some(fs)) - (f - 0.8888889); } }
+                }
+            } else if f > 0.0 { g = Self::own(Some(fs)) - f; }
+            if g != 0.0 { dx += (FACES[dir][0] as f32 * g) as f64; dz += (FACES[dir][2] as f32 * g) as f64; }
         }
-    } } }
-    best
+        let mut v = [dx, 0.0, dz];
+        if fs.falling {
+            for &dir in &PLANE {
+                let q = add(p, dir);
+                if self.solid_face(s, q, dir, fs.f) || self.solid_face(s, add(q, UP), dir, fs.f) { v = v_add(v_norm(v), [0.0, -6.0, 0.0]); break; }
+            }
+        }
+        v_norm(v)
+    }
 }
+/// Entity.updateFluidHeightAndDoFluidPushing for an item: the box deflated by 0.001; every cell of fluid `f` whose surface (y + getHeight as
+/// a float sum) reaches the box's bottom touches it: the height is the largest reach, each flow is scaled by that running maximum while it
+/// is under 0.4 (as vanilla) and summed; the mean, normalised (not a player), times `k`, at least 0.0045 when the item is nearly still
+/// sideways, goes onto the motion. Returns whether the fluid touched the box; the height goes to `fh`.
+fn push(r: &R, s: &Sim, e: &mut ItemEnt, f: Fl, k: f64) -> bool {
+    let b = bbox(e.pos);
+    let bb = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
+    let (mut h, mut touched, mut sum, mut o) = (0.0f64, false, [0.0f64; 3], 0);
+    for x in bb[0].floor() as i32..bb[3].ceil() as i32 { for y in bb[1].floor() as i32..bb[4].ceil() as i32 { for z in bb[2].floor() as i32..bb[5].ceil() as i32 {
+        let Some(fs) = r.fs(s, [x, y, z]).filter(|q| q.f == f) else { continue };
+        let top = (y as f32 + r.height32(s, [x, y, z], fs)) as f64;
+        if top < bb[1] { continue; }
+        touched = true;
+        h = h.max(top - bb[1]);
+        let v = r.flow(s, [x, y, z], fs);
+        sum = v_add(sum, if h < 0.4 { v_scale(v, h) } else { v });
+        o += 1;
+    } } }
+    if v_len(sum) > 0.0 {
+        if o > 0 { sum = v_scale(sum, 1.0 / o as f64); }
+        sum = v_scale(v_norm(sum), k);
+        if e.vel[0].abs() < 0.003 && e.vel[2].abs() < 0.003 && v_len(sum) < 0.0045000000000000005 { sum = v_scale(v_norm(sum), 0.0045000000000000005); }
+        e.vel = v_add(e.vel, sum);
+    }
+    e.fh[(f == Fl::Lava) as usize] = h;
+    touched
+}
+/// Entity.updateInWaterStateAndDoFluidPushing: water (0.014; touching it puts a fire out, clearFire), then lava (0.0023333, 0.007 ultraWarm).
+fn fluids(r: &R, s: &Sim, e: &mut ItemEnt) {
+    e.fh = [0.0; 2];
+    e.water = push(r, s, e, Fl::Water, 0.014);
+    if e.water { e.fire = 0; }
+    push(r, s, e, Fl::Lava, if s.fl.nether { 0.007 } else { 0.0023333333333333335 });
+}
+
+// ---- the item's tick (ItemEntity.tick, Entity.baseTick, Entity.move) ----
+
 /// Entity.move for an item (no step-up): the box against the block collision boxes, y first, then the larger of x / z last
 /// (Direction.axisStepOrder). Returns the clipped motion.
 fn collide(r: &R, s: &Sim, b: &[f64; 6], v: [f64; 3]) -> [f64; 3] {
@@ -513,59 +603,150 @@ fn collide(r: &R, s: &Sim, b: &[f64; 6], v: [f64; 3]) -> [f64; 3] {
     }
     out
 }
-/// Block.getFriction of the block under the item (Entity.getBlockPosBelowThatAffectsMyMovement, 0.5 below the feet).
-fn friction(s: &Sim, p: [f64; 3]) -> f64 {
-    match s.name(p[0].floor() as i32, (p[1] - 0.500001).floor() as i32, p[2].floor() as i32) { "ice" | "packed_ice" | "frosted_ice" => 0.98, "blue_ice" => 0.989, "slime_block" => 0.8, _ => 0.6 }
+/// !Level.noCollision for blocks: a block collision box meets `b`.
+fn blocked(r: &R, s: &Sim, b: &[f64; 6]) -> bool {
+    for x in b[0].floor() as i32 - 1..=b[3].floor() as i32 + 1 { for y in b[1].floor() as i32 - 1..=b[4].floor() as i32 + 1 { for z in b[2].floor() as i32 - 1..=b[5].floor() as i32 + 1 {
+        for c in coll(&r.d, r.id(s, [x, y, z])) { if meets(b, &[x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]) { return true; } }
+    } } }
+    false
+}
+/// BlockState.isCollisionShapeFullBlock: the collision shape is the whole cube.
+pub(crate) fn full_cube(d: &Data, id: u16) -> bool { coll(d, id) == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]] }
+/// Entity.moveTowardsClosestSpace from the box's centre: of N, S, W, E, UP the nearest face whose neighbour is not a full cube (UP when
+/// none), the motion x 0.75 and its axis set to 0.1..0.3 that way (nextFloat, floats).
+fn to_space(r: &R, s: &mut Sim, e: &mut ItemEnt) {
+    let b = bbox(e.pos);
+    let c = [e.pos[0], (b[1] + b[4]) / 2.0, e.pos[2]];
+    let bp = [c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32];
+    let axis = |d: usize| (0..3).find(|&k| FACES[d][k] != 0).unwrap_or(1);
+    let (mut dir, mut g) = (UP, f64::MAX);
+    for d in [2, 3, 4, 5, UP] {
+        if full_cube(&r.d, r.id(s, add(bp, d))) { continue; }
+        let h = c[axis(d)] - bp[axis(d)] as f64;
+        let i = if FACES[d][axis(d)] > 0 { 1.0 - h } else { h };
+        if i < g { g = i; dir = d; }
+    }
+    let j = s.rng.f() as f32 * 0.2 + 0.1;
+    let mut v = v_scale(e.vel, 0.75);
+    v[axis(dir)] = (FACES[dir][axis(dir)] as f32 * j) as f64;
+    e.vel = v;
+}
+/// Block.getFriction (floats) of the block at ItemEntity.getBlockPosBelowThatAffectsMyMovement = getOnPos(0.999999F): the cell under the
+/// item's centre (the supporting block's x / z is not modelled).
+fn friction(s: &Sim, p: [f64; 3]) -> f32 {
+    match s.name(p[0].floor() as i32, (p[1] - 0.999999f32 as f64).floor() as i32, p[2].floor() as i32) { "ice" | "packed_ice" | "frosted_ice" => 0.98, "blue_ice" => 0.989, "slime_block" => 0.8, _ => 0.6 }
 }
 fn mergeable(e: &ItemEnt, max: u32) -> bool { e.n > 0 && e.delay != 32767 && e.age < 6000 && e.n < max }
-/// ItemEntity.tick for every item: lava burns (4 a tick on 5 health, fire-resistant netherite items excepted), water buoys
-/// (setUnderwaterMovement), lava slows, else gravity 0.04; the move (skipped on the ground while still, but every 4th tick), drag 0.98 and
-/// ground friction x 0.98; merging with neighbours every 2 ticks after a cell change, else every 40 (mergeWithNeighbours: boxes within 0.5
-/// horizontally, the smaller stack into the larger while the sum fits a stack); despawn at age 6000.
-fn tick_items(r: &R, s: &mut Sim) {
-    for i in 0..s.fl.items.len() {
-        if s.fl.items[i].n == 0 { continue; }
-        let mut e = s.fl.items[i].clone();
-        e.ticks += 1;
-        if e.delay > 0 && e.delay != 32767 { e.delay -= 1; }
-        let bb = bbox(e.pos);
-        let lava = in_fluid(r, s, &bb, Fl::Lava);
-        if lava.is_some() && !e.item.starts_with("netherite") && e.item != "ancient_debris" { e.hp -= 4.0; if e.hp <= 0.0 { e.n = 0; s.fl.items[i] = e; continue; } }
-        let old = e.pos;
-        if in_fluid(r, s, &bb, Fl::Water).map_or(false, |h| h > 0.1) { e.vel = [e.vel[0] * 0.99, e.vel[1] + if e.vel[1] < 0.06 { 5e-4 } else { 0.0 }, e.vel[2] * 0.99]; }
-        else if lava.map_or(false, |h| h > 0.1) { e.vel = [e.vel[0] * 0.95, e.vel[1] + if e.vel[1] < 0.06 { 5e-4 } else { 0.0 }, e.vel[2] * 0.95]; }
-        else { e.vel[1] -= 0.04; }
-        if !e.ground || e.vel[0] * e.vel[0] + e.vel[2] * e.vel[2] > 1e-5 || (e.ticks + e.id as i64) % 4 == 0 {
-            let m = collide(r, s, &bb, e.vel);
-            for k in 0..3 { e.pos[k] += m[k]; }
-            e.ground = m[1] != e.vel[1] && e.vel[1] < 0.0;
-            if m[0] != e.vel[0] { e.vel[0] = 0.0; }
-            if m[2] != e.vel[2] { e.vel[2] = 0.0; }
-            if m[1] != e.vel[1] { e.vel[1] = 0.0; }                     // Block.updateEntityAfterFallOn
-            let f = if e.ground { friction(s, e.pos) * 0.98 } else { 0.98 };
-            e.vel = [e.vel[0] * f, e.vel[1] * 0.98, e.vel[2] * f];
-            if e.ground && e.vel[1] < 0.0 { e.vel[1] *= -0.5; }
-        }
-        let moved = (0..3).any(|k| old[k].floor() != e.pos[k].floor());
-        let max = s.d.stack_size(&e.item);                              // ItemStack.getMaxStackSize (the item tables)
-        let merge = e.ticks % (if moved { 2 } else { 40 }) == 0 && mergeable(&e, max);
-        e.age += 1;
-        if e.age >= 6000 { e.n = 0; }
-        s.fl.items[i] = e;
-        if merge { merge_near(s, i, max); }
+/// ItemEntity.fireImmune: the fire-resistant items (netherite and ancient debris).
+fn fire_immune(item: &str) -> bool { item.starts_with("netherite") || item == "ancient_debris" }
+/// Entity.isInLava: not on the entity's first tick.
+fn in_lava(e: &ItemEnt) -> bool { !e.first && e.fh[1] > 0.0 }
+/// ItemEntity.hurt: health 5 (an int) down; discarded at 0.
+fn hurt(e: &mut ItemEnt, k: f64) { e.hp = (e.hp - k).trunc(); if e.hp <= 0.0 { e.n = 0; } }
+
+/// The entity phase begins (level.rs): the items of the list now tick (EntityTickList: one added meanwhile waits a tick).
+pub(crate) fn items_begin(s: &mut Sim) { s.fl.cursor = 0; s.fl.end = s.fl.items.len(); s.fl.mid = None; s.fl.inside.clear(); }
+/// The next items tick (ServerLevel.tickNonPassenger -> ItemEntity.tick). When an item's move ends in hopper cells it stops there and returns
+/// the item's id: the server runs HopperBlock.entityInside for `inside` while the item lives, then calls again, which ends that item's tick
+/// and goes on. None at the end of the phase (the items gone have left the list).
+pub(crate) fn items_next(s: &mut Sim) -> Option<u32> {
+    if s.fl.items.is_empty() { s.fl.mid = None; return None; }
+    let r = R::of(s);
+    if s.fl.mid.is_some() { let i = s.fl.cursor; tick_b(&r, s, i); s.fl.cursor += 1; }
+    while s.fl.cursor < s.fl.end.min(s.fl.items.len()) {
+        let i = s.fl.cursor;
+        if s.fl.items[i].n > 0 && tick_a(&r, s, i) { return Some(s.fl.items[i].id); }
+        tick_b(&r, s, i);
+        s.fl.cursor += 1;
     }
-    let ev = &mut s.fl.ev;
-    s.fl.items.retain(|e| { if e.n == 0 { ev.push(ItemEv::Gone(e.id)); } e.n > 0 });
+    s.fl.cursor = 0; s.fl.end = 0;
+    sweep(s);
+    None
 }
-/// ItemEntity.mergeWithNeighbours / tryToMerge / merge.
+/// The items gone (count 0: picked up, merged, burnt, despawned, taken by a hopper) leave the list (Entity.discard).
+pub fn sweep(s: &mut Sim) { let ev = &mut s.fl.ev; s.fl.items.retain(|e| { if e.n == 0 { ev.push(ItemEv::Gone(e.id)); } e.n > 0 }); }
+/// ItemEntity.tick up to the end of Entity.move, where checkInsideBlocks runs: tickCount + 1; Entity.baseTick (the fluids push, fire burns 1
+/// every 20 ticks outside lava, lava sets 15 s of fire and hurts 4 but not on the first tick, the void discards); the pickup delay; the
+/// motion in water (x 0.99F, +5e-4F up while under 0.06F) or lava (0.95F) above 0.1F of the fluid, else gravity 0.04; inside a block
+/// (noPhysics) moveTowardsClosestSpace and a plain move; else the move (on the ground and still only every 4th tick): the box clipped,
+/// the position moved when the move is over 1e-7, the sideways motion zeroed on a collision (Mth.equal), the vertical one on landing
+/// (Block.updateEntityAfterFallOn). True when the move ended in hopper cells (`inside`, x then y then z).
+fn tick_a(r: &R, s: &mut Sim, i: usize) -> bool {
+    let mut e = s.fl.items[i].clone();
+    e.ticks += 1;
+    fluids(r, s, &mut e);
+    let immune = fire_immune(&e.item);
+    if e.fire > 0 {
+        if immune { e.fire = (e.fire - 4).max(0); } else { if e.fire % 20 == 0 && !in_lava(&e) { hurt(&mut e, 1.0); } e.fire -= 1; }
+    }
+    if in_lava(&e) && !immune { e.fire = e.fire.max(300); hurt(&mut e, 4.0); }
+    if e.pos[1] < (crate::tile::MINY - 64) as f64 { e.n = 0; }
+    e.first = false;
+    s.fl.mid = None; s.fl.inside.clear();
+    if e.n == 0 { s.fl.items[i] = e; return false; }
+    if e.delay > 0 && e.delay != 32767 { e.delay -= 1; }
+    let old = e.pos;
+    let up = |y: f64| y + if y < 0.06f32 as f64 { 5.0e-4f32 as f64 } else { 0.0 };
+    if e.water && e.fh[0] > 0.1f32 as f64 { let w = 0.99f32 as f64; e.vel = [e.vel[0] * w, up(e.vel[1]), e.vel[2] * w]; }
+    else if in_lava(&e) && e.fh[1] > 0.1f32 as f64 { let l = 0.95f32 as f64; e.vel = [e.vel[0] * l, up(e.vel[1]), e.vel[2] * l]; }
+    else { e.vel[1] -= 0.04; }
+    let b = bbox(e.pos);
+    let noph = blocked(r, s, &[b[0] + 1e-7, b[1] + 1e-7, b[2] + 1e-7, b[3] - 1e-7, b[4] - 1e-7, b[5] - 1e-7]);
+    if noph { to_space(r, s, &mut e); }
+    let go = !e.ground || e.vel[0] * e.vel[0] + e.vel[2] * e.vel[2] > 1.0e-5f32 as f64 || (e.ticks + e.id as i64) % 4 == 0;
+    let mut cells = vec![];
+    if go && noph { for k in 0..3 { e.pos[k] += e.vel[k]; } }
+    else if go {
+        let v = e.vel;
+        let m = collide(r, s, &bbox(e.pos), v);
+        if m[0] * m[0] + m[1] * m[1] + m[2] * m[2] > 1e-7 { for k in 0..3 { e.pos[k] += m[k]; } }
+        let eq = |a: f64, b: f64| (b - a).abs() < 1.0e-5f32 as f64;
+        e.ground = v[1] != m[1] && v[1] < 0.0;
+        if !eq(v[0], m[0]) { e.vel[0] = 0.0; }
+        if !eq(v[2], m[2]) { e.vel[2] = 0.0; }
+        if v[1] != m[1] { e.vel[1] = 0.0; }
+        let b = bbox(e.pos);
+        for x in (b[0] + 1e-7).floor() as i32..=(b[3] - 1e-7).floor() as i32 { for y in (b[1] + 1e-7).floor() as i32..=(b[4] - 1e-7).floor() as i32 { for z in (b[2] + 1e-7).floor() as i32..=(b[5] - 1e-7).floor() as i32 {
+            if s.name(x, y, z) == "hopper" { cells.push([x, y, z]); }
+        } } }
+    }
+    s.fl.items[i] = e;
+    s.fl.mid = Some((old, go));
+    s.fl.inside = cells;
+    !s.fl.inside.is_empty()
+}
+/// ItemEntity.tick after the move: drag 0.98 and, on the ground, the block's friction x 0.98F sideways and a bounce (vy x -0.5) when it
+/// moved; the merge with neighbours (every 2 ticks after a cell change, else every 40); age + 1; the fluids push again; despawn at 6000.
+fn tick_b(r: &R, s: &mut Sim, i: usize) {
+    let Some((old, went)) = s.fl.mid.take() else { return };
+    s.fl.inside.clear();
+    let mut e = s.fl.items[i].clone();
+    if went {
+        let f = if e.ground { friction(s, e.pos) * 0.98 } else { 0.98f32 } as f64;
+        e.vel = [e.vel[0] * f, e.vel[1] * 0.98, e.vel[2] * f];
+        if e.ground && e.vel[1] < 0.0 { e.vel[1] *= -0.5; }
+    }
+    let moved = (0..3).any(|k| old[k].floor() != e.pos[k].floor());
+    let max = s.d.stack_size(&e.item);                              // ItemStack.getMaxStackSize (the item tables)
+    let merge = e.ticks % (if moved { 2 } else { 40 }) == 0 && mergeable(&e, max);
+    s.fl.items[i] = e;
+    if merge { merge_near(s, i, max); }
+    let mut e = s.fl.items[i].clone();
+    e.age += 1;
+    fluids(r, s, &mut e);
+    if e.age >= 6000 { e.n = 0; }
+    s.fl.items[i] = e;
+}
+/// ItemEntity.mergeWithNeighbours / tryToMerge / merge: boxes within 0.5 sideways, same item and components (`key`), the sum within the
+/// stack size; the smaller stack into the larger (up to min(max, 64)), the pickup delay the larger, the age the smaller.
 fn merge_near(s: &mut Sim, i: usize, max: u32) {
     let b = bbox(s.fl.items[i].pos); let near = [b[0] - 0.5, b[1], b[2] - 0.5, b[3] + 0.5, b[4], b[5] + 0.5];
     for j in 0..s.fl.items.len() {
         let (a, o) = (&s.fl.items[i], &s.fl.items[j]);
-        if j == i || a.n == 0 || !mergeable(o, max) || o.item != a.item || a.n + o.n > max || !meets(&near, &bbox(o.pos)) { continue; }
+        if j == i || a.n == 0 || !mergeable(o, max) || o.item != a.item || o.key != a.key || a.n + o.n > max || !meets(&near, &bbox(o.pos)) { continue; }
         let (dst, src) = if o.n < a.n { (i, j) } else { (j, i) };
         let (sd, ss) = (s.fl.items[src].delay, s.fl.items[src].age);
-        let moved = s.fl.items[src].n.min(max - s.fl.items[dst].n);
+        let moved = s.fl.items[src].n.min(max.min(64).saturating_sub(s.fl.items[dst].n));
         let d = &mut s.fl.items[dst];
         d.n += moved; d.delay = d.delay.max(sd); d.age = d.age.min(ss);
         let id = d.id; let dn = d.n;
@@ -573,6 +754,22 @@ fn merge_near(s: &mut Sim, i: usize, max: u32) {
         s.fl.ev.push(ItemEv::Count(id, dn));
         if s.fl.items[i].n == 0 { break; }
     }
+}
+/// Containers.dropItemStack at the cell of `at`: one random point in it (0.125..0.875 sideways, 0..0.75 up), the stack split into item
+/// entities of 10..30 (nextInt(21) + 10), each with the motion triangle(0, 0.11485) / triangle(0.2, ...) and no pickup delay. Returns the
+/// (entity, count) made.
+pub fn drop_item_stack(s: &mut Sim, at: [f64; 3], item: &str, mut n: u32) -> Vec<(u32, u32)> {
+    let (h, w) = (0.75, 0.125);
+    let pos = [at[0].floor() + s.rng.f() * h + w, at[1].floor() + s.rng.f() * h, at[2].floor() + s.rng.f() * h + w];
+    let mut out = vec![];
+    while n > 0 {
+        let k = (s.rng.below(21) as u32 + 10).min(n);
+        n -= k;
+        let mut tri = |a: f64| a + 0.11485000171139836 * (s.rng.f() - s.rng.f());
+        let vel = [tri(0.0), tri(0.2), tri(0.0)];
+        out.push((spawn(s, item, k, pos, vel, 0), k));
+    }
+    out
 }
 /// Player.aiStep touching items (ItemEntity.playerTouch): every item whose pickup delay is over and whose box meets a player's box inflated
 /// by (1, 0.5, 1). `players`: (id, feet, body height: 1.8 standing, 1.5 sneaking); `take(entity, player, item, n)` = how many the pack takes
@@ -797,7 +994,10 @@ mod tests {
         s.set(c, 64, c, src(&s, "lava"));
         let l = spawn(&mut s, "dirt", 1, p, [0.0; 3], 0);
         let n = spawn(&mut s, "netherite_ingot", 1, p, [0.0; 3], 0);
+        // Entity.isInLava is false on the first tick; then 4 a tick on 5 health (an int): gone on the third tick
         adv(&mut s, 2);
+        assert!(s.fl.items.iter().any(|e| e.id == l));
+        adv(&mut s, 1);
         assert!(s.fl.items.iter().all(|e| e.id != l) && s.fl.items.iter().any(|e| e.id == n), "lava burns all but netherite");
     }
     /// ItemEntity.merge counts against ItemStack.getMaxStackSize from the item tables: water buckets (1) never merge, empty buckets (16) do.
@@ -814,6 +1014,41 @@ mod tests {
         let n = |s: &Sim, it: &str| { let mut v: Vec<u32> = s.fl.items.iter().filter(|e| e.item == it).map(|e| e.n).collect(); v.sort(); v };
         assert_eq!(n(&s, "water_bucket"), vec![1, 1]);
         assert_eq!(n(&s, "bucket"), vec![1, 16]);
+    }
+    /// FlowingFluid.getFlow + Entity.updateFluidHeightAndDoFluidPushing: an item in a 1-wide channel is pushed downstream by 0.014 twice a
+    /// tick (in baseTick and after the move); in water above 0.1 it keeps x 0.99F and floats up 5e-4F instead of falling, and the drag 0.98F
+    /// follows the move. It rides the stream to its end; lava pushes 0.0023333 a call.
+    #[test]
+    fn a_water_channel_carries_an_item_downstream() {
+        let (mut s, c) = world();
+        let stone = s.d.bid("stone");
+        for x in c - 9..=c + 9 { s.set(x, 64, c - 1, stone); s.set(x, 64, c + 1, stone); }
+        s.set(c, 64, c, src(&s, "water"));
+        adv(&mut s, 60);
+        assert_eq!(level(&mut s, [c + 2, 64, c]), Some(2));
+        let id = spawn(&mut s, "dirt", 1, [c as f64 + 2.5, 64.0, c as f64 + 0.5], [0.0; 3], 0);
+        adv(&mut s, 1);
+        let e = s.fl.items.iter().find(|e| e.id == id).unwrap().clone();
+        let want = 0.014 * (0.99f32 as f64) * (0.98f32 as f64) + 0.014;
+        assert!((e.vel[0] - want).abs() < 1e-12 && e.vel[2].abs() < 1e-12, "{:?}", e.vel);
+        assert!((e.vel[1] - 5.0e-4f32 as f64 * 0.98).abs() < 1e-12, "floats: {:?}", e.vel);
+        adv(&mut s, 30);
+        let e = s.fl.items.iter().find(|e| e.id == id).unwrap().clone();
+        assert!(e.pos[0] > c as f64 + 8.0 && (e.pos[2] - c as f64 - 0.5).abs() < 0.2, "carried to the stream's end: {:?}", e.pos);
+        // the same in lava, much slower: 0.0023333 a push, drag 0.95F
+        let (mut s, c) = world();
+        for x in c - 5..=c + 5 { s.set(x, 64, c - 1, stone); s.set(x, 64, c + 1, stone); }
+        s.set(c, 64, c, src(&s, "lava"));
+        adv(&mut s, 200);
+        let id = spawn(&mut s, "netherite_ingot", 1, [c as f64 + 1.5, 64.0, c as f64 + 0.5], [0.0; 3], 0);
+        adv(&mut s, 2);
+        let e = s.fl.items.iter().find(|e| e.id == id).unwrap().clone();
+        // firstTick ends with baseTick, so the motion is already "in lava" (x 0.95F) on the first tick; the first push of a still item is
+        // raised to 0.0045
+        let k = 0.0023333333333333335;
+        let v1 = 0.0045000000000000005 * (0.95f32 as f64) * (0.98f32 as f64) + k;
+        let want = (v1 + k) * (0.95f32 as f64) * (0.98f32 as f64) + k;
+        assert!((e.vel[0] - want).abs() < 1e-12, "{:?} want {}", e.vel, want);
     }
     #[test]
     fn a_dug_cell_next_to_water_fills_over_time_only_with_the_flag() {

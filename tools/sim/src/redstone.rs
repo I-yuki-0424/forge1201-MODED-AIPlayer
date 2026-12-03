@@ -12,7 +12,8 @@
 //!   updateFromNeighbourShapes for fluids, block entities and commands (no placement state).
 //! - level.rs drives one `ServerLevel.tick`: block ticks (`tick_scheduled`), block events (`run_block_event`), the ticker list
 //!   (`tickers_begin` / `tickers_next` / `tickers_end`: moving pistons tick here, the server's own block entities come back to it).
-//! The server provides `Rs.container_signal` (comparator reading of a container, block-entity inventories live elsewhere) and drains
+//! The server provides `Rs.container_signal` (comparator reading of a container, block-entity inventories live elsewhere; a blocked chest,
+//! ChestBlock.isChestBlockedAt with a conductor above either half, reads 0 here) and drains
 //! `Rs.out` (blocks destroyed with drops, droppers / dispensers firing) after each step of the tick; it calls `use_block` on a right click
 //! of a redstone component and `container_changed` when an inventory changes (BlockEntity.setChanged).
 //!
@@ -574,10 +575,26 @@ fn diode_input(s: &Sim, p: P, st: u16) -> i32 {
     if i < 15 { let qs = get(s, q); if nm(d, qs) == "redstone_wire" { i = i.max(power(d, qs)); } }
     if nm(d, st) == "comparator" {
         let qs = get(s, q);
-        let read = |c: P| s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15));
+        let read = |c: P| if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) };
         if analog(d, qs) { i = read(q); } else if i < 15 && conductor(d, qs) { let q2 = off(q, f); if analog(d, get(s, q2)) { i = read(q2); } }
     }
     i
+}
+/// ChestBlock.getContainer(..., false) is empty: the chest, or the other half of a double chest (DoubleBlockCombiner.combineWithNeigbour),
+/// has a redstone conductor above it (isBlockedChestByBlock; cats are not modelled), so ChestBlock.getAnalogOutputSignal reads 0.
+fn chest_blocked(s: &Sim, c: P) -> bool {
+    let d = &s.d;
+    let st = get(s, c);
+    let n = nm(d, st);
+    if n != "chest" && n != "trapped_chest" { return false; }
+    let up = |q: P| conductor(d, get(s, off(q, UP)));
+    if up(c) { return true; }
+    let t = pr(d, st, "type");
+    if t == "single" { return false; }
+    let f = facing(d, st);
+    let q = off(c, if t == "left" { cw(f) } else { ccw(f) });
+    let qs = get(s, q);
+    nm(d, qs) == n && facing(d, qs) == f && pr(d, qs, "type") != "single" && pr(d, qs, "type") != t && up(q)
 }
 /// DiodeBlock.getAlternateSignal (repeaters read only diodes at their sides).
 fn diode_side(s: &Sim, p: P, st: u16) -> i32 {

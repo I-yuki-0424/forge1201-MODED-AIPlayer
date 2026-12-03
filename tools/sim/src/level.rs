@@ -5,7 +5,8 @@
 //! Order of one tick (ServerLevel.tick:328-426): handlingTick on; tickTime (gameTime + 1); block ticks, then fluid ticks (two LevelTicks,
 //! each collected first and then run, at most 65,536 a tick; one subTickOrder counter for both, LevelAccessor.createTick); raids (none);
 //! the chunk source: random ticks (an empty slot, a later unit: ServerChunkCache.tickChunks -> ServerLevel.tickChunk); block events
-//! (runBlockEvents, a linked set drained until empty); handlingTick off; entities (falling blocks, item entities); block entities
+//! (runBlockEvents, a linked set drained until empty); handlingTick off; entities (falling blocks, then the item entities one by one: an
+//! item whose move ends in a hopper comes back to the caller as Step::Inside for HopperBlock.entityInside); block entities
 //! (Level.tickBlockEntities: the tickers added since the last phase first, then one list in insertion order). Players tick after the
 //! level (ServerGamePacketListenerImpl.tick -> ServerPlayer.doTick), in the server.
 //!
@@ -81,11 +82,11 @@ impl<K: Copy + Eq + Hash + Ord> LevelTicks<K> {
 
 /// Where the level is within its tick.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Phase { #[default] Idle, BlockTicks, FluidTicks, RandomTicks, BlockEvents, Entities, BlockEntities }
-/// What one step did: ran something of the level's own, or reached a block-entity ticker the caller owns (furnaces, hoppers ...: their
-/// state lives in the server).
+pub enum Phase { #[default] Idle, BlockTicks, FluidTicks, RandomTicks, BlockEvents, Entities, Items, BlockEntities }
+/// What one step did: ran something of the level's own, reached a block-entity ticker the caller owns (furnaces, hoppers ...: their
+/// state lives in the server), or stopped an item entity's tick inside hopper cells (`fl.inside`: the caller runs entityInside).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Step { Ran, Ticker(P) }
+pub enum Step { Ran, Ticker(P), Inside(u32) }
 
 /// ServerLevel.tick up to the scheduled ticks: handlingTick = true, tickTime (gameTime + 1), the block ticks collected.
 pub fn begin(s: &mut Sim) {
@@ -125,7 +126,12 @@ pub fn next(s: &mut Sim) -> Option<Step> {
             Phase::Entities => {
                 let t = s.rs.time;
                 s.gravity_until(t);
-                if s.fluids { crate::fluid::tick_entities(s); }
+                crate::fluid::items_begin(s);
+                s.rs.phase = Phase::Items;
+            }
+            // the item entities, one by one (fluid.rs); a move that ends in a hopper comes back as Step::Inside (HopperBlock.entityInside)
+            Phase::Items => {
+                if s.fluids { if let Some(id) = crate::fluid::items_next(s) { return Some(Step::Inside(id)); } }
                 s.rs.phase = Phase::BlockEntities;
                 crate::redstone::tickers_begin(s);
                 return Some(Step::Ran);
@@ -133,8 +139,7 @@ pub fn next(s: &mut Sim) -> Option<Step> {
             // Level.tickBlockEntities
             Phase::BlockEntities => {
                 match crate::redstone::tickers_next(s) {
-                    Some(Step::Ran) => return Some(Step::Ran),
-                    Some(Step::Ticker(p)) => return Some(Step::Ticker(p)),
+                    Some(st) => return Some(st),
                     None => { crate::redstone::tickers_end(s); s.rs.phase = Phase::Idle; return None; }
                 }
             }

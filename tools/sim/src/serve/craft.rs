@@ -104,10 +104,9 @@ fn recipe(block: &str, input: &str) -> Option<(String, i32)> {
 
 impl Server {
     /// A block-entity ticker of the level's list that the server owns (level.rs Step::Ticker), at its place in Level.tickBlockEntities:
-    /// furnaces, blast furnaces and smokers; the other ticking block entities (hoppers ...) do nothing yet.
+    /// furnaces, blast furnaces and smokers, hoppers (hopper.rs); the other ticking block entities do nothing yet.
     pub fn tick_block_entity(&mut self, c: [i32; 3]) {
-        let name = self.name_at(c);
-        if matches!(name.as_str(), "furnace" | "blast_furnace" | "smoker") { self.tick_furnace(c); }
+        match self.name_at(c).as_str() { "furnace" | "blast_furnace" | "smoker" => self.tick_furnace(c), "hopper" => self.hopper_tick(c), _ => {} }
     }
     /// AbstractFurnaceBlockEntity.serverTick of a furnace, blast furnace or smoker with Items: burn down, light from the fuel slot when the
     /// input can be smelted (the fuel's remainder, a bucket, stays), cook one tick, smelt at the total; unlit, the progress falls back 2 a tick;

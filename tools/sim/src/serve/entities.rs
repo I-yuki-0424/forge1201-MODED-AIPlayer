@@ -5,7 +5,9 @@
 //! motion and entity_metadata with the stack when it appears; every 20 ticks of its life the position (entity_teleport) when it moved and the
 //! motion (entity_velocity) when it changed (Vec3.distanceToSqr > 1e-7); entity_metadata when its count changes (merge, a partial pickup);
 //! collect (ClientboundTakeItemEntityPacket) on a pickup, entity_destroy when it is gone. Every player tracks every item (no view distance).
-//! Item entities keep their components here (`ent_items`): fluid.rs knows only the item name and count.
+//! Item entities keep their components here (`ent_items`): fluid.rs knows only the item name, the count and a key of the components (for
+//! merging). A container broken by a world rule spills through Containers.dropItemStack (pieces of 10..30, no pickup delay) after the
+//! block's own drop; a dropper inserts by HopperBlockEntity.addItem (hopper.rs).
 use super::containers::container_of;
 use super::items::Item;
 use super::Server;
@@ -21,7 +23,16 @@ fn vel_json(v: [f64; 3]) -> J { let q = |x: f64| J::n((x.clamp(-3.9, 3.9) * 8000
 
 impl Server {
     // ---- spawning (each names the vanilla call it stands for) ----
-    fn keep(&mut self, id: u32, it: Item) { self.ent_items.insert(id, it); }
+    /// The entity's stack with its components; fluid.rs merges items only with the same components (`key`).
+    fn keep(&mut self, id: u32, it: Item) {
+        if it.c != Default::default() {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            format!("{:?}", it.c).hash(&mut h);
+            if let Some(e) = self.s.fl.items.iter_mut().find(|e| e.id == id) { e.key = h.finish() | 1; }
+        }
+        self.ent_items.insert(id, it);
+    }
     /// Player.drop(stack, false, true): the Q key, a click outside a window, THROW clicks, a stack a closed menu could not put back.
     pub fn throw(&mut self, pi: usize, it: Item) {
         if it.n == 0 { return; }
@@ -34,6 +45,13 @@ impl Server {
         if it.n == 0 { return; }
         let id = fluid::pop_resource(&mut self.s, c, &it.id, it.n);
         self.keep(id, it);
+    }
+    /// Containers.dropContents(level, pos, container): every slot's stack through Containers.dropItemStack at the cell (10..30 a piece, no
+    /// pickup delay).
+    pub fn drop_contents(&mut self, c: [i32; 3], items: Vec<super::items::Slot>) {
+        for it in items.into_iter().flatten() {
+            for (id, n) in fluid::drop_item_stack(&mut self.s, [c[0] as f64, c[1] as f64, c[2] as f64], &it.id, it.n) { self.keep(id, it.with(n)); }
+        }
     }
     /// The give command's rest that did not fit (GiveCommand: an item entity at the player, no pickup delay).
     pub fn give_rest(&mut self, pi: usize, it: Item) {
@@ -124,16 +142,18 @@ impl Server {
     }
 
     // ---- redstone's side ----
-    /// AbstractContainerMenu.getRedstoneSignalFromContainer of the container at `c` (a double chest as one): the fill fraction, each stack
-    /// counted against min(its max, 64), lerpDiscrete(f, 0, 15) = floor(f * 14) + (f > 0).
+    /// AbstractContainerMenu.getRedstoneSignalFromContainer of the container at `c` (a double chest as one CompoundContainer, the right half
+    /// first: the float sum's order): the fill fraction, each stack counted against Container.getMaxStackSize = min(99, its max),
+    /// lerpDiscrete(f, 0, 15) = floor(f * 14) + (f > 0). A blocked chest (ChestBlock.isChestBlockedAt) reads 0: redstone.rs checks that when
+    /// the comparator reads.
     pub fn signal_of(&self, c: [i32; 3]) -> i32 {
         let mut cells = vec![c];
-        if let Some(o) = self.chest_partner(c) { cells.push(o); }
+        if let Some(o) = self.chest_partner(c) { if self.prop(c, "type") == "right" { cells.push(o); } else { cells.insert(0, o); } }
         let (mut f, mut size) = (0.0f32, 0usize);
         for k in &cells {
             let Some((_, n)) = container_of(&self.name_at(*k)) else { continue };
             size += n;
-            if let Some(v) = self.bes.get(k) { for it in v.iter().flatten() { f += it.n as f32 / it.max(&self.d).min(64) as f32; } }
+            if let Some(v) = self.bes.get(k) { for it in v.iter().flatten() { f += it.n as f32 / it.max(&self.d).min(99) as f32; } }
         }
         if size == 0 { return 0; }
         f /= size as f32;
@@ -145,6 +165,8 @@ impl Server {
         if !self.be_dirty { return; }
         self.be_dirty = false;
         let mut cells: Vec<[i32; 3]> = self.bes.keys().copied().collect();
+        let halves: Vec<[i32; 3]> = cells.iter().filter_map(|c| self.chest_partner(*c)).collect();
+        cells.extend(halves);
         cells.extend(self.signals.borrow().keys().copied());
         cells.sort(); cells.dedup();
         let mut changed = vec![];
@@ -167,10 +189,11 @@ impl Server {
     pub fn effects(&mut self) {
         for e in std::mem::take(&mut self.s.rs.out) {
             match e {
+                // Level.destroyBlock: Block.dropResources first, then setBlock -> onRemove -> Containers.dropContentsOnDestroy
                 Effect::Drop(c, st) => {
                     let name = self.d.block(st).name.clone();
-                    if container_of(&name).is_some() || self.bes.contains_key(&c) { for it in self.drop_be(c).into_iter().flatten() { self.pop(c, it); } }
                     if let Some(dr) = self.d.block(st).drops.first().cloned() { if self.d.item_ix.contains_key(dr.as_str()) { self.pop(c, Item::new(&dr, 1)); } }
+                    if container_of(&name).is_some() || self.bes.contains_key(&c) { let v = self.drop_be(c); self.drop_contents(c, v); }
                 }
                 Effect::Fire(c) => self.dispense(c),
             }
@@ -191,18 +214,15 @@ impl Server {
         let Some(it) = self.be(c).and_then(|v| v[k].clone()) else { return };
         let one = it.with(1);
         let take = |s: &mut Server| { if let Some(v) = s.be(c) { if let Some(x) = v[k].as_mut() { x.n -= 1; if x.n == 0 { v[k] = None; } } } };
-        if name == "dropper" && container_of(&self.name_at(front)).is_some() {
-            // HopperBlockEntity.addItem into the container in front (its setChanged first), then the dropper's setItem (its setChanged)
-            let d = self.d.clone();
-            let mut moved = false;
-            if let Some(v) = self.be(front) {
-                let max = one.max(&d);
-                for s in v.iter_mut() { match s { Some(h) if h.same(&one) && h.n < max => { h.n += 1; moved = true; break; } _ => {} } }
-                if !moved { if let Some(s) = v.iter_mut().find(|s| s.is_none()) { *s = Some(one.clone()); moved = true; } }
+        if name == "dropper" {
+            if let Some(to) = self.cont_at(front) {
+                // DropperBlock.dispenseFrom: HopperBlockEntity.addItem(dropper, container in front, one, facing.opposite) (the lowest slot that
+                // is empty or takes it; face slots; the target's setChanged), then the dropper's setItem (its setChanged)
+                let me = self.cont_at(c);
+                if self.add_item(me.as_ref(), &to, one, Some(super::place::DIRS.iter().position(|d| d.1 == [-f[0], -f[1], -f[2]]).unwrap_or(0))).is_none() { take(self); }
+                self.container_touched(c);
+                return;
             }
-            if moved { self.container_touched(front); take(self); }
-            self.container_touched(c);
-            return;
         }
         if name == "dispenser" && matches!(one.id.as_str(), "water_bucket" | "lava_bucket" | "bucket") {
             // DispenseItemBehavior of the buckets: BucketItem.emptyContents / BucketPickup.pickupBlock at the cell in front, the stack
