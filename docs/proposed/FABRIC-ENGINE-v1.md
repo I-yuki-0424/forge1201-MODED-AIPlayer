@@ -87,9 +87,10 @@ Now as vanilla:
 
 Still open after this unit (each a later unit or a known approximation):
 
-- Random ticks (the slot is empty), hoppers (their tickers hold a place in the list but do nothing), fire, mobs, weather, sleep, raids, the world
+- Random ticks (the slot is empty; unit 3, section 6), hoppers (their tickers hold a place in the list but do nothing), fire (unit 3), mobs, weather, sleep, raids, the world
   border, spawning and ticket-based chunk ticking: every loaded cell ticks.
-- Falling blocks are still the simulator's dug-column timestamps, ticked in the entity phase, not FallingBlock's scheduled tick plus an entity.
+- Falling blocks are still the simulator's dug-column timestamps, ticked in the entity phase, not FallingBlock's scheduled tick plus an entity
+  (unit 3, section 6, replaces them in the test server).
 - The block entities of a loaded world join the ticker list when the server first touches them, not at chunk load in the chunk's order.
 - A neighbour update carries no source block or position (no modelled block reads them yet).
 - LevelChunk's early return for an air variant set into an all-air section is not modelled.
@@ -151,3 +152,55 @@ Still open after this unit:
   (hasImpulse).
 - A comparator re-reads only when something tells it (as in vanilla), but `item replace` and clicks notify only when the reading changes.
 - Block entities of a loaded world: Items and loot tables are not read from region files (audit 3 C2).
+
+## 6. Parity: random ticks, fire, falling blocks (unit 3)
+
+The third unit (2026-12-03) adds the level's randomness and the blocks that live on it. Code: `tools/sim/src/jrand.rs` (Java's random),
+`ticking.rs` (the random-tick phase, Level.random, light, the hooks), `fire.rs`, `gravity.rs`, `plants.rs`, `serve/falling.rs` (the level's inputs and
+the falling blocks' packets). It runs in the test server (`Rt.on`; `SIM_BLOCKS=0` turns it off); the RL `run` mode keeps its own rules. Every
+function names the vanilla class:method it follows.
+
+Now as vanilla:
+
+- **Random numbers**: LegacyRandomSource and its BitRandomSource defaults (the 48-bit LCG, nextInt(bound) with its rejection loop and the
+  power-of-two shortcut, nextLong, nextBoolean, nextFloat, nextDouble with the float multiplier, which is 2^-53), MarsagliaPolarGaussian,
+  nextInt(origin, bound), nextIntBetweenInclusive, triangle, Mth.nextInt, Mth's sine table, Util.shuffle. One Level.random serves the chunk
+  shuffle, random ticks, fire, scheduled-tick delays, grown states, item motions of broken falling blocks and lava's spread wait, each draw in
+  vanilla's place and order. A real server's stream cannot be matched (its seed comes from the clock); distributions and correlations can.
+- **ServerChunkCache.tickChunks / ServerLevel.tickChunk**: the loaded chunks shuffled with Level.random; for each chunk a player is close to
+  (chunk distance <= 8 and under 128 blocks from the chunk centre, non-spectators): no thunder draw without rain, randomTickSpeed
+  precipitation tries (nextInt(48), a getBlockRandomPos), then per randomly ticking section randomTickSpeed positions from Level.randValue
+  (`randValue * 3 + 1013904223`), the block's randomTick, then the fluid's (lava ticks twice, as in vanilla: LiquidBlock.randomTick and the
+  fluid's own). A section ticks when its count of randomly ticking states (the game's table) or lava is not zero; the counts are indexed from
+  the tile's palettes and kept by every write. The game rules randomTickSpeed, doFireTick and doEntityDrops, the difficulty and the day time
+  come from the server each tick.
+- **Fire**: FireBlock.tick (reschedule 30-39 first, removal when it cannot survive with the tick going on, ageing, infiniburn netherrack and
+  magma, burn-out, checkBurnOut on six sides with 300 / 250, the spread box with the odds formula and the difficulty), getStateForPlacement
+  with its faces, BaseFireBlock.getState (soul fire on soul sand and soul soil) and onPlace, SoulFireBlock, LavaFluid.randomTick (lighting
+  air next to lava-ignitable blocks). Flint and steel uses getState and canBePlacedAt. Odds come from the game's table.
+- **Falling blocks**: FallingBlock.onPlace and updateShape schedule the tick (2; dragon egg 5), so sand moved by a piston, revealed or placed
+  over air falls; the tick spawns a FallingBlockEntity, ticked in the entity phase (gravity 0.04, the move with collision, drag 0.98, landing
+  with the replaceable and free-below checks, waterlogging, breaking into its item with Level.random's motion, the 100 / 600 tick limits),
+  concrete powder hardening (touchesLiquid with its own-cell quirk, onLand, water met on the way), suspicious blocks without drops, the
+  anvil's damage chance, farmland trampled by a landing block. The clients get spawn_entity with the falling_block type and the state
+  (ServerEntity, interval 20), and entity_destroy when it lands. The dug-column timestamps stay only for the RL rules.
+- **Growth**: CropBlock (getGrowthSpeed, light 9 to grow, light 8 to survive), beetroots and torchflower crops, StemBlock and AttachedStemBlock,
+  nether wart, sweet berries, cocoa, sugar cane, cactus (the solid-or-lava neighbour break through a 1-tick scheduled destroy with drops),
+  bamboo and bamboo saplings, kelp, twisting, weeping and cave vines (head and body conversion, random head ages, berries), sapling stages,
+  leaves (distance through the scheduled tick, decay with drops), ice melting by block light, farmland moisture and drying, grass and mycelium
+  dying and spreading, the snowy flag, the corals' death check without water (blocks, plants, fans, wall fans).
+
+Still open after this unit:
+
+- Tree growth (TreeGrower.growTree places features: a sapling stops at stage 1), mangrove propagules, azaleas, pitcher crops, chorus, vine and
+  lichen spread, mushrooms, nylium, amethyst, copper, dripstone, sculk, bone meal.
+- No light engine: sky light is 15 above each column's first light-taking cell, else the best path to such a cell; block light the best path
+  from an emitter; a step costs max(1, light block). Face occlusion (slabs, stairs) is ignored except for grass's covered-top check.
+- No weather or biomes: no rain draws, no freezing or snow, no lightning, no INCREASED_FIRE_BURNOUT. Natural spawning's draws between chunks are
+  missing (no spawning). The chunk list before the shuffle is the tile's order, not ChunkMap's hash order.
+- TNT caught by fire is only removed (no primed TNT, no explosions: `fire::tnt_caught_fire` is the hook).
+- Falling anvils and dripstone hurt nobody; scaffolding and pointed dripstone keep their old rules; cobwebs do not slow a falling block;
+  falling blocks tick before item entities (vanilla: one list in spawn order).
+- Leaf, crop and other drops are the table's first drop (no loot tables); fire's flag-4 age changes reach the clients.
+- The JS front end (frozen) shows a falling block as an item entity; the Rust front end sends the falling_block type.
+
