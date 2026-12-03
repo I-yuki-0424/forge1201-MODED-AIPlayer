@@ -14,7 +14,7 @@
 //! Open: tree growth (TreeGrower.growTree: feature placement, a later unit; a sapling at stage 1 stays), mangrove propagules, azaleas,
 //! pitcher crops, chorus, vines and glow lichen spreading, mushrooms, nylium, budding amethyst, copper weathering, dripstone, snow and ice
 //! from weather, bone meal. Leaf, crop and cocoa drops are the server's table drop (no loot tables yet). LightEngine.getLightBlockInto's
-//! face occlusion for grass reads only slabs, stairs, snow layers, farmland and dirt paths whose bottom face is sturdy.
+//! face occlusion for grass reads the game's occlusion shapes (light.rs).
 use crate::redstone::{self as rs, Effect, P};
 use crate::sim::{Sim, FACES};
 use crate::ticking::{local_brightness, raw_brightness, block_light};
@@ -203,12 +203,11 @@ fn update_distance(s: &Sim, p: P, st: u16) -> u16 {
 }
 
 // ---- grass ----
-/// LightEngine.getLightBlockInto(grass, above, UP): 16 when the face between them is covered (here: a slab, stairs, snow layers, farmland
-/// or a dirt path whose bottom face is sturdy), else the light the block above takes.
+/// LightEngine.getLightBlockInto(grass, grass, above, UP, above.getLightBlock): 16 when the faces between them close the face (a slab,
+/// stairs, snow layers, farmland or a dirt path whose bottom face is full), else the light the block above takes.
 fn light_block_into(s: &Sim, above: u16) -> i32 {
-    let n = nm(s, above);
-    let shaped = n.ends_with("_slab") || n.ends_with("_stairs") || matches!(n, "snow" | "farmland" | "dirt_path");
-    if shaped && s.d.sturdy(above, DOWN) { 16 } else { s.d.fact(above).light_block as i32 }
+    let grass = s.d.bid("grass_block");
+    crate::light::light_block_into(s, grass, above, 1, s.d.fact(above).light_block as i32)
 }
 /// SpreadingSnowyDirtBlock.canBeGrass.
 fn can_be_grass(s: &mut Sim, p: P) -> bool {

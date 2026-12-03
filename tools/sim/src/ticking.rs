@@ -14,10 +14,7 @@
 //! A section's ticking count (LevelChunkSection tickingBlockCount + tickingFluidCount) and its light emitters are indexed once from the
 //! tile's palettes and the edits, then kept by `changed` (Sim::set).
 //!
-//! Light (no light engine yet, audit A): sky light is 15 above the column's top cell that takes light away (a heightmap kept per column),
-//! below it the best path to such a cell; block light the best path from an emitter, only searched when a section within reach holds one.
-//! A path step costs max(1, getLightBlock) of the cell entered, as LightEngine propagates; face occlusion shapes (slabs, stairs) are not
-//! modelled. Raw brightness = max(sky - skyDarken, block) (LevelLightEngine.getRawBrightness); skyDarken follows Level.updateSkyBrightness
+//! Light: the light engine of light.rs (LevelLightEngine, unit 7a), read as the level reads it. Raw brightness = max(sky - skyDarken, block) (LevelLightEngine.getRawBrightness); skyDarken follows Level.updateSkyBrightness
 //! from the day time (no rain or thunder).
 //!
 //! Not modelled: natural spawning's draws from Level.random between chunks (no spawning), lightning, freezing and snow (no biomes, no
@@ -25,7 +22,7 @@
 use crate::jrand::{self, JRandom};
 use crate::sim::Sim;
 use crate::tile::{MINY, SECS};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub type P = [i32; 3];
 
@@ -44,8 +41,8 @@ pub struct Rt {
     /// Per section (chunk x, section index, chunk z): (randomly ticking cells, light emitters).
     sections: HashMap<(i32, i32, i32), (u32, u32)>,
     built: bool,
-    /// Per column: the highest y whose cell takes sky light away (getLightBlock > 0), MINY - 1 when none.
-    heights: HashMap<(i32, i32), i32>,
+    /// The level's light engine (light.rs).
+    pub light: crate::light::Light,
     /// The falling block entities (gravity.rs) and their events for the server.
     pub falling: Vec<crate::gravity::FallingEnt>, pub fev: Vec<crate::gravity::FallEv>,
     /// Seeds of the entities' own random sources (Entity.random; vanilla seeds them from the clock).
@@ -58,7 +55,7 @@ pub struct Rt {
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: HashMap::new(), built: false, heights: HashMap::new(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false }
+            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false }
     }
 }
 
@@ -98,7 +95,7 @@ fn adjust(s: &Sim, e: &mut (u32, u32), old: u16, new: u16) {
 /// LevelChunkSection.setBlockState's counters and the column's heightmap, after Sim::set wrote `new` over `old` at p.
 pub fn changed(s: &mut Sim, p: P, old: u16, new: u16) {
     if old == new { return; }
-    s.rt.heights.remove(&(p[0], p[2]));
+    crate::light::on_set(s, p, old, new);
     if !s.rt.built || s.tile.get(p[0], p[1], p[2]).is_none() { return; }
     let Some(k) = sec_key(p) else { return };
     let mut e = s.rt.sections.get(&k).copied().unwrap_or_default();
@@ -107,53 +104,16 @@ pub fn changed(s: &mut Sim, p: P, old: u16, new: u16) {
 }
 
 // ---- light ----
-fn lb(s: &Sim, p: P) -> i32 { match s.blk(p[0], p[1], p[2]) { Some(id) => s.d.fact(id).light_block as i32, None => 15 } }
-/// The column's highest cell that takes sky light away (cached until a cell of the column changes).
-fn height(s: &mut Sim, x: i32, z: i32) -> i32 {
-    if let Some(&h) = s.rt.heights.get(&(x, z)) { return h; }
-    let mut y = MINY + crate::tile::HEIGHT - 1;
-    while y >= MINY && s.blk(x, y, z).map_or(false, |id| s.d.fact(id).light_block == 0) { y -= 1; }
-    s.rt.heights.insert((x, z), y);
-    y
-}
-/// The best light reaching p: best-first over cells (step cost max(1, getLightBlock) of the cell the light enters), `src` giving a cell's own
-/// level as a source. Stops once no path can beat the best found.
-fn search(s: &mut Sim, p: P, src: &mut dyn FnMut(&mut Sim, P) -> i32) -> i32 {
-    let mut best = src(s, p).max(0);
-    if best >= 15 { return 15; }
-    let mut buckets: Vec<Vec<P>> = vec![vec![]; 16];
-    let mut seen: HashSet<P> = HashSet::new();
-    seen.insert(p); buckets[0].push(p);
-    for c in 0..15 {
-        if c >= 15 - best { break; }
-        while let Some(q) = buckets[c as usize].pop() {
-            let step = lb(s, q).max(1);
-            let nc = c + step;
-            if nc >= 15 - best { continue; }
-            for f in crate::sim::FACES {
-                let r = [q[0] + f[0], q[1] + f[1], q[2] + f[2]];
-                if !(MINY..MINY + crate::tile::HEIGHT).contains(&r[1]) || !seen.insert(r) { continue; }
-                let v = src(s, r) - nc;
-                if v > best { best = v; }
-                if nc < 15 - best && lb(s, r) < 15 { buckets[nc as usize].push(r); }
-            }
-        }
-    }
-    best
-}
-/// The sky light at p (LightLayer.SKY).
+/// The sky light at p (LightLayer.SKY): SkyLightSectionStorage.getLightValue of the light engine (light.rs), as the level reads it during a
+/// tick (the values of the last run).
 pub fn sky_light(s: &mut Sim, p: P) -> i32 {
-    if s.blk(p[0], p[1], p[2]).is_none() { return 15; }
-    if p[1] > height(s, p[0], p[2]) { return 15; }
-    search(s, p, &mut |s: &mut Sim, q: P| if q[1] > height(s, q[0], q[2]) { 15 } else { 0 })
+    if !s.rt.light.built { crate::light::build(s); }
+    s.rt.light.sky_value(p)
 }
-/// The block light at p (LightLayer.BLOCK): only searched when this section or a neighbouring one holds an emitter.
+/// The block light at p (LightLayer.BLOCK): BlockLightSectionStorage.getLightValue.
 pub fn block_light(s: &mut Sim, p: P) -> i32 {
-    if !s.rt.built { build(s); }
-    let Some((kx, ky, kz)) = sec_key(p) else { return 0 };
-    let near = (-1..=1).any(|a| (-1..=1).any(|b| (-1..=1).any(|c| s.rt.sections.get(&(kx + a, ky + b, kz + c)).map_or(false, |e| e.1 > 0))));
-    if !near { return 0; }
-    search(s, p, &mut |s: &mut Sim, q: P| s.blk(q[0], q[1], q[2]).map_or(0, |id| s.d.fact(id).light as i32))
+    if !s.rt.light.built { crate::light::build(s); }
+    s.rt.light.block_value(p)
 }
 /// Level.updateSkyBrightness without rain or thunder: (1 - (0.5 + 2 clamp(cos(timeOfDay * 2pi), -0.25, 0.25))) * 11.
 pub fn sky_darken(day: i64) -> i32 {
@@ -328,17 +288,21 @@ pub(crate) mod tests {
         let mut list: Vec<i32> = (0..9).collect(); jrand::shuffle(&mut list, &mut r);
         assert_eq!((s.rt.rand_value, s.rt.random.state()), (v, r.state()));
     }
-    /// The sky is open above the top cell; under a roof light comes in sideways, losing one a cell; block light from a torch.
+    /// The sky is open above the top cell; under a roof light comes in sideways, losing one a cell; block light from a torch; changes show
+    /// after the light engine's run (between ticks).
     #[test]
     fn light_levels() {
         let (mut s, c) = world();
         assert_eq!(sky_light(&mut s, [c, 64, c]), 15);
         let stone = s.d.bid("stone");
         for x in -3..=3 { for z in -3..=3 { s.set(c + x, 66, c + z, stone); } }
+        assert_eq!(sky_light(&mut s, [c, 64, c]), 15, "read during the tick: the light of the last run");
+        crate::light::run(&mut s);
         assert_eq!(sky_light(&mut s, [c, 64, c]), 11, "3 cells in from the open edge, then 1 down");
         assert_eq!(block_light(&mut s, [c, 64, c]), 0);
         let torch = s.d.bid("torch");
         s.set(c + 2, 64, c, torch);
+        crate::light::run(&mut s);
         assert_eq!(block_light(&mut s, [c, 64, c]), 12);
         assert!(sky_darken(6000) == 0 && sky_darken(18000) == 11, "{} {}", sky_darken(6000), sky_darken(18000));
     }

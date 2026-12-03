@@ -94,6 +94,8 @@ pub enum Step { Ran, Ticker(P), Inside(u32),
 
 /// ServerLevel.tick up to the scheduled ticks: handlingTick = true, tickTime (gameTime + 1), the block ticks collected.
 pub fn begin(s: &mut Sim) {
+    // ThreadedLevelLightEngine.runUpdate between ticks (tryScheduleUpdate from the server's task polling): the light of the last tick's changes
+    if s.rt.on { crate::light::run(s); }
     s.rs.time = s.rs.time.max(s.tick) + 1;
     s.rs.handling = true;
     s.rs.count_events = 0;

@@ -56,10 +56,15 @@ fn b64(bytes: &[u8]) -> String {
 }
 
 /// The world: the chunks of the region files within `r` chunks of (cx, cz), as a tile of block states.
-pub fn load_regions(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<Tile, String> { load_regions_biomes(dir, d, cx, cz, r).map(|x| x.0) }
+pub fn load_regions(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<Tile, String> { load_regions_all(dir, d, cx, cz, r).map(|x| x.0) }
 /// The tile and the biomes of its chunks (anvil.rs chunk_biomes), read in one pass.
-pub fn load_regions_biomes(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<(Tile, mob::spawn::Biomes), String> {
+pub fn load_regions_biomes(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<(Tile, mob::spawn::Biomes), String> { load_regions_all(dir, d, cx, cz, r).map(|x| (x.0, x.1)) }
+/// `load_regions` with the saved light of the chunks that have it (light.rs: ChunkSerializer.read's SkyLight / BlockLight when isLightOn).
+pub fn load_regions_lit(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<(Tile, crate::light::Disk), String> { load_regions_all(dir, d, cx, cz, r).map(|x| (x.0, x.2)) }
+/// The tile, its chunks' biomes and their saved light, read in one pass.
+pub fn load_regions_all(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<(Tile, mob::spawn::Biomes, crate::light::Disk), String> {
     let mut biomes = mob::spawn::Biomes::default();
+    let mut lights = crate::light::Disk::new();
     let (w, h) = (2 * r + 1, 2 * r + 1);
     let mut chunks: Vec<Option<Chunk>> = (0..w * h).map(|_| None).collect();
     let mut regs: HashMap<(i32, i32), Option<Region>> = HashMap::new();
@@ -74,10 +79,11 @@ pub fn load_regions_biomes(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Res
             if let Ok(Some(root)) = reg.chunk_nbt(lx, lz) {
                 chunks[(z * w + x) as usize] = chunk_sections(&root, d, &mut unknown);
                 if let Some(b) = crate::anvil::chunk_biomes(&root, &mut biomes.names) { biomes.map.insert((ccx, ccz), b); }
+                if chunks[(z * w + x) as usize].is_some() { if let Some(l) = crate::light::chunk_light(&root, false) { lights.insert((ccx, ccz), l); } }
             }
         }
     } }
-    Ok((Tile { name: dir.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks }, biomes))
+    Ok((Tile { name: dir.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks }, biomes, lights))
 }
 
 pub const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
@@ -426,6 +432,7 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
     if !d.states { return Err("serve needs the per-state tables (gen_data.js SIM_MC_VERSION)".into()); }
     // the world: region files around a centre, or the first snapshot of every chunk of a recorded run (`--trace DIR`)
     let mut biomes = mob::spawn::Biomes::default();
+    let mut disk = crate::light::Disk::new();
     let (tile, vine) = if !trace.is_empty() {
         let mut files: Vec<String> = std::fs::read_dir(&trace).map_err(|e| format!("{}: {}", trace, e))?.filter_map(|e| e.ok()).map(|e| e.path().display().to_string()).filter(|p| p.ends_with(".jsonl")).collect();
         files.sort();
@@ -437,8 +444,9 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
         let t = all.ok_or("no traces")?;
         let w = crate::replay::world(&t, &d);
         (w.tile, w.vine)
-    } else { let (t, b) = load_regions_biomes(regions, &d, cx, cz, r)?; biomes = b; (Rc::new(t), HashMap::new()) };
+    } else { let (t, b, l) = load_regions_all(regions, &d, cx, cz, r)?; biomes = b; disk = l; (Rc::new(t), HashMap::new()) };
     let mut s = Sim::new(d.clone(), tile, 1);
+    s.rt.light.disk = disk;
     s.vine = vine;
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);

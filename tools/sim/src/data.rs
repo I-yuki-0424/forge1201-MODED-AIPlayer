@@ -34,6 +34,9 @@ pub struct Data {
     /// Per state id: the block-state facts read from the running game (data/blockfacts-1.21.1.json); empty for other tables (`fact` derives
     /// them from the walking kind then).
     pub facts: Vec<Facts>,
+    /// The light engine's face occlusion shapes (LightEngine.getOcclusionShape), indexed by `Facts::occ`: per Direction a 16 x 16 coverage
+    /// of the face (bit v * 16 + u). Entry 0 stands for an empty shape (LightEngine.isEmptyShape).
+    pub occ: Vec<[[u64; 4]; 6]>,
 }
 /// BlockState.getPistonPushReaction (PushReaction).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -47,14 +50,27 @@ pub struct Facts {
     pub conductor: bool, pub push: Push, pub full: u8, pub center: u8, pub rigid: u8, pub source: bool, pub analog: bool, pub random: bool,
     pub replaceable: bool, pub burn: u8, pub ignite: u8, pub lava_ignites: bool, pub light: u8, pub light_block: u8, pub sky_down: bool,
     pub motion: bool, pub be: bool,
+    /// BlockBehaviour.useShapeForLightOcclusion, BlockState.canOcclude, and the face occlusion shapes (`Data::occ`, 0 = empty shape).
+    pub use_shape: bool, pub can_occlude: bool, pub occ: u16,
 }
 const RAW: &str = include_str!("../data/data.json");
 /// The facts of every 1.21.1 block state, row = [id, name, conductor, push, sturdyFull, sturdyCenter, sturdyRigid, signalSource, analog,
-/// randomTicks, replaceable, burnOdds, igniteOdds, ignitedByLava, lightEmission, lightBlock, skyDown, blocksMotion, hasBlockEntity].
+/// randomTicks, replaceable, burnOdds, igniteOdds, ignitedByLava, lightEmission, lightBlock, skyDown, blocksMotion, hasBlockEntity,
+/// useShapeForLightOcclusion, canOcclude, faces] (faces: tools/aipserver-mod Dump.java).
 const FACTS_1211: &str = include_str!("../data/blockfacts-1.21.1.json");
-fn parse_facts(raw: &str, n: usize) -> Result<Vec<Facts>, String> {
+/// One face code of the dump: "0" empty, "f" full, else 64 hex digits, most significant first.
+fn face_bits(c: &str) -> [u64; 4] {
+    match c {
+        "0" => [0; 4],
+        "f" => [u64::MAX; 4],
+        h => { let mut b = [0u64; 4]; for i in 0..4 { b[3 - i] = h.get(i * 16..i * 16 + 16).and_then(|x| u64::from_str_radix(x, 16).ok()).unwrap_or(0); } b }
+    }
+}
+fn parse_facts(raw: &str, n: usize) -> Result<(Vec<Facts>, Vec<[[u64; 4]; 6]>), String> {
     let j = json::parse(raw)?;
     let mut v = vec![Facts::default(); n];
+    let mut occ: Vec<[[u64; 4]; 6]> = vec![[[0; 4]; 6]];
+    let mut occ_ix: HashMap<String, u16> = HashMap::new();
     for r in j.arr() {
         let id = r.at(0).i() as usize;
         if id >= n { continue; }
@@ -62,9 +78,20 @@ fn parse_facts(raw: &str, n: usize) -> Result<Vec<Facts>, String> {
         let u = |k: usize| r.at(k).i().clamp(0, 255) as u8;
         let push = match r.at(3).s() { "destroy" => Push::Destroy, "block" => Push::Block, "push_only" => Push::PushOnly, _ => Push::Normal };
         v[id] = Facts { conductor: b(2), push, full: u(4), center: u(5), rigid: u(6), source: b(7), analog: b(8), random: b(9), replaceable: b(10), burn: u(11),
-            ignite: u(12), lava_ignites: b(13), light: u(14), light_block: u(15), sky_down: b(16), motion: b(17), be: b(18) };
+            ignite: u(12), lava_ignites: b(13), light: u(14), light_block: u(15), sky_down: b(16), motion: b(17), be: b(18),
+            use_shape: b(19), can_occlude: b(20), occ: 0 };
+        let f = r.at(21).s();
+        if !f.is_empty() {
+            let k = *occ_ix.entry(f.to_string()).or_insert_with(|| {
+                let mut e = [[0u64; 4]; 6];
+                for (d, c) in f.split(',').enumerate().take(6) { e[d] = face_bits(c); }
+                occ.push(e);
+                (occ.len() - 1) as u16
+            });
+            v[id].occ = k;
+        }
     }
-    Ok(v)
+    Ok((v, occ))
 }
 
 impl Data {
@@ -123,8 +150,8 @@ impl Data {
         let light = blocks.iter().map(|b| *fl.get(&b.name).unwrap_or(&15)).collect();
         let istack = items.iter().zip(j.get("istack").arr()).map(|(n, v)| (n.clone(), (v.at(0).i() as u32, v.at(1).i() as u32))).collect();
         let version = j.get("version").s().to_string();
-        let facts = if has_states && version == "1.21.1" { parse_facts(FACTS_1211, blocks.len())? } else { vec![] };
-        Ok(Data { facts, light, istack, items, entities, item_ix, ent_ix, blocks, block_ix, recipes, foods, unknown, air, cmds: strs("cmds"), categories: strs("categories"), version, states: has_states, shapes, props_of })
+        let (facts, occ) = if has_states && version == "1.21.1" { parse_facts(FACTS_1211, blocks.len())? } else { (vec![], vec![[[0; 4]; 6]]) };
+        Ok(Data { facts, occ, light, istack, items, entities, item_ix, ent_ix, blocks, block_ix, recipes, foods, unknown, air, cmds: strs("cmds"), categories: strs("categories"), version, states: has_states, shapes, props_of })
     }
     /// The facts of a state (`facts`); tables without them: a solid block is a full sturdy conductor, air and plants are replaceable.
     pub fn fact(&self, id: u16) -> Facts {
