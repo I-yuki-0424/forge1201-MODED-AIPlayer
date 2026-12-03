@@ -482,18 +482,62 @@ const MENUS: [&str; 25] = [
     "cartography_table",
     "stonecutter",
 ];
-fn title_of(menu: &str) -> &'static str {
-    match menu {
-        "generic_9x6" => "container.chestDouble",
-        "shulker_box" => "container.shulkerBox",
-        "hopper" => "container.hopper",
-        "generic_3x3" => "container.dispenser",
-        "furnace" => "container.furnace",
-        "blast_furnace" => "container.blast_furnace",
-        "smoker" => "container.smoker",
-        "crafting" => "container.crafting",
-        _ => "container.chest",
-    }
+/// ClientboundSetEquipmentPacket from serve's `entity_equipment` ({entityId, equipments: [{slot, item}]}: items as serve writes them).
+fn equipment_json(reg: &Registry, a: &J) -> Json {
+    obj(vec![
+        ("entityId", num(a.get("entityId").f())),
+        (
+            "equipments",
+            Json::Arr(
+                a.get("equipments")
+                    .arr()
+                    .iter()
+                    .map(|e| {
+                        obj(vec![
+                            ("slot", num(e.get("slot").f())),
+                            ("item", to_notch(reg, e.get("item"))),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
+/// The window title serve sends (the container's default name in English, `windowTitle`: a barrel is "Barrel", a dropper "Dropper", though they
+/// open the chest and 3x3 menus) as the translatable component the vanilla server sends (BaseContainerBlockEntity.getDisplayName: the
+/// `container.*` key); a title it does not know goes as plain text.
+fn window_title(title: &str) -> Json {
+    let key = match title {
+        "Chest" => "container.chest",
+        "Large Chest" => "container.chestDouble",
+        "Barrel" => "container.barrel",
+        "Shulker Box" => "container.shulkerBox",
+        "Item Hopper" => "container.hopper",
+        "Dispenser" => "container.dispenser",
+        "Dropper" => "container.dropper",
+        "Furnace" => "container.furnace",
+        "Blast Furnace" => "container.blast_furnace",
+        "Smoker" => "container.smoker",
+        "Crafting" => "container.crafting",
+        _ => {
+            return obj(vec![
+                ("type", Json::Str("compound".into())),
+                ("name", Json::Str(String::new())),
+                (
+                    "value",
+                    obj(vec![(
+                        "text",
+                        obj(vec![
+                            ("type", Json::Str("string".into())),
+                            ("value", Json::Str(title.into())),
+                        ]),
+                    )]),
+                ),
+            ])
+        }
+    };
+    text(key)
 }
 /// A player's uuid: the offline-mode uuid of its name, as an offline server sends it and as the bot logged in with (front/client.js gave its
 /// fake clients made-up uuids and server.js used those; here the bot's own net picks the uuid, so the server follows it).
@@ -1009,6 +1053,14 @@ impl Front {
                 ];
                 self.send_chunks(ci);
             }
+            // ServerGamePacketListenerImpl.disconnect: the reason, then the connection closed (serve has already dropped the player)
+            if name == "kick" {
+                let reason = obj(vec![("reason", text(params.get("translate").s()))]);
+                self.send_json(ci, "kick_disconnect", &reason);
+                self.clients[ci].joined = false;
+                self.clients[ci].peer.close();
+                continue;
+            }
             let (pname, shaped) = self.shape(name, params);
             self.send_json(ci, pname, &shaped);
         }
@@ -1064,10 +1116,13 @@ impl Front {
                                 .position(|m| *m == menu)
                                 .map_or(-1.0, |i| i as f64)),
                         ),
-                        ("windowTitle", text(title_of(menu))),
+                        ("windowTitle", window_title(a.get("windowTitle").s())),
                     ]),
                 )
             }
+            // ServerEntity.sendPairingData: the equipment slots (ClientboundSetEquipmentPacket) and the syncable attributes
+            "entity_equipment" => ("entity_equipment", equipment_json(reg, a)),
+            "entity_attributes" => ("entity_update_attributes", base()),
             "system_chat" => (
                 "system_chat",
                 obj(vec![
@@ -1316,6 +1371,48 @@ mod tests {
                 assert_eq!(v as u32, i as u32 % n);
             }
         }
+    }
+
+    /// serve's `windowTitle` is the one that reaches the client: a barrel and a dropper are not the chest and dispenser of their menus; a title the
+    /// table does not know goes as plain text.
+    #[test]
+    fn window_titles_follow_serve() {
+        assert_eq!(window_title("Barrel"), text("container.barrel"));
+        assert_eq!(window_title("Dropper"), text("container.dropper"));
+        assert_eq!(window_title("Large Chest"), text("container.chestDouble"));
+        assert_ne!(window_title("Anvil"), text("container.chest"));
+    }
+
+    /// serve's equipment and attribute packets become the protocol's: the slots with their items, the attributes by name.
+    #[test]
+    fn pairing_packets_translate() {
+        let reg = reg();
+        let a = forgeaip_sim::json::parse(
+            r#"{"entityId":5,"equipments":[{"slot":0,"item":{"id":"diamond_sword","n":1}},{"slot":4,"item":{"id":"iron_chestplate","n":1}}]}"#,
+        )
+        .unwrap();
+        let p = equipment_json(&reg, &a);
+        let pk = V767::from_json(State::Play, Dir::ToClient, "entity_equipment", &p).unwrap();
+        let back = V767::to_json(&pk);
+        assert_eq!(back.get("equipments").items().len(), 2);
+        assert_eq!(back.get("equipments").items()[1].get("slot").int(), Some(4));
+        let b = forgeaip_sim::json::parse(
+            r#"{"entityId":5,"properties":[{"key":"generic.max_health","value":20,"modifiers":[{"uuid":"minecraft:creative_mode_block_range","amount":0.5,"operation":0}]}]}"#,
+        )
+        .unwrap();
+        let pk = V767::from_json(
+            State::Play,
+            Dir::ToClient,
+            "entity_update_attributes",
+            &to_json(&b),
+        )
+        .unwrap();
+        assert_eq!(
+            V767::to_json(&pk).get("properties").items()[0]
+                .get("key")
+                .str(),
+            Some("generic.max_health")
+        );
     }
 
     #[test]

@@ -37,7 +37,7 @@ fn collide_axis(axis: usize, b: &Bx, shapes: &[Bx], mut d: f64) -> f64 {
     }
     d
 }
-fn collide_with_shapes(v: [f64; 3], mut b: Bx, shapes: &[Bx]) -> [f64; 3] {
+pub(crate) fn collide_with_shapes(v: [f64; 3], mut b: Bx, shapes: &[Bx]) -> [f64; 3] {
     if shapes.is_empty() { return v; }
     let [mut dx, mut dy, mut dz] = v;
     if dy != 0.0 { dy = collide_axis(1, &b, shapes, dy); if dy != 0.0 { b = mv(&b, 0.0, dy, 0.0); } }

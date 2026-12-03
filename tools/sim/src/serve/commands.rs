@@ -472,7 +472,8 @@ impl Server {
     }
     fn entity_path(&self, pi: usize, path: &str) -> Option<String> {
         let p = &self.players[pi];
-        let inv = || -> Vec<String> { (0..46).filter_map(|i| { let s = Player::nbt_slot(i); if s < 0 && i != 45 { return None; } p.inv[i].as_ref().map(|it| it.snbt(Some(s))) }).collect() };
+        // Inventory.save: the 36 items (hotbar 0-8, main 9-35), then the armour feet to head (Slot 100-103), then the offhand (-106)
+        let inv = || -> Vec<String> { (36..45).chain(9..36).chain((5..9).rev()).chain(45..46).filter_map(|i| p.inv[i].as_ref().map(|it| it.snbt(Some(Player::nbt_slot(i))))).collect() };
         Some(match path {
             "Pos" => format!("[{}d, {}d, {}d]", jd(p.pos[0]), jd(p.pos[1]), jd(p.pos[2])),
             "Rotation" => format!("[{}f, {}f]", jd(p.yaw), jd(p.pitch)),

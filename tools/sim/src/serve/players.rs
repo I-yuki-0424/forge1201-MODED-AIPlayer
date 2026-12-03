@@ -1,5 +1,5 @@
-//! Players: position and look as the client reports them (ServerGamePacketListenerImpl.handleMovePlayer takes the client's word here: no
-//! movement checks), health and food, the inventory menu's 46 slots (0 craft result, 1-4 grid, 5-8 armour head..feet, 9-35 main, 36-44 hotbar,
+//! Players: position and look as the client reports them and the server accepts them (moving.rs: ServerGamePacketListenerImpl.handleMovePlayer's
+//! checks, with the connection's counters in `Conn`), health and food, the inventory menu's 46 slots (0 craft result, 1-4 grid, 5-8 armour head..feet, 9-35 main, 36-44 hotbar,
 //! 45 offhand), the carried stack, the selected hotbar slot, the open menu with its state id and the client's copy of it (the remote slots of
 //! AbstractContainerMenu), the respawn point and the game mode.
 use super::containers::{Kind, Menu};
@@ -8,6 +8,16 @@ use crate::data::Data;
 
 /// A menu the player has open (ServerPlayer.containerMenu when it is not the inventory menu).
 pub struct Open { pub id: u8, pub kind: Kind, pub cells: Vec<[i32; 3]>, pub grid: Vec<Slot>, pub state: i32, pub remote: Vec<Slot>, pub rcarried: Slot, pub carried: Slot, pub qc: (u8, u8, Vec<usize>) }
+
+/// The connection's state of ServerGamePacketListenerImpl that movement validation keeps (moving.rs): its tickCount, the move packets received
+/// and the count at the last tick, firstGood / lastGood (the position at the start of the tick and after the last accepted move), the teleport
+/// awaited (awaitingPositionFromClient with awaitingTeleportTime), clientIsFloating with aboveGroundTickCount, and verticalCollisionBelow of the
+/// last Player.move.
+#[derive(Default, Clone)]
+pub struct Conn {
+    pub tick: i32, pub moves: i32, pub known: i32, pub first_good: [f64; 3], pub last_good: [f64; 3],
+    pub awaiting: [f64; 3], pub tp_time: i32, pub floating: bool, pub air_ticks: i32, pub vcb: bool,
+}
 
 pub struct Player {
     pub name: String, pub eid: i32,
@@ -43,6 +53,8 @@ pub struct Player {
     pub track_delay: i32, pub track_ground: bool, pub meta_dirty: bool,
     /// ServerGamePacketListenerImpl.ackBlockChangesUpTo: the highest block-change sequence handled since the last connection tick (-1: none).
     pub ack: i64,
+    /// The connection (moving.rs) and the swimming pose (Entity.updateSwimming: sprinting in water).
+    pub conn: Conn, pub swim: bool,
 }
 
 pub const EYE: f64 = 1.62; pub const EYE_SNEAK: f64 = 1.27;
@@ -52,8 +64,10 @@ impl Player {
         Player { name: name.into(), eid, pos: [0.5, 100.0, 0.5], yaw: 0.0, pitch: 0.0, ground: false, sneak: false, fall: 0.0, hp: 20.0, food: 20, sat: 5.0, dead: false, sent_health: (-1.0, -1, -1.0), exh: 0.0, food_timer: 0, sprint: false, using: None, tracking: Default::default(), sent: None, track_ticks: 0,
             inv: vec![None; 46], carried: None, held: 0, inv_state: 0, inv_remote: vec![None; 46], inv_rcarried: None, inv_qc: (0, 0, vec![]), open: None, counter: 0, spawn: None, gm: 0,
             tp_wait: None, next_tp: 1, dig: None, delayed: None, dig_last: ([0; 3], 0), invulnerable_time: 0, last_hurt: 0.0, spawn_invulnerable: 60, drop_spam: (0, 0), tick_count: 0,
-            track_delay: 0, track_ground: false, meta_dirty: false, ack: -1 }
+            track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false }
     }
+    /// Player.getDimensions by pose: standing 1.8, crouching 1.5, swimming 0.6 (the width is 0.6).
+    pub fn height(&self) -> f64 { if self.swim { 0.6 } else if self.sneak { 1.5 } else { 1.8 } }
     pub fn eye(&self) -> [f64; 3] { [self.pos[0], self.pos[1] + if self.sneak { EYE_SNEAK } else { EYE }, self.pos[2]] }
     pub fn held_item(&self) -> &Slot { &self.inv[36 + self.held.min(8)] }
     pub fn creative(&self) -> bool { self.gm == 1 }
@@ -72,7 +86,6 @@ impl Player {
     /// (out_of_world, generic_kill); the 60 ticks after joining (spawnInvulnerableTime) refuse everything but that, except falls on a dedicated
     /// server with PvP (the `IS_FALL` clause); inside the 10 ticks of the last hit (invulnerableTime > 10) only the excess over `last_hurt` counts,
     /// unless the type bypasses the cooldown (mace_smash).
-    #[allow(dead_code)] // wired by Server::hurt in mod.rs (deferred: see the unit's report)
     pub fn take_damage(&mut self, amount: f32, cause: &str) -> Option<f32> {
         let bypass_invulnerability = matches!(cause, "out_of_world" | "outOfWorld" | "generic_kill");
         let bypass_cooldown = cause == "mace_smash";
@@ -93,13 +106,11 @@ impl Player {
         }
     }
     /// ServerPlayer.tick: invulnerableTime and spawnInvulnerableTime count down.
-    #[allow(dead_code)] // wired by Server::tick in mod.rs (deferred)
     pub fn tick_damage_timers(&mut self) {
         if self.invulnerable_time > 0 { self.invulnerable_time -= 1; }
         if self.spawn_invulnerable > 0 { self.spawn_invulnerable -= 1; }
     }
     /// DamageType.exhaustion of the types the server deals itself (Player.actuallyHurt -> causeFoodExhaustion): 0 for falls, starvation and the void.
-    #[allow(dead_code)] // wired by Server::hurt in mod.rs (deferred)
     pub fn damage_exhaustion(cause: &str) -> f64 { if matches!(cause, "fall" | "stalagmite" | "starve" | "out_of_world" | "outOfWorld" | "generic_kill") { 0.0 } else { 0.1 } }
     /// The player's box (0.6 x 1.8, 1.5 when sneaking) overlaps the box `b` of cell `c` (AABB.intersects: strict).
     pub fn overlaps(&self, c: [i32; 3], b: &[f64; 6]) -> bool {
@@ -198,7 +209,6 @@ impl Server {
     /// (isSuppressingBounce), a bed f * 0.5, powder snow none (PowderSnowBlock.fallOn only plays a sound), a pointed dripstone tip pointing up
     /// (f + 2) * 2 as "stalagmite"; farmland turns to dirt with chance f - 0.5 (FarmBlock.fallOn), a turtle egg loses one egg with chance 1/3
     /// (TurtleEggBlock.fallOn). Returns (damage, damage type); 0 when there is none.
-    #[allow(dead_code)] // wired by Server::moved in mod.rs (deferred: see the unit's report)
     pub fn land(&mut self, pi: usize, fall: f64) -> (f64, &'static str) {
         let cell = self.on_pos_legacy(pi);
         let name = self.name_at(cell);
@@ -307,7 +317,6 @@ impl Server {
     /// handleClientCommand(PERFORM_RESPAWN) -> PlayerList.respawn: the respawn point as above (a missing bed clears the point and sends game event 0
     /// NO_RESPAWN_BLOCK_AVAILABLE), then in the game's order: respawn, the teleport, the default spawn, difficulty, experience, and the new inventory menu
     /// (health follows on the connection's tick). The new player has 60 ticks of spawn protection and no hurt cooldown.
-    #[allow(dead_code)] // wired by the "respawn" op in mod.rs (deferred)
     pub fn respawn_player(&mut self, pi: usize) {
         if !self.players[pi].dead { return; }
         let had = self.players[pi].spawn.is_some();

@@ -5,6 +5,7 @@
 use super::items::Item;
 use super::Server;
 use crate::json::J;
+use crate::tile::MINY;
 
 // FoodConstants
 pub const EXH_JUMP: f64 = 0.05; pub const EXH_SPRINT_JUMP: f64 = 0.2; pub const EXH_MINE: f64 = 0.005;
@@ -25,8 +26,8 @@ impl Server {
     }
     /// Player.checkMovementStatistics for one move (distances in whole centimetres, as the stats count them): swimming or under water 0.01
     /// per metre of the 3D move, in water 0.01 per metre horizontally, sprinting on the ground 0.1 per metre; walking and sneaking cost nothing.
-    /// A jump (handleMovePlayer: on the ground before, off it now, moving up -> jumpFromGround) costs 0.05, 0.2 sprinting.
-    pub fn move_exhaustion(&mut self, pi: usize, from: [f64; 3], was_ground: bool) {
+    /// (The jump's 0.05, 0.2 sprinting, is Player.jumpFromGround, which handleMovePlayer calls before the move: `jump_exhaustion`.)
+    pub fn move_exhaustion(&mut self, pi: usize, from: [f64; 3]) {
         let p = &self.players[pi];
         let (to, ground, sprint) = (p.pos, p.ground, p.sprint);
         let (dx, dy, dz) = (to[0] - from[0], to[1] - from[1], to[2] - from[2]);
@@ -37,8 +38,9 @@ impl Server {
             else if water(to) { cm((dx * dx + dz * dz).sqrt()) * 0.01 * EXH_SWIM }
             else if ground && sprint { cm((dx * dx + dz * dz).sqrt()) * 0.01 * EXH_SPRINT } else { 0.0 };
         if x > 0.0 { self.exhaust(pi, x); }
-        if was_ground && !ground && dy > 0.0 { self.exhaust(pi, if sprint { EXH_SPRINT_JUMP } else { EXH_JUMP }); }
     }
+    /// Player.jumpFromGround: causeFoodExhaustion 0.05, 0.2 sprinting.
+    pub fn jump_exhaustion(&mut self, pi: usize) { let sprint = self.players[pi].sprint; self.exhaust(pi, if sprint { EXH_SPRINT_JUMP } else { EXH_JUMP }); }
     /// FoodData.tick: 4 exhaustion take a saturation point, else a food point (not on Peaceful); with naturalRegeneration a hurt player heals
     /// min(saturation, 6) / 6 every 10 ticks while food is 20 and saturation lasts (that much exhaustion), else 1 every 80 ticks at food >= 18
     /// (6 exhaustion); at food 0 starvation hurts 1 every 80 ticks down to 10 health (Easy), 1 (Normal) or 0 (Hard).
@@ -69,10 +71,16 @@ impl Server {
     /// `containerMenu.broadcastChanges()` and the block-change acknowledgement: the player's own `tickCount` goes up (Entity.baseTick), then
     /// LivingEntity.tick -> updatingUsingItem (eating), Player.aiStep (Peaceful regeneration: a heart every 20 ticks, saturation + 1 every 20 up to
     /// 20, a food point every 10, on the player's tickCount, not the server's), Player.tick -> FoodData.tick, and last the health packet.
-    #[allow(dead_code)] // wired by Server::handle in mod.rs after the acknowledgements (deferred)
     pub fn food_phase(&mut self, pi: usize) {
-        if self.players[pi].dead { return; }
         self.players[pi].tick_count += 1;
+        // Entity.baseTick (LivingEntity.tick -> super.tick()): updateSwimming, then checkBelowWorld -> onBelowWorld: 4 damage every tick below the
+        // world in every game mode (out_of_world bypasses the creative player's invulnerability)
+        if !self.players[pi].dead {
+            self.update_swimming(pi);
+            if self.players[pi].pos[1] < (MINY - 64) as f64 { self.hurt(pi, 4.0, "outOfWorld"); }
+        }
+        // a dead player's connection still ticks: the health packet with 0 health is what tells the client
+        if self.players[pi].dead { self.send_health(pi); return; }
         self.eat_tick(pi);
         let regen = self.difficulty == 0 && self.rules.get("naturalRegeneration").map_or(true, |v| v == "true");
         let p = &mut self.players[pi];
@@ -86,7 +94,6 @@ impl Server {
     }
     /// ServerPlayer.doTick's packet: update_health when the health or the food level changed, or when the saturation became or stopped being exactly 0
     /// (not on every change of its value).
-    #[allow(dead_code)] // used by food_phase
     pub fn send_health(&mut self, pi: usize) {
         let p = &mut self.players[pi];
         let now = (p.hp, p.food, p.sat);

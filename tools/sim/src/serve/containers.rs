@@ -469,7 +469,6 @@ impl Server {
     }
     /// handleContainerClose -> ServerPlayer.doCloseContainer: closes whatever menu is current, without a window id check. With only the inventory
     /// menu open, InventoryMenu.removed returns the carried stack and the 2x2 grid to the pack (the result slot is cleared).
-    #[allow(dead_code)] // wired by the "close" op in mod.rs (deferred)
     pub fn close_current(&mut self, pi: usize) {
         if self.players[pi].open.is_some() { return self.close_menu(pi, false); }
         let d = self.d.clone();
@@ -491,7 +490,6 @@ impl Server {
     pub fn check_menu(&mut self, pi: usize) { if !self.menu_valid(pi) { self.close_menu(pi, true); } }
     /// handleSetCreativeModeSlot: in creative a slot 1..45 of the inventory menu is set (a stack above its max size is refused) and the inventory
     /// menu broadcasts at once; a negative slot drops the stack (at most 10 drops per 200 ticks: dropSpamTickCount += 20 below 200, falling by 1 a tick).
-    #[allow(dead_code)] // wired by the "creative" op in mod.rs (deferred)
     pub fn creative_slot(&mut self, pi: usize, slot: i32, item: Slot) {
         if !self.players[pi].creative() { return; }
         let ok = item.as_ref().map_or(true, |i| i.n <= i.max(&self.d));

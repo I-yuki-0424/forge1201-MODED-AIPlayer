@@ -253,7 +253,7 @@ fn spawn_packets(id: u32, it: &Item, pos: [f64; 3], vel: [f64; 3]) -> Vec<(&'sta
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{cmd, q, world};
+    use super::super::tests::{cmd, put, q, world};
     use super::*;
     fn all(a: &J, name: &str, into: &mut Vec<J>) { for p in a.get("out").arr() { if p.at(1).s() == name { into.push(p.at(2).clone()); } } }
     fn ticks(s: &mut Server, n: usize, name: &str) -> Vec<J> { let mut v = vec![]; for _ in 0..n { let a = q(s, r#"{"op":"tick"}"#); all(&a, name, &mut v); } v }
@@ -373,6 +373,7 @@ mod tests {
         cmd(&mut s, "fill 10 64 3 13 68 3 minecraft:obsidian");
         cmd(&mut s, "fill 11 65 3 12 67 3 minecraft:air");
         cmd(&mut s, "give A minecraft:flint_and_steel");
+        put(&mut s, 0, 11.5, 64.0, 1.5);
         q(&mut s, r#"{"op":"move","p":"A","x":11.5,"y":64,"z":1.5,"yaw":0,"pitch":20,"ground":true}"#);
         q(&mut s, r#"{"op":"use_on","p":"A","hand":0,"x":11,"y":64,"z":3,"face":1,"cx":0.5,"cy":1,"cz":0.5}"#);
         assert_eq!(cmd(&mut s, "execute if block 12 67 3 minecraft:nether_portal[axis=x]"), "Test passed");

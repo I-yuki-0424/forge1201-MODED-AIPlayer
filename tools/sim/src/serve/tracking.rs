@@ -33,7 +33,34 @@ impl Server {
         self.send(viewer, "spawn_player", J::o(vec![("entityId", J::n(eid)), ("name", J::st(&name)), ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])), ("yaw", J::n(angle(yaw))), ("pitch", J::n(angle(pitch)))]));
         self.send(viewer, "entity_head_rotation", J::o(vec![("entityId", J::n(eid)), ("headYaw", J::n(angle(yaw)))]));
         if sneak { self.send(viewer, "player_meta", J::o(vec![("entityId", J::n(eid)), ("sneak", J::Bool(true))])); }
+        self.pair_living(viewer, q);
         self.players[viewer].tracking.insert(eid);
+    }
+    /// ServerEntity.sendPairingData for a LivingEntity, after the entity data: the syncable attributes (ClientboundUpdateAttributesPacket), then
+    /// the non-empty equipment slots in EquipmentSlot order (ClientboundSetEquipmentPacket: mainhand 0, offhand 1, feet 2, legs 3, chest 4, head 5).
+    /// The attributes are Player.createAttributes' with their base values (the creative reach modifiers in creative); which of them the game's
+    /// attribute map has instantiated by then is not known here, so all of them go (unverified against a capture).
+    fn pair_living(&mut self, viewer: usize, q: usize) {
+        let p = &self.players[q];
+        let (eid, creative) = (p.eid, p.creative());
+        let attr = |k: &str, v: f64, m: Vec<J>| J::o(vec![("key", J::st(k)), ("value", J::n(v)), ("modifiers", J::Arr(m))]);
+        let modifier = |id: &str, amount: f64| J::o(vec![("uuid", J::st(id)), ("amount", J::n(amount)), ("operation", J::n(0))]);
+        let (block_mod, entity_mod) = if creative { (vec![modifier("minecraft:creative_mode_block_range", 0.5)], vec![modifier("minecraft:creative_mode_entity_range", 2.0)]) } else { (vec![], vec![]) };
+        let props = vec![
+            attr("generic.armor", 0.0, vec![]), attr("generic.armor_toughness", 0.0, vec![]), attr("generic.attack_damage", 1.0, vec![]), attr("generic.attack_speed", 4.0, vec![]),
+            attr("player.block_break_speed", 1.0, vec![]), attr("player.block_interaction_range", 4.5, block_mod), attr("generic.burning_time", 1.0, vec![]),
+            attr("generic.explosion_knockback_resistance", 0.0, vec![]), attr("player.entity_interaction_range", 3.0, entity_mod), attr("generic.fall_damage_multiplier", 1.0, vec![]),
+            attr("generic.gravity", 0.08, vec![]), attr("generic.jump_strength", 0.42f32 as f64, vec![]), attr("generic.knockback_resistance", 0.0, vec![]), attr("generic.luck", 0.0, vec![]),
+            attr("generic.max_absorption", 0.0, vec![]), attr("generic.max_health", 20.0, vec![]), attr("player.mining_efficiency", 0.0, vec![]), attr("generic.movement_efficiency", 0.0, vec![]),
+            attr("generic.movement_speed", 0.1f32 as f64, vec![]), attr("generic.oxygen_bonus", 0.0, vec![]), attr("generic.safe_fall_distance", 3.0, vec![]), attr("generic.scale", 1.0, vec![]),
+            attr("player.sneaking_speed", 0.3, vec![]), attr("generic.step_height", 0.6, vec![]), attr("player.submerged_mining_speed", 0.2, vec![]),
+            attr("player.sweeping_damage_ratio", 0.0, vec![]), attr("generic.water_movement_efficiency", 0.0, vec![]),
+        ];
+        self.send(viewer, "entity_attributes", J::o(vec![("entityId", J::n(eid)), ("properties", J::Arr(props))]));
+        let p = &self.players[q];
+        let slots = [(0, 36 + p.held.min(8)), (1, 45), (2, 8), (3, 7), (4, 6), (5, 5)];
+        let eq: Vec<J> = slots.iter().filter_map(|(s, i)| p.inv[*i].as_ref().map(|it| J::o(vec![("slot", J::n(*s)), ("item", it.json())]))).collect();
+        if !eq.is_empty() { self.send(viewer, "entity_equipment", J::o(vec![("entityId", J::n(eid)), ("equipments", J::Arr(eq))])); }
     }
     fn destroy_to(&mut self, viewer: usize, eid: i32) {
         if self.players[viewer].tracking.remove(&eid) { self.send(viewer, "entity_destroy", J::o(vec![("entityIds", J::Arr(vec![J::n(eid)]))])); }
@@ -152,7 +179,7 @@ mod tests {
         let mut seen = vec![];
         for _ in 0..2 { let a = q(&mut s, r#"{"op":"tick"}"#); seen.extend(names(&a, "A")); }
         assert!(seen.iter().any(|n| n == "rel_entity_move" || n == "entity_teleport"), "{:?}", seen);
-        q(&mut s, r#"{"op":"move","p":"B","x":200.5,"y":64,"z":0.5,"ground":true}"#);
+        super::super::tests::put(&mut s, 1, 200.5, 64.0, 0.5);
         let a = q(&mut s, r#"{"op":"tick"}"#);
         assert!(names(&a, "A").contains(&"entity_destroy".to_string()));
     }
@@ -200,5 +227,27 @@ mod tests {
         assert!(chunk_tracked([0, 0], 4, [0, 0]) && chunk_tracked([0, 0], 4, [4, 0]) && chunk_tracked([0, 0], 4, [5, 0]));
         assert!(!chunk_tracked([0, 0], 4, [6, 0]));
         assert!(chunk_tracked([0, 0], 4, [3, 3]) && !chunk_tracked([0, 0], 4, [5, 5]));
+    }
+    /// ServerEntity.sendPairingData of a player: after the spawn, the syncable attributes, then the non-empty equipment slots in EquipmentSlot order
+    /// (mainhand 0, offhand 1, feet 2, legs 3, chest 4, head 5), as the viewer sees them.
+    #[test]
+    fn pairing_carries_the_attributes_and_the_equipment() {
+        let mut s = world();
+        s.players[0].inv[36] = Some(super::super::items::Item::new("diamond_sword", 1));
+        s.players[0].inv[6] = Some(super::super::items::Item::new("iron_chestplate", 1));
+        s.players[0].inv[8] = Some(super::super::items::Item::new("iron_boots", 1));
+        q(&mut s, r#"{"op":"join","p":"B"}"#);
+        q(&mut s, r#"{"op":"confirm","p":"B","tp":1}"#);
+        let a = q(&mut s, r#"{"op":"tick"}"#);
+        let mine: Vec<String> = names(&a, "B");
+        let at = |n: &str| mine.iter().position(|x| x == n).unwrap_or(usize::MAX);
+        assert!(at("spawn_player") < at("entity_attributes") && at("entity_attributes") < at("entity_equipment"), "{:?}", mine);
+        let pk = |n: &str| a.get("out").arr().iter().find(|p| p.at(0).s() == "B" && p.at(1).s() == n).map(|p| p.at(2).clone()).unwrap();
+        let eq = pk("entity_equipment");
+        let slots: Vec<(i64, String)> = eq.get("equipments").arr().iter().map(|e| (e.get("slot").i(), e.get("item").get("id").s().to_string())).collect();
+        assert_eq!(slots, [(0, "diamond_sword".to_string()), (2, "iron_boots".to_string()), (4, "iron_chestplate".to_string())]);
+        let at = pk("entity_attributes");
+        let hp = at.get("properties").arr().iter().find(|p| p.get("key").s() == "generic.max_health").unwrap().get("value").f();
+        assert_eq!((at.get("entityId").i(), hp), (s.players[0].eid as i64, 20.0));
     }
 }

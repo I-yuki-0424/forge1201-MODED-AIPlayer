@@ -23,8 +23,9 @@
 //! the sky), commands.rs (the other commands and `execute`), dig.rs (digging), place.rs (using an item on a block: menus, toggles, beds,
 //! placement, buckets, flint and steel, portals), items.rs (items with components, SNBT), players.rs (the player), containers.rs (menus and
 //! clicks), craft.rs (crafting results, furnaces), entities.rs (item entities and their packets, redstone's effects, comparator readings),
-//! food.rs (FoodData, exhaustion, eating), tracking.rs (players seeing each other).
-mod commands; mod containers; mod craft; mod dig; mod entities; mod food; mod items; mod tracking; mod place; mod players; mod world;
+//! food.rs (FoodData, exhaustion, eating, the player's doTick), tracking.rs (players seeing each other, with their attributes and equipment),
+//! moving.rs (handleMovePlayer: speed and collision checks, teleports and their confirmation, the connection tick, the floating kick).
+mod commands; mod containers; mod craft; mod dig; mod entities; mod food; mod items; mod moving; mod tracking; mod place; mod players; mod world;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -98,6 +99,8 @@ pub struct Server {
     pub frozen: bool,
     /// The server's tick count (MinecraftServer.tickCount): runs on while frozen; ServerPlayerGameMode counts digs on it.
     pub now: i64,
+    /// The server property allow-flight (the test profile sets it: a player hovering is not kicked; SIM_ALLOW_FLIGHT=0 gives vanilla's default).
+    pub allow_flight: bool,
 }
 
 impl Server {
@@ -113,7 +116,8 @@ impl Server {
             .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
-            ent_items: HashMap::new(), sent_ents: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0 }
+            ent_items: HashMap::new(), sent_ents: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0") }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -169,30 +173,14 @@ impl Server {
         }
         self.pick_up();
         for pi in 0..self.players.len() {
+            // ServerPlayer.tick: gameMode.tick (delayed destroys), spawnInvulnerableTime and invulnerableTime count down, stillValid of the menu.
+            // The rest of the player's tick (eating, regeneration, FoodData, the void, the health packet) is the connection's: `conn_tick`.
+            self.players[pi].tick_damage_timers();
             if self.players[pi].dead { continue; }
             self.delayed_destroy(pi);
-            // Player.aiStep on Peaceful: a heart every 20 ticks, a food point every 10 (naturalRegeneration)
-            if self.difficulty == 0 && self.rules.get("naturalRegeneration").map_or(true, |v| v == "true") {
-                let p = &mut self.players[pi];
-                if p.hp < 20.0 && self.now % 20 == 0 { p.hp = (p.hp + 1.0).min(20.0); }
-                if p.food < 20 && self.now % 10 == 0 { p.food += 1; }
-            }
-            // LivingEntity.tick -> updatingUsingItem, then Player.tick -> FoodData.tick
-            self.eat_tick(pi);
-            self.food_tick(pi);
-            if self.players[pi].dead { continue; }
             self.check_menu(pi);
-            self.health(pi);
         }
         self.track_players();
-    }
-    /// ServerPlayer.sendHealth: update_health when health, food or saturation changed.
-    fn health(&mut self, pi: usize) {
-        let p = &mut self.players[pi];
-        let now = (p.hp, p.food, p.sat);
-        if now == p.sent_health { return; }
-        p.sent_health = now;
-        self.send(pi, "update_health", J::o(vec![("health", J::n(now.0)), ("food", J::n(now.1)), ("foodSaturation", J::n(now.2))]));
     }
 
     // ---- players ----
@@ -229,59 +217,25 @@ impl Server {
         while y > MINY && self.s.blk(x, y, z).map_or(true, |b| { let k = self.d.block(b).kind; matches!(k, Kind::Air | Kind::Passable | Kind::Climb) }) { y -= 1; }
         y + 1
     }
-    /// ServerPlayer.teleportTo: the position packet; moves are ignored until the client confirms it (awaitingPositionFromClient).
+    /// ServerPlayer.teleportTo -> ServerGamePacketListenerImpl.teleport (moving.rs `conn_teleport`: the position packet; moves are ignored until the
+    /// client confirms it) after TeleportCommand's resetFallDistance.
     pub fn teleport(&mut self, pi: usize, x: f64, y: f64, z: f64, yaw: Option<f64>, pitch: Option<f64>) {
         let p = &mut self.players[pi];
-        p.pos = [x, y, z]; p.fall = 0.0;
-        if let Some(v) = yaw { p.yaw = v; } if let Some(v) = pitch { p.pitch = v; }
-        let id = p.next_tp; p.next_tp += 1; p.tp_wait = Some(id);
-        let (yw, pt) = (p.yaw, p.pitch);
-        self.send(pi, "position", J::o(vec![("x", J::n(x)), ("y", J::n(y)), ("z", J::n(z)), ("yaw", J::n(yw)), ("pitch", J::n(pt)), ("flags", J::n(0)), ("teleportId", J::n(id))]));
+        p.fall = 0.0;
+        let (yw, pt) = (yaw.unwrap_or(p.yaw), pitch.unwrap_or(p.pitch));
+        self.conn_teleport(pi, x, y, z, yw, pt);
     }
-    /// handleMovePlayer: the client's position, look and ground flag, then the fall (ServerPlayer.doCheckFallDamage -> Entity.checkFallDamage).
-    fn moved(&mut self, pi: usize, q: &J) {
-        if self.players[pi].tp_wait.is_some() || self.players[pi].dead { return; }
-        let old_y = self.players[pi].pos[1];
-        let (from, was_ground) = (self.players[pi].pos, self.players[pi].ground);
-        {
-            let p = &mut self.players[pi];
-            if !q.get("x").is_null() { p.pos = [q.get("x").f(), q.get("y").f(), q.get("z").f()]; }
-            if !q.get("yaw").is_null() { p.yaw = q.get("yaw").f(); p.pitch = q.get("pitch").f(); }
-            if !q.get("ground").is_null() { p.ground = q.get("ground").b(); }
-        }
-        self.move_exhaustion(pi, from, was_ground);
-        let p = &self.players[pi];
-        let (pos, ground, gm) = (p.pos, p.ground, p.gm);
-        if gm == 1 || gm == 3 { self.players[pi].fall = 0.0; return; }
-        let dy = pos[1] - old_y;
-        let feet = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
-        let at = |s: &Server, c: [i32; 3]| s.name_at(c);
-        // touching water (Entity.updateInWaterStateAndDoWaterCurrentPushing), a climbable block (LivingEntity.onClimbable) or a cobweb
-        // (makeStuckInBlock) resets the fall
-        let (f0, f1) = (at(self, feet), at(self, [feet[0], feet[1] + 1, feet[2]]));
-        let wet = |n: &str, c: [i32; 3]| n == "water" || n == "bubble_column" || self.s.blk(c[0], c[1], c[2]).map_or(false, |b| self.d.prop(b, "waterlogged") == Some("true"));
-        if wet(&f0, feet) || wet(&f1, [feet[0], feet[1] + 1, feet[2]]) || crate::sim::shapeless_climb(&f0) || matches!(f0.as_str(), "ladder" | "scaffolding" | "cobweb" | "powder_snow") { self.players[pi].fall = 0.0; }
-        if ground {
-            let fall = self.players[pi].fall;
-            self.players[pi].fall = 0.0;
-            if fall > 0.0 && self.rules.get("fallDamage").map_or(true, |v| v == "true") {
-                // Block.fallOn of the block under the feet (Entity.getOnPosLegacy: 0.2 below): slime takes all (unless sneaking), hay and honey
-                // 0.2, beds 0.5; LivingEntity.calculateFallDamage = ceil((fall - safe_fall_distance 3) * multiplier)
-                let under = at(self, [feet[0], (pos[1] - 0.2).floor() as i32, feet[2]]);
-                let mult = match under.as_str() { "slime_block" if !self.players[pi].sneak => 0.0, "hay_block" | "honey_block" => 0.2, n if n.ends_with("_bed") => 0.5, "pointed_dripstone" => 2.0, "powder_snow" => 0.0, _ => 1.0 };
-                let dmg = ((fall - 3.0) * mult).ceil();
-                if dmg > 0.0 { self.hurt(pi, dmg, "fall"); }
-            }
-        } else if dy < 0.0 { self.players[pi].fall -= dy; }
-        // the void: 4 a tick below the world (Entity.checkBelowWorld -> onBelowWorld)
-        if pos[1] < (MINY - 64) as f64 { self.hurt(pi, 4.0, "outOfWorld"); }
-    }
-    /// LivingEntity.hurt (no armour, no protection: falls bypass armour).
-    pub fn hurt(&mut self, pi: usize, amount: f64, _cause: &str) {
+    /// ServerPlayer.sendHealth / doTick's check: update_health when the health or the food level changed, or when the saturation became or stopped
+    /// being exactly 0 (food.rs `send_health`).
+    fn health(&mut self, pi: usize) { self.send_health(pi); }
+    /// LivingEntity.hurt (ServerPlayer.hurt -> Player.hurt -> actuallyHurt): `take_damage` decides what counts (creative, spawn protection, the
+    /// 10-tick cooldown), the health goes down, the damage type's exhaustion is added; the health packet follows on the connection's tick.
+    pub fn hurt(&mut self, pi: usize, amount: f64, cause: &str) {
+        let Some(dmg) = self.players[pi].take_damage(amount as f32, cause) else { return };
         let p = &mut self.players[pi];
-        if p.dead || p.gm == 1 || p.gm == 3 { return; }
-        p.hp = (p.hp - amount).max(0.0);
-        if p.hp <= 0.0 { self.die(pi); } else { self.health(pi); }
+        p.hp = (p.hp as f32 - dmg).max(0.0) as f64;
+        self.exhaust(pi, Player::damage_exhaustion(cause));
+        if self.players[pi].hp <= 0.0 { self.die(pi); }
     }
     /// ServerPlayer.die: health 0 (the client's death screen; mineflayer emits `death` and sends the respawn), deathCount scores, the pack
     /// dropped (keepInventory false: Inventory.dropAll), the open menu closed.
@@ -300,49 +254,8 @@ impl Server {
         self.untrack(pi);
         let objs: Vec<String> = self.objectives.iter().filter(|(_, c)| c.as_str() == "deathCount").map(|(o, _)| o.clone()).collect();
         for o in objs { *self.scores.entry((o, name.clone())).or_insert(0) += 1; }
-        self.health(pi);
         self.sync(pi);
     }
-    /// handleClientCommand(PERFORM_RESPAWN) -> PlayerList.respawn: the respawn point (a bed: BedBlock.findStandUpPosition; a forced point
-    /// from the spawnpoint command where a body fits), else the world spawn with "block.minecraft.spawn.not_valid"; a new inventory menu.
-    fn respawn(&mut self, pi: usize) {
-        if !self.players[pi].dead { return; }
-        let mut at = None;
-        if let Some((c, _, forced)) = self.players[pi].spawn {
-            let n = self.name_at(c);
-            if n.ends_with("_bed") { at = self.stand_up(c); }
-            else if forced && self.fits(c) { at = Some([c[0] as f64 + 0.5, c[1] as f64, c[2] as f64 + 0.5]); }
-            if at.is_none() { self.players[pi].spawn = None; self.say(pi, "block.minecraft.spawn.not_valid", "You have no home bed or charged respawn anchor, or it was obstructed", false); }
-        }
-        let [x, y, z] = at.unwrap_or_else(|| self.world_spawn());
-        let p = &mut self.players[pi];
-        p.dead = false; p.hp = 20.0; p.food = 20; p.sat = 5.0; p.exh = 0.0; p.food_timer = 0; p.sprint = false; p.fall = 0.0; p.sneak = false; p.sent_health = (-1.0, -1, -1.0);
-        p.inv_state = 0; p.inv_remote = vec![None; 46]; p.inv_rcarried = None; p.counter = 0;
-        let gm = p.gm;
-        self.send(pi, "respawn", J::o(vec![("gamemode", J::n(gm))]));
-        self.teleport(pi, x, y, z, None, None);
-        self.health(pi);
-        self.full_state(pi);
-        let sp = self.world_spawn();
-        self.send(pi, "spawn_position", J::o(vec![("location", J::o(vec![("x", J::n(sp[0].floor())), ("y", J::n(sp[1].floor())), ("z", J::n(sp[2].floor()))])), ("angle", J::n(0))]));
-    }
-    /// Can a player stand with the feet in `c` (no collision in the cell and the one above, no fluid)?
-    pub fn fits(&self, c: [i32; 3]) -> bool {
-        (0..2).all(|k| self.s.blk(c[0], c[1] + k, c[2]).map_or(false, |b| { let bl = self.d.block(b); matches!(bl.kind, Kind::Air | Kind::Passable) }))
-    }
-    /// BedBlock.findStandUpPosition: a free cell around the foot and the head, then on top of the bed.
-    fn stand_up(&self, c: [i32; 3]) -> Option<[f64; 3]> {
-        let b = self.s.blk(c[0], c[1], c[2])?;
-        let facing = self.d.prop(b, "facing").unwrap_or("north").to_string();
-        let foot = self.d.prop(b, "part") == Some("foot");
-        let f = place::DIRS.iter().find(|d| d.0 == facing).map(|d| d.1).unwrap_or([0, 0, -1]);
-        let other = if foot { [c[0] + f[0], c[1], c[2] + f[2]] } else { [c[0] - f[0], c[1], c[2] - f[2]] };
-        for base in [c, other] { for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
-            for dy in [0, -1, 1] { let q = [base[0] + dx, base[1] + dy, base[2] + dz]; if self.fits(q) && self.solid(q[0], q[1] - 1, q[2]) { return Some([q[0] as f64 + 0.5, q[1] as f64, q[2] as f64 + 0.5]); } }
-        } }
-        if self.fits([c[0], c[1] + 1, c[2]]) { Some([c[0] as f64 + 0.5, c[1] as f64 + 0.5625, c[2] as f64 + 0.5]) } else { None }
-    }
-
     pub fn handle(&mut self, q: &J) -> J {
         let i = |k: &str| q.get(k).i() as i32;
         let pi = self.pidx(q.get("p").s());
@@ -369,7 +282,7 @@ impl Server {
                 let Some(p) = pi else { return J::o(vec![("error", J::st(&format!("{}: no player {}", op, q.get("p").s())))]) };
                 match op {
                     "move" => self.moved(p, q),
-                    "confirm" => { if self.players[p].tp_wait == Some(i("tp")) { self.players[p].tp_wait = None; } }
+                    "confirm" => self.accept_teleport(p, i("tp")),
                     // handleSetCarriedItem: a new slot stops the item in use
                     "held" => { let s = i("slot"); if (0..9).contains(&s) { if self.players[p].held != s as usize { self.players[p].using = None; } self.players[p].held = s as usize; } }
                     // ServerboundPlayerCommandPacket: 0 press shift, 1 release, 3 start sprinting, 4 stop
@@ -382,13 +295,12 @@ impl Server {
                         self.use_item(p, q.get("hand").i() as usize); self.ack(p, q);
                     }
                     "click" => self.click(p, q),
-                    "close" => { if self.players[p].open.as_ref().map_or(false, |o| o.id as i64 == q.get("win").i()) { self.close_menu(p, false); } }
-                    "respawn" => self.respawn(p),
-                    "creative" => {
-                        // handleSetCreativeModeSlot: slots 1..45 of the inventory menu, in creative only
-                        let s = i("slot");
-                        if self.players[p].creative() && (1..46).contains(&s) { self.players[p].inv[s as usize] = Item::from_json(q.get("item")); }
-                    }
+                    // handleContainerClose -> ServerPlayer.doCloseContainer: whatever menu is current, no window id check
+                    "close" => self.close_current(p),
+                    // handleClientCommand(PERFORM_RESPAWN) -> PlayerList.respawn
+                    "respawn" => self.respawn_player(p),
+                    // handleSetCreativeModeSlot
+                    "creative" => { let it = Item::from_json(q.get("item")); self.creative_slot(p, i("slot"), it) }
                     o => return J::o(vec![("error", J::st(&format!("unknown op {}", o)))]),
                 }
             }
@@ -407,7 +319,13 @@ impl Server {
         // A packet's handler sends only what vanilla sends at once: handleUseItemOn's two block updates, a refused dig's block update, a click's
         // answer (handleContainerClick); its block changes wait in the journal for the next tick.
         let tick = q.get("op").s() == "tick";
-        if tick { for p in 0..self.players.len() { self.sync(p); self.acks(p); } }
+        if tick {
+            // ServerPlayer.tick's broadcastChanges for every player, then each connection's tick (ServerGamePacketListenerImpl.tick): the
+            // acknowledgement, resetPosition, ServerPlayer.doTick (eating, regeneration, FoodData, the void, the health packet), tickCount, the floating check
+            for p in 0..self.players.len() { self.sync(p); }
+            let mut p = 0;
+            while p < self.players.len() { self.acks(p); if self.conn_tick(p) { p += 1; } }
+        }
         let changes = if tick { self.changes() } else { J::Arr(vec![]) };
         let mut v = vec![("changes", changes), ("out", J::Arr(std::mem::take(&mut self.out)))];
         v.extend(extra);
@@ -517,6 +435,12 @@ pub(crate) mod tests {
         srv
     }
     pub fn q(s: &mut Server, line: &str) -> J { s.handle(&json::parse(line).unwrap()) }
+    /// A distance a move packet may not cover (more than 10 blocks in a tick) is a teleport (ServerPlayer.teleportTo), confirmed by the client.
+    pub fn put(s: &mut Server, pi: usize, x: f64, y: f64, z: f64) {
+        s.teleport(pi, x, y, z, None, None);
+        let (name, id) = (s.players[pi].name.clone(), s.players[pi].next_tp - 1);
+        q(s, &format!(r#"{{"op":"confirm","p":"{}","tp":{}}}"#, name, id));
+    }
     pub fn cmd(s: &mut Server, line: &str) -> String { s.command(line) }
     /// prismarine-block's state ids: every block's default state round-trips through its properties.
     #[test]
@@ -652,15 +576,44 @@ pub(crate) mod tests {
         cmd(&mut s, "scoreboard objectives add d deathCount");
         cmd(&mut s, "give A minecraft:torch 5");
         cmd(&mut s, "spawnpoint A 3 64 3");
-        q(&mut s, r#"{"op":"move","p":"A","x":0.5,"y":100,"z":0.5,"ground":false}"#);
-        q(&mut s, r#"{"op":"move","p":"A","x":0.5,"y":70,"z":0.5,"ground":false}"#);
+        put(&mut s, 0, 0.5, 100.0, 0.5);
+        for y in [95, 90, 85, 80, 75, 70] { q(&mut s, &format!(r#"{{"op":"move","p":"A","x":0.5,"y":{},"z":0.5,"ground":false}}"#, y)); }
         q(&mut s, r#"{"op":"move","p":"A","x":0.5,"y":64,"z":0.5,"ground":true}"#);
         assert!(s.players[0].dead);
         assert_eq!(cmd(&mut s, "scoreboard players get A d"), "A has 1 [d]");
         assert!(s.players[0].inv.iter().all(|x| x.is_none()));
         let a = q(&mut s, r#"{"op":"respawn","p":"A"}"#);
         assert!(!s.players[0].dead && s.players[0].hp == 20.0);
-        assert_eq!(s.players[0].pos, [3.5, 64.0, 3.5]);
+        assert_eq!(s.players[0].pos, [3.5, 64.1, 3.5], "a forced point is its cell + 0.1 (PlayerList.respawn)");
         assert!(a.get("out").arr().iter().any(|p| p.at(1).s() == "respawn"));
+    }
+    /// The player functions as the requests reach them: a close of window 0 returns the carried stack (any id), a creative slot is set and sent at
+    /// once, `data get entity Inventory` lists hotbar, main, armour feet to head, offhand; damage costs its exhaustion and its update_health goes
+    /// out on the connection's tick, after the slots (not at once).
+    #[test]
+    fn player_requests_are_wired_to_the_player_functions() {
+        let mut s = world();
+        s.players[0].inv[36] = Some(Item::new("torch", 3)); s.players[0].inv[9] = Some(Item::new("dirt", 2));
+        s.players[0].inv[5] = Some(Item::new("iron_helmet", 1)); s.players[0].inv[8] = Some(Item::new("iron_boots", 1)); s.players[0].inv[45] = Some(Item::new("shield", 1));
+        let o = cmd(&mut s, "data get entity A Inventory");
+        let at = |n: &str| o.find(n).unwrap_or(usize::MAX);
+        assert!(at("torch") < at("dirt") && at("dirt") < at("iron_boots") && at("iron_boots") < at("iron_helmet") && at("iron_helmet") < at("shield"), "{}", o);
+        s.players[0].carried = Some(Item::new("stone", 5));
+        q(&mut s, r#"{"op":"close","p":"A","win":0}"#);
+        assert!(s.players[0].carried.is_none());
+        assert_eq!(cmd(&mut s, "clear A minecraft:stone 0"), "Found 5 matching item(s) on player A");
+        s.players[0].gm = 1;
+        let a = q(&mut s, r#"{"op":"creative","p":"A","slot":40,"item":{"id":"diamond","n":1}}"#);
+        assert_eq!(s.players[0].inv[40].as_ref().map(|i| i.id.as_str()), Some("diamond"));
+        assert!(packets(&a, "set_slot").iter().any(|p| p.get("slot").i() == 40));
+        s.players[0].gm = 0; s.players[0].spawn_invulnerable = 0;
+        q(&mut s, r#"{"op":"tick"}"#);
+        s.out.clear();
+        s.players[0].exh = 0.0;
+        s.hurt(0, 3.0, "cactus");
+        assert_eq!((s.players[0].hp, s.players[0].exh), (17.0, 0.1));
+        assert!(s.out.iter().all(|p| p.at(1).s() != "update_health"));
+        let t = q(&mut s, r#"{"op":"tick"}"#);
+        assert_eq!(packets(&t, "update_health")[0].get("health").f(), 17.0);
     }
 }
