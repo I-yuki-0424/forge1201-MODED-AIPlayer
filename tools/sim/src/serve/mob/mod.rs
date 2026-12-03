@@ -20,6 +20,7 @@ pub mod boom;
 pub mod arrow;
 pub mod loot;
 pub mod track;
+pub mod brain;
 #[cfg(test)]
 mod tests;
 
@@ -140,6 +141,10 @@ pub struct Mob {
     pub section: (i32, i32, i32), pub stamp: u64,
     /// WallClimberNavigation.pathToPosition (spiders).
     pub nav_spider: Option<[i32; 3]>,
+    /// LivingEntity.brain of the brain mobs (brain/mod.rs); None for the goal-selector mobs.
+    pub brain: Option<Box<brain::Brain>>,
+    /// The causing entity of lastDamageSource (DamageSource.getEntity, for HurtBySensor).
+    pub last_damage_by: Option<i32>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -173,11 +178,13 @@ pub struct Ents {
     pub seed: i64, pub on: bool, pub spawning: Option<spawn::State>,
     /// Packets the phase made for the clients: (kind, payload) in order (track.rs turns them into packets).
     pub ev: Vec<track::Ev>,
+    /// Sensor.RANDOM: the one random all sensors draw their initial offset from (vanilla: a static thread-safe RandomSource).
+    pub sensor_rng: JRandom,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![] }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125) }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -437,7 +444,7 @@ impl Server {
             goals: Sel::default(), targets: Sel::default(), look: goals::Look::default(), mv: goals::Move::default(), jump_ctl: false, body_ctl: (0, yaw), nav: Nav::new(follow),
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
-            sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None,
+            sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None,
         };
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
@@ -909,6 +916,8 @@ impl Server {
         if i % 2 != 0 && m.tick_count > 1 { goals::tick_running(self, m, true, false); goals::tick_running(self, m, false, false); }
         else { goals::select(self, m, true); goals::select(self, m, false); }
         self.nav_tick(m);
+        // customServerAiStep: the brain mobs' Brain.tick (brain/mod.rs)
+        if m.brain.is_some() { brain::custom_server_ai_step(self, m); }
         goals::move_control(self, m);
         goals::look_control(self, m);
         m.jumping = m.jump_ctl; m.jump_ctl = false;
@@ -1199,7 +1208,7 @@ impl Server {
             if first { m.voice(); }
             self.mob_die(m, src);
         } else if first { m.ambient = -self.ambient_interval(m); m.voice(); }
-        m.last_damage = Some(src.ty); m.last_damage_stamp = self.game_time();
+        m.last_damage = Some(src.ty); m.last_damage_by = src.attacker; m.last_damage_stamp = self.game_time();
         // Zombie.hurt: reinforcements on hard
         if m.kind == Kind::Zombie && self.difficulty == 3 {
             let t = m.target.or(src.attacker);
