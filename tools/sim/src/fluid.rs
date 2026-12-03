@@ -551,7 +551,13 @@ impl R {
 /// is under 0.4 (as vanilla) and summed; the mean, normalised (not a player), times `k`, at least 0.0045 when the item is nearly still
 /// sideways, goes onto the motion. Returns whether the fluid touched the box; the height goes to `fh`.
 fn push(r: &R, s: &Sim, e: &mut ItemEnt, f: Fl, k: f64) -> bool {
-    let b = bbox(e.pos);
+    let (touched, h) = push_box(r, s, bbox(e.pos), &mut e.vel, f, k, false);
+    e.fh[(f == Fl::Lava) as usize] = h;
+    touched
+}
+/// Entity.updateFluidHeightAndDoFluidPushing for any box (the mobs use it too; a player's push is not normalised): whether fluid `f`
+/// touched the box and its height.
+fn push_box(r: &R, s: &Sim, b: [f64; 6], vel: &mut [f64; 3], f: Fl, k: f64, player: bool) -> (bool, f64) {
     let bb = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
     let (mut h, mut touched, mut sum, mut o) = (0.0f64, false, [0.0f64; 3], 0);
     for x in bb[0].floor() as i32..bb[3].ceil() as i32 { for y in bb[1].floor() as i32..bb[4].ceil() as i32 { for z in bb[2].floor() as i32..bb[5].ceil() as i32 {
@@ -566,12 +572,22 @@ fn push(r: &R, s: &Sim, e: &mut ItemEnt, f: Fl, k: f64) -> bool {
     } } }
     if v_len(sum) > 0.0 {
         if o > 0 { sum = v_scale(sum, 1.0 / o as f64); }
-        sum = v_scale(v_norm(sum), k);
-        if e.vel[0].abs() < 0.003 && e.vel[2].abs() < 0.003 && v_len(sum) < 0.0045000000000000005 { sum = v_scale(v_norm(sum), 0.0045000000000000005); }
-        e.vel = v_add(e.vel, sum);
+        if !player { sum = v_norm(sum); }
+        sum = v_scale(sum, k);
+        if vel[0].abs() < 0.003 && vel[2].abs() < 0.003 && v_len(sum) < 0.0045000000000000005 { sum = v_scale(v_norm(sum), 0.0045000000000000005); }
+        *vel = v_add(*vel, sum);
     }
-    e.fh[(f == Fl::Lava) as usize] = h;
-    touched
+    (touched, h)
+}
+/// Entity.updateFluidHeightAndDoFluidPushing for an entity's box (`lava` picks the fluid): (touched, height).
+pub(crate) fn entity_push(s: &mut Sim, b: [f64; 6], vel: &mut [f64; 3], lava: bool, k: f64) -> (bool, f64) {
+    let r = R::of(s);
+    push_box(&r, s, b, vel, if lava { Fl::Lava } else { Fl::Water }, k, false)
+}
+/// The fluid height of a cell as entities see it (FluidState.getHeight, a float): 0 without fluid of that kind.
+pub(crate) fn fluid_height(s: &mut Sim, p: [i32; 3], lava: bool) -> f64 {
+    let r = R::of(s);
+    match r.fs(s, p) { Some(fs) if (fs.f == Fl::Lava) == lava => r.height32(s, p, fs) as f64, _ => 0.0 }
 }
 /// Entity.updateInWaterStateAndDoFluidPushing: water (0.014; touching it puts a fire out, clearFire), then lava (0.0023333, 0.007 ultraWarm).
 fn fluids(r: &R, s: &Sim, e: &mut ItemEnt) {

@@ -120,12 +120,14 @@ pub struct Rs {
     pub openers: HashMap<P, i32>, pub viewers: HashMap<P, i32>,
     /// The level's day time after tickTime and its skyDarken (updateSkyBrightness, before tickTime): daylight detectors.
     pub day: i64, pub sky_darken: i32,
+    /// level.rs: the chunk loop of the random-tick phase has begun; the entity phase has handed the server its mobs.
+    pub chunks_started: Option<()>, pub mobs_done: bool,
 }
 impl Default for Rs {
     fn default() -> Rs {
         Rs { time: 0, ticks: LevelTicks::default(), sub: 0, events: VecDeque::new(), count_events: 0, movers: HashMap::new(), tickers: Tickers::default(), output: HashMap::new(), toggles: VecDeque::new(),
             stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0,
-            bodies: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0 }
+            bodies: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false }
     }
 }
 impl Rs {
@@ -445,6 +447,8 @@ fn signal(s: &Sim, q: P, dir: usize) -> i32 {
 fn has_signal(s: &Sim, q: P, dir: usize) -> bool { signal(s, q, dir) > 0 }
 /// SignalGetter.getDirectSignalTo.
 fn direct_to(s: &Sim, q: P) -> i32 { let mut m = 0; for d in ALL { let r = off(q, d); m = m.max(block_direct(s, r, get(s, r), d)); if m >= 15 { break; } } m }
+/// Level.hasNeighborSignal (TntBlock asks it).
+pub(crate) fn neighbor_signal(s: &Sim, p: P) -> bool { has_neighbor_signal(s, p) }
 fn has_neighbor_signal(s: &Sim, p: P) -> bool { ALL.iter().any(|&d| has_signal(s, off(p, d), d)) }
 fn best_neighbor_signal(s: &Sim, p: P) -> i32 { let mut m = 0; for d in ALL { m = m.max(signal(s, off(p, d), d)); if m >= 15 { return 15; } } m }
 fn block_signal(s: &Sim, q: P, st: u16, dir: usize) -> i32 {
@@ -883,6 +887,8 @@ fn neighbor_changed_state(s: &mut Sim, p: P, st: u16, src: u16) {
     let d = s.d.clone();
     let n = nm(&d, st);
     if matches!(n, "water" | "lava") { if s.fluids { crate::fluid::liquid_neighbor_changed(s, p, st); } return; }   // LiquidBlock.neighborChanged
+    // TntBlock.neighborChanged: a signal lights it (the server primes it, serve/mob/boom.rs) and the block goes
+    if n == "tnt" { if s.rt.on && has_neighbor_signal(s, p) { s.rt.tnt_lit.push(p); remove_block(s, p, false); } return; }
     if !s.redstone { return; }
     match n {
         // PistonHeadBlock.neighborChanged: passed on to the base while the head can survive

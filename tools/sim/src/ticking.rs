@@ -50,11 +50,15 @@ pub struct Rt {
     pub falling: Vec<crate::gravity::FallingEnt>, pub fev: Vec<crate::gravity::FallEv>,
     /// Seeds of the entities' own random sources (Entity.random; vanilla seeds them from the clock).
     pub entity_seed: i64,
+    /// TNT lit this step (TntBlock.explode from fire or a redstone signal): the server primes it (serve/mob/boom.rs).
+    pub tnt_lit: Vec<P>,
+    /// The chunks of this tick's random-tick phase, shuffled, and whether the next one has had its spawning step (level.rs).
+    pub queue: std::collections::VecDeque<(i32, i32)>, pub spawned: bool, pub spawning: bool,
 }
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: HashMap::new(), built: false, heights: HashMap::new(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D }
+            players: vec![], sections: HashMap::new(), built: false, heights: HashMap::new(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false }
     }
 }
 
@@ -186,12 +190,30 @@ fn close_enough(rt: &Rt, cx: i32, cz: i32) -> bool {
 }
 /// ServerChunkCache.tickChunks' chunk loop: the loaded chunks shuffled with Level.random, ServerLevel.tickChunk for each one near a player.
 pub fn tick_chunks(s: &mut Sim) {
+    chunks_begin(s);
+    let speed = s.rt.speed;
+    while let Some((cx, cz)) = s.rt.queue.pop_front() { if close_enough(&s.rt, cx, cz) { tick_chunk(s, cx, cz, speed); } }
+}
+/// The chunk list of ServerChunkCache.tickChunks, shuffled with Level.random, into `queue`.
+pub fn chunks_begin(s: &mut Sim) {
     if !s.rt.built { build(s); }
     let t = s.tile.clone();
     let mut list: Vec<(i32, i32)> = (0..t.h).flat_map(|z| (0..t.w).map(move |x| (x, z))).filter(|&(x, z)| t.chunks[(z * t.w + x) as usize].is_some()).map(|(x, z)| (x + t.cx0, z + t.cz0)).collect();
     jrand::shuffle(&mut list, &mut s.rt.random);
-    let speed = s.rt.speed;
-    for (cx, cz) in list { if close_enough(&s.rt, cx, cz) { tick_chunk(s, cx, cz, speed); } }
+    s.rt.queue = list.into(); s.rt.spawned = false;
+}
+/// The next chunk of the loop that a player is close enough to (anyPlayerCloseEnoughForSpawning), its spawning step first when
+/// `spawning`: Some((cx, cz, true)) asks the server to spawn there, Some((cx, cz, false)) ran its random ticks; None at the end.
+pub fn chunks_next(s: &mut Sim) -> Option<(i32, i32, bool)> {
+    loop {
+        let &(cx, cz) = s.rt.queue.front()?;
+        if !close_enough(&s.rt, cx, cz) { s.rt.queue.pop_front(); continue; }
+        if s.rt.spawning && !s.rt.spawned { s.rt.spawned = true; return Some((cx, cz, true)); }
+        s.rt.queue.pop_front(); s.rt.spawned = false;
+        let speed = s.rt.speed;
+        tick_chunk(s, cx, cz, speed);
+        return Some((cx, cz, false));
+    }
 }
 /// ServerLevel.tickChunk(chunk, randomTickSpeed).
 pub fn tick_chunk(s: &mut Sim, cx: i32, cz: i32, speed: i32) {
@@ -243,6 +265,8 @@ pub fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16) -> Option<
 /// Block.onPlace of the new state at p (old was there before).
 pub fn on_place(s: &mut Sim, p: P, st: u16, old: u16) {
     let n = s.d.block(st).name.clone();
+    // TntBlock.onPlace: a new TNT block with a redstone signal next to it is lit (explode) and removed
+    if n == "tnt" { if s.d.block(old).name != "tnt" && crate::redstone::neighbor_signal(s, p) { s.rt.tnt_lit.push(p); crate::redstone::remove(s, p); } return; }
     if n == "fire" || n == "soul_fire" { crate::fire::on_place(s, p, st, old, &n); return; }
     if crate::gravity::is_fallable(&n) { crate::gravity::on_place(s, p, &n); return; }
     crate::plants::on_place(s, p, st, &n);

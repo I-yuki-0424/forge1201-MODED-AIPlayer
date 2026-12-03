@@ -28,6 +28,7 @@
 //! food.rs (FoodData, exhaustion, eating, the player's doTick), tracking.rs (players seeing each other, with their attributes and equipment),
 //! moving.rs (handleMovePlayer: speed and collision checks, teleports and their confirmation, the connection tick, the floating kick).
 mod commands; mod containers; mod craft; mod dig; mod entities; mod falling; mod food; mod hopper; mod items; mod moving; mod tracking; mod place; mod players; mod world;
+pub mod mob;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -55,7 +56,10 @@ fn b64(bytes: &[u8]) -> String {
 }
 
 /// The world: the chunks of the region files within `r` chunks of (cx, cz), as a tile of block states.
-pub fn load_regions(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<Tile, String> {
+pub fn load_regions(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<Tile, String> { load_regions_biomes(dir, d, cx, cz, r).map(|x| x.0) }
+/// The tile and the biomes of its chunks (anvil.rs chunk_biomes), read in one pass.
+pub fn load_regions_biomes(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<(Tile, mob::spawn::Biomes), String> {
+    let mut biomes = mob::spawn::Biomes::default();
     let (w, h) = (2 * r + 1, 2 * r + 1);
     let mut chunks: Vec<Option<Chunk>> = (0..w * h).map(|_| None).collect();
     let mut regs: HashMap<(i32, i32), Option<Region>> = HashMap::new();
@@ -67,10 +71,13 @@ pub fn load_regions(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<Til
         if let Some(reg) = reg.as_mut() {
             let (lx, lz) = (ccx.rem_euclid(32) as usize, ccz.rem_euclid(32) as usize);
             if !reg.has(lx, lz) { continue; }
-            if let Ok(Some(root)) = reg.chunk_nbt(lx, lz) { chunks[(z * w + x) as usize] = chunk_sections(&root, d, &mut unknown); }
+            if let Ok(Some(root)) = reg.chunk_nbt(lx, lz) {
+                chunks[(z * w + x) as usize] = chunk_sections(&root, d, &mut unknown);
+                if let Some(b) = crate::anvil::chunk_biomes(&root, &mut biomes.names) { biomes.map.insert((ccx, ccz), b); }
+            }
         }
     } }
-    Ok(Tile { name: dir.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks })
+    Ok((Tile { name: dir.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks }, biomes))
 }
 
 pub const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
@@ -105,6 +112,11 @@ pub struct Server {
     pub now: i64,
     /// The server property allow-flight (the test profile sets it: a player hovering is not kicked; SIM_ALLOW_FLIGHT=0 gives vanilla's default).
     pub allow_flight: bool,
+    /// The mobs, arrows and primed TNT (mob/: Entity, LivingEntity, Mob, the goals, pathfinding, NaturalSpawner, Explosion).
+    pub ents: mob::Ents,
+    /// Each player's entity section and entry stamp (EntitySectionStorage order of getEntities); the last position and motion sent of
+    /// each arrow and primed TNT.
+    pub player_sections: HashMap<i32, ((i32, i32, i32), u64)>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
 }
 
 impl Server {
@@ -119,10 +131,11 @@ impl Server {
         let rules = [("keepInventory", "false"), ("doDaylightCycle", "true"), ("doMobSpawning", "true"), ("naturalRegeneration", "true"), ("sendCommandFeedback", "true"), ("logAdminCommands", "true"),
             ("doTileDrops", "true"), ("doWeatherCycle", "true"), ("fallDamage", "true"), ("spawnRadius", "10"), ("randomTickSpeed", "3"), ("doImmediateRespawn", "false"), ("commandBlockOutput", "true"), ("mobGriefing", "true"), ("doFireTick", "true"), ("announceAdvancements", "true")]
             .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let d2 = d.clone();
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0") }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), player_sections: HashMap::new(), obj_sent: HashMap::new() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -182,7 +195,13 @@ impl Server {
                         if self.name_at(c) == "hopper" { self.hopper_entity_inside(c, id); } else { crate::redstone::inside_cell(&mut self.s, c); }
                     },
                     crate::level::Step::Ran => {}
+                    // NaturalSpawner (mob/spawn.rs): the state before the chunk loop, then each ticking chunk before its random ticks
+                    crate::level::Step::SpawnState => if self.ents.on { self.spawn_state(); },
+                    crate::level::Step::Spawn(cx, cz) => if self.ents.on { self.spawn_for_chunk(cx, cz); },
+                    // the entity phase's mobs, arrows and primed TNT (mob/mod.rs tick_mobs)
+                    crate::level::Step::Mobs => self.tick_mobs(),
                 }
+                self.lit_tnt();
                 self.effects();
                 self.refresh_signals();
             }
@@ -190,12 +209,14 @@ impl Server {
             self.s.body_clock(1, &mut ev);
             self.track_items();
             self.track_falling();
+            self.track_mobs();
         }
         self.pick_up();
         for pi in 0..self.players.len() {
             // ServerPlayer.tick: gameMode.tick (delayed destroys), spawnInvulnerableTime and invulnerableTime count down, stillValid of the menu.
             // The rest of the player's tick (eating, regeneration, FoodData, the void, the health packet) is the connection's: `conn_tick`.
             self.players[pi].tick_damage_timers();
+            self.players[pi].attack_ticker += 1;
             if self.players[pi].dead { continue; }
             self.delayed_destroy(pi);
             self.check_menu(pi);
@@ -312,7 +333,10 @@ impl Server {
                     "move" => self.moved(p, q),
                     "confirm" => self.accept_teleport(p, i("tp")),
                     // handleSetCarriedItem: a new slot stops the item in use
-                    "held" => { let s = i("slot"); if (0..9).contains(&s) { if self.players[p].held != s as usize { self.players[p].using = None; } self.players[p].held = s as usize; } }
+                    "held" => { let s = i("slot"); if (0..9).contains(&s) { if self.players[p].held != s as usize { self.players[p].using = None; self.players[p].attack_ticker = 0; } self.players[p].held = s as usize; } }
+                    // ServerboundInteractPacket ATTACK -> Player.attack (mob/combat in mob/mod.rs); ServerboundSwingPacket
+                    "attack" => self.player_attack(p, i("target")),
+                    "swing" => {}
                     // ServerboundPlayerCommandPacket: 0 press shift, 1 release, 3 start sprinting, 4 stop
                     "action" => match i("a") { 0 => { self.players[p].sneak = true; self.sneak_meta(p); } 1 => { self.players[p].sneak = false; self.sneak_meta(p); } 3 => self.players[p].sprint = true, 4 => self.players[p].sprint = false, _ => {} },
                     "dig" => self.dig_action(p, q),
@@ -334,6 +358,7 @@ impl Server {
             }
         }
         // what the request set off: redstone's drops and dispensers, the comparators' readings, the item entities' packets
+        self.lit_tnt();
         self.effects();
         self.refresh_signals();
         self.effects();
@@ -400,6 +425,7 @@ pub const DATA_1211: &str = include_str!("../../data/data-1.21.1.json");
 pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -> Result<Server, String> {
     if !d.states { return Err("serve needs the per-state tables (gen_data.js SIM_MC_VERSION)".into()); }
     // the world: region files around a centre, or the first snapshot of every chunk of a recorded run (`--trace DIR`)
+    let mut biomes = mob::spawn::Biomes::default();
     let (tile, vine) = if !trace.is_empty() {
         let mut files: Vec<String> = std::fs::read_dir(&trace).map_err(|e| format!("{}: {}", trace, e))?.filter_map(|e| e.ok()).map(|e| e.path().display().to_string()).filter(|p| p.ends_with(".jsonl")).collect();
         files.sort();
@@ -411,12 +437,13 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
         let t = all.ok_or("no traces")?;
         let w = crate::replay::world(&t, &d);
         (w.tile, w.vine)
-    } else { (Rc::new(load_regions(regions, &d, cx, cz, r)?), HashMap::new()) };
+    } else { let (t, b) = load_regions_biomes(regions, &d, cx, cz, r)?; biomes = b; (Rc::new(t), HashMap::new()) };
     let mut s = Sim::new(d.clone(), tile, 1);
     s.vine = vine;
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);
     srv.spawn = [cx as f64 * 16.0 + 8.0, f64::NAN, cz as f64 * 16.0 + 8.0];
+    srv.ents.biomes = biomes;
     Ok(srv)
 }
 

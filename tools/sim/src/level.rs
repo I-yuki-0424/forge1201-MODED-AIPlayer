@@ -86,7 +86,11 @@ pub enum Phase { #[default] Idle, BlockTicks, FluidTicks, RandomTicks, BlockEven
 /// What one step did: ran something of the level's own, reached a block-entity ticker the caller owns (furnaces, hoppers ...: their
 /// state lives in the server), or stopped an item entity's tick inside hopper cells (`fl.inside`: the caller runs entityInside).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Step { Ran, Ticker(P), Inside(u32) }
+pub enum Step { Ran, Ticker(P), Inside(u32),
+    /// NaturalSpawner.createState (before the chunk loop) and spawnForChunk of one chunk, for the server (serve/mob/spawn.rs).
+    SpawnState, Spawn(i32, i32),
+    /// The server's entities of the entity phase: mobs, arrows, primed TNT (serve/mob).
+    Mobs }
 
 /// ServerLevel.tick up to the scheduled ticks: handlingTick = true, tickTime (gameTime + 1), the block ticks collected.
 pub fn begin(s: &mut Sim) {
@@ -116,8 +120,18 @@ pub fn next(s: &mut Sim) -> Option<Step> {
             }
             // ServerChunkCache.tickChunks -> ServerLevel.tickChunk (lightning, ice and snow, random ticks): ticking.rs
             Phase::RandomTicks => {
-                s.rs.phase = Phase::BlockEvents;
-                if s.rt.on { crate::ticking::tick_chunks(s); return Some(Step::Ran); }
+                if !s.rt.on { s.rs.phase = Phase::BlockEvents; continue; }
+                if s.rs.chunks_started.is_none() {
+                    s.rs.chunks_started = Some(());
+                    // ServerChunkCache.tickChunks: NaturalSpawner.createState, then the shuffle
+                    crate::ticking::chunks_begin(s);
+                    if s.rt.spawning { return Some(Step::SpawnState); }
+                }
+                match crate::ticking::chunks_next(s) {
+                    Some((cx, cz, true)) => return Some(Step::Spawn(cx, cz)),
+                    Some(_) => return Some(Step::Ran),
+                    None => { s.rs.chunks_started = None; s.rs.phase = Phase::BlockEvents; }
+                }
             }
             // ServerLevel.runBlockEvents, still inside handlingTick
             Phase::BlockEvents => {
@@ -127,6 +141,8 @@ pub fn next(s: &mut Sim) -> Option<Step> {
             }
             // entityTickList.forEach -> tickNonPassenger: falling blocks, item entities
             Phase::Entities => {
+                if s.rt.spawning && !s.rs.mobs_done { s.rs.mobs_done = true; return Some(Step::Mobs); }
+                s.rs.mobs_done = false;
                 // falling blocks: FallingBlockEntity.tick (gravity.rs) with the level's rules, else the RL rules' dug-column timestamps
                 if s.rt.on { crate::gravity::tick_entities(s); } else { let t = s.rs.time; s.gravity_until(t); }
                 crate::fluid::items_begin(s);

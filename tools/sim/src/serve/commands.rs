@@ -232,8 +232,14 @@ impl Server {
                     let n = self.kill_items(at, r);
                     return if n == 0 { "No entity was found".into() } else { format!("Killed {} entities", n) };
                 }
+                // the modelled mobs: @e (all of them) or type=<mob> (KillCommand -> Entity.kill: genericKill)
+                let mob_type = sel.split("type=").nth(1).map(|r| r.split(|c| c == ',' || c == ']').next().unwrap_or("").trim_start_matches("minecraft:").to_string());
+                let mobs: Vec<i32> = if sel.starts_with("@e") { self.ents.live().filter(|m| mob_type.as_deref().map_or(true, |t| t == m.kind.name())).map(|m| m.id).collect() } else { vec![] };
+                for &id in &mobs { self.hurt_mob_id(id, f32::MAX, super::mob::Src::env("generic_kill")); }
+                if mob_type.as_deref().map_or(false, |t| t != "player") { return if mobs.is_empty() { "No entity was found".into() } else if mobs.len() == 1 { "Killed 1 entity".into() } else { format!("Killed {} entities", mobs.len()) }; }
                 let ts = self.targets(sel, ctx);
-                if ts.is_empty() { return "No entity was found".into(); }
+                if ts.is_empty() && mobs.is_empty() { return "No entity was found".into(); }
+                if ts.is_empty() { return format!("Killed {} entities", mobs.len()); }
                 for &t in &ts { if !self.players[t].dead { self.players[t].hp = 0.0; self.die(t); } }
                 if ts.len() == 1 { format!("Killed {}", self.players[ts[0]].name) } else { format!("Killed {} entities", ts.len()) }
             }
@@ -249,7 +255,16 @@ impl Server {
                 format!("Spread {} player(s) around {:.2}, {:.2} with an average distance of 0.00 block(s) apart", ts.len(), x, z)
             }
             "locate" => format!("Could not find a {} of type \"{}\" within reasonable distance", a(1), a(2)),
-            "summon" => "Unable to summon entity".into(),
+            // SummonCommand: a modelled mob at the position (the source's by default), finalizeSpawn(COMMAND); primed TNT
+            "summon" => {
+                let t = a(1).trim_start_matches("minecraft:");
+                let pos = if w.len() >= 5 { match (coord(a(2), ctx.pos[0]), coord(a(3), ctx.pos[1]), coord(a(4), ctx.pos[2])) { (Some(x), Some(y), Some(z)) => [x, y, z], _ => return "Expected integer".into() } } else { ctx.pos };
+                if t == "tnt" { self.prime_tnt([pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32], None, None); return "Summoned new Primed TNT".into(); }
+                match super::mob::Kind::of(t) {
+                    Some(k) => { super::mob::spawn::summon(self, k, pos); let n = k.name(); format!("Summoned new {}{}", n[..1].to_uppercase(), &n[1..]) }
+                    None => "Unable to summon entity".into(),
+                }
+            }
             "reload" | "save-all" | "save-on" | "save-off" => String::new(),
             _ => UNKNOWN.into(),
         }
@@ -565,7 +580,8 @@ mod tests {
         cmd(&mut s, "scoreboard players set A t26deaths 0");
         assert_eq!(cmd(&mut s, "scoreboard players get A t26deaths"), "A has 0 [t26deaths]");
         assert_eq!(cmd(&mut s, "execute in minecraft:overworld run tp A 3.5 64 3.5"), "Teleported A to 3.500000, 64.000000, 3.500000");
-        assert!(cmd(&mut s, "summon minecraft:zombie 0 64 0").starts_with("Unable"));
+        assert_eq!(cmd(&mut s, "summon minecraft:zombie 0 64 0"), "Summoned new Zombie");
+        assert!(cmd(&mut s, "summon minecraft:pillager 0 64 0").starts_with("Unable"));
         let _ = q;
     }
     /// The kit's tools keep their components; `clear` with an item tag; a shulker box filled by `item replace`, mined by `loot`, keeps its contents.

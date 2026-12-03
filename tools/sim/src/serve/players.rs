@@ -55,6 +55,8 @@ pub struct Player {
     pub ack: i64,
     /// The connection (moving.rs) and the swimming pose (Entity.updateSwimming: sprinting in water).
     pub conn: Conn, pub swim: bool,
+    /// Player.attackStrengthTicker (reset by an attack and a new item in the main hand).
+    pub attack_ticker: i32,
 }
 
 pub const EYE: f64 = 1.62; pub const EYE_SNEAK: f64 = 1.27;
@@ -64,7 +66,7 @@ impl Player {
         Player { name: name.into(), eid, pos: [0.5, 100.0, 0.5], yaw: 0.0, pitch: 0.0, ground: false, sneak: false, fall: 0.0, hp: 20.0, food: 20, sat: 5.0, dead: false, sent_health: (-1.0, -1, -1.0), exh: 0.0, food_timer: 0, sprint: false, using: None, tracking: Default::default(), sent: None, track_ticks: 0,
             inv: vec![None; 46], carried: None, held: 0, inv_state: 0, inv_remote: vec![None; 46], inv_rcarried: None, inv_qc: (0, 0, vec![]), open: None, counter: 0, spawn: None, gm: 0,
             tp_wait: None, next_tp: 1, dig: None, delayed: None, dig_last: ([0; 3], 0), invulnerable_time: 0, last_hurt: 0.0, spawn_invulnerable: 60, drop_spam: (0, 0), tick_count: 0,
-            track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false }
+            track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false, attack_ticker: 0 }
     }
     /// Player.getDimensions by pose: standing 1.8, crouching 1.5, swimming 0.6 (the width is 0.6).
     pub fn height(&self) -> f64 { if self.swim { 0.6 } else if self.sneak { 1.5 } else { 1.8 } }

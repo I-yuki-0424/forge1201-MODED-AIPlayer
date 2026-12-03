@@ -73,7 +73,7 @@ pub fn on_place(s: &mut Sim, p: P, st: u16, old: u16, n: &str) {
     if n == "fire" { let d = 30 + s.rt.random.next_int_b(10); let id = s.d.bid("fire"); rs::schedule_block(s, p, id, d as i64); }
 }
 /// TntBlock.explode when fire burns TNT: no primed TNT entity exists yet, so nothing beyond the removal happens.
-fn tnt_caught_fire(_s: &mut Sim, _p: P) {}
+fn tnt_caught_fire(s: &mut Sim, p: P) { s.rt.tnt_lit.push(p); }
 /// FireBlock.checkBurnOut(level, pos, chance, random, age).
 fn check_burn_out(s: &mut Sim, p: P, chance: i32, a: i32) {
     let st = get(s, p);

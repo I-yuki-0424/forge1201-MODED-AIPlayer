@@ -17,6 +17,7 @@ impl Server {
     pub(super) fn level_inputs(&mut self) {
         let rule = |k: &str| self.rules.get(k).cloned();
         self.s.rt.speed = rule("randomTickSpeed").and_then(|v| v.parse().ok()).unwrap_or(3);
+        self.s.rt.spawning = self.ents.on;
         self.s.rt.fire_tick = rule("doFireTick").map_or(true, |v| v == "true");
         self.s.rt.entity_drops = rule("doEntityDrops").map_or(true, |v| v == "true");
         self.s.rt.difficulty = self.difficulty as i32;

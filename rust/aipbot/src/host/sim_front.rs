@@ -953,6 +953,14 @@ impl Front {
                 ]
             }
             "close_window" => vec![("op", J::st("close")), ("win", n("windowId"))],
+            // ServerboundInteractPacket: an attack (mouse 1) goes to Player.attack (serve/mob)
+            "use_entity" => {
+                if a.get("mouse").int() != Some(1) {
+                    return;
+                }
+                vec![("op", J::st("attack")), ("target", n("target"))]
+            }
+            "arm_animation" => vec![("op", J::st("swing"))],
             "client_command" => {
                 let v = if a.has("payload") {
                     a.get("payload")
@@ -1190,6 +1198,67 @@ impl Front {
                     ],
                 ),
             ),
+            // serve/mob/track.rs: a mob, an arrow or a primed TNT (ClientboundAddEntityPacket with its type by name)
+            "mob_spawn" => (
+                "spawn_entity",
+                obj(vec![
+                    ("entityId", num(a.get("entityId").f())),
+                    ("objectUUID", Json::Str(entity_uuid(a.get("entityId").i()))),
+                    (
+                        "type",
+                        num(reg.entity_id(a.get("type").s()).map_or(0.0, |v| v as f64)),
+                    ),
+                    ("x", num(a.get("x").f())),
+                    ("y", num(a.get("y").f())),
+                    ("z", num(a.get("z").f())),
+                    ("pitch", num(a.get("pitch").f())),
+                    ("yaw", num(a.get("yaw").f())),
+                    ("headPitch", num(a.get("headPitch").f())),
+                    ("objectData", num(a.get("data").f())),
+                    ("velocity", to_json(a.get("velocity"))),
+                ]),
+            ),
+            // the entity data as [index, type, value] (SynchedEntityData.DataValue)
+            "mob_meta" => (
+                "entity_metadata",
+                obj(vec![
+                    ("entityId", num(a.get("entityId").f())),
+                    (
+                        "metadata",
+                        Json::Arr(
+                            a.get("metadata")
+                                .arr()
+                                .iter()
+                                .map(|e| {
+                                    obj(vec![
+                                        ("key", num(e.at(0).f())),
+                                        ("type", Json::Str(e.at(1).s().into())),
+                                        ("value", to_json(e.at(2))),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ]),
+            ),
+            // ClientboundExplodePacket: the particles and the sound are vanilla's defaults
+            "explosion" => (
+                "explosion",
+                with(
+                    base(),
+                    vec![
+                        (
+                            "small_explosion_particle",
+                            obj(vec![("type", Json::Str("explosion".into()))]),
+                        ),
+                        (
+                            "large_explosion_particle",
+                            obj(vec![("type", Json::Str("explosion_emitter".into()))]),
+                        ),
+                        ("sound", obj(vec![("soundId", num(1.0))])),
+                    ],
+                ),
+            ),
             "entity_metadata" => (
                 "entity_metadata",
                 obj(vec![
@@ -1296,7 +1365,9 @@ impl Front {
 
 /// The packet names serve sends as they are (a closed list: an unknown one is not sent).
 fn static_name(n: &str) -> &'static str {
-    const NAMES: [&str; 22] = [
+    const NAMES: [&str; 24] = [
+        "animation",
+        "damage_event",
         "acknowledge_player_digging",
         "block_change",
         "close_window",

@@ -1,0 +1,1453 @@
+//! Mobs in the test server as vanilla 1.21.1 runs them (docs/proposed/FABRIC-ENGINE-v1.md section 9). The entity phase of a tick
+//! (ServerLevel.tick: entityTickList.forEach -> checkDespawn, tickNonPassenger) runs every mob, arrow and primed TNT in spawn order. Each
+//! function names the vanilla class:method it follows:
+//!   Entity:        move (collide with step-up: collectCandidateStepUpHeights, collideWithShapes; Mth.equal sideways; setOnGroundWithMovement with
+//!                  the supporting block; checkFallDamage; updateEntityAfterFallOn; stepOn; moveDist / nextStep; checkInsideBlocks; the speed factor;
+//!                  fire), baseTick (fluids with updateFluidHeightAndDoFluidPushing, the eyes, fire ticks, lava, the void), push(Entity).
+//!   LivingEntity:  baseTick (in wall, air supply, hurtTime, invulnerableTime, tickDeath, the hurt-by timers), tick (body rotation), aiStep (the
+//!                  0.003 cut, serverAiStep, jumping, travel, pushEntities), travel (water, lava, ground with friction), jumpFromGround, hurt,
+//!                  actuallyHurt with CombatRules.getDamageAfterAbsorb, knockback, die, dropAllDeathLoot, causeFallDamage / calculateFallDamage.
+//!   Mob:           baseTick (ambient sounds' draws), serverAiStep (sensing, the goal selectors every other tick by tickCount + id parity,
+//!                  navigation, the controls), checkDespawn, doHurtTarget, finalizeSpawn, populateDefaultEquipmentSlots, isSunBurnTick.
+//! Every mob owns its own random (Entity.random, a LegacyRandomSource; vanilla seeds it from the clock, here from a seed sequence), and the
+//! level's draws (spawn rolls, drops) use Level.random (`s.rt.random`).
+pub mod attr;
+pub mod blocks;
+pub mod goals;
+pub mod path;
+pub mod spawn;
+pub mod boom;
+pub mod arrow;
+pub mod loot;
+pub mod track;
+#[cfg(test)]
+mod tests;
+
+use super::items::{Item, Slot};
+use super::Server;
+use crate::jrand::{mth_cos, mth_sin, JRandom};
+use crate::sim::Sim;
+use attr::{Attrs, Op};
+use blocks::Table;
+use goals::Sel;
+use path::Nav;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub const DEG: f32 = 0.017453292f32;
+
+/// The mob types the server models.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Kind { Zombie, Skeleton, Creeper, Spider, Cow, Pig, Sheep, Chicken }
+/// MobCategory with its max instances per chunk, friendly and persistent flags, despawn distances.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Cat { Monster, Creature, Ambient, Axolotls, UndergroundWater, WaterCreature, WaterAmbient, Misc }
+impl Cat {
+    pub const SPAWNING: [Cat; 7] = [Cat::Monster, Cat::Creature, Cat::Ambient, Cat::Axolotls, Cat::UndergroundWater, Cat::WaterCreature, Cat::WaterAmbient];
+    pub fn max(self) -> i32 { match self { Cat::Monster => 70, Cat::Creature => 10, Cat::Ambient => 15, Cat::Axolotls | Cat::UndergroundWater | Cat::WaterCreature => 5, Cat::WaterAmbient => 20, Cat::Misc => -1 } }
+    pub fn friendly(self) -> bool { self != Cat::Monster }
+    pub fn persistent(self) -> bool { matches!(self, Cat::Creature | Cat::Misc) }
+    pub fn despawn(self) -> i32 { if self == Cat::WaterAmbient { 64 } else { 128 } }
+    pub fn no_despawn(self) -> i32 { 32 }
+    pub fn name(self) -> &'static str { match self { Cat::Monster => "monster", Cat::Creature => "creature", Cat::Ambient => "ambient", Cat::Axolotls => "axolotls", Cat::UndergroundWater => "underground_water_creature", Cat::WaterCreature => "water_creature", Cat::WaterAmbient => "water_ambient", Cat::Misc => "misc" } }
+}
+impl Kind {
+    pub const ALL: [Kind; 8] = [Kind::Zombie, Kind::Skeleton, Kind::Creeper, Kind::Spider, Kind::Cow, Kind::Pig, Kind::Sheep, Kind::Chicken];
+    pub fn name(self) -> &'static str { match self { Kind::Zombie => "zombie", Kind::Skeleton => "skeleton", Kind::Creeper => "creeper", Kind::Spider => "spider", Kind::Cow => "cow", Kind::Pig => "pig", Kind::Sheep => "sheep", Kind::Chicken => "chicken" } }
+    pub fn of(n: &str) -> Option<Kind> { Kind::ALL.iter().copied().find(|k| k.name() == n.trim_start_matches("minecraft:")) }
+    pub fn cat(self) -> Cat { match self { Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider => Cat::Monster, _ => Cat::Creature } }
+    /// EntityType.Builder.sized and eyeHeight (default height x 0.85).
+    pub fn dims(self) -> (f32, f32, f32) {
+        match self { Kind::Zombie => (0.6, 1.95, 1.74), Kind::Skeleton => (0.6, 1.99, 1.74), Kind::Creeper => (0.6, 1.7, 1.7 * 0.85), Kind::Spider => (1.4, 0.9, 0.65),
+            Kind::Cow => (0.9, 1.4, 1.3), Kind::Pig => (0.9, 0.9, 0.9 * 0.85), Kind::Sheep => (0.9, 1.3, 1.235), Kind::Chicken => (0.4, 0.7, 0.644) }
+    }
+    /// EntityType.clientTrackingRange (chunks).
+    pub fn tracking(self) -> i32 { if self.cat() == Cat::Monster { 8 } else { 10 } }
+    pub fn monster(self) -> bool { self.cat() == Cat::Monster }
+    pub fn undead(self) -> bool { matches!(self, Kind::Zombie | Kind::Skeleton) }
+    pub fn animal(self) -> bool { matches!(self, Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken) }
+    /// The type's createAttributes.
+    fn attrs(self) -> Attrs {
+        let mut a = Attrs::living();
+        a.follow.base = 16.0;
+        match self {
+            Kind::Zombie => { a.follow.base = 35.0; a.speed.base = 0.23f32 as f64; a.damage.base = 3.0; a.armor.base = 2.0; }
+            Kind::Skeleton | Kind::Creeper => { a.speed.base = 0.25; }
+            Kind::Spider => { a.max_health.base = 16.0; a.speed.base = 0.3f32 as f64; }
+            Kind::Cow => { a.max_health.base = 10.0; a.speed.base = 0.2f32 as f64; }
+            Kind::Pig => { a.max_health.base = 10.0; a.speed.base = 0.25; }
+            Kind::Sheep => { a.max_health.base = 8.0; a.speed.base = 0.23f32 as f64; }
+            Kind::Chicken => { a.max_health.base = 4.0; a.speed.base = 0.25; }
+        }
+        a
+    }
+    /// Mob.xpReward.
+    pub fn xp(self) -> i32 { if self.monster() { 5 } else { 0 } }
+    /// EntityTypeTags.CAN_BREATHE_UNDER_WATER (#undead).
+    pub fn breathes_water(self) -> bool { self.undead() }
+    /// EntityTypeTags.FALL_DAMAGE_IMMUNE: none of these (chickens fall slowly instead).
+    pub fn fall_immune(self) -> bool { self == Kind::Chicken }
+    pub fn fire_immune(self) -> bool { false }
+}
+
+/// A mob's synched data that changed since ServerEntity.sendChanges last ran (DATA_SHARED_FLAGS_ID, DATA_HEALTH_ID, the type's own).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Dirty { pub flags: bool, pub health: bool, pub mob_flags: bool, pub own: bool, pub living_flags: bool, pub equip: bool }
+
+/// The type's own state.
+#[derive(Clone, Debug, Default)]
+pub struct Own {
+    // Zombie
+    pub in_water_time: i32, pub conversion: i32, pub converting: bool, pub break_doors: bool,
+    // Creeper
+    pub swell: i32, pub old_swell: i32, pub swell_dir: i32, pub ignited: bool, pub powered: bool,
+    // Chicken
+    pub egg_time: i32,
+    // Sheep
+    pub color: u8, pub sheared: bool, pub eat_anim: i32,
+    // AgeableMob
+    pub age: i32, pub in_love: i32,
+    // Spider: DATA_FLAGS_ID bit 0 (climbing)
+    pub climbing: bool,
+    /// The fire bit of DATA_SHARED_FLAGS_ID as last set.
+    pub fire_flag: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Mob {
+    pub id: i32, pub kind: Kind, pub uuid: u128,
+    pub pos: [f64; 3], pub old: [f64; 3], pub vel: [f64; 3],
+    pub yaw: f32, pub pitch: f32, pub yaw_o: f32, pub pitch_o: f32, pub head: f32, pub head_o: f32, pub body: f32, pub body_o: f32,
+    pub ground: bool, pub hcoll: bool, pub vcoll: bool, pub fall: f32, pub fire: i32, pub first_tick: bool, pub support: Option<[i32; 3]>, pub ground_no_blocks: bool,
+    pub tick_count: i32, pub rng: JRandom, pub w: f32, pub h: f32, pub eye: f32,
+    pub hp: f32, pub a: Attrs, pub air: i32,
+    pub invul: i32, pub last_hurt: f32, pub hurt_time: i32, pub death_time: i32, pub dead: bool, pub removed: bool,
+    pub hurt_by: Option<i32>, pub hurt_by_ts: i32, pub hurt_by_player: Option<i32>, pub hurt_by_player_time: i32, pub last_hurt_mob: Option<i32>,
+    pub last_damage: Option<&'static str>, pub last_damage_stamp: i64,
+    pub xxa: f32, pub yya: f32, pub zza: f32, pub speed: f32, pub jumping: bool, pub no_jump_delay: i32, pub no_action: i32, pub ambient: i32,
+    pub in_water: bool, pub fh_water: f64, pub fh_lava: f64, pub eye_water: bool, pub was_eye_water: bool, pub stuck: [f64; 3],
+    pub move_dist: f32, pub next_step: f32, pub walk_dist: f32,
+    pub persistent: bool, pub baby: bool, pub left_handed: bool, pub aggressive: bool, pub can_pick_up: bool,
+    /// EquipmentSlot order: mainhand, offhand, feet, legs, chest, head.
+    pub equip: [Slot; 6], pub drop_chance: [f32; 6],
+    pub goals: Sel, pub targets: Sel, pub look: goals::Look, pub mv: goals::Move, pub jump_ctl: bool, pub body_ctl: (i32, f32), pub nav: Nav,
+    pub seen: Vec<(i32, bool)>, pub target: Option<i32>, pub malus: [Option<f32>; blocks::PT_N],
+    pub swinging: bool, pub swing_time: i32, pub using: Option<i32>, pub using_ticks: i32,
+    pub own: Own, pub dirty: Dirty, pub last_pos_cell: [i32; 3],
+    /// ServerEntity state for the clients: (position sent, yaw byte, pitch byte, head byte), tick count, ticks since the last teleport, ground.
+    pub sent: Option<([f64; 3], i64, i64, i64)>, pub track_ticks: i64, pub track_delay: i32, pub track_ground: bool, pub sent_vel: [f64; 3], pub impulse: bool, pub hurt_marked: bool,
+    /// The entity section it was filed under and the stamp of its entry (EntitySection order).
+    pub section: (i32, i32, i32), pub stamp: u64,
+    /// WallClimberNavigation.pathToPosition (spiders).
+    pub nav_spider: Option<[i32; 3]>,
+}
+
+/// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
+#[derive(Clone, Copy, Debug)]
+pub struct Src { pub ty: &'static str, pub attacker: Option<i32>, pub direct: Option<i32>, pub pos: Option<[f64; 3]>, pub direct_vel: Option<[f64; 3]> }
+impl Src {
+    pub fn env(ty: &'static str) -> Src { Src { ty, attacker: None, direct: None, pos: None, direct_vel: None } }
+    fn tagged(&self, list: &[&str]) -> bool { list.contains(&self.ty) }
+    pub fn bypasses_armor(&self) -> bool { self.tagged(&["on_fire", "in_wall", "cramming", "drown", "fly_into_wall", "generic", "wither", "dragon_breath", "starve", "fall", "freeze", "stalagmite", "magic", "indirect_magic", "out_of_world", "generic_kill", "sonic_boom", "outside_border"]) }
+    pub fn no_knockback(&self) -> bool { self.tagged(&["explosion", "player_explosion", "bad_respawn_point", "in_fire", "lightning_bolt", "on_fire", "lava", "hot_floor", "in_wall", "cramming", "drown", "starve", "cactus", "fall", "fly_into_wall", "out_of_world", "generic", "magic", "wither", "dragon_breath", "dry_out", "sweet_berry_bush", "freeze", "stalagmite", "outside_border", "generic_kill", "campfire"]) }
+    pub fn is_fire(&self) -> bool { self.tagged(&["in_fire", "campfire", "on_fire", "lava", "hot_floor", "unattributed_fireball", "fireball"]) }
+    pub fn is_projectile(&self) -> bool { self.tagged(&["arrow", "trident", "mob_projectile", "unattributed_fireball", "fireball", "wither_skull", "thrown", "wind_charge"]) }
+    pub fn is_explosion(&self) -> bool { self.tagged(&["fireworks", "explosion", "player_explosion", "bad_respawn_point"]) }
+    pub fn bypasses_invulnerability(&self) -> bool { self.tagged(&["out_of_world", "generic_kill"]) }
+    pub fn no_impact(&self) -> bool { self.ty == "drown" }
+    pub fn panic(&self) -> bool { self.tagged(&["arrow", "dragon_breath", "explosion", "fireball", "fireworks", "indirect_magic", "magic", "mob_attack", "mob_projectile", "player_attack", "player_explosion", "sonic_boom", "sting", "thrown", "trident", "unattributed_fireball", "wind_charge", "wither", "wither_skull", "cactus", "freeze", "hot_floor", "in_fire", "lava", "lightning_bolt", "on_fire"]) }
+    /// DamageType.exhaustion.
+    pub fn exhaustion(&self) -> f64 { if self.tagged(&["mob_attack", "player_attack", "arrow", "explosion", "player_explosion", "lava", "in_fire", "mob_projectile", "cactus", "sweet_berry_bush", "hot_floor", "thrown", "trident", "sting", "campfire"]) { 0.1 } else { 0.0 } }
+}
+
+/// One entity in the phase list (EntityTickList, in spawn order).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ent { Mob(i32), Arrow(i32), Tnt(i32) }
+
+/// The level's entity world for mobs: the mobs, arrows and primed TNT, the block table, the section index, the spawner's tables.
+pub struct Ents {
+    pub mobs: Vec<Option<Box<Mob>>>, pub ix: HashMap<i32, usize>, pub order: Vec<Ent>,
+    pub arrows: Vec<arrow::Arrow>, pub tnt: Vec<boom::Tnt>,
+    pub table: Rc<Table>, pub data: Rc<spawn::Tables>, pub biomes: spawn::Biomes,
+    pub sections: HashMap<(i32, i32, i32), Vec<(u64, i32)>>, pub stamp: u64,
+    pub seed: i64, pub on: bool, pub spawning: Option<spawn::State>,
+    /// Packets the phase made for the clients: (kind, payload) in order (track.rs turns them into packets).
+    pub ev: Vec<track::Ev>,
+}
+impl Ents {
+    pub fn new(d: &crate::data::Data) -> Ents {
+        Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![] }
+    }
+    pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
+    pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
+    pub fn live(&self) -> impl Iterator<Item = &Mob> { self.mobs.iter().filter_map(|m| m.as_deref()).filter(|m| !m.removed) }
+    pub fn count(&self) -> usize { self.live().count() }
+    /// A fresh entity random (Entity.random = RandomSource.create(): vanilla seeds from the clock; here a fixed sequence).
+    pub fn rng(&mut self) -> JRandom { self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.seed) }
+    fn file(&mut self, id: i32, sec: (i32, i32, i32)) -> u64 { self.stamp += 1; let st = self.stamp; self.sections.entry(sec).or_default().push((st, id)); st }
+    fn unfile(&mut self, id: i32, sec: (i32, i32, i32)) { if let Some(v) = self.sections.get_mut(&sec) { v.retain(|e| e.1 != id); if v.is_empty() { self.sections.remove(&sec); } } }
+}
+
+pub fn section_of(p: [f64; 3]) -> (i32, i32, i32) { ((p[0].floor() as i32) >> 4, (p[1].floor() as i32) >> 4, (p[2].floor() as i32) >> 4) }
+pub fn bb_of(p: [f64; 3], w: f32, h: f32) -> [f64; 6] { let r = w as f64 / 2.0; [p[0] - r, p[1], p[2] - r, p[0] + r, p[1] + h as f64, p[2] + r] }
+pub fn meets(a: &[f64; 6], b: &[f64; 6]) -> bool { (0..3).all(|i| a[i] < b[i + 3] && a[i + 3] > b[i]) }
+fn inflate(b: &[f64; 6], x: f64, y: f64, z: f64) -> [f64; 6] { [b[0] - x, b[1] - y, b[2] - z, b[3] + x, b[4] + y, b[5] + z] }
+fn dist2(a: [f64; 3], b: [f64; 3]) -> f64 { (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2) }
+/// Mth.wrapDegrees(float).
+pub fn wrap(f: f32) -> f32 { let mut g = f % 360.0; if g >= 180.0 { g -= 360.0; } if g < -180.0 { g += 360.0; } g }
+/// Mth.rotateIfNecessary.
+pub fn rotate_if_necessary(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f); let j = i.clamp(-h, h); g - j }
+/// Mth.atan2 (the table approximation, exact to vanilla).
+pub fn atan2(mut d: f64, mut e: f64) -> f64 {
+    static T: std::sync::OnceLock<(Vec<f64>, Vec<f64>)> = std::sync::OnceLock::new();
+    let (asin, cos) = T.get_or_init(|| { let a: Vec<f64> = (0..257).map(|i| (i as f64 / 256.0).asin()).collect(); let c = a.iter().map(|x| x.cos()).collect(); (a, c) });
+    let f = e * e + d * d;
+    if f.is_nan() { return f64::NAN; }
+    let neg_d = d < 0.0; if neg_d { d = -d; }
+    let neg_e = e < 0.0; if neg_e { e = -e; }
+    let swap = d > e; if swap { std::mem::swap(&mut d, &mut e); }
+    let g = { let x = 0.5 * f; let l = 6910469410427058090i64 - ((f.to_bits() as i64) >> 1); let y = f64::from_bits(l as u64); y * (1.5 - x * y * y) };
+    e *= g; d *= g;
+    let bias = f64::from_bits(4805340802404319232u64);
+    let h = bias + d;
+    let i = (h.to_bits() as i64) as i32 as usize;
+    let (j, k) = (asin[i.min(256)], cos[i.min(256)]);
+    let l = h - bias;
+    let m = d * k - e * l;
+    let n = (6.0 + m * m) * m * 0.16666666666666666;
+    let mut o = j + n;
+    if swap { o = std::f64::consts::FRAC_PI_2 - o; }
+    if neg_e { o = std::f64::consts::PI - o; }
+    if neg_d { o = -o; }
+    o
+}
+/// The block collision boxes (world coordinates) of the cells around `q`, grouped by cell, those that meet `q`.
+fn colliders(s: &Sim, q: &[f64; 6]) -> Vec<Vec<[f64; 6]>> {
+    let mut out = vec![];
+    for x in (q[0] - 1e-7).floor() as i32 - 1..=(q[3] + 1e-7).floor() as i32 + 1 { for z in (q[2] - 1e-7).floor() as i32 - 1..=(q[5] + 1e-7).floor() as i32 + 1 { for y in (q[1] - 1e-7).floor() as i32 - 1..=(q[4] + 1e-7).floor() as i32 + 1 {
+        let id = s.blk(x, y, z).unwrap_or(s.d.unknown);
+        let v: Vec<[f64; 6]> = crate::fluid::coll(&s.d, id).iter().map(|b| [b[0] + x as f64, b[1] + y as f64, b[2] + z as f64, b[3] + x as f64, b[4] + y as f64, b[5] + z as f64]).filter(|b| meets(b, q)).collect();
+        if !v.is_empty() { out.push(v); }
+    } } }
+    out
+}
+/// !Level.noCollision for the blocks.
+pub fn collides(s: &Sim, b: &[f64; 6]) -> bool { !colliders(s, b).is_empty() }
+
+/// BlockGetter.clip with ClipContext.Block.COLLIDER and Fluid.NONE (traverseBlocks, VoxelShape.clip, AABB.clip): the hit point and cell.
+pub fn clip(s: &Sim, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
+    if from == to { return None; }
+    let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
+    let (d, e, f) = (lerp(-1e-7, to[0], from[0]), lerp(-1e-7, to[1], from[1]), lerp(-1e-7, to[2], from[2]));
+    let (g, h, i) = (lerp(-1e-7, from[0], to[0]), lerp(-1e-7, from[1], to[1]), lerp(-1e-7, from[2], to[2]));
+    let (mut j, mut k, mut l) = (g.floor() as i32, h.floor() as i32, i.floor() as i32);
+    let hit = |c: [i32; 3]| -> Option<([f64; 3], [i32; 3])> {
+        let id = s.blk(c[0], c[1], c[2]).unwrap_or(s.d.air);
+        let sh = crate::fluid::coll(&s.d, id);
+        if sh.is_empty() { return None; }
+        let dv = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        if dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2] < 1e-7 { return None; }
+        let p = [from[0] + dv[0] * 0.001, from[1] + dv[1] * 0.001, from[2] + dv[2] * 0.001];
+        let inside = sh.iter().any(|b| (0..3).all(|k| p[k] - (c[k] as f64) >= b[k] && p[k] - (c[k] as f64) < b[k + 3]));
+        if inside { return Some((p, c)); }
+        let mut best: Option<f64> = None;
+        for b in sh {
+            let bb = [b[0] + c[0] as f64, b[1] + c[1] as f64, b[2] + c[2] as f64, b[3] + c[0] as f64, b[4] + c[1] as f64, b[5] + c[2] as f64];
+            if let Some(t) = crate::sim::ray_box(from, dv, &bb) { if t <= 1.0 && best.map_or(true, |x| t < x) { best = Some(t); } }
+        }
+        best.map(|t| ([from[0] + dv[0] * t, from[1] + dv[1] * t, from[2] + dv[2] * t], c))
+    };
+    if let Some(r) = hit([j, k, l]) { return Some(r); }
+    let (m, n, o) = (d - g, e - h, f - i);
+    let sg = |v: f64| if v == 0.0 { 0 } else if v > 0.0 { 1 } else { -1 };
+    let (p, q, r) = (sg(m), sg(n), sg(o));
+    let st = |s: i32, v: f64| if s == 0 { f64::MAX } else { s as f64 / v };
+    let (sx, ty, uz) = (st(p, m), st(q, n), st(r, o));
+    let fr = |v: f64| v - v.floor();
+    let mut v = sx * if p > 0 { 1.0 - fr(g) } else { fr(g) };
+    let mut w = ty * if q > 0 { 1.0 - fr(h) } else { fr(h) };
+    let mut x = uz * if r > 0 { 1.0 - fr(i) } else { fr(i) };
+    while v <= 1.0 || w <= 1.0 || x <= 1.0 {
+        if v < w { if v < x { j += p; v += sx; } else { l += r; x += uz; } }
+        else if w < x { k += q; w += ty; } else { l += r; x += uz; }
+        if let Some(r) = hit([j, k, l]) { return Some(r); }
+    }
+    None
+}
+
+/// What the AI reads of a living entity (a player or a mob).
+#[derive(Clone, Copy, Debug)]
+pub struct Liv { pub id: i32, pub pos: [f64; 3], pub eye: f64, pub w: f32, pub h: f32, pub alive: bool, pub player: Option<usize>, pub spectator: bool, pub creative: bool, pub sneak: bool, pub kind: Option<Kind>, pub baby: bool }
+impl Liv {
+    pub fn bb(&self) -> [f64; 6] { bb_of(self.pos, self.w, self.h) }
+    pub fn eye_y(&self) -> f64 { self.pos[1] + self.eye }
+    /// Entity.canBeSeenAsEnemy and canBeSeenByAnyone (players: not creative or spectator, alive).
+    pub fn enemy_ok(&self) -> bool { self.alive && !self.spectator && !self.creative }
+    /// LivingEntity.getVisibilityPercent: 0.8 while crouching.
+    pub fn visibility(&self) -> f64 { if self.sneak { 0.8 } else { 1.0 } }
+}
+
+impl Mob {
+    pub fn bb(&self) -> [f64; 6] { bb_of(self.pos, self.w, self.h) }
+    pub fn eye_y(&self) -> f64 { self.pos[1] + self.eye as f64 }
+    pub fn cell(&self) -> [i32; 3] { [self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32] }
+    pub fn alive(&self) -> bool { !self.removed && self.hp > 0.0 }
+    pub fn max_hp(&self) -> f32 { self.a.max_health.value() as f32 }
+    pub fn on_fire(&self) -> bool { !self.kind.fire_immune() && self.fire > 0 }
+    pub fn in_lava(&self) -> bool { !self.first_tick && self.fh_lava > 0.0 }
+    pub fn liv(&self) -> Liv { Liv { id: self.id, pos: self.pos, eye: self.eye as f64, w: self.w, h: self.h, alive: self.alive(), player: None, spectator: false, creative: false, sneak: false, kind: Some(self.kind), baby: self.baby } }
+    /// LivingEntity.setHealth (clamped to the max health).
+    pub fn set_hp(&mut self, v: f32) { let n = v.clamp(0.0, self.max_hp()); if n != self.hp { self.dirty.health = true; } self.hp = n; }
+    /// Mob.getMaxFallDistance (and Creeper's).
+    pub fn max_fall(&self, difficulty: usize) -> i32 {
+        if self.target.is_none() { return 3; }
+        if self.kind == Kind::Creeper { return (self.hp - 1.0 + 3.0).floor() as i32; }
+        let mut i = (self.hp - self.max_hp() * 0.33) as i32;
+        i -= (3 - difficulty as i32) * 4;
+        if i < 0 { i = 0; }
+        (i as f32 + 3.0).floor() as i32
+    }
+    pub fn fluid_jump_threshold(&self) -> f64 { if (self.eye as f64) < 0.4 { 0.0 } else { 0.4 } }
+    /// LivingEntity.getVoicePitch: two draws.
+    pub fn voice(&mut self) { let _ = self.rng.next_float(); let _ = self.rng.next_float(); }
+    pub fn holding_bow(&self) -> bool { self.equip[0].as_ref().map_or(false, |i| i.id == "bow") || self.equip[1].as_ref().map_or(false, |i| i.id == "bow") }
+    pub fn path_who(&self, difficulty: usize) -> path::Who {
+        path::Who { pos: self.pos, w: self.w, h: self.h, ground: self.ground, in_water: self.in_water, step: self.a.step.value() as f32, max_fall: self.max_fall(difficulty),
+            malus: self.malus, pass_doors: true, open_doors: self.own.break_doors, float: self.nav_float(), over_fences: false }
+    }
+    pub fn nav_float(&self) -> bool { self.goals.list.iter().any(|g| matches!(g.g, goals::G::Float)) }
+    /// Mob.isWithinMeleeAttackRange: the attack box (the box inflated by sqrt(2.04) - 0.6 sideways) meets the target's hitbox.
+    pub fn in_melee_range(&self, t: &Liv) -> bool { let r = (2.04f32 as f64).sqrt() - 0.6f32 as f64; meets(&inflate(&self.bb(), r, 0.0, r), &t.bb()) }
+    pub fn armor_value(&self) -> f64 { self.a.armor.value() + self.equip[2..6].iter().flatten().map(|i| armor_of(&i.id).0).sum::<f64>() }
+}
+
+/// ArmorItem defense, toughness and knockback resistance by item.
+pub fn armor_of(id: &str) -> (f64, f64, f64) {
+    let (mat, piece) = match id.rsplit_once('_') { Some(x) => x, None => return (0.0, 0.0, 0.0) };
+    let slot = match piece { "boots" => 0, "leggings" => 1, "chestplate" => 2, "helmet" => 3, _ => return (0.0, 0.0, 0.0) };
+    let (d, t, k): ([f64; 4], f64, f64) = match mat { "leather" => ([1.0, 2.0, 3.0, 1.0], 0.0, 0.0), "chainmail" => ([1.0, 4.0, 5.0, 2.0], 0.0, 0.0), "iron" => ([2.0, 5.0, 6.0, 2.0], 0.0, 0.0),
+        "golden" => ([1.0, 3.0, 5.0, 2.0], 0.0, 0.0), "diamond" => ([3.0, 6.0, 8.0, 3.0], 2.0, 0.0), "netherite" => ([3.0, 6.0, 8.0, 3.0], 3.0, 0.1), "turtle" => ([0.0, 0.0, 0.0, 2.0], 0.0, 0.0), _ => return (0.0, 0.0, 0.0) };
+    (d[slot], t, k)
+}
+
+impl Server {
+    // ---- the world as the mobs see it ----
+    pub fn mob_table(&self) -> Rc<Table> { self.ents.table.clone() }
+    pub fn bf(&self, p: [i32; 3]) -> blocks::Bf { *self.ents.table.get(self.s.blk(p[0], p[1], p[2]).unwrap_or(self.d.air)) }
+    /// Level.isDay: skyDarken < 4.
+    pub fn is_day(&self) -> bool { crate::ticking::sky_darken(self.day) < 4 }
+    pub fn game_time(&self) -> i64 { self.s.rs.time.max(self.s.tick) }
+    pub fn rule(&self, k: &str) -> bool { self.rules.get(k).map_or(true, |v| v == "true") }
+    /// A living entity by id: a player (by entity id) or a mob.
+    pub fn liv(&self, id: i32) -> Option<Liv> {
+        if let Some(pi) = self.players.iter().position(|p| p.eid == id) { return Some(self.player_liv(pi)); }
+        self.ents.get(id).map(|m| m.liv())
+    }
+    pub fn player_liv(&self, pi: usize) -> Liv {
+        let p = &self.players[pi];
+        Liv { id: p.eid, pos: p.pos, eye: if p.sneak { super::players::EYE_SNEAK } else { super::players::EYE }, w: 0.6, h: p.height() as f32, alive: !p.dead && p.hp > 0.0, player: Some(pi),
+            spectator: p.gm == 3, creative: p.gm == 1, sneak: p.sneak, kind: None, baby: false }
+    }
+    /// The entities whose box meets `b` (Level.getEntities: sections from x - 2 to x + 2 in EntitySectionStorage order, each section in
+    /// insertion order), the players among them by their section. `except` is left out.
+    pub fn entities_in(&mut self, b: [f64; 6], except: Option<i32>) -> Vec<Liv> {
+        // players are filed by their current section (their entry stamp: when they were first seen there)
+        for pi in 0..self.players.len() {
+            let (eid, sec) = (self.players[pi].eid, section_of(self.players[pi].pos));
+            let cur = self.player_sections.get(&eid).copied();
+            if cur.map(|c| c.0) != Some(sec) {
+                if let Some((old, _)) = cur { self.ents.unfile(eid, old); }
+                let st = self.ents.file(eid, sec);
+                self.player_sections.insert(eid, (sec, st));
+            }
+        }
+        let (x0, x1) = (((b[0] - 2.0).floor() as i32) >> 4, ((b[3] + 2.0).floor() as i32) >> 4);
+        let (y0, y1) = (((b[1] - 4.0).floor() as i32) >> 4, ((b[4] + 0.0).floor() as i32) >> 4);
+        let (z0, z1) = (((b[2] - 2.0).floor() as i32) >> 4, ((b[5] + 2.0).floor() as i32) >> 4);
+        let mut secs: Vec<(i32, i32, i32)> = self.ents.sections.keys().copied().filter(|s| (x0..=x1).contains(&s.0) && (y0..=y1).contains(&s.1) && (z0..=z1).contains(&s.2)).collect();
+        // SectionPos.asLong order within a column of x: z (22 bits, unsigned), then y (20 bits, unsigned)
+        secs.sort_by_key(|s| (s.0, (s.2 as i64) & 0x3FFFFF, (s.1 as i64) & 0xFFFFF));
+        let mut out = vec![];
+        for s in secs {
+            let mut v = self.ents.sections[&s].clone();
+            v.sort_by_key(|e| e.0);
+            for (_, id) in v {
+                if Some(id) == except { continue; }
+                if let Some(l) = self.liv(id) { if meets(&l.bb(), &b) { out.push(l); } }
+            }
+        }
+        out
+    }
+    /// Level.getNearestPlayer(conditions, mob, x, y, z) over the players in list order (the first of equal distance wins).
+    pub fn nearest_player(&self, m: &mut Mob, cond: &goals::Cond, at: [f64; 3]) -> Option<i32> {
+        let mut best: Option<(f64, i32)> = None;
+        for pi in 0..self.players.len() {
+            let l = self.player_liv(pi);
+            if !self.cond_test(m, cond, &l) { continue; }
+            let d = dist2(l.pos, at);
+            if best.map_or(true, |b| d < b.0) { best = Some((d, l.id)); }
+        }
+        best.map(|b| b.1)
+    }
+    /// TargetingConditions.test(mob, target).
+    pub fn cond_test(&self, m: &mut Mob, c: &goals::Cond, t: &Liv) -> bool {
+        if t.id == m.id || !t.alive || t.spectator { return false; }
+        if c.not_riding_only { /* EntitySelector.notRiding: nobody rides here */ }
+        if c.combat {
+            if !t.enemy_ok() || (t.player.is_some() && self.difficulty == 0) { return false; }
+            if t.kind.map_or(false, |k| k == m.kind) && false { return false; }
+        }
+        if c.range > 0.0 {
+            let d = if c.test_invisible { t.visibility() } else { 1.0 };
+            let e = (c.range * d).max(2.0);
+            if dist2(m.pos, t.pos) > e * e { return false; }
+        }
+        if c.los && !self.sees(m, t) { return false; }
+        true
+    }
+    /// Sensing.hasLineOfSight (cached until the mob's next sensing tick): LivingEntity.hasLineOfSight, eye to eye, under 128 blocks, COLLIDER.
+    pub fn sees(&self, m: &mut Mob, t: &Liv) -> bool {
+        if let Some(&(_, v)) = m.seen.iter().find(|e| e.0 == t.id) { return v; }
+        let a = [m.pos[0], m.eye_y(), m.pos[2]];
+        let b = [t.pos[0], t.eye_y(), t.pos[2]];
+        let v = dist2(a, b).sqrt() <= 128.0 && clip(&self.s, a, b).is_none();
+        m.seen.push((t.id, v));
+        v
+    }
+
+    // ---- making mobs ----
+    /// EntityType.create + the Mob constructor (registerGoals) at a position (Entity.moveTo with yaw and pitch).
+    pub fn new_mob(&mut self, kind: Kind, pos: [f64; 3], yaw: f32) -> Mob {
+        let id = self.next_eid; self.next_eid += 1;
+        let (w, h, eye) = kind.dims();
+        let rng = self.ents.rng();
+        let a = kind.attrs();
+        let follow = a.follow.value();
+        let mut m = Mob {
+            id, kind, uuid: ((id as u128) << 64) | 0x4000_8000_0000_0000_0000u128, pos, old: pos, vel: [0.0; 3], yaw, pitch: 0.0, yaw_o: yaw, pitch_o: 0.0, head: yaw, head_o: yaw, body: yaw, body_o: yaw,
+            ground: false, hcoll: false, vcoll: false, fall: 0.0, fire: -1, first_tick: true, support: None, ground_no_blocks: false,
+            tick_count: 0, rng, w, h, eye, hp: a.max_health.value() as f32, a, air: 300,
+            invul: 0, last_hurt: 0.0, hurt_time: 0, death_time: 0, dead: false, removed: false,
+            hurt_by: None, hurt_by_ts: 0, hurt_by_player: None, hurt_by_player_time: 0, last_hurt_mob: None, last_damage: None, last_damage_stamp: 0,
+            xxa: 0.0, yya: 0.0, zza: 0.0, speed: 0.0, jumping: false, no_jump_delay: 0, no_action: 0, ambient: 0,
+            in_water: false, fh_water: 0.0, fh_lava: 0.0, eye_water: false, was_eye_water: false, stuck: [0.0; 3], move_dist: 0.0, next_step: 1.0, walk_dist: 0.0,
+            persistent: false, baby: false, left_handed: false, aggressive: false, can_pick_up: false,
+            equip: Default::default(), drop_chance: [0.085; 6],
+            goals: Sel::default(), targets: Sel::default(), look: goals::Look::default(), mv: goals::Move::default(), jump_ctl: false, body_ctl: (0, yaw), nav: Nav::new(follow),
+            seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
+            own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
+            sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None,
+        };
+        // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
+        goals::register(self, &mut m);
+        m
+    }
+    /// ServerLevel.addFreshEntity: into the entity list and its section.
+    pub fn add_mob(&mut self, mut m: Mob) -> i32 {
+        let id = m.id;
+        m.section = section_of(m.pos);
+        m.stamp = self.ents.file(id, m.section);
+        self.ents.order.push(Ent::Mob(id));
+        self.ents.mobs.push(Some(Box::new(m)));
+        self.ents.ix.insert(id, self.ents.mobs.len() - 1);
+        self.ents.ev.push(track::Ev::Spawn(id));
+        id
+    }
+    /// The mob's section follows its position (Entity.setPos -> EntityInLevelCallback.onMove): at the end of the new section.
+    fn refile(&mut self, m: &mut Mob) {
+        let s = section_of(m.pos);
+        if s != m.section { self.ents.unfile(m.id, m.section); m.section = s; m.stamp = self.ents.file(m.id, s); }
+    }
+    /// DifficultyInstance for a position: (effective difficulty, special multiplier). The chunk's inhabited time is taken as 0.
+    pub fn local_difficulty(&self) -> (f32, f32) {
+        let d = self.difficulty as f32;
+        if self.difficulty == 0 { return (0.0, 0.0); }
+        let hard = self.difficulty == 3;
+        let mut g = 0.75f32;
+        let h = (((self.day as f32) + -72000.0) / 1440000.0).clamp(0.0, 1.0) * 0.25;
+        g += h;
+        let mut i = 0.0f32;
+        i += (0.0f32 / 3600000.0).clamp(0.0, 1.0) * if hard { 1.0 } else { 0.75 };
+        const MOON: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
+        let moon = MOON[((self.day / 24000).rem_euclid(8)) as usize];
+        i += (moon * 0.25).clamp(0.0, h);
+        if self.difficulty == 1 { i *= 0.5; }
+        g += i;
+        let eff = d * g;
+        let special = if eff < 2.0 { 0.0 } else if eff > 4.0 { 1.0 } else { (eff - 2.0) / 2.0 };
+        (eff, special)
+    }
+    /// Mob.finalizeSpawn and the type's own (Zombie, AbstractSkeleton, Sheep, Chicken, AgeableMob): the level's random draws in vanilla's
+    /// order. `group` carries SpawnGroupData between the mobs of one pack (Zombie: baby; AgeableMob: the group count).
+    pub fn finalize_spawn(&mut self, m: &mut Mob, reason: &str, group: &mut Option<spawn::Group>) {
+        let (_, special) = self.local_difficulty();
+        // Sheep and AgeableMob roll before Mob.finalizeSpawn (they call super last)
+        match m.kind {
+            Kind::Sheep => {
+                let i = self.s.rt.random.next_int_b(100);
+                m.own.color = if i < 5 { 15 } else if i < 10 { 7 } else if i < 15 { 8 } else if i < 18 { 12 } else if self.s.rt.random.next_int_b(500) == 0 { 6 } else { 0 };
+                self.ageable_spawn(m, group);
+            }
+            Kind::Cow | Kind::Pig | Kind::Chicken => self.ageable_spawn(m, group),
+            _ => {}
+        }
+        let r = &mut self.s.rt.random;
+        if !m.a.follow.has("random_spawn_bonus") { let v = r.triangle(0.0, 0.11485000000000001); m.a.follow.set("random_spawn_bonus", Op::MulBase, v); }
+        m.left_handed = r.next_float() < 0.05;
+        if m.left_handed { m.dirty.mob_flags = true; }
+        match m.kind {
+            Kind::Zombie => {
+                m.can_pick_up = self.s.rt.random.next_float() < 0.55 * special;
+                if group.is_none() { let b = self.s.rt.random.next_float() < 0.05; *group = Some(spawn::Group::Zombie { baby: b, jockey: true }); }
+                if let Some(spawn::Group::Zombie { baby, jockey }) = *group {
+                    if baby {
+                        self.set_baby(m, true);
+                        if jockey {
+                            // chicken jockeys: the draws (no chicken is mounted: riding is not modelled)
+                            if (self.s.rt.random.next_float() as f64) < 0.05 {} else if (self.s.rt.random.next_float() as f64) < 0.05 {}
+                        }
+                    }
+                    let bd = self.s.rt.random.next_float() < special * 0.1;
+                    m.own.break_doors = bd;
+                    self.populate_equipment(m, special);
+                    self.enchant_equipment(m, special);
+                }
+                // Halloween pumpkins are not modelled (the date is not read)
+                self.zombie_attributes(m, special);
+            }
+            Kind::Skeleton => {
+                self.populate_equipment(m, special);
+                m.equip[0] = Some(Item::new("bow", 1)); m.dirty.equip = true;
+                goals::reassess_weapon(self, m);
+                self.enchant_equipment(m, special);
+                goals::reassess_weapon(self, m);
+                m.can_pick_up = self.s.rt.random.next_float() < 0.55 * special;
+            }
+            Kind::Spider => {
+                // Spider.finalizeSpawn: a skeleton jockey 1 in 100 (the skeleton's own rolls are made; riding is not modelled), the hard effect roll
+                if self.s.rt.random.next_int_b(100) == 0 { let mut sk = self.new_mob(Kind::Skeleton, m.pos, m.yaw); let mut g = None; self.finalize_spawn(&mut sk, reason, &mut g); }
+                if group.is_none() {
+                    *group = Some(spawn::Group::Spider);
+                    if self.difficulty == 3 && self.s.rt.random.next_float() < 0.1 * special { let _ = self.s.rt.random.next_int_b(5); }
+                }
+            }
+            _ => {}
+        }
+        let _ = reason;
+    }
+    /// AgeableMob.finalizeSpawn: the pack's group data, a baby when the group already has some and the 0.05 roll says so.
+    fn ageable_spawn(&mut self, m: &mut Mob, group: &mut Option<spawn::Group>) {
+        if group.is_none() { *group = Some(spawn::Group::Ageable { count: 0, baby_chance: 0.05, should_spawn_baby: true }); }
+        if let Some(spawn::Group::Ageable { count, baby_chance, should_spawn_baby }) = group {
+            if *should_spawn_baby && *count > 0 && self.s.rt.random.next_float() <= *baby_chance { m.own.age = -24000; m.baby = true; m.dirty.own = true; }
+            *count += 1;
+        }
+    }
+    pub fn set_baby(&mut self, m: &mut Mob, b: bool) {
+        m.baby = b; m.dirty.own = true;
+        m.a.speed.remove("baby");
+        if b && m.kind == Kind::Zombie { m.a.speed.set("baby", Op::MulBase, 0.5); }
+        let (w, h, eye) = m.kind.dims();
+        if b && m.kind == Kind::Zombie { m.w = w * 0.5; m.h = h * 0.5; m.eye = 0.93; } else { m.w = w; m.h = h; m.eye = eye; }
+    }
+    /// Zombie.handleAttributes.
+    fn zombie_attributes(&mut self, m: &mut Mob, special: f32) {
+        m.a.reinforce.base = m.rng.next_double() * 0.1f32 as f64;
+        let v = m.rng.next_double() * 0.05f32 as f64;
+        m.a.kb_res.set("random_spawn_bonus", Op::Add, v);
+        let d = m.rng.next_double() * 1.5 * special as f64;
+        if d > 1.0 { m.a.follow.set("zombie_random_spawn_bonus", Op::MulTotal, d); }
+        if m.rng.next_float() < special * 0.05 {
+            let v = m.rng.next_double() * 0.25 + 0.5; m.a.reinforce.set("leader_zombie_bonus", Op::Add, v);
+            let v = m.rng.next_double() * 3.0 + 1.0; m.a.max_health.set("leader_zombie_bonus", Op::MulTotal, v);
+            m.own.break_doors = true;
+        }
+    }
+    /// Mob.populateDefaultEquipmentSlots (+ Zombie's weapon roll).
+    fn populate_equipment(&mut self, m: &mut Mob, special: f32) {
+        let r = &mut self.s.rt.random;
+        if r.next_float() < 0.15 * special {
+            let mut i = r.next_int_b(2);
+            let f = if self.difficulty == 3 { 0.1 } else { 0.25 };
+            for _ in 0..3 { if r.next_float() < 0.095 { i += 1; } }
+            let mut first = true;
+            // EquipmentSlot.values() order of the armour slots: feet, legs, chest, head
+            for (slot, piece) in [(2usize, "boots"), (3, "leggings"), (4, "chestplate"), (5, "helmet")] {
+                if !first && r.next_float() < f { break; }
+                first = false;
+                if m.equip[slot].is_none() {
+                    let mat = ["leather", "golden", "chainmail", "iron", "diamond"].get(i as usize).copied();
+                    if let Some(mat) = mat { m.equip[slot] = Some(Item::new(&format!("{}_{}", mat, piece), 1)); m.dirty.equip = true; }
+                }
+            }
+        }
+        if m.kind == Kind::Zombie && self.s.rt.random.next_float() < if self.difficulty == 3 { 0.05 } else { 0.01 } {
+            let i = self.s.rt.random.next_int_b(3);
+            m.equip[0] = Some(Item::new(if i == 0 { "iron_sword" } else { "iron_shovel" }, 1)); m.dirty.equip = true;
+        }
+    }
+    /// Mob.populateDefaultEquipmentEnchantments: the rolls (EnchantmentHelper.enchantItemFromProvider is not modelled: a passed roll leaves
+    /// the item plain and the provider's own draws are not made).
+    fn enchant_equipment(&mut self, m: &mut Mob, special: f32) {
+        let r = &mut self.s.rt.random;
+        if m.equip[0].is_some() { let _ = r.next_float() < 0.25 * special; }
+        for slot in [2usize, 3, 4, 5] { if m.equip[slot].is_some() { let _ = r.next_float() < 0.5 * special; } }
+    }
+
+    // ---- the entity phase ----
+    /// ServerLevel.tick's entity loop for the mob world: every entity in spawn order: checkDespawn, then tickNonPassenger (setOldPosAndRot,
+    /// tickCount + 1, tick). Then the gone ones leave the list.
+    pub fn tick_mobs(&mut self) {
+        let order = self.ents.order.clone();
+        for e in order {
+            match e {
+                Ent::Mob(id) => {
+                    let Some(&i) = self.ents.ix.get(&id) else { continue };
+                    let Some(mut m) = self.ents.mobs[i].take() else { continue };
+                    if !m.removed {
+                        if self.difficulty == 0 && m.kind.monster() { m.removed = true; }
+                        else { self.check_despawn(&mut m); }
+                        if !m.removed && self.chunk_loaded(m.pos) {
+                            m.old = m.pos; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
+                            m.tick_count += 1;
+                            self.mob_tick(&mut m);
+                        }
+                    }
+                    self.ents.mobs[i] = Some(m);
+                }
+                Ent::Arrow(id) => self.arrow_tick(id),
+                Ent::Tnt(id) => self.tnt_tick(id),
+            }
+        }
+        self.sweep_ents();
+    }
+    fn chunk_loaded(&self, p: [f64; 3]) -> bool { self.s.blk(p[0].floor() as i32, 0, p[2].floor() as i32).is_some() }
+    /// Removed entities leave the list, the index and their section (Entity.setRemoved).
+    pub fn sweep_ents(&mut self) {
+        let gone: Vec<i32> = self.ents.mobs.iter().flatten().filter(|m| m.removed).map(|m| m.id).collect();
+        if gone.is_empty() && !self.ents.arrows.iter().any(|a| a.removed) && !self.ents.tnt.iter().any(|t| t.removed) { return; }
+        for id in &gone { if let Some(m) = self.ents.get(*id) { let s = m.section; self.ents.unfile(*id, s); } self.ents.ev.push(track::Ev::Gone(*id)); }
+        for a in self.ents.arrows.iter().filter(|a| a.removed) { self.ents.ev.push(track::Ev::Gone(a.id)); }
+        for t in self.ents.tnt.iter().filter(|t| t.removed) { self.ents.ev.push(track::Ev::Gone(t.id)); }
+        self.ents.mobs.retain(|m| m.as_ref().map_or(false, |m| !m.removed));
+        self.ents.arrows.retain(|a| !a.removed);
+        self.ents.tnt.retain(|t| !t.removed);
+        self.ents.ix = self.ents.mobs.iter().enumerate().filter_map(|(i, m)| m.as_ref().map(|m| (m.id, i))).collect();
+        let (ix, arrows, tnt) = (&self.ents.ix, &self.ents.arrows, &self.ents.tnt);
+        self.ents.order.retain(|e| match e { Ent::Mob(id) => ix.contains_key(id), Ent::Arrow(id) => arrows.iter().any(|a| a.id == *id), Ent::Tnt(id) => tnt.iter().any(|t| t.id == *id) });
+    }
+    /// Mob.checkDespawn.
+    fn check_despawn(&mut self, m: &mut Mob) {
+        if m.persistent { m.no_action = 0; return; }
+        // Level.getNearestPlayer(entity, -1): the nearest non-spectator
+        let mut best: Option<f64> = None;
+        for p in &self.players { if p.gm == 3 { continue; } let d = dist2(p.pos, m.pos); if best.map_or(true, |b| d < b) { best = Some(d); } }
+        let Some(d) = best else { return };
+        let cat = m.kind.cat();
+        let far = self.remove_when_far(m);
+        let j = (cat.despawn() * cat.despawn()) as f64;
+        if d > j && far { m.removed = true; }
+        let l = (cat.no_despawn() * cat.no_despawn()) as f64;
+        // the 1 in 800 draw happens for every idle mob (removeWhenFarAway is asked after it)
+        if m.no_action > 600 && m.rng.next_int_b(800) == 0 && d > l && far { m.removed = true; }
+        else if d < l { m.no_action = 0; }
+    }
+    /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey).
+    fn remove_when_far(&self, m: &Mob) -> bool { !m.kind.animal() }
+
+    /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
+    fn mob_tick(&mut self, m: &mut Mob) {
+        // Zombie.tick: the drowned conversion clock
+        if m.kind == Kind::Zombie && m.alive() {
+            if m.own.converting { m.own.conversion -= 1; if m.own.conversion < 0 { /* convertToZombieType(DROWNED): drowned are not modelled */ m.own.converting = false; } }
+            else if m.eye_water { m.own.in_water_time += 1; if m.own.in_water_time >= 600 { m.own.conversion = 300; m.own.converting = true; m.dirty.own = true; } }
+            else { m.own.in_water_time = -1; }
+        }
+        // Creeper.tick
+        if m.kind == Kind::Creeper && m.alive() {
+            m.own.old_swell = m.own.swell;
+            if m.own.ignited { self.set_swell_dir(m, 1); }
+            let i = m.own.swell_dir;
+            m.own.swell += i;
+            if m.own.swell < 0 { m.own.swell = 0; }
+            if m.own.swell >= 30 { m.own.swell = 30; self.explode_creeper(m); }
+        }
+        if m.removed { return; }
+        self.base_tick(m);
+        // LivingEntity.tick
+        self.updating_using_item(m);
+        if !m.removed { self.ai_step(m); }
+        let (d, e) = (m.pos[0] - m.old[0], m.pos[2] - m.old[2]);
+        let _f = (d * d + e * e) as f32;
+        // tickHeadTurn: Mob's is BodyRotationControl.clientTick
+        self.body_rotation(m);
+        m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
+        // Mob.tick: updateControlFlags every 5 ticks (nobody rides: every flag stays on); Spider.tick: climbing while blocked sideways
+        if m.kind == Kind::Spider && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
+        self.refile(m);
+    }
+    /// Creeper.setSwellDir (DATA_SWELL_DIR).
+    pub fn set_swell_dir(&mut self, m: &mut Mob, d: i32) { if m.own.swell_dir != d { m.own.swell_dir = d; m.dirty.own = true; } }
+    /// BodyRotationControl.clientTick.
+    fn body_rotation(&mut self, m: &mut Mob) {
+        let (d, e) = (m.pos[0] - m.old[0], m.pos[2] - m.old[2]);
+        let max = 75.0f32;
+        if d * d + e * e > 2.5000003E-7f32 as f64 {
+            m.body = m.yaw;
+            m.head = rotate_if_necessary(m.head, m.body, max);
+            m.body_ctl = (0, m.head);
+        } else if (m.head - m.body_ctl.1).abs() > 15.0 {
+            m.body_ctl = (0, m.head);
+            m.body = rotate_if_necessary(m.body, m.head, max);
+        } else {
+            m.body_ctl.0 += 1;
+            if m.body_ctl.0 > 10 {
+                let i = m.body_ctl.0 - 10;
+                let f = (i as f32 / 10.0).clamp(0.0, 1.0);
+                let g = max * (1.0 - f);
+                m.body = rotate_if_necessary(m.body, m.head, g);
+            }
+        }
+    }
+    /// LivingEntity.updatingUsingItem: a bow being drawn counts down useItemRemaining (72000).
+    fn updating_using_item(&mut self, m: &mut Mob) {
+        if let Some(r) = m.using.as_mut() { *r -= 1; m.using_ticks += 1; if *r == 0 { m.using = None; m.dirty.living_flags = true; } }
+    }
+    /// Entity.baseTick, LivingEntity.baseTick, Mob.baseTick.
+    fn base_tick(&mut self, m: &mut Mob) {
+        // Entity.baseTick
+        self.fluids(m);
+        self.fluid_on_eyes(m);
+        if m.fire > 0 {
+            if m.kind.fire_immune() { m.fire -= 4; if m.fire < 0 { m.fire = 0; } }
+            else { if m.fire % 20 == 0 && !m.in_lava() { self.mob_hurt(m, 1.0, Src::env("on_fire")); } m.fire -= 1; }
+        }
+        if m.in_lava() { self.lava_hurt(m); m.fall *= 0.5; }
+        if m.pos[1] < (crate::tile::MINY - 64) as f64 { self.mob_hurt(m, 4.0, Src::env("out_of_world")); }
+        let lit = m.fire > 0;
+        if lit != m.dirty_fire_flag() { m.own.fire_flag = lit; m.dirty.flags = true; }
+        m.first_tick = false;
+        // LivingEntity.baseTick
+        if m.alive() {
+            if self.in_wall(m) { self.mob_hurt(m, 1.0, Src::env("in_wall")); }
+            let eye_cell = [m.pos[0].floor() as i32, m.eye_y().floor() as i32, m.pos[2].floor() as i32];
+            if m.eye_water && !self.bf(eye_cell).bubble {
+                if !m.kind.breathes_water() {
+                    m.air -= 1;
+                    if m.air == -20 {
+                        m.air = 0;
+                        for _ in 0..8 { for _ in 0..6 { m.rng.next_double(); } }
+                        self.mob_hurt(m, 2.0, Src::env("drown"));
+                    }
+                }
+            } else if m.air < 300 { m.air = (m.air + 4).min(300); }
+        }
+        if m.alive() && m.in_water && m.fire > 0 { self.extinguish(m); }
+        if m.hurt_time > 0 { m.hurt_time -= 1; }
+        if m.invul > 0 { m.invul -= 1; }
+        if m.hp <= 0.0 && !m.removed {
+            m.death_time += 1;
+            if m.death_time >= 20 { self.ents.ev.push(track::Ev::Status(m.id, 60)); m.removed = true; return; }
+        }
+        if m.hurt_by_player_time > 0 { m.hurt_by_player_time -= 1; } else { m.hurt_by_player = None; }
+        if let Some(t) = m.last_hurt_mob { if !self.liv(t).map_or(false, |l| l.alive) { m.last_hurt_mob = None; } }
+        if let Some(t) = m.hurt_by { if !self.liv(t).map_or(false, |l| l.alive) || m.tick_count - m.hurt_by_ts > 100 { m.hurt_by = None; } }
+        m.body_o = m.body; m.head_o = m.head; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
+        // Mob.baseTick: the ambient sound clock
+        if m.alive() {
+            let r = m.rng.next_int_b(1000);
+            let t = m.ambient; m.ambient += 1;
+            if r < t { m.ambient = -self.ambient_interval(m); m.voice(); }
+        }
+    }
+    fn ambient_interval(&self, m: &Mob) -> i32 { if m.kind.animal() { 120 } else { 80 } }
+    fn extinguish(&mut self, m: &mut Mob) { if m.fire > 0 { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } m.fire = 0; m.dirty.flags = true; }
+    /// Entity.lavaHurt.
+    fn lava_hurt(&mut self, m: &mut Mob) {
+        if m.kind.fire_immune() { return; }
+        if m.fire < 300 { m.fire = 300; m.dirty.flags = true; }
+        if self.mob_hurt(m, 4.0, Src::env("lava")) { let _ = m.rng.next_float(); }
+    }
+    /// Entity.isInWall: a box of width x 0.8 around the eyes against suffocating blocks' collision shapes.
+    fn in_wall(&self, m: &Mob) -> bool {
+        let f = (m.w * 0.8) as f64 / 2.0;
+        let e = [m.pos[0], m.eye_y(), m.pos[2]];
+        let b = [e[0] - f, e[1] - 5e-7, e[2] - f, e[0] + f, e[1] + 5e-7, e[2] + f];
+        for x in b[0].floor() as i32..=b[3].floor() as i32 { for y in b[1].floor() as i32..=b[4].floor() as i32 { for z in b[2].floor() as i32..=b[5].floor() as i32 {
+            let id = self.s.blk(x, y, z).unwrap_or(self.d.air);
+            let bf = self.ents.table.get(id);
+            if bf.air || !bf.suffocating { continue; }
+            if crate::fluid::coll(&self.d, id).iter().any(|s| meets(&[s[0] + x as f64, s[1] + y as f64, s[2] + z as f64, s[3] + x as f64, s[4] + y as f64, s[5] + z as f64], &b)) { return true; }
+        } } }
+        false
+    }
+    /// Entity.updateInWaterStateAndDoFluidPushing: water (0.014; entering it splashes, resets the fall, puts fire out), then lava (0.0023333).
+    fn fluids(&mut self, m: &mut Mob) {
+        let b = m.bb();
+        let (w, hw) = crate::fluid::entity_push(&mut self.s, b, &mut m.vel, false, 0.014);
+        m.fh_water = hw;
+        if w {
+            if !m.in_water && !m.first_tick { self.splash(m); }
+            m.fall = 0.0; m.in_water = true;
+            if m.fire > 0 { m.fire = 0; m.dirty.flags = true; }
+        } else { m.in_water = false; }
+        let (_, hl) = crate::fluid::entity_push(&mut self.s, m.bb(), &mut m.vel, true, 0.0023333333333333335);
+        m.fh_lava = hl;
+    }
+    /// Entity.doWaterSplashEffect's random draws (the sound's pitch, the bubbles and splashes it makes).
+    fn splash(&mut self, m: &mut Mob) {
+        let _ = m.rng.next_float(); let _ = m.rng.next_float();
+        let n = (1.0 + m.w * 20.0) as i32;
+        for _ in 0..n { for _ in 0..3 { m.rng.next_double(); } }
+        for _ in 0..n { for _ in 0..2 { m.rng.next_double(); } }
+    }
+    /// Entity.updateFluidOnEyes (water only matters to mobs here).
+    fn fluid_on_eyes(&mut self, m: &mut Mob) {
+        m.was_eye_water = m.eye_water;
+        let d = m.eye_y() - 0.11111111f32 as f64;
+        let c = [m.pos[0].floor() as i32, d.floor() as i32, m.pos[2].floor() as i32];
+        let h = crate::fluid::fluid_height(&mut self.s, c, false);
+        m.eye_water = h > 0.0 && c[1] as f64 + h > d;
+    }
+
+    /// LivingEntity.aiStep (with Monster.aiStep's swing and no-action updates, Zombie and AbstractSkeleton's sun burning, Mob.aiStep).
+    fn ai_step(&mut self, m: &mut Mob) {
+        if m.kind.monster() {
+            // Monster.aiStep: updateSwingTime, updateNoActionTime
+            if m.swinging { m.swing_time += 1; if m.swing_time >= 6 { m.swing_time = 0; m.swinging = false; } } else { m.swing_time = 0; }
+            if self.light_magic(m) > 0.5 { m.no_action += 2; }
+        }
+        if m.kind.undead() && m.alive() && self.sun_burn_tick(m) {
+            if let Some(h) = m.equip[5].as_mut() {
+                let max = self.d.max_damage(&h.id);
+                if max > 0 { let add = m.rng.next_int_b(2); h.c.damage += add as u32; if h.c.damage >= max { m.equip[5] = None; m.dirty.equip = true; } }
+            } else if m.fire < 160 { m.fire = 160; m.dirty.flags = true; }
+        }
+        if m.no_jump_delay > 0 { m.no_jump_delay -= 1; }
+        for k in 0..3 { if m.vel[k].abs() < 0.003 { m.vel[k] = 0.0; } }
+        if m.hp <= 0.0 { m.jumping = false; m.xxa = 0.0; m.zza = 0.0; }
+        else { self.server_ai_step(m); }
+        if m.jumping {
+            let g = if m.in_lava() { m.fh_lava } else { m.fh_water };
+            let bl = m.in_water && g > 0.0;
+            let h = m.fluid_jump_threshold();
+            if !bl || m.ground && !(g > h) {
+                if !m.in_lava() || m.ground && !(g > h) {
+                    if (m.ground || bl && g <= h) && m.no_jump_delay == 0 { self.jump_from_ground(m); m.no_jump_delay = 10; }
+                } else { self.jump_in_liquid(m); }
+            } else { self.jump_in_liquid(m); }
+        } else { m.no_jump_delay = 0; }
+        m.xxa *= 0.98; m.zza *= 0.98;
+        let input = [m.xxa as f64, m.yya as f64, m.zza as f64];
+        self.travel(m, input);
+        self.push_entities(m);
+        // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
+        if m.kind.animal() { self.animal_step(m); }
+        if m.kind == Kind::Chicken { self.chicken_step(m); }
+    }
+    /// AgeableMob.aiStep: a baby's age counts up to 0 and it grows; Animal.aiStep: inLove counts down.
+    fn animal_step(&mut self, m: &mut Mob) {
+        if m.alive() { if m.own.age < 0 { m.own.age += 1; if m.own.age == 0 { self.set_baby(m, false); } } else if m.own.age > 0 { m.own.age -= 1; } }
+        if m.own.age != 0 { m.own.in_love = 0; }
+        if m.own.in_love > 0 { m.own.in_love -= 1; if m.own.in_love % 10 == 0 { for _ in 0..3 { m.rng.next_gaussian(); } } }
+    }
+    /// Mob.jumpInLiquid: floating mobs +0.04, others +0.3.
+    fn jump_in_liquid(&mut self, m: &mut Mob) { m.vel[1] += if m.nav_float() { 0.04f32 as f64 } else { 0.3 }; }
+    /// LivingEntity.jumpFromGround: the jump power (JUMP_STRENGTH x the block jump factor).
+    fn jump_from_ground(&mut self, m: &mut Mob) {
+        let f = m.a.jump.value() as f32 * self.jump_factor(m);
+        if f <= 1.0E-5 { return; }
+        m.vel[1] = f as f64;
+        m.impulse = true;
+    }
+    fn jump_factor(&self, m: &Mob) -> f32 {
+        let f = self.bf(m.cell()).jump;
+        let g = self.bf(self.on_pos(m, 0.500001f32)).jump;
+        if f == 1.0 { g } else { f }
+    }
+    /// Entity.getOnPos(f): the supporting block (fences and walls keep their own cell within 0.5), else the cell under the feet.
+    pub fn on_pos(&self, m: &Mob, f: f32) -> [i32; 3] {
+        if let Some(p) = m.support {
+            if !(f > 1.0E-5) { return p; }
+            let b = self.bf(p);
+            return if (f as f64 <= 0.5 && b.fences) || b.walls || b.gate { p } else { [p[0], (m.pos[1] - f as f64).floor() as i32, p[2]] };
+        }
+        [m.pos[0].floor() as i32, (m.pos[1] - f as f64).floor() as i32, m.pos[2].floor() as i32]
+    }
+    /// Entity.getLightLevelDependentMagicValue at the eyes.
+    pub fn light_magic(&mut self, m: &Mob) -> f32 {
+        let p = [m.pos[0].floor() as i32, m.eye_y().floor() as i32, m.pos[2].floor() as i32];
+        light_magic_at(self, p)
+    }
+    /// Mob.isSunBurnTick.
+    fn sun_burn_tick(&mut self, m: &mut Mob) -> bool {
+        if !self.is_day() { return false; }
+        let f = self.light_magic(m);
+        let p = [m.pos[0].floor() as i32, m.eye_y().floor() as i32, m.pos[2].floor() as i32];
+        let wet = m.in_water || self.bf(m.cell()).bubble;
+        f > 0.5 && m.rng.next_float() * 30.0 < (f - 0.4) * 2.0 && !wet && crate::ticking::sky_light(&mut self.s, p) >= 15
+    }
+    /// Chicken.aiStep: the egg clock (a random 6000..12000 tick wait, an egg item, the next wait).
+    fn chicken_step(&mut self, m: &mut Mob) {
+        if !m.ground && m.vel[1] < 0.0 { m.vel[1] *= 0.6; }
+        // flap: oFlap / wing animations are client-side; the egg:
+        if m.alive() && !m.baby {
+            m.own.egg_time -= 1;
+            if m.own.egg_time <= 0 {
+                let _ = m.rng.next_float(); let _ = m.rng.next_float();
+                self.spawn_at(m, "egg", 1, 0.0);
+                m.own.egg_time = m.rng.next_int_b(6000) + 6000;
+            }
+        }
+    }
+    /// Mob.serverAiStep.
+    fn server_ai_step(&mut self, m: &mut Mob) {
+        m.no_action += 1;
+        m.seen.clear();
+        let i = m.tick_count + m.id;
+        if i % 2 != 0 && m.tick_count > 1 { goals::tick_running(self, m, true, false); goals::tick_running(self, m, false, false); }
+        else { goals::select(self, m, true); goals::select(self, m, false); }
+        self.nav_tick(m);
+        goals::move_control(self, m);
+        goals::look_control(self, m);
+        m.jumping = m.jump_ctl; m.jump_ctl = false;
+    }
+
+    /// LivingEntity.travel for a mob (no elytra, no riding, no effects).
+    fn travel(&mut self, m: &mut Mob, input: [f64; 3]) {
+        let d = m.a.gravity.value();
+        let bl = m.vel[1] <= 0.0;
+        if m.in_water {
+            let e = m.pos[1];
+            let f = 0.8f32;
+            let g = 0.02f32;
+            self.move_relative(m, g, input);
+            let v = m.vel; self.do_move(m, v);
+            let mut v = m.vel;
+            if m.hcoll && self.on_climbable(m) { v[1] = 0.2; }
+            m.vel = [v[0] * f as f64, v[1] * 0.8f32 as f64, v[2] * f as f64];
+            m.vel = fluid_falling(d, bl, m.vel);
+            if m.hcoll && self.is_free(m, [m.vel[0], m.vel[1] + 0.6f32 as f64 - m.pos[1] + e, m.vel[2]]) { m.vel[1] = 0.3f32 as f64; }
+        } else if m.in_lava() {
+            let e = m.pos[1];
+            self.move_relative(m, 0.02, input);
+            let v = m.vel; self.do_move(m, v);
+            if m.fh_lava <= m.fluid_jump_threshold() { m.vel = [m.vel[0] * 0.5, m.vel[1] * 0.8f32 as f64, m.vel[2] * 0.5]; m.vel = fluid_falling(d, bl, m.vel); }
+            else { m.vel = [m.vel[0] * 0.5, m.vel[1] * 0.5, m.vel[2] * 0.5]; }
+            if d != 0.0 { m.vel[1] += -d / 4.0; }
+            if m.hcoll && self.is_free(m, [m.vel[0], m.vel[1] + 0.6f32 as f64 - m.pos[1] + e, m.vel[2]]) { m.vel[1] = 0.3f32 as f64; }
+        } else {
+            let bp = self.on_pos(m, 0.500001);
+            let p = self.bf(bp).friction;
+            let f = if m.ground { p * 0.91 } else { 0.91 };
+            // handleRelativeFrictionAndCalculateMovement
+            let sp = if m.ground { m.speed * (0.21600002f32 / (p * p * p)) } else { 0.02 };
+            self.move_relative(m, sp, input);
+            if self.on_climbable(m) {
+                m.fall = 0.0;
+                let c = 0.15f32 as f64;
+                m.vel = [m.vel[0].clamp(-c, c), m.vel[1].max(-c), m.vel[2].clamp(-c, c)];
+            }
+            let v = m.vel; self.do_move(m, v);
+            let mut v = m.vel;
+            if (m.hcoll || m.jumping) && self.on_climbable(m) { v[1] = 0.2; }
+            let q = v[1] - d;
+            m.vel = [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64];
+        }
+    }
+    /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).
+    fn on_climbable(&self, m: &Mob) -> bool { self.bf(m.cell()).climbable || (m.kind == Kind::Spider && m.own.climbing) }
+    /// Entity.moveRelative / getInputVector.
+    fn move_relative(&self, m: &mut Mob, f: f32, v: [f64; 3]) {
+        let d = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        if d < 1.0E-7 { return; }
+        let v = if d > 1.0 { let l = d.sqrt(); [v[0] / l, v[1] / l, v[2] / l] } else { v };
+        let v = [v[0] * f as f64, v[1] * f as f64, v[2] * f as f64];
+        let (h, i) = (mth_sin(m.yaw * DEG), mth_cos(m.yaw * DEG));
+        m.vel = [m.vel[0] + v[0] * i as f64 - v[2] * h as f64, m.vel[1] + v[1], m.vel[2] + v[2] * i as f64 + v[0] * h as f64];
+    }
+    /// Entity.isFree: no block collision and no liquid in the box moved by `d`.
+    fn is_free(&mut self, m: &Mob, d: [f64; 3]) -> bool {
+        let b = m.bb();
+        let q = [b[0] + d[0], b[1] + d[1], b[2] + d[2], b[3] + d[0], b[4] + d[1], b[5] + d[2]];
+        if collides(&self.s, &q) { return false; }
+        for x in q[0].floor() as i32..q[3].ceil() as i32 { for y in q[1].floor() as i32..q[4].ceil() as i32 { for z in q[2].floor() as i32..q[5].ceil() as i32 { if self.bf([x, y, z]).fluid != 0 { return false; } } } }
+        true
+    }
+    /// Entity.collide: block shapes, then the step-up candidates when the move was blocked sideways on (or onto) the ground.
+    fn mob_collide(&self, m: &Mob, v: [f64; 3]) -> [f64; 3] {
+        let b = m.bb();
+        let q = [b[0] + v[0].min(0.0), b[1] + v[1].min(0.0), b[2] + v[2].min(0.0), b[3] + v[0].max(0.0), b[4] + v[1].max(0.0), b[5] + v[2].max(0.0)];
+        let shapes: Vec<[f64; 6]> = colliders(&self.s, &q).into_iter().flatten().collect();
+        let v2 = if v[0] * v[0] + v[1] * v[1] + v[2] * v[2] == 0.0 { v } else { crate::physics::collide_with_shapes(v, b, &shapes) };
+        let (bx, by, bz) = (v[0] != v2[0], v[1] != v2[1], v[2] != v2[2]);
+        let bl4 = by && v[1] < 0.0;
+        let step = m.a.step.value() as f32;
+        if step > 0.0 && (bl4 || m.ground) && (bx || bz) {
+            let b2 = if bl4 { [b[0], b[1] + v2[1], b[2], b[3], b[4] + v2[1], b[5]] } else { b };
+            let mut b3 = [b2[0] + v[0].min(0.0), b2[1], b2[2] + v[2].min(0.0), b2[3] + v[0].max(0.0), b2[4] + step as f64, b2[5] + v[2].max(0.0)];
+            if !bl4 { b3[1] -= 1.0E-5f32 as f64; }
+            let cells = colliders(&self.s, &b3);
+            let flat: Vec<[f64; 6]> = cells.iter().flatten().copied().collect();
+            let fy = v2[1] as f32;
+            let mut hs: Vec<f32> = vec![];
+            for c in &cells {
+                let mut ys: Vec<f64> = c.iter().flat_map(|s| [s[1], s[4]]).collect();
+                ys.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); ys.dedup();
+                for d in ys { let h = (d - b2[1]) as f32; if h < 0.0 || h == fy { continue; } if h > step { break; } if !hs.contains(&h) { hs.push(h); } }
+            }
+            hs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            for g in hs {
+                let v3 = crate::physics::collide_with_shapes([v[0], g as f64, v[2]], b2, &flat);
+                if v3[0] * v3[0] + v3[2] * v3[2] > v2[0] * v2[0] + v2[2] * v2[2] { let d = b[1] - b2[1]; return [v3[0], v3[1] - d, v3[2]]; }
+            }
+        }
+        v2
+    }
+    /// Entity.move(SELF, v) for a mob.
+    pub fn do_move(&mut self, m: &mut Mob, mut v: [f64; 3]) {
+        let was_fire = m.on_fire();
+        if m.stuck[0] * m.stuck[0] + m.stuck[1] * m.stuck[1] + m.stuck[2] * m.stuck[2] > 1.0E-7 {
+            v = [v[0] * m.stuck[0], v[1] * m.stuck[1], v[2] * m.stuck[2]]; m.stuck = [0.0; 3]; m.vel = [0.0; 3];
+        }
+        let v2 = self.mob_collide(m, v);
+        let d = v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2];
+        if d > 1.0E-7 { m.pos = [m.pos[0] + v2[0], m.pos[1] + v2[1], m.pos[2] + v2[2]]; }
+        let equal = |a: f64, b: f64| (b - a).abs() < 1.0E-5f32 as f64;
+        let (hx, hz) = (!equal(v[0], v2[0]), !equal(v[2], v2[2]));
+        m.hcoll = hx || hz;
+        m.vcoll = v[1] != v2[1];
+        let below = m.vcoll && v[1] < 0.0;
+        // setOnGroundWithMovement -> checkSupportingBlock
+        m.ground = below;
+        if below {
+            let b = m.bb();
+            let q = [b[0], b[1] - 1.0E-6, b[2], b[3], b[1], b[5]];
+            let mut sup = self.supporting(m, &q);
+            if sup.is_none() && !m.ground_no_blocks { sup = self.supporting(m, &[q[0] - v2[0], q[1], q[2] - v2[2], q[3] - v2[0], q[4], q[5] - v2[2]]); m.support = sup; }
+            else if sup.is_some() || m.ground_no_blocks { m.support = sup; }
+            m.ground_no_blocks = sup.is_none();
+        } else { m.ground_no_blocks = false; m.support = None; }
+        let bp = self.on_pos(m, 0.2);
+        let st = self.s.blk(bp[0], bp[1], bp[2]).unwrap_or(self.d.air);
+        // LivingEntity.checkFallDamage: out of water the water push runs again
+        if !m.in_water {
+            let (w, hw) = crate::fluid::entity_push(&mut self.s, m.bb(), &mut m.vel, false, 0.014);
+            if w { if !m.in_water && !m.first_tick { self.splash(m); } m.fall = 0.0; m.in_water = true; m.fh_water = hw; if m.fire > 0 { m.fire = 0; m.dirty.flags = true; } } else { m.in_water = false; }
+        }
+        if m.ground {
+            if m.fall > 0.0 { self.fall_on(m, st, bp); }
+            m.fall = 0.0;
+        } else if v2[1] < 0.0 { m.fall -= v2[1] as f32; }
+        if m.removed { return; }
+        if m.hcoll { if hx { m.vel[0] = 0.0; } if hz { m.vel[2] = 0.0; } }
+        if v[1] != v2[1] { self.after_fall_on(m, st); }
+        if m.ground { self.step_on(m, st, bp); }
+        // movement emission: the step clock (its swim sound draws two floats)
+        let mv = v2;
+        let op = self.on_pos(m, 1.0E-5);
+        let ost = self.bf(op);
+        m.walk_dist += ((mv[0] * mv[0] + mv[2] * mv[2]).sqrt() as f32) * 0.6;
+        let climb = ost.climbable || ost.powder;
+        let fy = if climb { mv[1] } else { 0.0 };
+        m.move_dist += ((mv[0] * mv[0] + fy * fy + mv[2] * mv[2]).sqrt() as f32) * 0.6;
+        if m.move_dist > m.next_step && !ost.air {
+            let legacy = self.bf(bp);
+            let stepped = (!legacy.air && (m.ground || legacy.climbable)) || (op != bp && !ost.air && (m.ground || climb));
+            if stepped { m.next_step = (m.move_dist as i32 + 1) as f32; }
+            else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; let _ = m.rng.next_float(); let _ = m.rng.next_float(); }
+        }
+        self.inside_blocks(m);
+        // the speed factor (soul sand, honey)
+        let h = self.speed_factor(m) as f64;
+        m.vel = [m.vel[0] * h, m.vel[1], m.vel[2] * h];
+        let b = m.bb();
+        let q = [b[0] + 1e-6, b[1] + 1e-6, b[2] + 1e-6, b[3] - 1e-6, b[4] - 1e-6, b[5] - 1e-6];
+        let mut burning = false;
+        for x in q[0].floor() as i32..=q[3].floor() as i32 { for y in q[1].floor() as i32..=q[4].floor() as i32 { for z in q[2].floor() as i32..=q[5].floor() as i32 {
+            let n = self.s.name(x, y, z); if matches!(n, "fire" | "soul_fire" | "lava") { burning = true; }
+        } } }
+        if !burning { if m.fire <= 0 { m.fire = -1; } if was_fire && m.in_water { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } }
+        if m.on_fire() && m.in_water { m.fire = -1; m.dirty.flags = true; }
+    }
+    /// Level.findSupportingBlock: of the cells whose collision meets the box, the closest to the entity (distToCenterSqr), first wins ties.
+    fn supporting(&self, m: &Mob, q: &[f64; 6]) -> Option<[i32; 3]> {
+        let mut best: Option<([i32; 3], f64)> = None;
+        for x in (q[0] - 1e-7).floor() as i32 - 1..=(q[3] + 1e-7).floor() as i32 + 1 { for y in (q[1] - 1e-7).floor() as i32 - 1..=(q[4] + 1e-7).floor() as i32 + 1 { for z in (q[2] - 1e-7).floor() as i32 - 1..=(q[5] + 1e-7).floor() as i32 + 1 {
+            let id = self.s.blk(x, y, z).unwrap_or(self.d.unknown);
+            if !crate::fluid::coll(&self.d, id).iter().any(|s| meets(&[s[0] + x as f64, s[1] + y as f64, s[2] + z as f64, s[3] + x as f64, s[4] + y as f64, s[5] + z as f64], q)) { continue; }
+            let d = dist2([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5], m.pos);
+            if best.map_or(true, |b| d < b.1 || d == b.1 && cmp_pos([x, y, z], b.0)) { best = Some(([x, y, z], d)); }
+        } } }
+        best.map(|b| b.0)
+    }
+    fn speed_factor(&self, m: &Mob) -> f32 {
+        let here = self.bf(m.cell());
+        let n = self.s.name(m.cell()[0], m.cell()[1], m.cell()[2]);
+        if n == "water" || n == "bubble_column" { return here.speed; }
+        if here.speed == 1.0 { self.bf(self.on_pos(m, 0.500001)).speed } else { here.speed }
+    }
+    /// Block.fallOn: the default fall damage (hay bales 0.2, beds 0.5, slime blocks none unless sneaking), farmland trampled.
+    fn fall_on(&mut self, m: &mut Mob, st: u16, bp: [i32; 3]) {
+        let n = self.d.block(st).name.clone();
+        let f = m.fall;
+        let mult = match n.as_str() { "hay_block" => 0.2, "slime_block" => 0.0, _ if n.ends_with("_bed") => 0.5, _ => 1.0 };
+        if n == "farmland" && self.rule("mobGriefing") && self.s.rt.random.next_float() < f - 0.5 && m.w * m.w * m.h > 0.512 {
+            let dirt = self.d.bid("dirt");
+            crate::redstone::level_set(&mut self.s, bp, dirt, 3);
+        }
+        if mult > 0.0 { self.cause_fall_damage(m, f, mult); }
+    }
+    /// LivingEntity.causeFallDamage (Creeper adds to its swell).
+    fn cause_fall_damage(&mut self, m: &mut Mob, f: f32, g: f32) {
+        if m.kind.fall_immune() { return; }
+        let h = m.a.safe_fall.value() as f32;
+        let i = (((f - h) * g) as f64 * m.a.fall_mult.value()).ceil() as i32;
+        if i > 0 { self.mob_hurt(m, i as f32, Src::env("fall")); }
+        if m.kind == Kind::Creeper { m.own.swell += (f * 1.5) as i32; if m.own.swell > 25 { m.own.swell = 25; } }
+    }
+    /// Block.updateEntityAfterFallOn: stop falling; slime bounces (living: -vy), beds bounce (x 0.66).
+    fn after_fall_on(&mut self, m: &mut Mob, st: u16) {
+        let n = self.d.block(st).name.as_str();
+        if n == "slime_block" && m.vel[1] < 0.0 { m.vel[1] = -m.vel[1]; }
+        else if n.ends_with("_bed") && m.vel[1] < 0.0 { m.vel[1] = -m.vel[1] * 0.66f32 as f64; }
+        else { m.vel[1] = 0.0; }
+    }
+    /// Block.stepOn: magma burns (hot_floor), slime slows.
+    fn step_on(&mut self, m: &mut Mob, st: u16, _bp: [i32; 3]) {
+        match self.d.block(st).name.as_str() {
+            "magma_block" => if !m.kind.fire_immune() { self.mob_hurt(m, 1.0, Src::env("hot_floor")); },
+            "slime_block" => { let d = m.vel[1].abs(); if d < 0.1 { let e = 0.4 + d * 0.2; m.vel = [m.vel[0] * e, m.vel[1], m.vel[2] * e]; } }
+            _ => {}
+        }
+    }
+    /// Entity.checkInsideBlocks: cobwebs, berry bushes, powder snow slow; cactus, fire and campfires hurt.
+    fn inside_blocks(&mut self, m: &mut Mob) {
+        let b = m.bb();
+        let lo = [(b[0] + 1e-7).floor() as i32, (b[1] + 1e-7).floor() as i32, (b[2] + 1e-7).floor() as i32];
+        let hi = [(b[3] - 1e-7).floor() as i32, (b[4] - 1e-7).floor() as i32, (b[5] - 1e-7).floor() as i32];
+        for x in lo[0]..=hi[0] { for y in lo[1]..=hi[1] { for z in lo[2]..=hi[2] {
+            if !m.alive() { return; }
+            let n = self.s.name(x, y, z).to_string();
+            match n.as_str() {
+                "cobweb" => if m.kind != Kind::Spider { m.fall = 0.0; m.stuck = [0.25, 0.05f32 as f64, 0.25]; },
+                "sweet_berry_bush" => { m.stuck = [0.8f32 as f64, 0.75, 0.8f32 as f64]; }
+                "powder_snow" => { m.stuck = [0.9f32 as f64, 1.5, 0.9f32 as f64]; }
+                "cactus" => { self.mob_hurt(m, 1.0, Src::env("cactus")); }
+                "fire" | "soul_fire" => { if !m.kind.fire_immune() { if m.fire < 0 { m.fire += 1; } else if m.fire == 0 { m.fire = 160; m.dirty.flags = true; } } self.mob_hurt(m, if n == "fire" { 1.0 } else { 2.0 }, Src::env("in_fire")); }
+                _ => {}
+            }
+        } } }
+    }
+    /// LivingEntity.pushEntities: the pushable entities meeting the box (cramming after 24), each pushed and pushing.
+    fn push_entities(&mut self, m: &mut Mob) {
+        let list: Vec<Liv> = self.entities_in(m.bb(), Some(m.id)).into_iter().filter(|l| l.alive && !l.spectator).collect();
+        if list.is_empty() { return; }
+        let i = 24;
+        if list.len() > i - 1 && m.rng.next_int_b(4) == 0 && list.len() > i - 1 { self.mob_hurt(m, 6.0, Src::env("cramming")); }
+        for l in list {
+            // entity2.push(mob): both move apart by 0.05 x (1 / sqrt(absMax)) along the larger axis distance
+            let (mut d, mut e) = (m.pos[0] - l.pos[0], m.pos[2] - l.pos[2]);
+            let mut f = d.abs().max(e.abs());
+            if f >= 0.01f32 as f64 {
+                f = f.sqrt(); d /= f; e /= f;
+                let g = (1.0 / f).min(1.0);
+                d *= g; e *= g; d *= 0.05f32 as f64; e *= 0.05f32 as f64;
+                if l.player.is_none() { let climb = self.ents.get(l.id).map_or(true, |o| self.bf_climb(o)); if let Some(o) = self.ents.get_mut(l.id) { if !climb { o.vel[0] -= d; o.vel[2] -= e; o.impulse = true; } } }
+                if !self.on_climbable(m) { m.vel[0] += d; m.vel[2] += e; m.impulse = true; }
+            }
+        }
+    }
+    fn bf_climb(&self, o: &Mob) -> bool { self.ents.table.get(self.s.blk(o.cell()[0], o.cell()[1], o.cell()[2]).unwrap_or(self.d.air)).climbable }
+
+    // ---- damage ----
+    /// LivingEntity.hurt for a mob (with Mob.playHurtSound, Zombie's reinforcement roll on hard): whether it counted.
+    pub fn mob_hurt(&mut self, m: &mut Mob, mut f: f32, src: Src) -> bool {
+        if m.removed || m.hp <= 0.0 { return false; }
+        if src.is_fire() && m.kind.fire_immune() { return false; }
+        m.no_action = 0;
+        if src.is_fire() && false { return false; }
+        if matches!(src.ty, "falling_block" | "falling_anvil" | "falling_stalactite") && m.equip[5].is_some() { f *= 0.75; }
+        let first;
+        if m.invul as f32 > 10.0 && src.ty != "mace_smash" {
+            if f <= m.last_hurt { return false; }
+            self.actually_hurt(m, &src, f - m.last_hurt);
+            m.last_hurt = f; first = false;
+        } else {
+            m.last_hurt = f; m.invul = 20;
+            self.actually_hurt(m, &src, f);
+            m.hurt_time = 10; first = true;
+        }
+        if let Some(a) = src.attacker {
+            if let Some(l) = self.liv(a) {
+                m.hurt_by = Some(a); m.hurt_by_ts = m.tick_count;
+                if l.player.is_some() { m.hurt_by_player_time = 100; m.hurt_by_player = Some(a); }
+            }
+        }
+        if first {
+            self.ents.ev.push(track::Ev::Damage(m.id, src.ty, src.attacker, src.direct, src.pos));
+            if !src.no_impact() { m.hurt_marked = true; }
+            if !src.no_knockback() {
+                let (mut d, mut e) = (0.0, 0.0);
+                if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
+                else if let Some(p) = src.pos { d = p[0] - m.pos[0]; e = p[2] - m.pos[2]; }
+                knockback(m, 0.4, d, e);
+            }
+        }
+        if m.hp <= 0.0 {
+            if first { m.voice(); }
+            self.mob_die(m, src);
+        } else if first { m.ambient = -self.ambient_interval(m); m.voice(); }
+        m.last_damage = Some(src.ty); m.last_damage_stamp = self.game_time();
+        // Zombie.hurt: reinforcements on hard
+        if m.kind == Kind::Zombie && self.difficulty == 3 {
+            let t = m.target.or(src.attacker);
+            if t.is_some() && (m.rng.next_float() as f64) < m.a.reinforce.value() && self.rule("doMobSpawning") { self.zombie_reinforcements(m, t); }
+        }
+        true
+    }
+    /// Zombie.hurt's reinforcement search: 50 tries at 7..40 blocks along each axis.
+    fn zombie_reinforcements(&mut self, m: &mut Mob, target: Option<i32>) {
+        let (i, j, k) = (m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32);
+        let mut z = self.new_mob(Kind::Zombie, [0.0; 3], 0.0);
+        for _ in 0..50 {
+            let mut c = [0; 3];
+            for (n, base) in [i, j, k].iter().enumerate() {
+                let a = crate::jrand::mth_next_int(&mut m.rng, 7, 40); let b = crate::jrand::mth_next_int(&mut m.rng, -1, 1);
+                c[n] = base + a * b;
+            }
+            if spawn::placement_ok(self, Kind::Zombie, c) && spawn::spawn_rules(self, Kind::Zombie, c, "reinforcement") {
+                z.pos = [c[0] as f64, c[1] as f64, c[2] as f64];
+                let near = self.players.iter().any(|p| p.gm != 3 && !p.dead && dist2(p.pos, z.pos) < 49.0);
+                if !near && !collides(&self.s, &z.bb()) && !self.box_liquid(&z.bb()) {
+                    z.target = target;
+                    let mut g = None;
+                    self.finalize_spawn(&mut z, "reinforcement", &mut g);
+                    self.add_mob(z);
+                    let d = m.a.reinforce.get("reinforcement_caller_charge").unwrap_or(0.0);
+                    m.a.reinforce.set("reinforcement_caller_charge", Op::Add, d - 0.05);
+                    if let Some(id) = self.ents.order.last().and_then(|e| if let Ent::Mob(i) = e { Some(*i) } else { None }) {
+                        if let Some(n) = self.ents.get_mut(id) { n.a.reinforce.set("reinforcement_callee_charge", Op::Add, -0.05f32 as f64); }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    pub fn box_liquid(&self, b: &[f64; 6]) -> bool {
+        for x in b[0].floor() as i32..b[3].ceil() as i32 { for y in b[1].floor() as i32..b[4].ceil() as i32 { for z in b[2].floor() as i32..b[5].ceil() as i32 { if self.bf([x, y, z]).fluid != 0 { return true; } } } }
+        false
+    }
+    /// LivingEntity.actuallyHurt: armour (CombatRules.getDamageAfterAbsorb; the armour items take damage), then the health.
+    fn actually_hurt(&mut self, m: &mut Mob, src: &Src, mut f: f32) {
+        if !src.bypasses_armor() {
+            for s in 2..6 { if let Some(it) = m.equip[s].as_mut() { if armor_of(&it.id).0 > 0.0 { it.c.damage += (f / 4.0).max(1.0) as u32; } } }
+            let armor = m.armor_value() as f32;
+            let tough = (m.a.toughness.value() + m.equip[2..6].iter().flatten().map(|i| armor_of(&i.id).1).sum::<f64>()) as f32;
+            f = damage_after_absorb(f, armor, tough);
+        }
+        if f != 0.0 { let h = m.hp - f; m.set_hp(h); }
+    }
+    /// LivingEntity.die: loot (when the last hit was a player's within 100 ticks: lastHurtByPlayerTime), equipment, experience; the death event.
+    pub fn mob_die(&mut self, m: &mut Mob, src: Src) {
+        if m.removed || m.dead { return; }
+        m.dead = true;
+        // dropAllDeathLoot: the table, then Mob.dropCustomDeathLoot (the equipment), when loot is on (Monster: always; Animal: not a baby)
+        if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); }
+        self.ents.ev.push(track::Ev::Status(m.id, 3));
+    }
+    /// Mob.dropCustomDeathLoot: each equipment slot with its drop chance (0.085 by default; looting not modelled).
+    fn drop_equipment(&mut self, m: &mut Mob, src: &Src) {
+        let player = m.hurt_by_player_time > 0;
+        for s in [0usize, 1, 2, 3, 4, 5] {
+            let Some(it) = m.equip[s].clone() else { continue };
+            let f = m.drop_chance[s];
+            let bl = f > 1.0;
+            if f == 0.0 { continue; }
+            if (player || bl) && m.rng.next_float() < f {
+                let mut it = it;
+                if !bl && self.d.max_damage(&it.id) > 0 {
+                    // setDamageValue(max - nextInt(1 + nextInt(max(max - 3, 1))))
+                    let max = self.d.max_damage(&it.id) as i32;
+                    let inner = m.rng.next_int_b((max - 3).max(1));
+                    it.c.damage = (max - m.rng.next_int_b(1 + inner)) as u32;
+                }
+                self.spawn_at_item(m, it, 0.0);
+                m.equip[s] = None;
+            }
+        }
+        let _ = src;
+    }
+    /// LivingEntity.dropFromLootTable through the type's loot table (loot.rs).
+    fn drop_loot(&mut self, m: &mut Mob, src: &Src) {
+        let ctx = loot::Ctx { killed_by_player: m.hurt_by_player_time > 0, on_fire: m.on_fire(), looting: 0, attacker_skeleton: src.attacker.and_then(|a| self.ents.get(a)).map_or(false, |a| a.kind == Kind::Skeleton) };
+        let name = if m.kind == Kind::Sheep && !m.own.sheared { format!("sheep/{}", spawn::COLORS[m.own.color as usize % 16]) } else { m.kind.name().to_string() };
+        let stacks = loot::roll(&self.ents.data, m.kind.name(), &ctx, &mut self.s.rt.random);
+        for (id, n) in stacks { self.spawn_at(m, &id, n, 0.0); }
+        if m.kind == Kind::Sheep && !m.own.sheared { let _ = name; let w = format!("{}_wool", spawn::COLORS[m.own.color as usize % 16]); self.spawn_at(m, &w, 1, 0.0); }
+    }
+    /// Entity.spawnAtLocation: an item entity at the feet (+ y offset) with ItemEntity's level-random motion and the default pickup delay.
+    pub fn spawn_at(&mut self, m: &Mob, item: &str, n: u32, dy: f64) { self.spawn_at_item(m, Item::new(item, n), dy); }
+    pub fn spawn_at_item(&mut self, m: &Mob, it: Item, dy: f64) {
+        if it.n == 0 { return; }
+        let r = &mut self.s.rt.random;
+        let vel = [r.next_double() * 0.2 - 0.1, 0.2, r.next_double() * 0.2 - 0.1];
+        let id = crate::fluid::spawn(&mut self.s, &it.id, it.n, [m.pos[0], m.pos[1] + dy, m.pos[2]], vel, 10);
+        self.ent_items.insert(id, it);
+    }
+
+    // ---- players as targets ----
+    /// ServerPlayer.hurt -> Player.hurt (difficulty scaling) -> LivingEntity.hurt (the cooldown in `take_damage`, armour, absorption,
+    /// knockback with the velocity sent to the player, the hurt animation for everyone). Whether it counted.
+    pub fn player_hurt(&mut self, pi: usize, mut f: f32, src: Src) -> bool {
+        let p = &self.players[pi];
+        if p.dead || p.gm == 3 || (p.gm == 1 && !src.bypasses_invulnerability()) { return false; }
+        // DamageSource.scalesWithDifficulty: WHEN_CAUSED_BY_LIVING_NON_PLAYER (the attacker is a mob) or ALWAYS (explosions)
+        let scales = src.is_explosion() || src.attacker.map_or(false, |a| self.ents.get(a).is_some());
+        if scales { f = match self.difficulty { 0 => 0.0, 1 => (f / 2.0 + 1.0).min(f), 3 => f * 3.0 / 2.0, _ => f }; }
+        if f == 0.0 { return false; }
+        let before = self.players[pi].invulnerable_time;
+        let Some(mut dmg) = self.players[pi].take_damage(f, src.ty) else { return false };
+        let first = before as f32 <= 10.0;
+        if !src.bypasses_armor() {
+            let mut armor = 0.0; let mut tough = 0.0;
+            for s in 5..9 {
+                if let Some(it) = self.players[pi].inv[s].as_mut() {
+                    let a = armor_of(&it.id);
+                    armor += a.0; tough += a.1;
+                    if a.0 > 0.0 { it.c.damage += (f / 4.0).max(1.0) as u32; }
+                }
+            }
+            dmg = damage_after_absorb(dmg, armor as f32, tough as f32);
+        }
+        let p = &mut self.players[pi];
+        p.hp = (p.hp as f32 - dmg).max(0.0) as f64;
+        self.exhaust(pi, src.exhaustion());
+        if first {
+            let eid = self.players[pi].eid;
+            self.ents.ev.push(track::Ev::Damage(eid, src.ty, src.attacker, src.direct, src.pos));
+            if !src.no_knockback() {
+                let (mut d, mut e) = (0.0, 0.0);
+                if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
+                else if let Some(q) = src.pos { d = q[0] - self.players[pi].pos[0]; e = q[2] - self.players[pi].pos[2]; }
+                self.player_knockback(pi, 0.4, d, e);
+            }
+        }
+        if self.players[pi].hp <= 0.0 { self.die(pi); }
+        true
+    }
+    /// LivingEntity.knockback on a player: the server's motion of the player (taken as still) and ServerEntity's hurtMarked velocity packet
+    /// to the player and its watchers.
+    pub fn player_knockback(&mut self, pi: usize, d: f64, x: f64, z: f64) {
+        let d = d * (1.0 - self.players[pi].inv[5..9].iter().flatten().map(|i| armor_of(&i.id).2).sum::<f64>().min(1.0));
+        if d <= 0.0 { return; }
+        let (mut x, mut z) = (x, z);
+        while x * x + z * z < 1.0E-5f32 as f64 { x = (rand_f() - rand_f()) * 0.01; z = (rand_f() - rand_f()) * 0.01; }
+        let l = (x * x + z * z).sqrt();
+        let (vx, vz) = (x / l * d, z / l * d);
+        let ground = self.players[pi].ground;
+        let v = [-vx, if ground { 0.4f64.min(d) } else { 0.0 }, -vz];
+        let eid = self.players[pi].eid;
+        self.ents.ev.push(track::Ev::Velocity(eid, v));
+    }
+}
+
+/// Math.random for knockback's degenerate direction.
+fn rand_f() -> f64 { use std::cell::Cell; thread_local!(static R: Cell<u64> = Cell::new(0x853C49E6748FEA9B)); R.with(|r| { let mut x = r.get(); x ^= x << 13; x ^= x >> 7; x ^= x << 17; r.set(x); (x >> 11) as f64 / (1u64 << 53) as f64 }) }
+/// CombatRules.getDamageAfterAbsorb (no weapon armour-effectiveness enchantments).
+pub fn damage_after_absorb(f: f32, armor: f32, tough: f32) -> f32 {
+    let i = 2.0 + tough / 4.0;
+    let j = (armor - f / i).clamp(armor * 0.2, 20.0);
+    let k = j / 25.0;
+    f * (1.0 - k)
+}
+/// LivingEntity.knockback on a mob.
+pub fn knockback(m: &mut Mob, d: f64, mut e: f64, mut f: f64) {
+    let d = d * (1.0 - m.a.kb_res.value());
+    if d <= 0.0 { return; }
+    m.impulse = true;
+    while e * e + f * f < 1.0E-5f32 as f64 { e = (rand_f() - rand_f()) * 0.01; f = (rand_f() - rand_f()) * 0.01; }
+    let l = (e * e + f * f).sqrt();
+    let (x, z) = (e / l * d, f / l * d);
+    let v = m.vel;
+    m.vel = [v[0] / 2.0 - x, if m.ground { 0.4f64.min(v[1] / 2.0 + d) } else { v[1] }, v[2] / 2.0 - z];
+}
+/// LivingEntity.getFluidFallingAdjustedMovement for a non-sprinting mob.
+fn fluid_falling(d: f64, bl: bool, v: [f64; 3]) -> [f64; 3] {
+    if d == 0.0 { return v; }
+    let e = if bl && (v[1] - 0.005).abs() >= 0.003 && (v[1] - d / 16.0).abs() < 0.003 { -0.003 } else { v[1] - d / 16.0 };
+    [v[0], e, v[2]]
+}
+/// LivingEntity.tick's range checks: the old angle within 180 of the new.
+fn norm_o(v: f32, mut o: f32) -> f32 { while v - o < -180.0 { o -= 360.0; } while v - o >= 180.0 { o += 360.0; } o }
+/// Vec3i.compareTo order for supporting-block ties (y, then z, then x).
+fn cmp_pos(a: [i32; 3], b: [i32; 3]) -> bool { (a[1], a[2], a[0]) < (b[1], b[2], b[0]) }
+/// LevelReader.getLightLevelDependentMagicValue at a cell (ambient light 0 in the overworld).
+pub fn light_magic_at(srv: &mut Server, p: [i32; 3]) -> f32 {
+    if srv.s.blk(p[0], p[1], p[2]).is_none() { return 0.0; }
+    srv.s.rt.day = srv.day;
+    let f = crate::ticking::local_brightness(&mut srv.s, p) as f32 / 15.0;
+    f / (4.0 - 3.0 * f)
+}
+impl Mob { fn dirty_fire_flag(&self) -> bool { self.own.fire_flag } }
+
+/// Player.getAttackStrengthScale's delay: 20 / ATTACK_SPEED of the held item (base 4 plus the item's modifier).
+fn attack_speed(id: &str) -> f64 {
+    4.0 + match id {
+        _ if id.ends_with("_sword") => -2.4,
+        "wooden_axe" | "stone_axe" => -3.2, "iron_axe" => -3.1, "golden_axe" | "diamond_axe" | "netherite_axe" => -3.0,
+        _ if id.ends_with("_pickaxe") => -2.8, _ if id.ends_with("_shovel") => -3.0,
+        "wooden_hoe" | "golden_hoe" => -3.0, "stone_hoe" => -2.0, "iron_hoe" => -1.0, "diamond_hoe" | "netherite_hoe" => 0.0,
+        "trident" => -2.9, "mace" => -3.4, _ => 0.0,
+    }
+}
+impl Server {
+    /// The TNT the level lit this step (fire, redstone): TntBlock.explode primes it.
+    pub fn lit_tnt(&mut self) { for p in std::mem::take(&mut self.s.rt.tnt_lit) { self.tnt_lit(p); } }
+    /// Player.attack on a mob (ServerGamePacketListenerImpl.handleInteract ATTACK): the attack strength scale, the sprint knockback, the
+    /// critical hit, the sword sweep, the weapon's wear and the exhaustion. Enchantments are not modelled.
+    pub fn player_attack(&mut self, pi: usize, target: i32) {
+        let Some(t) = self.ents.get(target).map(|m| m.liv()) else { return };
+        if !t.alive || self.players[pi].dead || self.players[pi].gm == 3 { return; }
+        let held = self.players[pi].held_item().as_ref().map(|i| i.id.clone()).unwrap_or_default();
+        let mut f = (1.0 + goals::weapon_damage(&held)) as f32;
+        let delay = (1.0 / attack_speed(&held) * 20.0) as f32;
+        let h = ((self.players[pi].attack_ticker as f32 + 0.5) / delay).clamp(0.0, 1.0);
+        f *= 0.2 + h * h * 0.8;
+        self.players[pi].attack_ticker = 0;
+        let bl = h > 0.9;
+        let p = &self.players[pi];
+        let bl2 = p.sprint && bl;
+        let crit = bl && p.fall > 0.0 && !p.ground && !p.sprint && self.bf([p.pos[0].floor() as i32, p.pos[1].floor() as i32, p.pos[2].floor() as i32]).fluid != 1;
+        if crit { f *= 1.5; }
+        let sweep = bl && !crit && !bl2 && p.ground && held.ends_with("_sword");
+        let (yaw, ppos, eid) = (p.yaw as f32, p.pos, p.eid);
+        let src = Src { ty: "player_attack", attacker: Some(eid), direct: Some(eid), pos: Some(ppos), direct_vel: None };
+        if self.hurt_mob_id(target, f, src) {
+            let (s, c) = (mth_sin(yaw * DEG) as f64, -(mth_cos(yaw * DEG) as f64));
+            if bl2 { if let Some(o) = self.ents.get_mut(target) { knockback(o, 0.5, s, c); } self.players[pi].sprint = false; }
+            if sweep {
+                let b = t.bb();
+                let q = [b[0] - 1.0, b[1] - 0.25, b[2] - 1.0, b[3] + 1.0, b[4] + 0.25, b[5] + 1.0];
+                for l in self.entities_in(q, Some(target)) {
+                    if l.player.is_some() || !l.alive { continue; }
+                    if dist2(l.pos, ppos) >= 9.0 { continue; }
+                    if let Some(o) = self.ents.get_mut(l.id) { knockback(o, 0.4f32 as f64, s, c); }
+                    self.hurt_mob_id(l.id, 1.0, src);
+                }
+            }
+            // Item.postHurtEnemy: swords and maces lose 1, digging tools 2
+            let slot = 36 + self.players[pi].held.min(8);
+            let max = self.players[pi].inv[slot].as_ref().map_or(0, |it| self.d.max_damage(&it.id));
+            if let Some(it) = self.players[pi].inv[slot].as_mut() {
+                if max > 0 {
+                    let wear = if it.id.ends_with("_sword") || it.id == "trident" || it.id == "mace" { 1 } else if it.id.ends_with("_axe") || it.id.ends_with("_pickaxe") || it.id.ends_with("_shovel") || it.id.ends_with("_hoe") { 2 } else { 0 };
+                    it.c.damage += wear;
+                    if it.c.damage >= max { self.players[pi].inv[slot] = None; }
+                }
+            }
+            self.exhaust(pi, 0.1);
+        }
+    }
+}

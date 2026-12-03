@@ -68,3 +68,25 @@ pub fn chunk_sections(root: &N, data: &Data, unknown_names: &mut HashMap<String,
     }
     Some(Chunk { secs })
 }
+/// The biomes of a fully generated chunk (PalettedContainer of 4 x 4 x 4 per section, index y << 4 | z << 2 | x in quarter cells, Mth.ceillog2
+/// bits of the palette, entries not spanning longs): per section 64 indexes into `names`, which grows as new biome names are met.
+pub fn chunk_biomes(root: &N, names: &mut Vec<String>) -> Option<Vec<[u16; 64]>> {
+    if root.get("Status")?.str() != "minecraft:full" { return None; }
+    let mut out = vec![[0u16; 64]; SECS];
+    for s in root.get("sections")?.list() {
+        let si = s.get("Y").map(|v| v.int()).unwrap_or(99) as i32 + 4;
+        if !(0..SECS as i32).contains(&si) { continue; }
+        let Some(b) = s.get("biomes") else { continue };
+        let pal: Vec<u16> = b.get("palette").map(|p| p.list()).unwrap_or(&[]).iter().map(|e| {
+            let n = e.str().trim_start_matches("minecraft:").to_string();
+            match names.iter().position(|x| *x == n) { Some(i) => i as u16, None => { names.push(n); (names.len() - 1) as u16 } }
+        }).collect();
+        if pal.is_empty() { continue; }
+        if pal.len() == 1 { out[si as usize] = [pal[0]; 64]; continue; }
+        let Some(N::Longs(longs)) = b.get("data") else { continue };
+        let bits = (usize::BITS - (pal.len() - 1).leading_zeros()) as usize;
+        let per = 64 / bits; let mask = (1u64 << bits) - 1;
+        for i in 0..64 { let w = longs.get(i / per).copied().unwrap_or(0) as u64; out[si as usize][i] = pal[(((w >> ((i % per) * bits)) & mask) as usize).min(pal.len() - 1)]; }
+    }
+    Some(out)
+}
