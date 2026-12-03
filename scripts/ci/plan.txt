@@ -11,3 +11,5 @@ place_b     place_b.js            -1779212649668294440  15  LIMIT_MIN=30
 place_c     place_c.js            8905895637385764084   22  BOTS=3 LIMIT_MIN=15
 build_t     build_t.js            1910909542698516191   22  LITEMATIC=/app/tests/fixtures/sorter-cell.litematic BOTS=2 LIMIT_MIN=15 SEED_SITE=1
 container_b ../native/container_b.js 5477162645604014481 15 LITEMATIC=/out/bp-076/ironfarm-3x-nether-side.litematic LIMIT_MIN=4 TOTAL_MIN=10
+# the owner's one-chunk sample on flat ground (TASK-20261203-088, CONSTRUCT-FAULTS-v1): a 15-game-minute signal, not a finished build (none finishes yet)
+build_ci    build_t.js            88088                  35  LITEMATIC=/app/tests/fixtures/CI-build.litematic FLAT=1 BOTS=8 LIMIT_MIN=15 WRAP_MIN=2
