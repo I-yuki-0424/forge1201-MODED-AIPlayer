@@ -17,7 +17,7 @@
 DPOD=${DPOD_DIR:-$(cd "$(dirname "$0")/../../../Decision-Process-order-driven" && pwd)}
 PYPKG='jax==0.12.0.1 jaxlib==0.12.0.1 optax==0.2.8 numpy==2.5.4 ml_dtypes==0.6.0'   # = the VPS learner's venv (rl-jaxvenv)
 source "$(dirname "$0")/lib.sh"
-HOST=${FORGEAIP_PC:-sigure@100.113.219.35}
+HOST=${FORGEAIP_PC:-sigure@100.120.92.113}
 KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/id_ed25519_pc}
 SSH=(ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -i "$KEY" "$HOST")
 SHARD0=5                       # VPS groups are shards 0..4 (bots 1-10); the PC's start at 5 (bot 11 on)

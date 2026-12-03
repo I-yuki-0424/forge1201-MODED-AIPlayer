@@ -114,3 +114,18 @@ scripts/sim/parity.sh <recorded run>         # a real recording re-played on the
 # record a real run: scripts/t26/run.sh N <test>.js NODE_ARGS=--require=./scripts/sim/record.js SIMREC_DIR=/out/simrec/<run>
 # diagnose a divergence: SIM_FLUIDS=0 / SIM_REDSTONE=0 switch a world rule off
 ```
+
+## 7. Next: owner 2026-12-03 (handover)
+
+The owner, after the CI-build runs: the Rust server "doesn't have the performance needed for testing in its current state", and it is fixed **first**, before the builder
+([CONSTRUCT-FAULTS-v1](CONSTRUCT-FAULTS-v1.md)). The standing condition: fully compatible with a Fabric server, Litematica handled as instructed. Which shortfall matters most was not said.
+
+Where it stands (main 01abc8ba):
+
+- Serves only the bots, in the test container (in-memory transport, loopback TCP for a test's own mineflayer client); login and configuration replay a captured session. A real Fabric client has never been tried.
+- Worlds come from a Java server (`scripts/sim/regions.sh`), flat ground included: there is no generator.
+- Not modelled: hoppers moving items, mobs, fire spread, item entities pushed by water.
+- Build parity has never been measured (the builder's own moves are not recorded). `place_c` builds about 120 cells against 600-700 real.
+- `build_ci` (flat, 8 bots, 15 game minutes) takes 93-104 s and shows the real world's faults. At about equal game time (simulator minute 14, real minute 15), bot-seconds walking 3 569 / 3 925, supply trips
+  1 104 / 1 051, waiting 876 / 1 037, placing 210 / 277, holding more than two temporaries 1 221 / 574. One run each.
+- The test harness that drives it is still JS (`scripts/t26/`, `scripts/bot/sim_run.sh`).
