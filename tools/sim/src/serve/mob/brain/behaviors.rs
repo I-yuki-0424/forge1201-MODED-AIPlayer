@@ -19,7 +19,7 @@ pub fn can_attack(srv: &Server, l: &Liv) -> bool { !(l.player.is_some() && srv.d
 /// PositionTracker.isVisibleBy: a living entity alive and in the brain's NearestVisibleLivingEntities, a block always.
 pub fn tracker_visible(srv: &Server, m: &mut Mob, br: &mut Brain, t: &Tracker) -> bool {
     match *t {
-        Tracker::Block { .. } => true,
+        Tracker::Block { .. } | Tracker::Item { .. } => true,
         Tracker::Entity { id, .. } => { if !srv.liv(id).map_or(false, |l| l.alive) { return false; } visible_contains(srv, m, br, id) }
     }
 }

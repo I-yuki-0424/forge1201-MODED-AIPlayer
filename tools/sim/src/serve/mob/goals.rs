@@ -142,6 +142,8 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
             t.add(3, G::Nearest { t: tg(false), want: Want::Enemy, interval: reduced(5), cond: Cond::combat(fol), target: None, spider: false });
             t.add(4, G::ResetAnger { ts: 0 });
         }
+        // Villager: no goals (registerGoals is empty); the brain is made here (LivingEntity's constructor -> Villager.makeBrain)
+        Kind::Villager => srv.villager_init(m),
         Kind::Sheep => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.1, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, G::EatBlock { tick: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
     }
     if m.kind == Kind::Chicken { m.own.egg_time = m.rng.next_int_b(6000) + 6000; }
@@ -272,7 +274,8 @@ fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
                 Want::AngryPlayer => srv.nearest_player_where(m, cond, eye, &super::golem::is_angry_at),
                 Want::Golem => srv.nearest_mob(m, cond, eye, &|k| k == Kind::IronGolem),
                 Want::Enemy => srv.nearest_mob(m, cond, eye, &|k| k.monster() && k != Kind::Creeper),
-                _ => None,   // villagers and turtles are not modelled
+                Want::Villager => srv.nearest_mob(m, cond, eye, &|k| k == Kind::Villager),
+                _ => None,   // turtles are not modelled
             };
             let _ = t;
             target.is_some()
@@ -611,7 +614,7 @@ fn look_for_water(srv: &Server, m: &Mob) -> Option<[i32; 3]> {
 // ---- the random positions (RandomPos, DefaultRandomPos, LandRandomPos, GoalUtils) ----
 /// PathfinderMob.getWalkTargetValue: monsters prefer the dark (0.5 - the light's magic value), animals grass (10) or the light.
 pub fn walk_target(srv: &mut Server, m: &Mob, p: [i32; 3]) -> f32 {
-    if m.kind == Kind::IronGolem { return 0.0; }   // PathfinderMob's default
+    if m.kind == Kind::IronGolem || m.kind == Kind::Villager { return 0.0; }   // PathfinderMob's default
     if m.kind.monster() { return -(super::light_magic_at(srv, p) - 0.5); }
     if srv.s.name(p[0], p[1] - 1, p[2]) == "grass_block" { 10.0 } else { super::light_magic_at(srv, p) - 0.5 }
 }
@@ -747,6 +750,17 @@ impl Server {
         let f = m.a.follow.value() as f32;
         let who = m.path_who(self.difficulty);
         let path = find_path(&self.s, &self.ents.table, &who, p, f, reach, m.nav.max_visited, m.nav.mult);
+        if let Some(pa) = &path { m.nav.target_pos = Some(pa.target); m.nav.reach = reach; m.nav.timeout_node = [0; 3]; m.nav.timeout_timer = 0; m.nav.timeout_limit = 0.0; m.nav.stuck = false; }
+        path
+    }
+    /// PathNavigation.createPath(Set<BlockPos>, reach) (AcquirePoi.findPathToPois): no ground snapping, the targets searched together.
+    pub fn create_path_set(&mut self, m: &mut Mob, set: &[[i32; 3]], reach: i32) -> Option<Path> {
+        if set.is_empty() || m.pos[1] < crate::tile::MINY as f64 { return None; }
+        if !(m.ground || m.in_water || m.in_lava()) { return None; }
+        if let Some(cur) = &m.nav.path { if !cur.is_done() && m.nav.target_pos.map_or(false, |t| set.contains(&t)) { return Some(cur.clone()); } }
+        let f = m.a.follow.value() as f32;
+        let who = m.path_who(self.difficulty);
+        let path = super::path::find_path_multi(&self.s, &self.ents.table, &who, set, f, reach, m.nav.max_visited, m.nav.mult);
         if let Some(pa) = &path { m.nav.target_pos = Some(pa.target); m.nav.reach = reach; m.nav.timeout_node = [0; 3]; m.nav.timeout_timer = 0; m.nav.timeout_limit = 0.0; m.nav.stuck = false; }
         path
     }

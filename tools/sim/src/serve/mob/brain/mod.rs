@@ -68,7 +68,9 @@ pub struct GPos { pub dim: u8, pub pos: [i32; 3] }
 
 /// PositionTracker: BlockPosTracker (the cell and the centre, Vec3.atCenterOf or the given point) or EntityTracker (the entity, its eyes or its feet).
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tracker { Block { pos: [i32; 3], center: [f64; 3] }, Entity { id: i32, eye: bool } }
+pub enum Tracker { Block { pos: [i32; 3], center: [f64; 3] }, Entity { id: i32, eye: bool },
+    /// An EntityTracker of an item entity (GoToWantedItem): its eyes are 0.2125 up.
+    Item { id: u32, eye: bool } }
 impl Tracker {
     /// new BlockPosTracker(BlockPos).
     pub fn block(p: [i32; 3]) -> Tracker { Tracker::Block { pos: p, center: [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5] } }
@@ -79,11 +81,12 @@ impl Tracker {
         match *self {
             Tracker::Block { center, .. } => Some(center),
             Tracker::Entity { id, eye } => srv.liv(id).map(|l| if eye { [l.pos[0], l.eye_y(), l.pos[2]] } else { l.pos }),
+            Tracker::Item { id, eye } => srv.s.fl.items.iter().find(|e| e.id == id && e.n > 0).map(|e| if eye { [e.pos[0], e.pos[1] + 0.2125f32 as f64, e.pos[2]] } else { e.pos }),
         }
     }
     /// currentBlockPosition.
     pub fn block_pos(&self, srv: &Server) -> Option<[i32; 3]> {
-        match *self { Tracker::Block { pos, .. } => Some(pos), Tracker::Entity { id, .. } => srv.liv(id).map(|l| containing(l.pos)) }
+        match *self { Tracker::Block { pos, .. } => Some(pos), Tracker::Entity { id, .. } => srv.liv(id).map(|l| containing(l.pos)), Tracker::Item { .. } => self.position(srv).map(containing) }
     }
     pub fn entity(&self) -> Option<i32> { match *self { Tracker::Entity { id, .. } => Some(id), _ => None } }
 }

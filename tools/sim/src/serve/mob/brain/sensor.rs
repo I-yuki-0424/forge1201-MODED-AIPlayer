@@ -174,19 +174,36 @@ impl SensorImpl for NearestItems {
     }
 }
 
-/// NearestBedSensor (rate 20): babies only. The POI search (PoiManager.findAllWithType HOME within 48, AcquirePoi.findPathToPois) needs the
-/// POI manager of a later unit: here a baby draws its lastUpdate offset (Level.random.nextInt(20)), finds no bed and clears the batch cache.
+/// NearestBedSensor (rate 20): babies only. Each scan stamps lastUpdate (game time + Level.random.nextInt(20)), walks the HOME POIs within
+/// 48 (PoiManager.findAllWithType, ANY occupancy) through the batch filter (a position in the cache is skipped, at most 4 new ones a scan,
+/// each cached until lastUpdate + 40), paths to them together (AcquirePoi.findPathToPois) and remembers the bed the path reaches; when
+/// none is reached and the batch was not full, the cache entries older than lastUpdate go.
 #[derive(Clone, Debug, Default)]
-pub struct NearestBed { pub cache: Vec<(i64, i64)>, pub tried: i32, pub last_update: i64 }
+pub struct NearestBed { pub cache: Vec<([i32; 3], i64)>, pub tried: i32, pub last_update: i64 }
 impl SensorImpl for NearestBed {
     fn name(&self) -> &'static str { "nearest_bed" }
     fn requires(&self) -> Vec<Mem> { vec![Mem::NearestBed] }
-    fn do_tick(&mut self, srv: &mut Server, m: &mut Mob, _br: &mut Brain) {
+    fn do_tick(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain) {
         if !m.baby { return; }
         self.tried = 0;
         self.last_update = srv.game_time() + srv.s.rt.random.next_int_b(20) as i64;
         let lu = self.last_update;
-        if self.tried < 5 { self.cache.retain(|e| e.1 >= lu); }
+        let (cache, tried) = (&mut self.cache, &mut self.tried);
+        let home = |t: crate::poi::PoiType| t == crate::poi::PoiType::Home;
+        let set: Vec<(crate::poi::PoiType, [i32; 3])> = srv.s.rt.poi.find_all_with_type(&home, |p| {
+            if cache.iter().any(|e| e.0 == p) { return false; }
+            *tried += 1;
+            if *tried >= 5 { return false; }
+            cache.push((p, lu + 40));
+            true
+        }, m.cell(), 48, crate::poi::Occupancy::Any).collect();
+        let r = set.iter().map(|e| e.0.valid_range()).fold(1, i32::max);
+        let ps: Vec<[i32; 3]> = set.iter().map(|e| e.1).collect();
+        let path = srv.create_path_set(m, &ps, r);
+        match path {
+            Some(p) if p.reached => { if srv.s.rt.poi.get_type(p.target).is_some() { br.put(Mem::NearestBed, MemVal::Pos(p.target)); } }
+            _ => if self.tried < 5 { self.cache.retain(|e| e.1 >= lu); },
+        }
     }
 }
 

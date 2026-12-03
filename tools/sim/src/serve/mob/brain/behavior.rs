@@ -115,7 +115,7 @@ impl Ctl {
             Ctl::Beh(b) => {
                 if !br.cond(&b.entry) || !b.task.extra(srv, m, br) { return false; }
                 b.status = Status::Running;
-                let i = b.min + srv.s.rt.random.next_int_b(b.max + 1 - b.min);
+                let i = b.min.wrapping_add(srv.s.rt.random.next_int_b(b.max.wrapping_add(1).wrapping_sub(b.min)));
                 b.end = t + i as i64;
                 b.task.start(srv, m, br, t);
                 true

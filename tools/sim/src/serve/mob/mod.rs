@@ -22,6 +22,7 @@ pub mod loot;
 pub mod track;
 pub mod brain;
 pub mod golem;
+pub mod villager;
 #[cfg(test)]
 mod tests;
 
@@ -40,7 +41,7 @@ pub const DEG: f32 = 0.017453292f32;
 
 /// The mob types the server models.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Kind { Zombie, Skeleton, Creeper, Spider, Cow, Pig, Sheep, Chicken, IronGolem }
+pub enum Kind { Zombie, Skeleton, Creeper, Spider, Cow, Pig, Sheep, Chicken, IronGolem, Villager }
 /// MobCategory with its max instances per chunk, friendly and persistent flags, despawn distances.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Cat { Monster, Creature, Ambient, Axolotls, UndergroundWater, WaterCreature, WaterAmbient, Misc }
@@ -54,15 +55,15 @@ impl Cat {
     pub fn name(self) -> &'static str { match self { Cat::Monster => "monster", Cat::Creature => "creature", Cat::Ambient => "ambient", Cat::Axolotls => "axolotls", Cat::UndergroundWater => "underground_water_creature", Cat::WaterCreature => "water_creature", Cat::WaterAmbient => "water_ambient", Cat::Misc => "misc" } }
 }
 impl Kind {
-    pub const ALL: [Kind; 9] = [Kind::Zombie, Kind::Skeleton, Kind::Creeper, Kind::Spider, Kind::Cow, Kind::Pig, Kind::Sheep, Kind::Chicken, Kind::IronGolem];
-    pub fn name(self) -> &'static str { match self { Kind::Zombie => "zombie", Kind::Skeleton => "skeleton", Kind::Creeper => "creeper", Kind::Spider => "spider", Kind::Cow => "cow", Kind::Pig => "pig", Kind::Sheep => "sheep", Kind::Chicken => "chicken", Kind::IronGolem => "iron_golem" } }
+    pub const ALL: [Kind; 10] = [Kind::Zombie, Kind::Skeleton, Kind::Creeper, Kind::Spider, Kind::Cow, Kind::Pig, Kind::Sheep, Kind::Chicken, Kind::IronGolem, Kind::Villager];
+    pub fn name(self) -> &'static str { match self { Kind::Zombie => "zombie", Kind::Skeleton => "skeleton", Kind::Creeper => "creeper", Kind::Spider => "spider", Kind::Cow => "cow", Kind::Pig => "pig", Kind::Sheep => "sheep", Kind::Chicken => "chicken", Kind::IronGolem => "iron_golem", Kind::Villager => "villager" } }
     pub fn of(n: &str) -> Option<Kind> { Kind::ALL.iter().copied().find(|k| k.name() == n.trim_start_matches("minecraft:")) }
     pub fn cat(self) -> Cat { match self { Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider => Cat::Monster, Kind::IronGolem => Cat::Misc, _ => Cat::Creature } }
     /// EntityType.Builder.sized and eyeHeight (default height x 0.85).
     pub fn dims(self) -> (f32, f32, f32) {
         match self { Kind::Zombie => (0.6, 1.95, 1.74), Kind::Skeleton => (0.6, 1.99, 1.74), Kind::Creeper => (0.6, 1.7, 1.7 * 0.85), Kind::Spider => (1.4, 0.9, 0.65),
             Kind::Cow => (0.9, 1.4, 1.3), Kind::Pig => (0.9, 0.9, 0.9 * 0.85), Kind::Sheep => (0.9, 1.3, 1.235), Kind::Chicken => (0.4, 0.7, 0.644),
-            Kind::IronGolem => (1.4, 2.7, 2.7 * 0.85) }
+            Kind::IronGolem => (1.4, 2.7, 2.7 * 0.85), Kind::Villager => (0.6, 1.95, 1.62) }
     }
     /// EntityType.clientTrackingRange (chunks).
     pub fn tracking(self) -> i32 { if self.cat() == Cat::Monster { 8 } else { 10 } }
@@ -83,6 +84,8 @@ impl Kind {
             Kind::Chicken => { a.max_health.base = 4.0; a.speed.base = 0.25; }
             // IronGolem.createAttributes
             Kind::IronGolem => { a.max_health.base = 100.0; a.speed.base = 0.25; a.kb_res.base = 1.0; a.damage.base = 15.0; a.step.base = 1.0; }
+            // Villager.createAttributes
+            Kind::Villager => { a.speed.base = 0.5; a.follow.base = 48.0; }
         }
         a
     }
@@ -156,6 +159,8 @@ pub struct Mob {
     pub brain: Option<Box<brain::Brain>>,
     /// The causing entity of lastDamageSource (DamageSource.getEntity, for HurtBySensor).
     pub last_damage_by: Option<i32>,
+    /// The villager's own state (villager/mod.rs).
+    pub vil: Option<Box<villager::Vil>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -332,7 +337,7 @@ impl Mob {
     pub fn holding_bow(&self) -> bool { self.equip[0].as_ref().map_or(false, |i| i.id == "bow") || self.equip[1].as_ref().map_or(false, |i| i.id == "bow") }
     pub fn path_who(&self, difficulty: usize) -> path::Who {
         path::Who { pos: self.pos, w: self.w, h: self.h, ground: self.ground, in_water: self.in_water, step: self.a.step.value() as f32, max_fall: self.max_fall(difficulty),
-            malus: self.malus, pass_doors: true, open_doors: self.own.break_doors, float: self.nav_float(), over_fences: false }
+            malus: self.malus, pass_doors: true, open_doors: self.own.break_doors || self.kind == Kind::Villager, float: self.nav_float() || self.kind == Kind::Villager, over_fences: false }
     }
     pub fn nav_float(&self) -> bool { self.goals.list.iter().any(|g| matches!(g.g, goals::G::Float)) }
     /// Mob.isWithinMeleeAttackRange: the attack box (the box inflated by sqrt(2.04) - 0.6 sideways) meets the target's hitbox.
@@ -456,7 +461,7 @@ impl Server {
             goals: Sel::default(), targets: Sel::default(), look: goals::Look::default(), mv: goals::Move::default(), jump_ctl: false, body_ctl: (0, yaw), nav: Nav::new(follow),
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
-            sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None,
+            sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
         };
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
@@ -509,6 +514,12 @@ impl Server {
                 self.ageable_spawn(m, group);
             }
             Kind::Cow | Kind::Pig | Kind::Chicken => self.ageable_spawn(m, group),
+            // Villager.finalizeSpawn, then AbstractVillager's group data (AgeableMobGroupData(false): no baby roll), then AgeableMob's
+            Kind::Villager => {
+                self.villager_finalize(m, reason);
+                if group.is_none() { *group = Some(spawn::Group::Ageable { count: 0, baby_chance: 0.05, should_spawn_baby: false }); }
+                self.ageable_spawn(m, group);
+            }
             _ => {}
         }
         let r = &mut self.s.rt.random;
@@ -568,7 +579,7 @@ impl Server {
         m.a.speed.remove("baby");
         if b && m.kind == Kind::Zombie { m.a.speed.set("baby", Op::MulBase, 0.5); }
         let (w, h, eye) = m.kind.dims();
-        if b && m.kind == Kind::Zombie { m.w = w * 0.5; m.h = h * 0.5; m.eye = 0.93; } else { m.w = w; m.h = h; m.eye = eye; }
+        if b && m.kind == Kind::Zombie { m.w = w * 0.5; m.h = h * 0.5; m.eye = 0.93; } else if b && m.kind == Kind::Villager { m.w = w * 0.5; m.h = h * 0.5; m.eye = eye * 0.5; } else { m.w = w; m.h = h; m.eye = eye; }
     }
     /// Zombie.handleAttributes.
     fn zombie_attributes(&mut self, m: &mut Mob, special: f32) {
@@ -673,7 +684,7 @@ impl Server {
         else if d < l { m.no_action = 0; }
     }
     /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey), AbstractGolem never.
-    fn remove_when_far(&self, m: &Mob) -> bool { !m.kind.animal() && m.kind != Kind::IronGolem }
+    fn remove_when_far(&self, m: &Mob) -> bool { !m.kind.animal() && m.kind != Kind::IronGolem && m.kind != Kind::Villager }
 
     /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
     fn mob_tick(&mut self, m: &mut Mob) {
@@ -704,6 +715,8 @@ impl Server {
         m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
         // Mob.tick: updateControlFlags every 5 ticks (nobody rides: every flag stays on); Spider.tick: climbing while blocked sideways
         if m.kind == Kind::Spider && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
+        // Villager.tick after super.tick
+        if m.kind == Kind::Villager { self.villager_tick_end(m); }
         self.refile(m);
     }
     /// Creeper.setSwellDir (DATA_SWELL_DIR).
@@ -778,7 +791,9 @@ impl Server {
         if m.alive() {
             let r = m.rng.next_int_b(1000);
             let t = m.ambient; m.ambient += 1;
-            if r < t { m.ambient = -self.ambient_interval(m); if m.kind.has_ambient_sound() { m.voice(); } }
+            // Villager.getAmbientSound: none while asleep
+            let asleep = m.vil.as_ref().map_or(false, |v| v.sleeping.is_some());
+            if r < t { m.ambient = -self.ambient_interval(m); if m.kind.has_ambient_sound() && !asleep { m.voice(); } }
         }
     }
     /// Mob.getAmbientSoundInterval (Animal and AbstractGolem 120).
@@ -867,6 +882,8 @@ impl Server {
         if m.kind.animal() { self.animal_step(m); }
         if m.kind == Kind::Chicken { self.chicken_step(m); }
         if m.kind == Kind::IronGolem { self.golem_ai_step(m); }
+        // Mob.aiStep's pickup (the villager picks up what it wants), then AgeableMob.aiStep's age
+        if m.kind == Kind::Villager { self.villager_pickup(m); self.villager_age_step(m); }
     }
     /// AgeableMob.aiStep: a baby's age counts up to 0 and it grows; Animal.aiStep: inLove counts down.
     fn animal_step(&mut self, m: &mut Mob) {
@@ -1192,6 +1209,8 @@ impl Server {
     pub fn mob_hurt(&mut self, m: &mut Mob, mut f: f32, src: Src) -> bool {
         if m.removed || m.hp <= 0.0 { return false; }
         if src.is_fire() && m.kind.fire_immune() { return false; }
+        // LivingEntity.hurt: a sleeper wakes
+        if m.vil.as_ref().map_or(false, |v| v.sleeping.is_some()) { if let Some(mut br) = m.brain.take() { self.stop_sleeping(m, &mut br); m.brain = Some(br); } }
         m.no_action = 0;
         if src.is_fire() && false { return false; }
         if matches!(src.ty, "falling_block" | "falling_anvil" | "falling_stalactite") && m.equip[5].is_some() { f *= 0.75; }
@@ -1207,6 +1226,8 @@ impl Server {
         }
         if let Some(a) = src.attacker {
             if let Some(l) = self.liv(a) {
+                // Villager.setLastHurtByMob: the reputation event first
+                if m.kind == Kind::Villager { self.villager_hurt_by(m, a, l.player.is_some()); }
                 m.hurt_by = Some(a); m.hurt_by_ts = m.tick_count;
                 if l.player.is_some() { m.hurt_by_player_time = 100; m.hurt_by_player = Some(a); }
             }
@@ -1278,6 +1299,8 @@ impl Server {
     /// LivingEntity.die: loot (when the last hit was a player's within 100 ticks: lastHurtByPlayerTime), equipment, experience; the death event.
     pub fn mob_die(&mut self, m: &mut Mob, src: Src) {
         if m.removed || m.dead { return; }
+        // Villager.die: the witnesses and the POIs before LivingEntity.die
+        if m.kind == Kind::Villager { self.villager_die(m, &src); }
         m.dead = true;
         // dropAllDeathLoot: the table, then Mob.dropCustomDeathLoot (the equipment), when loot is on (Monster: always; Animal: not a baby)
         if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); }

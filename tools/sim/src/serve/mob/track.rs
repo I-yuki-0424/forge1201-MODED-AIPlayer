@@ -63,6 +63,18 @@ impl Server {
                 Kind::Skeleton => {}
                 // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
                 Kind::IronGolem => { if !all || m.own.player_created { out.push(e(16, "byte", J::n(m.own.player_created as i64 as f64))); } }
+                // AgeableMob.DATA_BABY_ID 16, AbstractVillager.DATA_UNHAPPY_COUNTER 17, Villager.DATA_VILLAGER_DATA 18; Entity.DATA_POSE 6 and
+                // LivingEntity.DATA_SLEEPING_POS_ID 14 while asleep
+                Kind::Villager => if let Some(v) = m.vil.as_ref() {
+                    if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); }
+                    if !all || v.unhappy != 0 { out.push(e(17, "int", J::n(v.unhappy as f64))); }
+                    out.push(e(18, "villager_data", J::o(vec![("villagerType", J::n(v.ty as i64 as f64)), ("villagerProfession", J::n(v.prof as i64 as f64)), ("level", J::n(v.level as f64))])));
+                    if !all || v.sleeping.is_some() { out.push(e(6, "pose", J::n(if v.sleeping.is_some() { 2.0 } else { 0.0 }))); }
+                    match v.sleeping {
+                        Some(p) => out.push(e(14, "optional_block_pos", J::o(vec![("x", J::n(p[0] as f64)), ("y", J::n(p[1] as f64)), ("z", J::n(p[2] as f64))]))),
+                        None => if !all { out.push(e(14, "optional_block_pos", J::Null)); },
+                    }
+                },
             }
         }
         out

@@ -326,17 +326,36 @@ pub fn path_type_static(s: &Sim, t: &Table, p: [i32; 3]) -> Pt {
     ty
 }
 
-/// PathFinder.findPath for one target position (the navigation's sets hold one position): maxVisitedNodes x multiplier visits, the
-/// max path length `f` (FOLLOW_RANGE), the reach distance `reach` (Manhattan). None when there is no start node.
+/// PathFinder.findPath for one target position (PathNavigation.createPath(BlockPos)).
 pub fn find_path(s: &Sim, t: &Table, who: &Who, target: [i32; 3], f: f32, reach: i32, max_visited: i32, mult: f32) -> Option<Path> {
+    find_path_multi(s, t, who, &[target], f, reach, max_visited, mult)
+}
+/// Node.createHash (Target's hashCode, the order of PathFinder's HashMap<Target, BlockPos>).
+pub fn node_hash(p: [i32; 3]) -> i32 {
+    (p[1] & 255) | ((p[0] & 32767) << 8) | ((p[2] & 32767) << 24) | if p[0] < 0 { i32::MIN } else { 0 } | if p[2] < 0 { 32768 } else { 0 }
+}
+/// PathFinder.findPath over a set of target positions (AcquirePoi.findPathToPois, NearestBedSensor): maxVisitedNodes x multiplier visits,
+/// the max path length `f` (FOLLOW_RANGE), the reach distance `reach` (Manhattan); each target keeps its best node (Target.updateBest from
+/// getBestH, the heuristic the smallest distance to any target). The targets are walked in the HashMap order of their Node hash. Reached:
+/// the path to the reached target with the fewest nodes; else the smallest distToTarget, then the fewest nodes (the first of equals). None
+/// when there is no start node or no target.
+pub fn find_path_multi(s: &Sim, t: &Table, who: &Who, targets: &[[i32; 3]], f: f32, reach: i32, max_visited: i32, mult: f32) -> Option<Path> {
+    if targets.is_empty() { return None; }
     let mut sr = Search::new(s, t, who);
     let start = sr.start()?;
-    // NodeEvaluator.getTarget -> getTargetNodeAt: a fresh Target at the node's position (the node is made in the search's map)
-    sr.node(target[0], target[1], target[2]);
-    let mut best: (f32, usize) = (f32::MAX, start);
-    let mut reached = false;
-    let h0 = sr.nodes[start].dist_p(target);
-    if h0 < best.0 { best = (h0, start); }
+    // the targets in HashMap<Target, BlockPos> order (NodeEvaluator.getTarget makes a node in the search's map for each)
+    let hs: Vec<i32> = targets.iter().map(|&p| node_hash(p)).collect();
+    let order: Vec<[i32; 3]> = crate::serve::mob::brain::java_hash_order(&hs).into_iter().map(|i| targets[i]).collect();
+    for p in &order { sr.node(p[0], p[1], p[2]); }
+    let mut best: Vec<(f32, usize)> = vec![(f32::MAX, start); order.len()];
+    let mut reached: Vec<bool> = vec![false; order.len()];
+    // getBestH: every target's best node updated, the smallest distance
+    fn best_h(sr: &Search, n: usize, order: &[[i32; 3]], best: &mut [(f32, usize)]) -> f32 {
+        let mut h = f32::MAX;
+        for (k, p) in order.iter().enumerate() { let g = sr.nodes[n].dist_p(*p); if g < best[k].0 { best[k] = (g, n); } h = h.min(g); }
+        h
+    }
+    let h0 = best_h(&sr, start, &order, &mut best);
     sr.nodes[start].g = 0.0; sr.nodes[start].h = h0; sr.nodes[start].f = h0;
     sr.heap.clear();
     sr.insert(start);
@@ -348,7 +367,9 @@ pub fn find_path(s: &Sim, t: &Table, who: &Who, target: [i32; 3], f: f32, reach:
         if j >= k { break; }
         let n = sr.pop();
         sr.nodes[n].closed = true;
-        if sr.nodes[n].manhattan(target) <= reach as f32 { reached = true; break; }
+        let mut any = false;
+        for (q, p) in order.iter().enumerate() { if sr.nodes[n].manhattan(*p) <= reach as f32 { reached[q] = true; any = true; } }
+        if any { break; }
         if !(sr.nodes[n].dist(&sr.nodes[start]) >= f) {
             sr.neighbors(n, &mut nb);
             for &m in nb.iter() {
@@ -358,8 +379,7 @@ pub fn find_path(s: &Sim, t: &Table, who: &Who, target: [i32; 3], f: f32, reach:
                 if sr.nodes[m].walked < f && (sr.nodes[m].heap < 0 || g < sr.nodes[m].g) {
                     sr.nodes[m].came = Some(n);
                     sr.nodes[m].g = g;
-                    let hh = sr.nodes[m].dist_p(target);
-                    if hh < best.0 { best = (hh, m); }
+                    let hh = best_h(&sr, m, &order, &mut best);
                     sr.nodes[m].h = hh * 1.5;
                     if sr.nodes[m].heap >= 0 { let ff = sr.nodes[m].g + sr.nodes[m].h; sr.change_cost(m, ff); }
                     else { sr.nodes[m].f = sr.nodes[m].g + sr.nodes[m].h; sr.insert(m); }
@@ -367,13 +387,28 @@ pub fn find_path(s: &Sim, t: &Table, who: &Who, target: [i32; 3], f: f32, reach:
             }
         }
     }
-    // reconstructPath from the target's best node (getBestH updated it with every node scored)
-    let mut list = vec![];
-    let mut c = Some(best.1);
-    while let Some(i) = c { list.push(sr.nodes[i]); c = sr.nodes[i].came; }
-    list.reverse();
-    let d = list.last().map_or(f32::MAX, |n| n.manhattan(target));
-    Some(Path { nodes: list, next: 0, target, dist_to_target: d, reached })
+    // reconstructPath from each target's best node
+    let build = |q: usize, ok: bool| -> Path {
+        let mut list = vec![];
+        let mut c = Some(best[q].1);
+        while let Some(i) = c { list.push(sr.nodes[i]); c = sr.nodes[i].came; }
+        list.reverse();
+        let target = order[q];
+        let d = list.last().map_or(f32::MAX, |n| n.manhattan(target));
+        Path { nodes: list, next: 0, target, dist_to_target: d, reached: ok }
+    };
+    let any = reached.iter().any(|&r| r);
+    let mut out: Option<Path> = None;
+    for q in 0..order.len() {
+        if any && !reached[q] { continue; }
+        let p = build(q, any);
+        let better = match &out {
+            None => true,
+            Some(o) => if any { p.nodes.len() < o.nodes.len() } else { p.dist_to_target < o.dist_to_target || (p.dist_to_target == o.dist_to_target && p.nodes.len() < o.nodes.len()) },
+        };
+        if better { out = Some(p); }
+    }
+    out
 }
 
 /// PathNavigation + GroundPathNavigation state.
