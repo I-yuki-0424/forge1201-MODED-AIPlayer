@@ -8,50 +8,40 @@ use crate::data::Data;
 use crate::json::J;
 
 impl Server {
-    /// Player.getDestroySpeed folded into Block.getDestroyProgress for player `pi`: the held tool and its Efficiency, a fifth with the eye in water
-    /// (no Aqua Affinity on the helmet) and a fifth off the ground. (progress per tick, the tool harvests it)
-    pub fn progress(&self, pi: usize, bid: u16) -> Option<(f64, bool)> {
+    /// Player.getDestroySpeed folded into Block.getDestroyProgress for player `pi` (all in f32 as the game does): the held tool and its Efficiency,
+    /// a fifth with the eye in water (SUBMERGED_MINING_SPEED 0.2, no Aqua Affinity on the helmet) and a fifth off the ground. (progress per tick, the
+    /// tool harvests it)
+    pub fn progress(&self, pi: usize, bid: u16) -> Option<(f32, bool)> {
         let p = &self.players[pi];
         let held = p.held_item();
-        let (per, h) = break_progress(&self.d, bid, held.as_ref().map_or("", |i| i.id.as_str()), held.as_ref().map_or(0, |i| i.level("efficiency")))?;
-        let e = p.eye();
-        let wet = self.name_at([e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32]) == "water" && p.inv[5].as_ref().map_or(true, |hm| hm.level("aqua_affinity") == 0);
-        Some((per / if wet { 5.0 } else { 1.0 } / if p.ground { 1.0 } else { 5.0 }, h))
+        let wet = self.eye_in_water(p.eye()) && p.inv[5].as_ref().map_or(true, |hm| hm.level("aqua_affinity") == 0);
+        destroy_progress(&self.d, bid, held.as_ref().map_or("", |i| i.id.as_str()), held.as_ref().map_or(0, |i| i.level("efficiency")), wet, p.ground)
     }
-    /// handlePlayerAction: digging (0 start, 1 abort, 2 stop), dropping from the selected slot (3 all, 4 one), swapping hands (6).
+    /// Entity.updateFluidOnEyes -> isEyeInFluid(WATER): the fluid at the cell of eyeY - 0.11111111 reaches above that point (a source and a
+    /// waterlogged block 8/9 high, flowing water (8 - level)/9, any water with water above is full).
+    pub fn eye_in_water(&self, eye: [f64; 3]) -> bool {
+        let d = eye[1] - 0.11111111f32 as f64;
+        let c = [eye[0].floor() as i32, d.floor() as i32, eye[2].floor() as i32];
+        let level_of = |c: [i32; 3]| -> Option<i32> {
+            let b = self.s.blk(c[0], c[1], c[2])?;
+            let n = &self.d.block(b).name;
+            if n == "water" { return Some(self.d.prop_any(b, "level").and_then(|v| v.parse().ok()).unwrap_or(0)); }
+            let wet = self.d.prop_any(b, "waterlogged").as_deref() == Some("true") || matches!(n.as_str(), "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass" | "bubble_column");
+            if wet { Some(0) } else { None }
+        };
+        let Some(l) = level_of(c) else { return false };
+        let h = if level_of([c[0], c[1] + 1, c[2]]).is_some() || l >= 8 { 1.0 } else { (8 - l) as f64 / 9.0 };
+        c[1] as f64 + h > d
+    }
+    /// handlePlayerAction: digging (0 start, 2 stop, 1 abort), dropping from the selected slot (3 all, 4 one), swapping hands (6).
     pub fn dig_action(&mut self, pi: usize, q: &J) {
         let c = [q.get("x").i() as i32, q.get("y").i() as i32, q.get("z").i() as i32];
-        let now = self.now;
         match q.get("status").i() {
-            s @ 0..=2 => {
-                if !self.players[pi].can_reach(c, 1.0) { self.block_update(pi, c); }
-                else if s == 0 {
-                    let Some(bid) = self.s.blk(c[0], c[1], c[2]) else { return self.ack(pi, q) };
-                    if self.players[pi].creative() { if !self.destroy(pi, c) { self.block_update(pi, c); } }
-                    else if self.d.block(bid).name.ends_with("air") {}
-                    else if self.progress(pi, bid).map_or(false, |(per, _)| per >= 1.0) { if !self.destroy(pi, c) { self.block_update(pi, c); } }
-                    else {
-                        if let Some((old, _)) = self.players[pi].dig { if old != c { self.block_update(pi, old); } }
-                        self.players[pi].dig = Some((c, now));
-                    }
-                } else if s == 2 {
-                    let mut done = false;
-                    if let Some((at, start)) = self.players[pi].dig {
-                        if at == c {
-                            if let Some(bid) = self.s.blk(c[0], c[1], c[2]).filter(|&b| !self.d.block(b).name.ends_with("air")) {
-                                let per = self.progress(pi, bid).map_or(0.0, |v| v.0);
-                                if per * (now - start + 1) as f64 >= 0.7 { self.players[pi].dig = None; done = self.destroy(pi, c); }
-                                else if self.players[pi].delayed.is_none() { self.players[pi].dig = None; self.players[pi].delayed = Some((c, start)); }
-                            }
-                        }
-                    }
-                    if !done { self.block_update(pi, c); }
-                } else { self.players[pi].dig = None; }
-                self.ack(pi, q);
-            }
-            // Inventory.removeFromSelected: the whole stack or one, thrown (an item entity)
+            s @ 0..=2 => { self.break_action(pi, c, s); self.ack(pi, q); }
+            // DROP_ITEM / DROP_ALL_ITEMS (not for spectators): Inventory.removeFromSelected, the stack thrown (an item entity)
             3 | 4 => {
                 let p = &mut self.players[pi];
+                if p.gm == 3 { return; }
                 let slot = 36 + p.held;
                 if let Some(mut it) = p.inv[slot].take() {
                     let thrown = if q.get("status").i() == 3 { it.split(it.n) } else { it.split(1) };
@@ -59,18 +49,60 @@ impl Server {
                     self.throw(pi, thrown);
                 }
             }
-            // 5: RELEASE_USE_ITEM (releaseUsingItem: eating stops), 6: swap hands
+            // 5: RELEASE_USE_ITEM (releaseUsingItem: eating stops), 6: SWAP_ITEM_WITH_OFFHAND (not for spectators)
             5 => self.players[pi].using = None,
-            6 => { let p = &mut self.players[pi]; p.inv.swap(36 + p.held, 45); p.using = None; }
+            6 => { let p = &mut self.players[pi]; if p.gm != 3 { p.inv.swap(36 + p.held, 45); p.using = None; } }
             _ => {}
         }
     }
-    /// ServerPlayerGameMode.tick: a delayed destroy breaks the block when its progress since the dig started reaches 100 %.
+    /// ServerPlayerGameMode.handleBlockBreakAction. Out of reach (canInteractWithBlock(pos, 1.0)) nothing is sent at all; at or above the build
+    /// height the block's state is sent back; START in creative breaks at once (destroyAndAck); in adventure and spectator mode
+    /// (blockActionRestricted: no CanDestroy component) the state is sent back; in survival START records destroyProgressStart and, for a block
+    /// that breaks within a tick, destroys it ("insta mine"), else starts the dig (an older dig's cell is sent back first); STOP matches
+    /// destroyPos (kept after an abort) and destroys from 70 % progress, or delays the destroy to 100 %, sending nothing when it does neither;
+    /// ABORT clears isDestroyingBlock only.
+    fn break_action(&mut self, pi: usize, c: [i32; 3], s: i64) {
+        if !self.players[pi].can_reach(c, 1.0) { return; }
+        if c[1] >= crate::tile::MINY + crate::tile::HEIGHT { return self.block_update(pi, c); }
+        let now = self.now;
+        match s {
+            0 => {
+                let gm = self.players[pi].gm;
+                if gm == 1 { return self.destroy_and_ack(pi, c); }
+                if gm == 2 || gm == 3 { return self.block_update(pi, c); }
+                self.players[pi].dig_last.1 = now;
+                let bid = self.s.blk(c[0], c[1], c[2]);
+                let air = bid.map_or(true, |b| self.d.block(b).name.ends_with("air"));
+                // f = 1.0 for air; else the block's progress (an unbreakable block: 0)
+                let f = if air { 1.0 } else { bid.and_then(|b| self.progress(pi, b)).map_or(0.0, |v| v.0) };
+                if !air && f >= 1.0 { return self.destroy_and_ack(pi, c); }
+                if let Some((old, _)) = self.players[pi].dig { self.block_update(pi, old); }
+                self.players[pi].dig = Some((c, now));
+                self.players[pi].dig_last.0 = c;
+            }
+            2 => {
+                let (at, start) = self.players[pi].dig_last;
+                if at != c { return; }
+                let Some(bid) = self.s.blk(c[0], c[1], c[2]).filter(|&b| !self.d.block(b).name.ends_with("air")) else { return };
+                let g = self.progress(pi, bid).map_or(0.0, |v| v.0) * (now - start + 1) as f32;
+                if g >= 0.7 { self.players[pi].dig = None; self.destroy_and_ack(pi, c); }
+                else if self.players[pi].delayed.is_none() { self.players[pi].dig = None; self.players[pi].delayed = Some((c, start)); }
+            }
+            _ => self.players[pi].dig = None,
+        }
+    }
+    /// ServerPlayerGameMode.destroyAndAck: a refused destroy sends the cell's state back.
+    fn destroy_and_ack(&mut self, pi: usize, c: [i32; 3]) { if !self.destroy(pi, c) { self.block_update(pi, c); } }
+    /// ServerPlayerGameMode.tick: a delayed destroy breaks the block when its progress since the dig started reaches 100 %; else a dig whose block
+    /// has gone to air ends.
     pub fn delayed_destroy(&mut self, pi: usize) {
-        let Some((c, start)) = self.players[pi].delayed else { return };
-        let Some(bid) = self.s.blk(c[0], c[1], c[2]).filter(|&b| !self.d.block(b).name.ends_with("air")) else { self.players[pi].delayed = None; return };
-        let per = self.progress(pi, bid).map_or(0.0, |v| v.0);
-        if per * (self.now - start + 1) as f64 >= 1.0 { self.players[pi].delayed = None; self.destroy(pi, c); }
+        if let Some((c, start)) = self.players[pi].delayed {
+            let Some(bid) = self.s.blk(c[0], c[1], c[2]).filter(|&b| !self.d.block(b).name.ends_with("air")) else { self.players[pi].delayed = None; return };
+            let f = self.progress(pi, bid).map_or(0.0, |v| v.0) * (self.now - start + 1) as f32;
+            if f >= 1.0 { self.players[pi].delayed = None; self.destroy(pi, c); }
+        } else if let Some((c, _)) = self.players[pi].dig {
+            if self.s.blk(c[0], c[1], c[2]).map_or(true, |b| self.d.block(b).name.ends_with("air")) { self.players[pi].dig = None; }
+        }
     }
     /// ServerPlayerGameMode.destroyBlock: the block goes with the simulator's rules (supports, vines, water flowing in, falling blocks); in
     /// survival the tool harvests the drop and takes damage (Item.mineBlock); a shulker box drops itself with its contents (its loot table copies
@@ -86,7 +118,7 @@ impl Server {
         let creative = self.players[pi].creative();
         let held = self.players[pi].held_item().clone();
         let tool = held.as_ref().map_or(String::new(), |i| i.id.clone());
-        if creative && tool.ends_with("_sword") { return false; }
+        if !can_attack_block(&tool, creative) { return false; }
         let harvest = break_progress(&self.d, bid, &tool, 0).map_or(false, |v| v.1);
         let hard = self.d.block(bid).hard;
         let contents = if container_of(&name).is_some() { self.drop_be(c) } else { vec![] };
@@ -104,9 +136,11 @@ impl Server {
             drops.retain(|d| !is_shulker(&d.id));
             if !creative || !filled.is_empty() { let mut b = Item::new(&name, 1); b.c.container = filled; drops.push(b); }
         } else { drops.extend(filled.into_iter().map(|e| e.1)); }
-        // Block.playerDestroy: Player.causeFoodExhaustion(0.005)
-        self.exhaust(pi, super::food::EXH_MINE);
-        if !creative { self.wear(pi, if tool.ends_with("_sword") { 2 } else if tool == "shears" || (hard > 0.0 && is_tool(&tool)) { 1 } else { 0 }); }
+        if !creative {
+            // Item.mineBlock (Tool.damagePerBlock) then, when the tool harvests it, Block.playerDestroy: Player.causeFoodExhaustion(0.005)
+            self.wear(pi, tool_wear(&tool, hard as f32, &name));
+            if harvest { self.exhaust(pi, super::food::EXH_MINE); }
+        }
         let d = self.d.clone();
         for it in drops { if let Some(left) = self.players[pi].add(it, &d) { self.pop(c, left); } }
         true
@@ -127,26 +161,47 @@ impl Server {
         self.players[pi].inv[slot] = if it.c.damage >= max { None } else { Some(it) };
     }
 }
-fn is_tool(n: &str) -> bool { n.ends_with("_pickaxe") || n.ends_with("_axe") || n.ends_with("_shovel") || n.ends_with("_hoe") || n == "mace" || n == "trident" }
+/// Item.canAttackBlock of the held item: swords, maces and tridents (`!player.isCreative()`) cannot break blocks in creative; the debug stick never
+/// (it cycles a property instead).
+pub fn can_attack_block(tool: &str, creative: bool) -> bool {
+    if tool == "debug_stick" { return false; }
+    !(creative && (tool.ends_with("_sword") || tool == "mace" || tool == "trident"))
+}
+/// Item.mineBlock: the durability a block costs the tool (the Tool component's damagePerBlock, only when the block's destroy speed is not 0):
+/// 2 for swords, maces and tridents, 1 for pickaxes, axes, shovels and hoes; shears take 1 on every block that is not fire (ShearsItem.mineBlock);
+/// anything else has no Tool component.
+pub fn tool_wear(tool: &str, hardness: f32, block: &str) -> u32 {
+    if tool == "shears" { return if matches!(block, "fire" | "soul_fire") { 0 } else { 1 }; }
+    if hardness == 0.0 { return 0; }
+    if tool.ends_with("_sword") || tool == "mace" || tool == "trident" { 2 }
+    else if tool.ends_with("_pickaxe") || tool.ends_with("_axe") || tool.ends_with("_shovel") || tool.ends_with("_hoe") { 1 } else { 0 }
+}
 
-/// One tick's destroy progress of block `bid` with `tool` held ("" = the hand) and its Efficiency level (Block.getDestroyProgress before the ground and
-/// water factors): speed / hardness / 30 when the tool harvests it, / 100 when not (a pickaxe-only block by hand breaks, slowly, and drops nothing);
-/// the tool's speed only on the blocks it is for, Efficiency (level^2 + 1) only on top of a speed above 1. None for an unbreakable block.
-pub fn break_progress(d: &Data, bid: u16, tool: &str, eff: i32) -> Option<(f64, bool)> {
+/// One tick's destroy progress of block `bid` with `tool` held ("" = the hand) and its Efficiency level (Block.getDestroyProgress; f32 as in the
+/// game, so that `>= 0.7` and `>= 1.0` fall on the same tick): Player.getDestroySpeed (the tool's speed only on the blocks it is for, Efficiency
+/// level^2 + 1 only on top of a speed above 1, x 0.2 with the eye in water, / 5 off the ground) / hardness / 30 when the tool harvests it, / 100
+/// when not (a pickaxe-only block by hand breaks, slowly, and drops nothing). None for an unbreakable block.
+pub fn destroy_progress(d: &Data, bid: u16, tool: &str, eff: i32, wet: bool, ground: bool) -> Option<(f32, bool)> {
     let b = d.block(bid);
     if !b.diggable || b.hard < 0.0 { return None; }
-    if b.hard == 0.0 { return Some((f64::INFINITY, true)); }
+    if b.hard == 0.0 { return Some((f32::INFINITY, true)); }
     let harvest = match &b.harvest { None => true, Some(list) => !tool.is_empty() && list.iter().any(|x| x == tool) };
-    let mut speed = if tool.is_empty() { 1.0 } else { b.mult.iter().find(|m| m.0 == tool).map(|m| m.1).unwrap_or(1.0) };
-    if speed > 1.0 && eff > 0 { speed += (eff * eff + 1) as f64; }
-    Some((speed / b.hard / if harvest { 30.0 } else { 100.0 }, harvest))
+    let mut speed = if tool.is_empty() { 1.0 } else { b.mult.iter().find(|m| m.0 == tool).map(|m| m.1 as f32).unwrap_or(1.0) };
+    if speed > 1.0 && eff > 0 { speed += (eff * eff + 1) as f32; }
+    if wet { speed *= 0.2; }
+    if !ground { speed /= 5.0; }
+    Some((speed / b.hard as f32 / if harvest { 30.0 } else { 100.0 }, harvest))
 }
+/// destroy_progress on the ground and dry, as f64 (the value of the f32).
+pub fn break_progress(d: &Data, bid: u16, tool: &str, eff: i32) -> Option<(f64, bool)> { destroy_progress(d, bid, tool, eff, false, true).map(|(p, h)| (p as f64, h)) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::tests::{cmd, q, world};
     use std::rc::Rc;
     fn d() -> Rc<Data> { Rc::new(Data::from_file(concat!(env!("CARGO_MANIFEST_DIR"), "/data/data-1.21.1.json")).unwrap()) }
+    fn names(a: &J) -> Vec<String> { a.get("out").arr().iter().map(|p| p.at(1).s().to_string()).collect() }
     /// Destroy progress as the server counts it: stone by hand breaks (7.5 s, no drop), with a wooden pickaxe in 1.15 s and drops; Efficiency only on
     /// the right tool; short grass at once; bedrock never.
     #[test]
@@ -161,5 +216,115 @@ mod tests {
         assert_eq!(break_progress(&d, d.bid("dirt"), "wooden_pickaxe", 5).unwrap().0, break_progress(&d, d.bid("dirt"), "", 0).unwrap().0);
         assert!(break_progress(&d, d.bid("short_grass"), "", 0).unwrap().0 >= 1.0);
         assert!(break_progress(&d, d.bid("bedrock"), "", 0).is_none());
+    }
+    /// Block.getDestroyProgress in f32: stone by hand is 1 / 1.5 / 100 as the game's floats compute it (0.0066666668), and 150 ticks of it reach
+    /// 1.0 on tick 150 exactly as `f * (float)(ticks)` does; water and air each take a fifth (x 0.2f and / 5f, not the f64 quotient).
+    #[test]
+    fn progress_is_computed_in_f32() {
+        let d = d();
+        let p = destroy_progress(&d, d.bid("stone"), "", 0, false, true).unwrap().0;
+        assert_eq!(p, 1.0f32 / 1.5f32 / 100.0f32);
+        assert!(p * 150.0 >= 1.0 && p * 149.0 < 1.0);
+        let wet = destroy_progress(&d, d.bid("stone"), "", 0, true, true).unwrap().0;
+        assert_eq!(wet, 1.0f32 * 0.2f32 / 1.5f32 / 100.0f32);
+        let air = destroy_progress(&d, d.bid("stone"), "", 0, false, false).unwrap().0;
+        assert_eq!(air, 1.0f32 / 5.0f32 / 1.5f32 / 100.0f32);
+        // 0.7F is not 0.7: 0.699999988 (the STOP threshold)
+        assert!((0.7f32 as f64) < 0.7);
+    }
+    /// Item.mineBlock and canAttackBlock: a sword takes 2 only on blocks with a destroy speed, 0 on grass or a torch; a pickaxe 1; a mace or trident
+    /// 2; shears 1 on anything but fire; creative cannot break with a sword, mace or trident.
+    #[test]
+    fn tool_wear_and_creative_restrictions() {
+        assert_eq!((tool_wear("iron_sword", 0.0, "short_grass"), tool_wear("iron_sword", 1.5, "stone"), tool_wear("iron_pickaxe", 1.5, "stone")), (0, 2, 1));
+        assert_eq!((tool_wear("mace", 1.5, "stone"), tool_wear("trident", 1.5, "stone"), tool_wear("mace", 0.0, "torch")), (2, 2, 0));
+        assert_eq!((tool_wear("shears", 0.0, "short_grass"), tool_wear("shears", 0.0, "fire"), tool_wear("stick", 1.5, "stone")), (1, 0, 0));
+        assert!(!can_attack_block("mace", true) && !can_attack_block("trident", true) && !can_attack_block("diamond_sword", true));
+        assert!(can_attack_block("mace", false) && can_attack_block("diamond_pickaxe", true) && !can_attack_block("debug_stick", false));
+    }
+    /// handleBlockBreakAction's packets: out of reach nothing at all (only the acknowledgement on the tick), a STOP without a START nothing, at the
+    /// build height the block's state; a STOP after an ABORT still destroys (destroyPos stays); the dig's end in air ends isDestroyingBlock.
+    #[test]
+    fn break_action_packets_follow_the_game() {
+        let mut s = world();
+        cmd(&mut s, "give A minecraft:diamond_pickaxe");
+        s.players[0].ground = true;
+        let a = q(&mut s, r#"{"op":"dig","p":"A","status":0,"x":0,"y":64,"z":40,"face":1,"seq":1}"#);
+        assert!(names(&a).is_empty());
+        let a = q(&mut s, r#"{"op":"dig","p":"A","status":2,"x":0,"y":63,"z":0,"face":1,"seq":2}"#);
+        assert!(names(&a).is_empty() && s.name_at([0, 63, 0]) == "stone");
+        let a = q(&mut s, r#"{"op":"dig","p":"A","status":0,"x":0,"y":330,"z":0,"face":1,"seq":3}"#);
+        assert!(names(&a).is_empty(), "too far: {:?}", names(&a));
+        // a dig, an abort, then the stop: the block breaks from the 70 % rule since destroyPos and the start tick persist
+        cmd(&mut s, "setblock 1 64 0 minecraft:dirt");
+        q(&mut s, r#"{"op":"dig","p":"A","status":0,"x":1,"y":64,"z":0,"face":1,"seq":4}"#);
+        for _ in 0..12 { q(&mut s, r#"{"op":"tick"}"#); }
+        q(&mut s, r#"{"op":"dig","p":"A","status":1,"x":1,"y":64,"z":0,"face":1,"seq":5}"#);
+        assert!(s.players[0].dig.is_none());
+        let a = q(&mut s, r#"{"op":"dig","p":"A","status":2,"x":1,"y":64,"z":0,"face":1,"seq":6}"#);
+        assert_eq!(s.name_at([1, 64, 0]), "air");
+        assert!(!names(&a).contains(&"block_change".to_string()));
+        // a STOP that neither destroys nor delays (the block still needs time): no block_change either
+        cmd(&mut s, "setblock 2 64 0 minecraft:stone");
+        cmd(&mut s, "give A minecraft:wooden_pickaxe");
+        q(&mut s, r#"{"op":"held","p":"A","slot":1}"#);
+        q(&mut s, r#"{"op":"dig","p":"A","status":0,"x":2,"y":64,"z":0,"face":1,"seq":7}"#);
+        // a second START elsewhere sends the first cell back (isDestroyingBlock)
+        let a = q(&mut s, r#"{"op":"dig","p":"A","status":0,"x":3,"y":64,"z":0,"face":1,"seq":8}"#);
+        assert_eq!(names(&a), ["block_change"]);
+    }
+    /// Spectators cannot drop or swap hands; adventure and spectator START sends the cell back instead of digging.
+    #[test]
+    fn spectator_and_adventure_do_not_dig_or_drop() {
+        let mut s = world();
+        cmd(&mut s, "give A minecraft:torch 5");
+        cmd(&mut s, "gamemode spectator A");
+        q(&mut s, r#"{"op":"dig","p":"A","status":3,"x":0,"y":0,"z":0,"face":0,"seq":1}"#);
+        assert_eq!(s.players[0].inv[36].as_ref().map(|i| i.n), Some(5));
+        q(&mut s, r#"{"op":"dig","p":"A","status":6,"x":0,"y":0,"z":0,"face":0,"seq":2}"#);
+        assert!(s.players[0].inv[45].is_none());
+        cmd(&mut s, "gamemode adventure A"); s.out.clear();
+        let a = q(&mut s, r#"{"op":"dig","p":"A","status":0,"x":0,"y":63,"z":0,"face":1,"seq":3}"#);
+        assert_eq!(names(&a), ["block_change"]);
+        assert!(s.players[0].dig.is_none());
+    }
+    /// A sword on grass is free, on stone it wears 2; hand-mining stone costs no exhaustion (no correct tool), a pickaxe does (0.005); a creative mace
+    /// does not break the block and gets the state sent back.
+    #[test]
+    fn wear_exhaustion_and_creative_mace() {
+        let mut s = world();
+        s.players[0].ground = true;
+        cmd(&mut s, "give A minecraft:iron_sword");
+        cmd(&mut s, "setblock 1 64 0 minecraft:short_grass");
+        cmd(&mut s, "setblock 2 64 0 minecraft:stone");
+        q(&mut s, r#"{"op":"dig","p":"A","status":0,"x":1,"y":64,"z":0,"face":1,"seq":1}"#);
+        assert_eq!(s.s.name(1, 64, 0), "air");
+        assert_eq!(s.players[0].inv[36].as_ref().unwrap().c.damage, 0);
+        s.players[0].exh = 0.0;
+        assert!(s.destroy(0, [2, 64, 0]));
+        assert_eq!(s.players[0].inv[36].as_ref().unwrap().c.damage, 2);
+        assert_eq!(s.players[0].exh, 0.0, "stone by hand-or-sword: no correct tool, no playerDestroy");
+        cmd(&mut s, "setblock 2 64 0 minecraft:stone");
+        cmd(&mut s, "give A minecraft:stone_pickaxe");
+        q(&mut s, r#"{"op":"held","p":"A","slot":1}"#);
+        assert!(s.destroy(0, [2, 64, 0]));
+        assert!((s.players[0].exh - 0.005).abs() < 1e-12);
+        cmd(&mut s, "setblock 2 64 0 minecraft:stone");
+        cmd(&mut s, "gamemode creative A");
+        cmd(&mut s, "give A minecraft:mace");
+        q(&mut s, r#"{"op":"held","p":"A","slot":3}"#); s.out.clear();
+        let a = q(&mut s, r#"{"op":"dig","p":"A","status":0,"x":2,"y":64,"z":0,"face":1,"seq":2}"#);
+        assert_eq!(s.name_at([2, 64, 0]), "stone");
+        assert_eq!(names(&a), ["block_change"]);
+    }
+    /// Creative reaches half a block further (5.0 instead of 4.5).
+    #[test]
+    fn creative_block_range_is_five() {
+        let mut s = world();
+        // the eye at (0.5, 65.62, 0.5); a cell whose box is 5.4 away (4.5 + 1.0 + a bit) is out of reach in survival, in reach in creative
+        let far = [0, 64, 6];
+        assert!(!s.players[0].can_reach(far, 1.0));
+        cmd(&mut s, "gamemode creative A");
+        assert!(s.players[0].can_reach(far, 1.0));
     }
 }

@@ -65,6 +65,36 @@ impl Server {
             }
         } else { p.food_timer = 0; }
     }
+    /// The connection's part of a player's tick, ServerGamePacketListenerImpl.tick -> ServerPlayer.doTick, which follows the level tick's
+    /// `containerMenu.broadcastChanges()` and the block-change acknowledgement: the player's own `tickCount` goes up (Entity.baseTick), then
+    /// LivingEntity.tick -> updatingUsingItem (eating), Player.aiStep (Peaceful regeneration: a heart every 20 ticks, saturation + 1 every 20 up to
+    /// 20, a food point every 10, on the player's tickCount, not the server's), Player.tick -> FoodData.tick, and last the health packet.
+    #[allow(dead_code)] // wired by Server::handle in mod.rs after the acknowledgements (deferred)
+    pub fn food_phase(&mut self, pi: usize) {
+        if self.players[pi].dead { return; }
+        self.players[pi].tick_count += 1;
+        self.eat_tick(pi);
+        let regen = self.difficulty == 0 && self.rules.get("naturalRegeneration").map_or(true, |v| v == "true");
+        let p = &mut self.players[pi];
+        if regen && !p.dead {
+            if p.hp < 20.0 && p.tick_count % 20 == 0 { p.hp = (p.hp + 1.0).min(20.0); }
+            if p.sat < 20.0 && p.tick_count % 20 == 0 { p.sat += 1.0; }
+            if p.food < 20 && p.tick_count % 10 == 0 { p.food += 1; }
+        }
+        self.food_tick(pi);
+        self.send_health(pi);
+    }
+    /// ServerPlayer.doTick's packet: update_health when the health or the food level changed, or when the saturation became or stopped being exactly 0
+    /// (not on every change of its value).
+    #[allow(dead_code)] // used by food_phase
+    pub fn send_health(&mut self, pi: usize) {
+        let p = &mut self.players[pi];
+        let now = (p.hp, p.food, p.sat);
+        let was = p.sent_health;
+        if now.0 == was.0 && now.1 == was.1 && (now.2 == 0.0) == (was.2 == 0.0) { return; }
+        p.sent_health = now;
+        self.send(pi, "update_health", J::o(vec![("health", J::n(now.0)), ("food", J::n(now.1)), ("foodSaturation", J::n(now.2))]));
+    }
     /// Item.use of a food item (in survival only when food < 20, unless canAlwaysEat): LivingEntity.startUsingItem. True when eating began.
     pub fn start_eating(&mut self, pi: usize, slot: usize, it: &Item) -> bool {
         if !self.d.foods.contains_key(it.id.as_str()) { return false; }
@@ -133,5 +163,38 @@ mod tests {
         q(&mut s, r#"{"op":"action","p":"A","a":4}"#);
         q(&mut s, r#"{"op":"move","p":"A","x":10.5,"y":64.42,"z":0.5,"ground":false}"#);
         assert!((s.players[0].exh - 1.05).abs() < 1e-9, "{}", s.players[0].exh);
+    }
+    /// Player.aiStep on Peaceful counts on the player's own tickCount (not the server's): a heart every 20 ticks, saturation + 1 every 20 up to 20, a
+    /// food point every 10. ServerPlayer.doTick's update_health goes out when health or food changed, or when the saturation became or stopped being
+    /// exactly 0, not for every change of its value.
+    #[test]
+    fn peaceful_regeneration_and_the_health_packet_condition() {
+        let mut s = world();
+        s.difficulty = 0;
+        let (mut hp_at, mut sat_at) = (vec![], vec![]);
+        s.players[0].hp = 10.0; s.players[0].food = 10; s.players[0].sat = 0.0; s.players[0].tick_count = 5;
+        for t in 6..=45 {
+            let (h, sa) = (s.players[0].hp, s.players[0].sat);
+            s.food_phase(0);
+            if s.players[0].hp != h { hp_at.push(t); }
+            if s.players[0].sat != sa { sat_at.push(t); }
+        }
+        assert_eq!(hp_at, vec![20, 40]);
+        assert_eq!(sat_at, vec![20, 40]);
+        assert_eq!((s.players[0].hp, s.players[0].food, s.players[0].sat), (12.0, 14.0, 2.0));
+        // the packet: one for the first sight, then only on a health or food change or the saturation flag
+        let count = |s: &mut Server| { let n = s.out.iter().filter(|p| p.at(1).s() == "update_health").count(); s.out.clear(); n };
+        s.out.clear();
+        s.players[0].sent_health = (-1.0, -1, -1.0);
+        s.food_phase(0);
+        assert_eq!(count(&mut s), 1);
+        s.players[0].sat = 3.0; s.food_phase(0);
+        assert_eq!(count(&mut s), 0, "a saturation value change alone sends nothing");
+        s.players[0].sat = 0.0; s.food_phase(0);
+        assert_eq!(count(&mut s), 1, "the saturation reached 0");
+        s.players[0].sat = 4.0; s.food_phase(0);
+        assert_eq!(count(&mut s), 1, "and left it");
+        s.players[0].hp = 1.0; s.food_phase(0);
+        assert_eq!(count(&mut s), 1);
     }
 }
