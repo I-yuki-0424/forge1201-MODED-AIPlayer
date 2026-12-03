@@ -49,3 +49,54 @@ analog output, random ticking, replaceable, burn and ignite odds, lava ignition,
 
 Size of the gap (audit 5): 125 mechanics, of which 8 exact, 28 approximate and 89 missing. Porting them is about 57,000 Rust lines, about 27,000 of
 which matter heavily to contraptions. Mobs alone are about 29,000 lines.
+
+## 4. Parity: tick pipeline (unit 1)
+
+The first unit (2026-12-03) is the foundation the later ones build on: the order of one tick and the update machinery. Code: `tools/sim/src/level.rs`
+(one tick, LevelTicks), `redstone.rs` (Level.setBlock, the neighbour updater, block events, the block-entity ticker list), `fluid.rs`, `serve/mod.rs`
+(`Server::tick`), `serve/world.rs` (the commands). Each function names the vanilla class:method it follows; the unit tests check the behaviours below.
+
+Now as vanilla:
+
+- **One tick in ServerLevel.tick's order**: handlingTick on; tickTime (game time and day time + 1); block ticks, then fluid ticks, as two LevelTicks,
+  each collected first and run after, at most 65,536 per tick, sharing one subTickOrder counter. Collection merges the per-chunk queues by the
+  (priority, subTickOrder) of their heads, as drainContainers does, so an overdue tick of one chunk waits behind an EXTREMELY_HIGH tick of another.
+  Next come the random-tick slot (empty), then the block events (a linked set drained until empty). handlingTick stays true through the block events,
+  so a piston retract decided there sends event 2. Then entities: falling blocks and item entities. Then one block-entity ticker list: pending
+  tickers first, insertion order, a ticker added during the phase waits a tick, and a ticker rebound at the same cell keeps its place
+  (RebindableTickingBlockEntityWrapper). Players come last. The time packet goes out before the level ticks, carrying the previous tick's times.
+- **Level.setBlock**: LevelChunk.setBlockState aborts when onRemove replaced the block (no onPlace, no updates, false). The neighbour, output-signal
+  and shape updates run only if the cell still holds exactly the new state. A block entity is removed when its block changes, and its ticker is
+  bound or rebound after onPlace. destroyBlock and removeBlock leave the cell's fluid (a waterlogged block leaves water). The comparators beside a
+  container get FullNeighborUpdates carrying the state captured when they were queued.
+- **Fluids**: the fluid ticks are scheduled from inside the neighbour updater: LiquidBlock.onPlace, neighborChanged and updateShape (the last only
+  with a source on either side), and the waterlogged blocks' updateShape. They use the level's game time, so a change made during tick T is due at
+  T + delay, not one tick early. Every fluid write is a Level.setBlock with vanilla's flags (tick: 2 plus updateNeighborsAt; spread: 3; buckets: 11).
+- **Facts from the game**: redstone conductors, push reactions, support faces (FULL, CENTER, RIGID: wire, torches and diodes on soul sand, mud and
+  hoppers; nothing on leaves), signal sources, analog outputs, block entities, blocksMotion and replaceability come from
+  `data/blockfacts-1.21.1.json`. isPushable keeps its own exceptions in code. Item stack sizes come from the item tables.
+- **Pistons**: the head passes its neighbour updates on to the base. A mover's block loses `waterlogged` when it lands. LOCKED is recomputed for
+  every direction off the facing's axis.
+- **Dispensers and droppers** fire inside their block tick. The item they throw is ticked in the same tick's entity phase. A failed bucket is
+  thrown like any other item. A container tells its comparators at once (setChanged), the target before the dropper. Furnaces tick at their place
+  in the block-entity list.
+- **Commands**: /setblock, /fill and /clone write the state given. There is no getStateForPlacement and no setPlacedBy. The state goes through
+  updateFromNeighbourShapes (setblock and fill only) and is set with flags 2. blockUpdated follows after all cells. Fill runs x fastest, then y,
+  then z. Clone keeps CloneCommands' three lists, barrier passes and reverse orders; it supports `masked`, `filtered`, `move` and `force`, and copies
+  the waiting block ticks (copyAreaFrom). setblock and fill support `destroy`.
+
+Still open after this unit (each a later unit or a known approximation):
+
+- Random ticks (the slot is empty), hoppers (their tickers hold a place in the list but do nothing), fire, mobs, weather, sleep, raids, the world
+  border, spawning and ticket-based chunk ticking: every loaded cell ticks.
+- Falling blocks are still the simulator's dug-column timestamps, ticked in the entity phase, not FallingBlock's scheduled tick plus an entity.
+- The block entities of a loaded world join the ticker list when the server first touches them, not at chunk load in the chunk's order.
+- A neighbour update carries no source block or position (no modelled block reads them yet).
+- LevelChunk's early return for an air variant set into an all-air section is not modelled.
+- The waterlogged blocks, kelp, seagrass and bubble columns schedule water on every shape update. A few vanilla blocks do that only while
+  they survive.
+- Clone sorts a cell into the "full" list by a full collision cube or a full outline that blocks all light; the tables carry no occlusion shapes.
+- Analog outputs other than containers (composter, cauldron, cake, frames ...) read 0.
+- A dropper still inserts by the old rule (audit 3 C8). Vanilla takes the first slot that is empty or mergeable, treats a double chest as one,
+  and respects worldly faces. This comes with the hopper port.
+- Item merging ignores components (audit 3 B2).
