@@ -14,8 +14,8 @@
 //!   {"op":"creative","p","slot","item"}  {"op":"block","x","y","z"}
 //!
 //! The world rules over time are on: fluids and item entities (fluid.rs) and redstone with pistons (redstone.rs); every cell they change goes
-//! to the clients on the tick it changes. One tick runs in vanilla's order (level.rs, `Server::tick`): block ticks, fluid ticks, (random
-//! ticks: not yet), block events, entities (an item falling into a hopper: HopperBlock.entityInside, hopper.rs), one block-entity ticker
+//! to the clients on the tick it changes. One tick runs in vanilla's order (level.rs, `Server::tick`): block ticks, fluid ticks, random
+//! ticks (ticking.rs: fire, falling blocks and growth too; SIM_BLOCKS=0 turns them off), block events, entities (an item falling into a hopper: HopperBlock.entityInside, hopper.rs), one block-entity ticker
 //! list (moving pistons, furnaces and hoppers in the order they were made; the other ticking block entities hold a place in it but do
 //! nothing yet), then the players. Dispensers fire and containers tell their comparators inside the step that changes them.
 //!
@@ -24,9 +24,10 @@
 //! placement, buckets, flint and steel, portals), items.rs (items with components, SNBT), players.rs (the player), containers.rs (menus and
 //! clicks), craft.rs (crafting results, furnaces), hopper.rs (hoppers, HopperBlockEntity.addItem for droppers), entities.rs (item entities
 //! and their packets, redstone's effects, Containers.dropContents, comparator readings),
+//! falling.rs (the level's inputs for random ticks and fire, falling blocks' packets),
 //! food.rs (FoodData, exhaustion, eating, the player's doTick), tracking.rs (players seeing each other, with their attributes and equipment),
 //! moving.rs (handleMovePlayer: speed and collision checks, teleports and their confirmation, the connection tick, the floating kick).
-mod commands; mod containers; mod craft; mod dig; mod entities; mod food; mod hopper; mod items; mod moving; mod tracking; mod place; mod players; mod world;
+mod commands; mod containers; mod craft; mod dig; mod entities; mod falling; mod food; mod hopper; mod items; mod moving; mod tracking; mod place; mod players; mod world;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -91,6 +92,8 @@ pub struct Server {
     pub forced: HashSet<(i32, i32)>,
     /// The stack (with its components) of each item entity of fluid.rs, and the position and motion its clients were last sent.
     pub ent_items: HashMap<u32, Item>, sent_ents: HashMap<u32, ([f64; 3], [f64; 3])>,
+    /// The position and motion each falling block's clients were last sent (falling.rs).
+    sent_falling: HashMap<u32, ([f64; 3], [f64; 3])>,
     /// The comparator reading of every non-empty container (redstone.rs reads it through `Rs.container_signal`); `be_dirty`: Items changed.
     signals: Rc<RefCell<HashMap<[i32; 3], i32>>>, be_dirty: bool,
     /// Furnaces at work; hoppers' cooldown and tickedGameTime (HopperBlockEntity).
@@ -109,6 +112,7 @@ impl Server {
         // the world rules over time (the RL `run` mode leaves both off)
         // the world rules over time (SIM_FLUIDS=0 / SIM_REDSTONE=0 switch one off, to find which rule a divergence comes from)
         s.fluids = std::env::var("SIM_FLUIDS").map_or(true, |v| v != "0"); s.redstone = std::env::var("SIM_REDSTONE").map_or(true, |v| v != "0");
+        s.rt.on = std::env::var("SIM_BLOCKS").map_or(true, |v| v != "0");          // random ticks, fire, falling blocks, growth (ticking.rs)
         let signals: Rc<RefCell<HashMap<[i32; 3], i32>>> = Rc::default();
         let read = signals.clone();
         s.rs.container_signal = Some(Box::new(move |p| read.borrow().get(&p).copied().unwrap_or(0)));
@@ -117,7 +121,7 @@ impl Server {
             .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
-            ent_items: HashMap::new(), sent_ents: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
+            ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
             allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0") }
     }
     pub fn changes(&mut self) -> J {
@@ -161,6 +165,7 @@ impl Server {
             let mut ev = vec![];
             // the simulator's own RL body has no part in serve: kept alive, or its clock would stop on its death
             self.s.dead = false; self.s.hp = 20.0; self.s.air = 300.0; self.s.food = 20.0;
+            self.level_inputs();
             // ServerLevel.tickTime: the day time moves with the game time, before the block ticks
             if self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
             crate::level::begin(&mut self.s);
@@ -179,6 +184,7 @@ impl Server {
             crate::fluid::sweep(&mut self.s);
             self.s.body_clock(1, &mut ev);
             self.track_items();
+            self.track_falling();
         }
         self.pick_up();
         for pi in 0..self.players.len() {

@@ -439,6 +439,7 @@ pub struct Front {
     view: i32,
     state_bits: u32,
     item_type: i32,
+    falling_type: i32,
     player_type: i32,
     pub stats: Stats,
     logged: HashSet<String>,
@@ -593,6 +594,9 @@ impl Front {
         let player_type = reg
             .entity_by_name("player")
             .map_or(0, |e| e.internal_id as i32);
+        let falling_type = reg
+            .entity_by_name("falling_block")
+            .map_or(0, |e| e.internal_id as i32);
         let view = std::env::var("SIM_VIEW")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -608,6 +612,7 @@ impl Front {
             view,
             state_bits,
             item_type,
+            falling_type,
             player_type,
             stats: Stats::default(),
             logged: HashSet::new(),
@@ -1152,14 +1157,36 @@ impl Front {
             "spawn_entity" => (
                 "spawn_entity",
                 with(
-                    base(),
+                    {
+                        let mut o = base();
+                        if let Json::Obj(v) = &mut o {
+                            v.retain(|(k, _)| k != "falling");
+                        }
+                        o
+                    },
                     vec![
                         ("objectUUID", Json::Str(entity_uuid(a.get("entityId").i()))),
-                        ("type", num(self.item_type.into())),
+                        // a falling block (serve/falling.rs): its type and the block state as the data
+                        (
+                            "type",
+                            num(if a.get("falling").is_null() {
+                                self.item_type
+                            } else {
+                                self.falling_type
+                            }
+                            .into()),
+                        ),
                         ("pitch", num(0.0)),
                         ("yaw", num(0.0)),
                         ("headPitch", num(0.0)),
-                        ("objectData", num(0.0)),
+                        (
+                            "objectData",
+                            num(if a.get("falling").is_null() {
+                                0.0
+                            } else {
+                                a.get("falling").f()
+                            }),
+                        ),
                     ],
                 ),
             ),

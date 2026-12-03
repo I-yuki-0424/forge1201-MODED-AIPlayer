@@ -66,11 +66,9 @@ impl Server {
             if !self.name_at(t).ends_with("air") { return true; }
             match portal_shape(self, t) {
                 Some(cells) => { let st = self.d.state_of("nether_portal", &[("axis".into(), cells.0.into())]).unwrap_or(self.d.air); for q in cells.1 { self.s.set(q[0], q[1], q[2], st); } }
-                None if self.solid(t[0], t[1] - 1, t[2]) => {
-                    // BaseFireBlock.getState: soul fire on soul sand / soul soil, else fire
-                    let below = self.name_at([t[0], t[1] - 1, t[2]]);
-                    let f = if below == "soul_sand" || below == "soul_soil" { "soul_fire" } else { "fire" };
-                    let st = self.d.bid(f); self.s.set(t[0], t[1], t[2], st);
+                None if crate::fire::can_be_placed_at(&self.s, t) => {
+                    // BaseFireBlock.getState: soul fire on soul sand / soul soil, else fire with its faces towards burnable blocks
+                    let st = crate::fire::fire_state(&self.s, t); self.s.set(t[0], t[1], t[2], st);
                 }
                 None => return true,
             }

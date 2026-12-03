@@ -1,0 +1,321 @@
+//! The random-tick engine of the level (ServerChunkCache.tickChunks -> ServerLevel.tickChunk), the level's own random (Level.random and
+//! Level.randValue), sky darkening, light levels for the blocks that read them, and the dispatch of the block hooks of this unit (fire.rs,
+//! gravity.rs, plants.rs) from the level machinery in redstone.rs. Runs when `Rt.on` is set (the test server sets it; SIM_BLOCKS=0 turns it
+//! off); the RL `run` mode leaves it off and keeps sim.rs's dug-column gravity.
+//!
+//! One random-tick phase (level.rs, between the fluid ticks and the block events): the loaded chunks shuffled with Level.random
+//! (Util.shuffle); per chunk a player is close enough to (ChunkMap.anyPlayerCloseEnoughForSpawning: chunk distance <= 8 by
+//! DistanceManager's naturalSpawnChunkCounter and < 128 blocks from the chunk centre; block ticking needs simulation distance + 1, which the
+//! test profile's 8 always covers): thunder (no draw while it does not rain), `randomTickSpeed` precipitation tries at nextInt(48) == 0 (a
+//! position from getBlockRandomPos; rain is off and biomes are absent, so nothing freezes), then for every randomly ticking section
+//! `randomTickSpeed` positions from getBlockRandomPos (randValue = randValue * 3 + 1013904223) with the block's randomTick, then the fluid's
+//! (lava's LiquidBlock.randomTick ticks its fluid, then the fluid ticks again: vanilla does both).
+//!
+//! A section's ticking count (LevelChunkSection tickingBlockCount + tickingFluidCount) and its light emitters are indexed once from the
+//! tile's palettes and the edits, then kept by `changed` (Sim::set).
+//!
+//! Light (no light engine yet, audit A): sky light is 15 above the column's top cell that takes light away (a heightmap kept per column),
+//! below it the best path to such a cell; block light the best path from an emitter, only searched when a section within reach holds one.
+//! A path step costs max(1, getLightBlock) of the cell entered, as LightEngine propagates; face occlusion shapes (slabs, stairs) are not
+//! modelled. Raw brightness = max(sky - skyDarken, block) (LevelLightEngine.getRawBrightness); skyDarken follows Level.updateSkyBrightness
+//! from the day time (no rain or thunder).
+//!
+//! Not modelled: natural spawning's draws from Level.random between chunks (no spawning), lightning, freezing and snow (no biomes, no
+//! weather), the chunk list order before the shuffle (vanilla: ChunkMap's hash order; here the tile's order).
+use crate::jrand::{self, JRandom};
+use crate::sim::Sim;
+use crate::tile::{MINY, SECS};
+use std::collections::{HashMap, HashSet};
+
+pub type P = [i32; 3];
+
+/// The level state this unit adds (owned by Sim).
+pub struct Rt {
+    /// Random ticks, fire, falling blocks and the growth blocks run (the server sets it).
+    pub on: bool,
+    /// Level.random: every draw of the level's blocks (shuffle, random ticks, fire, scheduled-tick delays, item velocities).
+    pub random: JRandom,
+    /// Level.randValue (getBlockRandomPos).
+    pub rand_value: i32,
+    /// Game rules randomTickSpeed and doFireTick, the difficulty id (fire spread), the day time (sky darkening), doEntityDrops.
+    pub speed: i32, pub fire_tick: bool, pub difficulty: i32, pub day: i64, pub entity_drops: bool,
+    /// The non-spectator players' positions (chunk eligibility).
+    pub players: Vec<[f64; 3]>,
+    /// Per section (chunk x, section index, chunk z): (randomly ticking cells, light emitters).
+    sections: HashMap<(i32, i32, i32), (u32, u32)>,
+    built: bool,
+    /// Per column: the highest y whose cell takes sky light away (getLightBlock > 0), MINY - 1 when none.
+    heights: HashMap<(i32, i32), i32>,
+    /// The falling block entities (gravity.rs) and their events for the server.
+    pub falling: Vec<crate::gravity::FallingEnt>, pub fev: Vec<crate::gravity::FallEv>,
+    /// Seeds of the entities' own random sources (Entity.random; vanilla seeds them from the clock).
+    pub entity_seed: i64,
+}
+impl Default for Rt {
+    fn default() -> Rt {
+        Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
+            players: vec![], sections: HashMap::new(), built: false, heights: HashMap::new(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D }
+    }
+}
+
+fn ticks_randomly(s: &Sim, id: u16) -> bool { s.d.fact(id).random || s.d.block(id).name == "lava" }
+fn sec_key(p: P) -> Option<(i32, i32, i32)> { let i = (p[1] - MINY) >> 4; if (0..SECS as i32).contains(&i) { Some((p[0] >> 4, i, p[2] >> 4)) } else { None } }
+
+/// Builds the section index from the tile's palettes, then the edits made so far.
+fn build(s: &mut Sim) {
+    let mut m: HashMap<(i32, i32, i32), (u32, u32)> = HashMap::new();
+    let t = s.tile.clone();
+    for cz in 0..t.h { for cx in 0..t.w {
+        let Some(c) = t.chunks[(cz * t.w + cx) as usize].as_ref() else { continue };
+        for (i, sec) in c.secs.iter().enumerate() {
+            let mut cnt = (0u32, 0u32);
+            let mut add = |id: u16, n: u32| { if ticks_randomly(s, id) { cnt.0 += n; } if s.d.fact(id).light > 0 { cnt.1 += n; } };
+            match sec {
+                crate::tile::Section::Uniform(b) => add(*b, 4096),
+                crate::tile::Section::Pal(pal, idx) => { let mut n = vec![0u32; pal.len()]; for &k in idx { n[k as usize] += 1; } for (k, &b) in pal.iter().enumerate() { if n[k] > 0 { add(b, n[k]); } } }
+                crate::tile::Section::Raw(v) => for &b in v { add(b, 1) },
+            }
+            if cnt != (0, 0) { m.insert((cx + t.cx0, i as i32, cz + t.cz0), cnt); }
+        }
+    } }
+    let edits: Vec<((i32, i32, i32), u16)> = s.edits.iter().map(|(k, v)| (*k, *v)).collect();
+    for ((x, y, z), new) in edits {
+        let Some(old) = t.get(x, y, z) else { continue };
+        let Some(k) = sec_key([x, y, z]) else { continue };
+        let e = m.entry(k).or_default();
+        adjust(s, e, old, new);
+    }
+    s.rt.sections = m; s.rt.built = true;
+}
+fn adjust(s: &Sim, e: &mut (u32, u32), old: u16, new: u16) {
+    if ticks_randomly(s, old) { e.0 = e.0.saturating_sub(1); } if ticks_randomly(s, new) { e.0 += 1; }
+    if s.d.fact(old).light > 0 { e.1 = e.1.saturating_sub(1); } if s.d.fact(new).light > 0 { e.1 += 1; }
+}
+/// LevelChunkSection.setBlockState's counters and the column's heightmap, after Sim::set wrote `new` over `old` at p.
+pub fn changed(s: &mut Sim, p: P, old: u16, new: u16) {
+    if old == new { return; }
+    s.rt.heights.remove(&(p[0], p[2]));
+    if !s.rt.built || s.tile.get(p[0], p[1], p[2]).is_none() { return; }
+    let Some(k) = sec_key(p) else { return };
+    let mut e = s.rt.sections.get(&k).copied().unwrap_or_default();
+    adjust(s, &mut e, old, new);
+    s.rt.sections.insert(k, e);
+}
+
+// ---- light ----
+fn lb(s: &Sim, p: P) -> i32 { match s.blk(p[0], p[1], p[2]) { Some(id) => s.d.fact(id).light_block as i32, None => 15 } }
+/// The column's highest cell that takes sky light away (cached until a cell of the column changes).
+fn height(s: &mut Sim, x: i32, z: i32) -> i32 {
+    if let Some(&h) = s.rt.heights.get(&(x, z)) { return h; }
+    let mut y = MINY + crate::tile::HEIGHT - 1;
+    while y >= MINY && s.blk(x, y, z).map_or(false, |id| s.d.fact(id).light_block == 0) { y -= 1; }
+    s.rt.heights.insert((x, z), y);
+    y
+}
+/// The best light reaching p: best-first over cells (step cost max(1, getLightBlock) of the cell the light enters), `src` giving a cell's own
+/// level as a source. Stops once no path can beat the best found.
+fn search(s: &mut Sim, p: P, src: &mut dyn FnMut(&mut Sim, P) -> i32) -> i32 {
+    let mut best = src(s, p).max(0);
+    if best >= 15 { return 15; }
+    let mut buckets: Vec<Vec<P>> = vec![vec![]; 16];
+    let mut seen: HashSet<P> = HashSet::new();
+    seen.insert(p); buckets[0].push(p);
+    for c in 0..15 {
+        if c >= 15 - best { break; }
+        while let Some(q) = buckets[c as usize].pop() {
+            let step = lb(s, q).max(1);
+            let nc = c + step;
+            if nc >= 15 - best { continue; }
+            for f in crate::sim::FACES {
+                let r = [q[0] + f[0], q[1] + f[1], q[2] + f[2]];
+                if !(MINY..MINY + crate::tile::HEIGHT).contains(&r[1]) || !seen.insert(r) { continue; }
+                let v = src(s, r) - nc;
+                if v > best { best = v; }
+                if nc < 15 - best && lb(s, r) < 15 { buckets[nc as usize].push(r); }
+            }
+        }
+    }
+    best
+}
+/// The sky light at p (LightLayer.SKY).
+pub fn sky_light(s: &mut Sim, p: P) -> i32 {
+    if s.blk(p[0], p[1], p[2]).is_none() { return 15; }
+    if p[1] > height(s, p[0], p[2]) { return 15; }
+    search(s, p, &mut |s: &mut Sim, q: P| if q[1] > height(s, q[0], q[2]) { 15 } else { 0 })
+}
+/// The block light at p (LightLayer.BLOCK): only searched when this section or a neighbouring one holds an emitter.
+pub fn block_light(s: &mut Sim, p: P) -> i32 {
+    if !s.rt.built { build(s); }
+    let Some((kx, ky, kz)) = sec_key(p) else { return 0 };
+    let near = (-1..=1).any(|a| (-1..=1).any(|b| (-1..=1).any(|c| s.rt.sections.get(&(kx + a, ky + b, kz + c)).map_or(false, |e| e.1 > 0))));
+    if !near { return 0; }
+    search(s, p, &mut |s: &mut Sim, q: P| s.blk(q[0], q[1], q[2]).map_or(0, |id| s.d.fact(id).light as i32))
+}
+/// Level.updateSkyBrightness without rain or thunder: (1 - (0.5 + 2 clamp(cos(timeOfDay * 2pi), -0.25, 0.25))) * 11.
+pub fn sky_darken(day: i64) -> i32 {
+    let d = jrand::frac(day as f64 / 24000.0 - 0.25);                         // DimensionType.timeOfDay
+    let e = 0.5 - (d * std::f64::consts::PI).cos() / 2.0;
+    let tod = ((d * 2.0 + e) / 3.0) as f32;
+    let f = 0.5 + 2.0 * (jrand::mth_cos(tod * (std::f32::consts::PI * 2.0)) as f64).clamp(-0.25, 0.25);
+    ((1.0 - f) * 11.0) as i32
+}
+/// LevelLightEngine.getRawBrightness(pos, darken): max(sky - darken, block).
+pub fn raw_brightness(s: &mut Sim, p: P, darken: i32) -> i32 {
+    let sky = sky_light(s, p) - darken;
+    if sky >= 15 { return sky; }
+    sky.max(block_light(s, p))
+}
+/// LevelReader.getMaxLocalRawBrightness(pos): with the level's sky darkening.
+pub fn local_brightness(s: &mut Sim, p: P) -> i32 { let d = sky_darken(s.rt.day); raw_brightness(s, p, d) }
+
+// ---- the random-tick phase ----
+/// Level.getBlockRandomPos(x, y, z, mask).
+pub fn block_random_pos(rt: &mut Rt, x: i32, y: i32, z: i32, mask: i32) -> P {
+    rt.rand_value = rt.rand_value.wrapping_mul(3).wrapping_add(1013904223);
+    let m = rt.rand_value >> 2;
+    [x + (m & 15), y + (m >> 16 & mask), z + (m >> 8 & 15)]
+}
+/// ChunkMap.anyPlayerCloseEnoughForSpawning: a player within chunk distance 8 (DistanceManager.hasPlayersNearby) and less than 128 blocks
+/// (squared 16384) from the chunk's centre.
+fn close_enough(rt: &Rt, cx: i32, cz: i32) -> bool {
+    rt.players.iter().any(|q| {
+        let (px, pz) = ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4);
+        let (dx, dz) = ((cx * 16 + 8) as f64 - q[0], (cz * 16 + 8) as f64 - q[2]);
+        (cx - px).abs().max((cz - pz).abs()) <= 8 && dx * dx + dz * dz < 16384.0
+    })
+}
+/// ServerChunkCache.tickChunks' chunk loop: the loaded chunks shuffled with Level.random, ServerLevel.tickChunk for each one near a player.
+pub fn tick_chunks(s: &mut Sim) {
+    if !s.rt.built { build(s); }
+    let t = s.tile.clone();
+    let mut list: Vec<(i32, i32)> = (0..t.h).flat_map(|z| (0..t.w).map(move |x| (x, z))).filter(|&(x, z)| t.chunks[(z * t.w + x) as usize].is_some()).map(|(x, z)| (x + t.cx0, z + t.cz0)).collect();
+    jrand::shuffle(&mut list, &mut s.rt.random);
+    let speed = s.rt.speed;
+    for (cx, cz) in list { if close_enough(&s.rt, cx, cz) { tick_chunk(s, cx, cz, speed); } }
+}
+/// ServerLevel.tickChunk(chunk, randomTickSpeed).
+pub fn tick_chunk(s: &mut Sim, cx: i32, cz: i32, speed: i32) {
+    let (j, k) = (cx * 16, cz * 16);
+    // thunder: isRaining is false, so no draw
+    for _ in 0..speed {                                                        // iceandsnow
+        if s.rt.random.next_int_b(48) == 0 { let p = block_random_pos(&mut s.rt, j, 0, k, 15); tick_precipitation(s, p); }
+    }
+    if speed <= 0 { return; }
+    for m in 0..SECS as i32 {                                                  // tickBlocks
+        if s.rt.sections.get(&(cx, m, cz)).map_or(true, |e| e.0 == 0) { continue; }   // LevelChunkSection.isRandomlyTicking
+        let o = MINY + 16 * m;
+        for _ in 0..speed {
+            let p = block_random_pos(&mut s.rt, j, o, k, 15);
+            let Some(st) = s.blk(p[0], p[1], p[2]) else { continue };
+            if s.d.fact(st).random { random_tick(s, p, st); }
+            if s.d.block(st).name == "lava" { crate::fire::lava_random_tick(s, p); }      // FluidState.randomTick (LavaFluid)
+        }
+    }
+}
+/// ServerLevel.tickPrecipitation: freezing and snow need a biome (cold) or rain; with neither nothing happens here.
+fn tick_precipitation(_s: &mut Sim, _p: P) {}
+
+// ---- dispatch of the block hooks (called from redstone.rs's Level machinery when `rt.on`) ----
+/// Block.randomTick of the state at p.
+pub fn random_tick(s: &mut Sim, p: P, st: u16) {
+    let n = s.d.block(st).name.clone();
+    match n.as_str() {
+        "lava" => crate::fire::lava_random_tick(s, p),                             // LiquidBlock.randomTick -> LavaFluid.randomTick
+        _ => crate::plants::random_tick(s, p, st, &n),
+    }
+}
+/// Block.tick of a scheduled tick; false when no block of this unit owns it.
+pub fn tick(s: &mut Sim, p: P, st: u16) -> bool {
+    let n = s.d.block(st).name.clone();
+    if n == "fire" { crate::fire::tick(s, p, st); return true; }
+    if crate::gravity::is_fallable(&n) { crate::gravity::tick(s, p, st, &n); return true; }
+    crate::plants::tick(s, p, st, &n)
+}
+/// BlockBehaviour.updateShape of the state at p for its neighbour in `dir` (now nst); None when no block of this unit owns it.
+pub fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16) -> Option<u16> {
+    let n = s.d.block(st).name.clone();
+    match n.as_str() {
+        "fire" | "soul_fire" => Some(crate::fire::update_shape(s, p, st, &n)),
+        _ if crate::gravity::is_fallable(&n) => Some(crate::gravity::update_shape(s, p, st, &n)),
+        _ => crate::plants::update_shape(s, p, st, &n, dir, nst),
+    }
+}
+/// Block.onPlace of the new state at p (old was there before).
+pub fn on_place(s: &mut Sim, p: P, st: u16, old: u16) {
+    let n = s.d.block(st).name.clone();
+    if n == "fire" || n == "soul_fire" { crate::fire::on_place(s, p, st, old, &n); return; }
+    if crate::gravity::is_fallable(&n) { crate::gravity::on_place(s, p, &n); return; }
+    crate::plants::on_place(s, p, st, &n);
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::data::Data;
+    use crate::tile::{Chunk, Section, Tile};
+    use std::rc::Rc;
+
+    /// A flat 1.21.1 world of 3 x 3 chunks (stone below y = 64, air above) with the level rules on and one player at the centre.
+    pub(crate) fn world() -> (Sim, i32) {
+        let d = Rc::new(Data::from_file(concat!(env!("CARGO_MANIFEST_DIR"), "/data/data-1.21.1.json")).expect("tables"));
+        let (stone, air) = (d.bid("stone"), d.air);
+        let chunks = (0..9).map(|_| Some(Chunk { secs: (0..SECS).map(|i| Section::Uniform(if i < 8 { stone } else { air })).collect() })).collect();
+        let tile = Rc::new(Tile { name: "flat".into(), site: [24, 64, 24], cx0: 0, cz0: 0, w: 3, h: 3, chunks });
+        let mut s = Sim::new(d, tile, 7);
+        s.fluids = true; s.redstone = true; s.rt.on = true; s.hostile_scale = 0.0;
+        s.rt.players = vec![[24.5, 64.0, 24.5]];
+        (s, 24)
+    }
+    pub(crate) fn adv(s: &mut Sim, n: i64) { let mut ev = vec![]; s.advance(n, &mut ev); }
+
+    /// The expected Level state after one tick_chunks over the 9 chunks of `world()`, with `ticking` randomly ticking sections and blocks
+    /// that draw nothing: the shuffle (8 draws), per chunk 3 x nextInt(48) (a hit draws a precipitation position), 3 positions per section.
+    fn expect(r: &mut JRandom, v: &mut i32, ticking: usize) {
+        let mut rt = Rt::default(); rt.rand_value = *v;
+        let mut list: Vec<i32> = (0..9).collect();
+        jrand::shuffle(&mut list, r);
+        for _ in 0..9 { for _ in 0..3 { if r.next_int_b(48) == 0 { block_random_pos(&mut rt, 0, 0, 0, 15); } } }
+        for _ in 0..3 * ticking { block_random_pos(&mut rt, 0, 0, 0, 15); }
+        *v = rt.rand_value;
+    }
+    /// getBlockRandomPos: randValue = randValue * 3 + 1013904223, m = randValue >> 2, (m & 15, m >> 16 & 15, m >> 8 & 15); one per
+    /// position, three per randomly ticking section and tick at randomTickSpeed 3, none for a section with nothing that ticks randomly.
+    #[test]
+    fn random_tick_positions_per_section() {
+        let mut rt = Rt::default();
+        rt.rand_value = 7;
+        let v = 7i32.wrapping_mul(3).wrapping_add(1013904223);
+        let m = v >> 2;
+        assert_eq!(block_random_pos(&mut rt, 16, 64, 32, 15), [16 + (m & 15), 64 + (m >> 16 & 15), 32 + (m >> 8 & 15)]);
+        let (mut s, c) = world();
+        let (mut r, mut v) = (s.rt.random.clone(), s.rt.rand_value);
+        tick_chunks(&mut s);
+        expect(&mut r, &mut v, 0);
+        assert_eq!((s.rt.rand_value, s.rt.random.state()), (v, r.state()), "stone and air sections draw no positions");
+        let farm = s.d.bid("farmland");
+        s.set(c, 64, c, farm);                                                     // one randomly ticking block (farmland, dry: no draw)
+        s.set(c + 16, 64, c, farm);
+        tick_chunks(&mut s);
+        expect(&mut r, &mut v, 2);
+        assert_eq!((s.rt.rand_value, s.rt.random.state()), (v, r.state()));
+        // no player near: the chunks are shuffled, nothing else
+        s.rt.players.clear();
+        tick_chunks(&mut s);
+        let mut list: Vec<i32> = (0..9).collect(); jrand::shuffle(&mut list, &mut r);
+        assert_eq!((s.rt.rand_value, s.rt.random.state()), (v, r.state()));
+    }
+    /// The sky is open above the top cell; under a roof light comes in sideways, losing one a cell; block light from a torch.
+    #[test]
+    fn light_levels() {
+        let (mut s, c) = world();
+        assert_eq!(sky_light(&mut s, [c, 64, c]), 15);
+        let stone = s.d.bid("stone");
+        for x in -3..=3 { for z in -3..=3 { s.set(c + x, 66, c + z, stone); } }
+        assert_eq!(sky_light(&mut s, [c, 64, c]), 11, "3 cells in from the open edge, then 1 down");
+        assert_eq!(block_light(&mut s, [c, 64, c]), 0);
+        let torch = s.d.bid("torch");
+        s.set(c + 2, 64, c, torch);
+        assert_eq!(block_light(&mut s, [c, 64, c]), 12);
+        assert!(sky_darken(6000) == 0 && sky_darken(18000) == 11, "{} {}", sky_darken(6000), sky_darken(18000));
+    }
+}

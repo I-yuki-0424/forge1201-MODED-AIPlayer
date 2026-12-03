@@ -16,7 +16,8 @@
 //! for spilled containers. Not modelled for items: the supporting block's x / z for the friction cell, block speed factors (soul sand,
 //! honey), stuck multipliers (cobweb, berries, powder snow), slime / bed bounces, cactus and fire blocks, bubble columns, pistons moving them.
 //!
-//! Simplified (documented, not fitted): fire, basalt from blue ice is kept, lava's random fire spread (random ticks: a later unit) is not; drops
+//! Simplified (documented, not fitted): fire, basalt from blue ice is kept (lava's random fire spread is fire.rs's, rising lava's 1/4 wait draws
+//! Level.random); drops
 //! broken by water are the block's first table drop (no loot-table chances); a bucket ray hits a fluid source as a box of the fluid's height;
 //! kelp / seagrass do not take the bucket's target as a container; every waterlogged state, kelp, seagrass and bubble column schedules its
 //! water on any shape update (vanilla: each block's updateShape, a few only when they survive).
@@ -272,7 +273,7 @@ impl R {
                 Some(n) if n != fs => {
                     // LavaFluid.getSpreadDelay (before the setBlock): rising lava waits 4x with 3/4 chance; setBlock's onPlace schedules first
                     // (LiquidBlock.onPlace), so this schedule only counts when that one was refused
-                    let lava_wait = fs.f == Fl::Lava && !fs.falling && !n.falling && n.amount > fs.amount && s.rng.below(4) != 0;
+                    let lava_wait = fs.f == Fl::Lava && !fs.falling && !n.falling && n.amount > fs.amount && s.rt.random.next_int_b(4) != 0;   // level.getRandom()
                     let st = self.legacy(n);
                     set(s, p, st, 2);
                     let delay = s.fl.delay(n.f) * if lava_wait { 4 } else { 1 };

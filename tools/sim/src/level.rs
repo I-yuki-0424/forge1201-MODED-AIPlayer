@@ -4,14 +4,14 @@
 //!
 //! Order of one tick (ServerLevel.tick:328-426): handlingTick on; tickTime (gameTime + 1); block ticks, then fluid ticks (two LevelTicks,
 //! each collected first and then run, at most 65,536 a tick; one subTickOrder counter for both, LevelAccessor.createTick); raids (none);
-//! the chunk source: random ticks (an empty slot, a later unit: ServerChunkCache.tickChunks -> ServerLevel.tickChunk); block events
+//! the chunk source: random ticks (ticking.rs: ServerChunkCache.tickChunks -> ServerLevel.tickChunk, when `rt.on`); block events
 //! (runBlockEvents, a linked set drained until empty); handlingTick off; entities (falling blocks, then the item entities one by one: an
 //! item whose move ends in a hopper comes back to the caller as Step::Inside for HopperBlock.entityInside); block entities
 //! (Level.tickBlockEntities: the tickers added since the last phase first, then one list in insertion order). Players tick after the
 //! level (ServerGamePacketListenerImpl.tick -> ServerPlayer.doTick), in the server.
 //!
-//! Not modelled here: world border, weather, the sleep skip, raids, random ticks, spawning, ticket-based chunk ticking (every loaded cell
-//! ticks: LevelTicks.tickCheck and shouldTickBlocksAt are always true).
+//! Not modelled here: world border, weather, the sleep skip, raids, spawning, ticket-based chunk ticking for scheduled ticks (every loaded
+//! cell ticks: LevelTicks.tickCheck is always true; random ticks follow the players, ticking.rs).
 use crate::sim::Sim;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
@@ -114,8 +114,11 @@ pub fn next(s: &mut Sim) -> Option<Step> {
                 if let Some((p, ty)) = s.fl.ticks.next() { crate::fluid::tick_scheduled(s, p, ty); return Some(Step::Ran); }
                 s.rs.phase = Phase::RandomTicks;
             }
-            // ServerChunkCache.tickChunks -> ServerLevel.tickChunk (lightning, ice and snow, random ticks): a later unit, nothing yet
-            Phase::RandomTicks => s.rs.phase = Phase::BlockEvents,
+            // ServerChunkCache.tickChunks -> ServerLevel.tickChunk (lightning, ice and snow, random ticks): ticking.rs
+            Phase::RandomTicks => {
+                s.rs.phase = Phase::BlockEvents;
+                if s.rt.on { crate::ticking::tick_chunks(s); return Some(Step::Ran); }
+            }
             // ServerLevel.runBlockEvents, still inside handlingTick
             Phase::BlockEvents => {
                 if crate::redstone::run_block_event(s) { return Some(Step::Ran); }
@@ -124,8 +127,8 @@ pub fn next(s: &mut Sim) -> Option<Step> {
             }
             // entityTickList.forEach -> tickNonPassenger: falling blocks, item entities
             Phase::Entities => {
-                let t = s.rs.time;
-                s.gravity_until(t);
+                // falling blocks: FallingBlockEntity.tick (gravity.rs) with the level's rules, else the RL rules' dug-column timestamps
+                if s.rt.on { crate::gravity::tick_entities(s); } else { let t = s.rs.time; s.gravity_until(t); }
                 crate::fluid::items_begin(s);
                 s.rs.phase = Phase::Items;
             }

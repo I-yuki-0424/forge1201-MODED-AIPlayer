@@ -12,6 +12,8 @@
 //!   updateFromNeighbourShapes for fluids, block entities and commands (no placement state).
 //! - level.rs drives one `ServerLevel.tick`: block ticks (`tick_scheduled`), block events (`run_block_event`), the ticker list
 //!   (`tickers_begin` / `tickers_next` / `tickers_end`: moving pistons tick here, the server's own block entities come back to it).
+//! With `Sim.rt.on` the blocks of ticking.rs (fire.rs, gravity.rs, plants.rs) take their updateShape, onPlace and scheduled tick from here
+//! first (`schedule_block`, `set_flags`, `destroy`, `remove`, `neighbor_changed_at` are their way back in).
 //! The server provides `Rs.container_signal` (comparator reading of a container, block-entity inventories live elsewhere; a blocked chest,
 //! ChestBlock.isChestBlockedAt with a conductor above either half, reads 0 here) and drains
 //! `Rs.out` (blocks destroyed with drops, droppers / dispensers firing) after each step of the tick; it calls `use_block` on a right click
@@ -127,10 +129,10 @@ fn cw(d: usize) -> usize { match d { NORTH => EAST, EAST => SOUTH, SOUTH => WEST
 fn ccw(d: usize) -> usize { match d { NORTH => WEST, WEST => SOUTH, SOUTH => EAST, EAST => NORTH, x => x } }
 fn dir_of(s: &str) -> usize { DIR.iter().position(|x| *x == s).unwrap_or(NORTH) }
 fn tf(b: bool) -> &'static str { if b { "true" } else { "false" } }
-fn get(s: &Sim, p: P) -> u16 { s.blk(p[0], p[1], p[2]).unwrap_or(s.d.air) }
+pub(crate) fn get(s: &Sim, p: P) -> u16 { s.blk(p[0], p[1], p[2]).unwrap_or(s.d.air) }
 fn nm(d: &Data, id: u16) -> &str { &d.block(id).name }
 /// Property k of state id, decoded from the state id (Block.props holds only what the movement reads).
-fn pr<'a>(d: &'a Data, id: u16, k: &str) -> &'a str {
+pub(crate) fn pr<'a>(d: &'a Data, id: u16, k: &str) -> &'a str {
     let (min, sp) = match d.props_of.get(nm(d, id)) { Some(x) => x, None => return "" };
     let mut stride = 1usize;
     for (name, vals) in sp.iter().rev() {
@@ -149,7 +151,7 @@ fn piston(n: &str) -> bool { n == "piston" || n == "sticky_piston" }
 fn button(n: &str) -> bool { n.ends_with("_button") }
 fn diode(n: &str) -> bool { n == "repeater" || n == "comparator" }
 /// The state with property k set to v (prismarine order: the last property varies fastest).
-fn with(d: &Data, id: u16, k: &str, v: &str) -> u16 {
+pub(crate) fn with(d: &Data, id: u16, k: &str, v: &str) -> u16 {
     let (min, sp) = match d.props_of.get(nm(d, id)) { Some(x) => x, None => return id };
     let mut stride = 1usize;
     for (name, vals) in sp.iter().rev() {
@@ -162,7 +164,7 @@ fn with(d: &Data, id: u16, k: &str, v: &str) -> u16 {
     }
     id
 }
-fn state(d: &Data, name: &str, kv: &[(&str, &str)]) -> u16 { kv.iter().fold(d.bid(name), |id, (k, v)| with(d, id, k, v)) }
+pub(crate) fn state(d: &Data, name: &str, kv: &[(&str, &str)]) -> u16 { kv.iter().fold(d.bid(name), |id, (k, v)| with(d, id, k, v)) }
 /// BlockState.isFaceSturdy(face) with SupportType FULL, or (`centre`) Block.canSupportCenter = SupportType.CENTER: the game's table (Data::facts),
 /// which reads getBlockSupportShape (soul sand and mud full, leaves empty, snow layers by height), not the collision boxes.
 fn sturdy(d: &Data, id: u16, face: usize, centre: bool) -> bool { if centre { d.sturdy_center(id, face) } else { d.sturdy(id, face) } }
@@ -394,6 +396,16 @@ pub(crate) fn schedule_fluid(s: &mut Sim, p: P, ty: u8, delay: i64) {
 }
 /// LevelTicks.copyAreaFrom of the block ticks (CloneCommands): the ticks waiting in lo..=hi again at `off` from it.
 pub fn copy_block_ticks(s: &mut Sim, lo: P, hi: P, off: P) { s.rs.ticks.copy_area(lo, hi, off); }
+/// LevelAccessor.scheduleTick(pos, block, delay) of the blocks of ticking.rs (NORMAL priority; dropped while one waits).
+pub(crate) fn schedule_block(s: &mut Sim, p: P, id: u16, delay: i64) { schedule(s, p, id, delay, NORMAL); }
+/// Level.removeBlock(pos, false) from inside a tick: the cell's fluid as a block, flags 3.
+pub(crate) fn remove(s: &mut Sim, p: P) -> bool { remove_block(s, p, false) }
+/// Level.neighborChanged(pos, block, fromPos): a SimpleNeighborUpdate through the updater.
+pub(crate) fn neighbor_changed_at(s: &mut Sim, p: P) { notify(s, p); }
+/// Level.setBlock(pos, state, flags) from inside the updater or a tick (the recursion left of a fresh call).
+pub(crate) fn set_flags(s: &mut Sim, p: P, st: u16, flags: u32) -> bool { set_block(s, p, st, flags, REC) }
+/// Level.destroyBlock(pos, drop) from inside a tick.
+pub(crate) fn destroy(s: &mut Sim, p: P, drop: bool) -> bool { destroy_block(s, p, drop, REC) }
 /// The flags of Level.setBlock for callers outside.
 pub const FLAG_NEIGHBORS: u32 = NEIGHBORS; pub const FLAG_CLIENTS: u32 = 2; pub const FLAG_KNOWN_SHAPE: u32 = KNOWN_SHAPE;
 /// Block.updateFromNeighbourShapes.
@@ -884,6 +896,7 @@ fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, _np: P) -> u16
     let d = s.d.clone();
     let n = nm(&d, st);
     if s.fluids { crate::fluid::fluid_update_shape(s, p, st, nst); }
+    if s.rt.on { if let Some(n) = crate::ticking::update_shape(s, p, st, dir, nst) { return n; } }     // fire, falling blocks, plants
     if !s.redstone { return st; }
     match n {
         "redstone_wire" => wire_shape(s, p, st, dir, nst),
@@ -906,6 +919,7 @@ fn on_place(s: &mut Sim, p: P, st: u16, old: u16, moving: bool) {
     let d = s.d.clone();
     let (n, same) = (nm(&d, st), nm(&d, st) == nm(&d, old));
     if matches!(n, "water" | "lava") { if s.fluids { crate::fluid::liquid_on_place(s, p, st); } return; }   // LiquidBlock.onPlace
+    if s.rt.on { crate::ticking::on_place(s, p, st, old); }                                                   // fire, falling blocks, plants
     if !s.redstone { return; }
     match n {
         "redstone_wire" => if !same { wire_update(s, p, st); for v in [UP, DOWN] { update_neighbors_at(s, off(p, v)); } wire_corners(s, p); },
@@ -958,6 +972,7 @@ fn placement_state(s: &Sim, p: P, st: u16) -> u16 {
 /// Block.tick of a scheduled tick.
 fn tick_block(s: &mut Sim, p: P, st: u16) {
     let d = s.d.clone();
+    if s.rt.on && crate::ticking::tick(s, p, st) { return; }                                                 // fire, falling blocks, plants
     if !s.redstone { return; }
     match nm(&d, st) {
         "redstone_torch" | "redstone_wall_torch" => torch_tick(s, p, st),

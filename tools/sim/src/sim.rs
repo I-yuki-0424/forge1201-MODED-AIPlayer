@@ -68,6 +68,7 @@ pub struct Sim {
     pub own_floor: bool,
     /// Other bots' bodies during the command (replay: sampled from their recorded windows): (share of the command's window, feet position).
     pub bodies: Vec<(f64, [f64; 3])>,
+    /// The RL rules' gravity (with `rt.on` the test server's level runs FallingBlock and its entity instead, gravity.rs).
     /// Falling blocks in the air: (tick it lands, cell it lands in, block). The column over a dug cell becomes falling entities at once and lands
     /// when vanilla gravity brings it down (move_b corpus mvb-r1: the sand over a dug cell was air at the end of the dig and landed later).
     pub falling: Vec<(i64, [i32; 3], u16)>,
@@ -86,6 +87,8 @@ pub struct Sim {
     reach: Option<Reach>, pub scan_on: bool, pub way: Option<[i32; 3]>, pub scan_res: Option<(Vec<f64>, Vec<Option<[i32; 3]>>)>, pub recent: Vec<[i32; 3]>,
     /// Fluids over time, buckets and item entities (fluid.rs, the server's world rules); off = the old instant flood of a dug cell (RL `run`).
     pub fluids: bool, pub fl: crate::fluid::Fluids,
+    /// Random ticks, fire, falling block entities and the growth blocks (ticking.rs, fire.rs, gravity.rs, plants.rs): the test server's level.
+    pub rt: crate::ticking::Rt,
 }
 pub const PASSIVE: [(&str, f64); 4] = [("cow", 10.0), ("pig", 10.0), ("sheep", 8.0), ("chicken", 4.0)];
 
@@ -146,7 +149,7 @@ impl Sim {
     pub fn new(d: Rc<Data>, tile: Rc<Tile>, seed: u64) -> Sim {
         Sim { d, tile, edits: HashMap::new(), pos: [0; 3], yaw: 0.0, hp: 20.0, food: 20.0, sat: 5.0, exh: 0.0, inv: vec![None; 36], tick: 0, mobs: vec![], next_id: 1, rng: Rng(seed | 1),
             site: [0; 3], fuel: 0.0, hostile_scale: 1.0, craft_slots: None, dead: false, mobf: None, ph: vec![], view: [0; 3], track: [0; 3], air: 300.0, hits: 0, dmg: vec![], day_seen: 0, regen_t: 0.0, kills: HashMap::new(), audit: HashMap::new(), journal: None, exact: None, ground: true, eff: HashMap::new(), vine: HashMap::new(), astar: false, atomic: false, hand: None, plan_nodes: PLAN_NODES, max_drop: 3, no_vines: false, avoid: std::collections::HashSet::new(), floor_by_other: false, own_floor: false, bodies: vec![], falling: vec![], lifting: vec![], dig_t: 0, phys: None, autopickup: false, reach: None, scan_on: false, way: None, scan_res: None, recent: vec![],
-            redstone: false, rs: Default::default(), fluids: false, fl: Default::default() }
+            redstone: false, rs: Default::default(), fluids: false, fl: Default::default(), rt: Default::default() }
     }
     // ---- world access ----
     #[inline] pub fn blk(&self, x: i32, y: i32, z: i32) -> Option<u16> { if let Some(&b) = self.edits.get(&(x, y, z)) { Some(b) } else { self.tile.get(x, y, z) } }
@@ -162,9 +165,10 @@ impl Sim {
     }
     pub fn set(&mut self, x: i32, y: i32, z: i32, b: u16) {
         let rules = self.redstone || self.fluids;
-        let old = if self.journal.is_some() || rules { self.blk(x, y, z).unwrap_or(self.d.air) } else { 0 };
+        let old = if self.journal.is_some() || rules || self.rt.on { self.blk(x, y, z).unwrap_or(self.d.air) } else { 0 };
         if let Some(j) = self.journal.as_mut() { j.push(((x, y, z), old)); }
         self.edits.insert((x, y, z), b); self.reach = None;
+        if self.rt.on { crate::ticking::changed(self, [x, y, z], old, b); }
         // the level's rules (redstone.rs: Level.setBlock with its neighbour and shape updates, which also schedule the fluid ticks)
         if rules { crate::redstone::on_set(self, [x, y, z], old, b); }
     }
@@ -611,7 +615,8 @@ impl Sim {
         // below; the neighbour update of that cell schedules the next); mvb-r1 #382: the sand over a dug cell air in the dig's window, the two above
         // it in the next command's
         let t0 = self.tick + self.dig_t;
-        while gravity_block(self.name(x, yy, z)) { let b = self.blk(x, yy, z).unwrap(); col.push(b); self.lifting.push((t0 + 2 * (yy - y) as i64, [x, yy, z], b)); yy += 1; }
+        // with the level's rules (rt.on) the cells above fall by FallingBlock's scheduled tick and entity (gravity.rs) instead
+        while !self.rt.on && gravity_block(self.name(x, yy, z)) { let b = self.blk(x, yy, z).unwrap(); col.push(b); self.lifting.push((t0 + 2 * (yy - y) as i64, [x, yy, z], b)); yy += 1; }
         if !col.is_empty() {
             let mut floor = y;
             while floor > y - 64 && self.is_air(x, floor - 1, z) && !self.falling.iter().any(|f| f.1 == [x, floor - 1, z]) { floor -= 1; }
