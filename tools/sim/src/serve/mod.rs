@@ -135,7 +135,8 @@ impl Server {
         let read = signals.clone();
         s.rs.container_signal = Some(Box::new(move |p| read.borrow().get(&p).copied().unwrap_or(0)));
         let rules = [("keepInventory", "false"), ("doDaylightCycle", "true"), ("doMobSpawning", "true"), ("naturalRegeneration", "true"), ("sendCommandFeedback", "true"), ("logAdminCommands", "true"),
-            ("doTileDrops", "true"), ("doWeatherCycle", "true"), ("fallDamage", "true"), ("spawnRadius", "10"), ("randomTickSpeed", "3"), ("doImmediateRespawn", "false"), ("commandBlockOutput", "true"), ("mobGriefing", "true"), ("doFireTick", "true"), ("announceAdvancements", "true")]
+            ("doTileDrops", "true"), ("doWeatherCycle", "true"), ("fallDamage", "true"), ("spawnRadius", "10"), ("randomTickSpeed", "3"), ("doImmediateRespawn", "false"), ("commandBlockOutput", "true"), ("mobGriefing", "true"), ("doFireTick", "true"), ("announceAdvancements", "true"),
+            ("universalAnger", "false"), ("forgiveDeadPlayers", "true")]
             .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let d2 = d.clone();
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
@@ -296,6 +297,8 @@ impl Server {
     /// dropped (keepInventory false: Inventory.dropAll), the open menu closed.
     pub fn die(&mut self, pi: usize) {
         self.close_menu(pi, true);
+        // tellNeutralMobsThatIDied (forgiveDeadPlayers): the iron golems angry at the player calm down (mob/golem.rs)
+        self.neutral_player_died(pi);
         let keep = self.rules.get("keepInventory").map_or(false, |v| v == "true");
         let p = &mut self.players[pi];
         p.dead = true; p.hp = 0.0; p.fall = 0.0; p.dig = None; p.delayed = None; p.using = None;
@@ -342,6 +345,8 @@ impl Server {
                     "held" => { let s = i("slot"); if (0..9).contains(&s) { if self.players[p].held != s as usize { self.players[p].using = None; self.players[p].attack_ticker = 0; } self.players[p].held = s as usize; } }
                     // ServerboundInteractPacket ATTACK -> Player.attack (mob/combat in mob/mod.rs); ServerboundSwingPacket
                     "attack" => self.player_attack(p, i("target")),
+                    // ServerboundInteractPacket INTERACT -> Player.interactOn -> Mob.interact -> mobInteract (mob/golem.rs)
+                    "interact" => self.interact_entity(p, i("target"), q.get("hand").i() as usize),
                     "swing" => {}
                     // ServerboundPlayerCommandPacket: 0 press shift, 1 release, 3 start sprinting, 4 stop
                     "action" => match i("a") { 0 => { self.players[p].sneak = true; self.sneak_meta(p); } 1 => { self.players[p].sneak = false; self.sneak_meta(p); } 3 => self.players[p].sprint = true, 4 => self.players[p].sprint = false, _ => {} },

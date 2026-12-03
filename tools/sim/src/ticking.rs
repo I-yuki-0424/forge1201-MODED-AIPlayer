@@ -228,6 +228,8 @@ pub fn on_place(s: &mut Sim, p: P, st: u16, old: u16) {
     // TntBlock.onPlace: a new TNT block with a redstone signal next to it is lit (explode) and removed
     if n == "tnt" { if s.d.block(old).name != "tnt" && crate::redstone::neighbor_signal(s, p) { s.rt.tnt_lit.push(p); crate::redstone::remove(s, p); } return; }
     if n == "fire" || n == "soul_fire" { crate::fire::on_place(s, p, st, old, &n); return; }
+    // CarvedPumpkinBlock.onPlace (jack o'lanterns too): a new block of its kind tries to make a golem (serve/mob/golem.rs)
+    if n == "carved_pumpkin" || n == "jack_o_lantern" { if s.d.block(old).name != n { crate::serve::mob::golem::try_spawn_golem(s, p); } return; }
     if crate::gravity::is_fallable(&n) { crate::gravity::on_place(s, p, &n); return; }
     crate::plants::on_place(s, p, st, &n);
 }

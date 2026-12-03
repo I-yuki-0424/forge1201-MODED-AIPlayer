@@ -64,9 +64,10 @@ pub const MAX_EVENTS: usize = 65_536;
 const EXTREMELY_HIGH: i8 = -3; const VERY_HIGH: i8 = -2; const HIGH: i8 = -1; const NORMAL: i8 = 0;
 
 /// What the server must act on: a block destroyed with its drops (Block.dropResources), a dropper / dispenser firing (DispenserBlock.dispenseFrom),
-/// a crafter's tick (CrafterBlock.dispenseFrom).
+/// a crafter's tick (CrafterBlock.dispenseFrom), a level event (ServerLevel.levelEvent: type, cell, data), an iron golem made by a carved
+/// pumpkin (CarvedPumpkinBlock.spawnGolemInWorld: the server adds it at the cell, serve/mob/golem.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Effect { Drop(P, u16), Fire(P), Craft(P) }
+pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Golem(P) }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]

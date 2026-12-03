@@ -5,7 +5,7 @@ use crate::json::{self, J};
 use crate::tile::{Chunk, Section, Tile, MINY};
 
 /// A flat world of n x n chunks around (0, 0): stone up to y 63, air above; player `A` at (0.5, 64, 0.5).
-fn flat(n: i32) -> Server {
+pub(super) fn flat(n: i32) -> Server {
     let d = super::super::tests::d();
     let stone = d.bid("stone");
     let chunks = (0..n * n).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|s| Section::Uniform(if (s as i32) * 16 + MINY < 64 { stone } else { 0 })).collect() })).collect();

@@ -27,7 +27,9 @@ impl Cond {
 pub struct Tgt { pub must_see: bool, pub must_reach: bool, pub reach_cache: i32, pub reach_cache_time: i32, pub unseen: i32, pub target_mob: Option<i32>, pub unseen_memory: i32 }
 /// What a target goal looks for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Want { Player, Golem, Villager, Turtle }
+pub enum Want { Player, Golem, Villager, Turtle,
+    /// IronGolem's NearestAttackableTargetGoal<Player> with the selector isAngryAt, and its <Mob> one with `instanceof Enemy && !Creeper`.
+    AngryPlayer, Enemy }
 
 #[derive(Clone, Debug)]
 pub enum G {
@@ -48,6 +50,10 @@ pub enum G {
     Tempt { speed: f64, items: &'static [&'static str], player: Option<i32>, calm: i32, p: [f64; 3], rot: [f64; 2] },
     Breed, FollowParent { speed: f64, parent: Option<i32>, recalc: i32 },
     EatBlock { tick: i32 },
+    /// MoveTowardsTargetGoal (speed, within, its own target, the wanted position).
+    MoveTowards { speed: f64, within: f32, target: Option<i32>, want: [f64; 3] },
+    /// ResetUniversalAngerTargetGoal (alertOthersOfSameType false: the golem's) with lastHurtByPlayerTimestamp.
+    ResetAnger { ts: i32 },
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -61,9 +67,9 @@ impl Sel {
 fn flags_of(g: &G) -> u8 {
     match g {
         G::Float => JUMP, G::Melee { .. } | G::Bow { .. } | G::Tempt { .. } => MOVE | LOOK, G::LookAt { .. } => LOOK, G::RandomLook { .. } => MOVE | LOOK,
-        G::Stroll { .. } | G::Swell { .. } | G::FleeSun { .. } | G::Panic { .. } | G::Village | G::Breed | G::FollowParent { .. } => MOVE,
+        G::Stroll { .. } | G::Swell { .. } | G::FleeSun { .. } | G::Panic { .. } | G::Village | G::Breed | G::FollowParent { .. } | G::MoveTowards { .. } => MOVE,
         G::TurtleEgg { .. } => MOVE | JUMP, G::EatBlock { .. } => MOVE | LOOK | JUMP, G::Leap { .. } => JUMP | MOVE,
-        G::HurtBy { .. } | G::Nearest { .. } => TARGET, G::RestrictSun | G::None => 0,
+        G::HurtBy { .. } | G::Nearest { .. } => TARGET, G::RestrictSun | G::None | G::ResetAnger { .. } => 0,
     }
 }
 /// Goal.requiresUpdateEveryTick.
@@ -120,6 +126,22 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         Kind::Cow => { g.add(0, G::Float); g.add(1, G::Panic { speed: 2.0, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.25, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.25, parent: None, recalc: 0 }); g.add(5, stroll(1.0)); g.add(6, look(6.0)); g.add(7, rl()); }
         Kind::Pig => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(3, G::Breed); g.add(4, tempt(1.2, STICK)); g.add(4, tempt(1.2, PIG_FOOD)); g.add(5, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
         Kind::Chicken => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.4, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.0, CHICKEN_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, stroll(1.0)); g.add(6, look(6.0)); g.add(7, rl()); m.malus[Pt::Water as usize] = Some(0.0); }
+        // IronGolem.registerGoals. The four village goals are placeholders (G::None, never used) at their priorities and in their order, for
+        // the village unit to fill: MoveBackToVillageGoal(0.6, false) at 2, GolemRandomStrollInVillageGoal(0.6) at 4, OfferFlowerGoal at 5,
+        // DefendVillageTargetGoal at target 1.
+        Kind::IronGolem => {
+            g.add(1, melee(1.0, true, false, false, false));
+            g.add(2, G::MoveTowards { speed: 0.9, within: 32.0, target: None, want: [0.0; 3] });
+            g.add(2, G::None);   // placeholder: MoveBackToVillageGoal(this, 0.6, false)
+            g.add(4, G::None);   // placeholder: GolemRandomStrollInVillageGoal(this, 0.6)
+            g.add(5, G::None);   // placeholder: OfferFlowerGoal(this)
+            g.add(7, look(6.0)); g.add(8, rl());
+            t.add(1, G::None);   // placeholder: DefendVillageTargetGoal(this)
+            t.add(2, hurt(false));
+            t.add(3, G::Nearest { t: tg(true), want: Want::AngryPlayer, interval: reduced(10), cond: Cond::combat(fol), target: None, spider: false });
+            t.add(3, G::Nearest { t: tg(false), want: Want::Enemy, interval: reduced(5), cond: Cond::combat(fol), target: None, spider: false });
+            t.add(4, G::ResetAnger { ts: 0 });
+        }
         Kind::Sheep => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.1, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, G::EatBlock { tick: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
     }
     if m.kind == Kind::Chicken { m.own.egg_time = m.rng.next_int_b(6000) + 6000; }
@@ -247,7 +269,10 @@ fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             let eye = [m.pos[0], m.eye_y(), m.pos[2]];
             *target = match want {
                 Want::Player => srv.nearest_player(m, cond, eye),
-                _ => None,   // villagers, iron golems and turtles are not modelled
+                Want::AngryPlayer => srv.nearest_player_where(m, cond, eye, &super::golem::is_angry_at),
+                Want::Golem => srv.nearest_mob(m, cond, eye, &|k| k == Kind::IronGolem),
+                Want::Enemy => srv.nearest_mob(m, cond, eye, &|k| k.monster() && k != Kind::Creeper),
+                _ => None,   // villagers and turtles are not modelled
             };
             let _ = t;
             target.is_some()
@@ -302,6 +327,15 @@ fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             for l in list { if srv.ents.get(l.id).map_or(false, |o| o.own.age >= 0) { let e = dist2(m.pos, l.pos); if best.map_or(true, |b| !(e > b.0)) { best = Some((e, l.id)); } } }
             match best { None => false, Some((d, _)) if d < 9.0 => false, Some((_, id)) => { *parent = Some(id); true } }
         }
+        G::MoveTowards { within, target, want, .. } => {
+            *target = m.target;
+            let Some(t) = target.and_then(|t| srv.liv(t)) else { return false };
+            if dist2(t.pos, m.pos) > (*within * *within) as f64 { return false; }
+            match super::golem::default_random_pos_towards(srv, m, 16, 7, t.pos, std::f32::consts::FRAC_PI_2 as f64) { Some(p) => { *want = p; true } None => false }
+        }
+        G::ResetAnger { ts } => {
+            srv.rule("universalAnger") && m.hurt_by.and_then(|h| srv.liv(h)).map_or(false, |l| l.player.is_some()) && m.hurt_by_ts > *ts
+        }
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
             let c = m.cell();
@@ -334,6 +368,10 @@ fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             !(d < 9.0) && !(d > 256.0)
         }
         G::EatBlock { tick } => *tick > 0,
+        G::MoveTowards { within, target, .. } => {
+            let Some(t) = target.and_then(|t| srv.liv(t)) else { return false };
+            !m.nav.is_done() && t.alive && dist2(t.pos, m.pos) < (*within * *within) as f64
+        }
         G::Leap { .. } => !m.ground,
         G::Bow { .. } => (goal_can_use(srv, m, g) || !m.nav.is_done()) && m.holding_bow(),
         _ => goal_can_use(srv, m, g),
@@ -374,6 +412,8 @@ fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Tempt { player, p, .. } => { if let Some(l) = player.and_then(|q| srv.liv(q)) { *p = l.pos; } }
         G::FollowParent { recalc, .. } => *recalc = 0,
         G::EatBlock { tick } => { *tick = reduced(40); srv.ents.ev.push(super::track::Ev::Status(m.id, 10)); m.nav.stop(); }
+        G::MoveTowards { speed, want, .. } => { let (w, sp) = (*want, *speed); srv.move_to_pos(m, w, sp); }
+        G::ResetAnger { ts } => { *ts = m.hurt_by_ts; m.forget_and_refresh_anger(); }
         _ => {}
     }
 }
@@ -393,6 +433,7 @@ fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Bow { see, attack, .. } => { set_aggressive(m, false); *see = 0; *attack = -1; if m.using.is_some() { m.using = None; m.using_ticks = 0; m.dirty.living_flags = true; } }
         G::Tempt { player, calm, .. } => { *player = None; m.nav.stop(); *calm = reduced(100); }
         G::EatBlock { tick } => *tick = 0,
+        G::MoveTowards { target, .. } => *target = None,
         _ => {}
     }
 }
@@ -570,16 +611,17 @@ fn look_for_water(srv: &Server, m: &Mob) -> Option<[i32; 3]> {
 // ---- the random positions (RandomPos, DefaultRandomPos, LandRandomPos, GoalUtils) ----
 /// PathfinderMob.getWalkTargetValue: monsters prefer the dark (0.5 - the light's magic value), animals grass (10) or the light.
 pub fn walk_target(srv: &mut Server, m: &Mob, p: [i32; 3]) -> f32 {
+    if m.kind == Kind::IronGolem { return 0.0; }   // PathfinderMob's default
     if m.kind.monster() { return -(super::light_magic_at(srv, p) - 0.5); }
     if srv.s.name(p[0], p[1] - 1, p[2]) == "grass_block" { 10.0 } else { super::light_magic_at(srv, p) - 0.5 }
 }
-fn gen_dir(m: &mut Mob, i: i32, j: i32) -> [i32; 3] { let k = m.rng.next_int_b(2 * i + 1) - i; let l = m.rng.next_int_b(2 * j + 1) - j; let n = m.rng.next_int_b(2 * i + 1) - i; [k, l, n] }
-fn toward(m: &Mob, d: [i32; 3]) -> [i32; 3] { [(d[0] as f64 + m.pos[0]).floor() as i32, (d[1] as f64 + m.pos[1]).floor() as i32, (d[2] as f64 + m.pos[2]).floor() as i32] }
-fn outside(p: [i32; 3]) -> bool { p[1] < crate::tile::MINY || p[1] > crate::tile::MINY + crate::tile::HEIGHT }
+pub(super) fn gen_dir(m: &mut Mob, i: i32, j: i32) -> [i32; 3] { let k = m.rng.next_int_b(2 * i + 1) - i; let l = m.rng.next_int_b(2 * j + 1) - j; let n = m.rng.next_int_b(2 * i + 1) - i; [k, l, n] }
+pub(super) fn toward(m: &Mob, d: [i32; 3]) -> [i32; 3] { [(d[0] as f64 + m.pos[0]).floor() as i32, (d[1] as f64 + m.pos[1]).floor() as i32, (d[2] as f64 + m.pos[2]).floor() as i32] }
+pub(super) fn outside(p: [i32; 3]) -> bool { p[1] < crate::tile::MINY || p[1] > crate::tile::MINY + crate::tile::HEIGHT }
 /// PathNavigation.isStableDestination: the block below renders solid.
-fn stable(srv: &Server, p: [i32; 3]) -> bool { srv.bf([p[0], p[1] - 1, p[2]]).solid_render }
-fn has_malus(srv: &Server, m: &Mob, p: [i32; 3]) -> bool { let t = path_type_static(&srv.s, &srv.ents.table, p); m.malus[t as usize].unwrap_or(t.malus()) != 0.0 }
-fn pick(srv: &mut Server, m: &mut Mob, cands: &mut dyn FnMut(&mut Server, &mut Mob) -> Option<[i32; 3]>) -> Option<[f64; 3]> {
+pub(super) fn stable(srv: &Server, p: [i32; 3]) -> bool { srv.bf([p[0], p[1] - 1, p[2]]).solid_render }
+pub(super) fn has_malus(srv: &Server, m: &Mob, p: [i32; 3]) -> bool { let t = path_type_static(&srv.s, &srv.ents.table, p); m.malus[t as usize].unwrap_or(t.malus()) != 0.0 }
+pub(super) fn pick(srv: &mut Server, m: &mut Mob, cands: &mut dyn FnMut(&mut Server, &mut Mob) -> Option<[i32; 3]>) -> Option<[f64; 3]> {
     let mut best: Option<(f32, [i32; 3])> = None;
     for _ in 0..10 {
         if let Some(p) = cands(srv, m) { let e = walk_target(srv, m, p); if best.map_or(true, |b| e > b.0) { best = Some((e, p)); } }
@@ -841,6 +883,7 @@ impl Server {
     /// Mob.doHurtTarget (Zombie's fire spreading, Creeper's no-op): the attack damage on the target, the attack knockback.
     pub fn do_hurt_target(&mut self, m: &mut Mob, t: &Liv) -> bool {
         if m.kind == Kind::Creeper { return true; }
+        if m.kind == Kind::IronGolem { return self.golem_hurt_target(m, t); }
         let weapon = m.equip[0].as_ref().map(|i| weapon_damage(&i.id)).unwrap_or(0.0);
         let f = (m.a.damage.value() + weapon) as f32;
         let src = super::Src { ty: "mob_attack", attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), direct_vel: None };

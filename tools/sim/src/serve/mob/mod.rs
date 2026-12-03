@@ -20,6 +20,7 @@ pub mod boom;
 pub mod arrow;
 pub mod loot;
 pub mod track;
+pub mod golem;
 #[cfg(test)]
 mod tests;
 
@@ -38,7 +39,7 @@ pub const DEG: f32 = 0.017453292f32;
 
 /// The mob types the server models.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Kind { Zombie, Skeleton, Creeper, Spider, Cow, Pig, Sheep, Chicken }
+pub enum Kind { Zombie, Skeleton, Creeper, Spider, Cow, Pig, Sheep, Chicken, IronGolem }
 /// MobCategory with its max instances per chunk, friendly and persistent flags, despawn distances.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Cat { Monster, Creature, Ambient, Axolotls, UndergroundWater, WaterCreature, WaterAmbient, Misc }
@@ -52,14 +53,15 @@ impl Cat {
     pub fn name(self) -> &'static str { match self { Cat::Monster => "monster", Cat::Creature => "creature", Cat::Ambient => "ambient", Cat::Axolotls => "axolotls", Cat::UndergroundWater => "underground_water_creature", Cat::WaterCreature => "water_creature", Cat::WaterAmbient => "water_ambient", Cat::Misc => "misc" } }
 }
 impl Kind {
-    pub const ALL: [Kind; 8] = [Kind::Zombie, Kind::Skeleton, Kind::Creeper, Kind::Spider, Kind::Cow, Kind::Pig, Kind::Sheep, Kind::Chicken];
-    pub fn name(self) -> &'static str { match self { Kind::Zombie => "zombie", Kind::Skeleton => "skeleton", Kind::Creeper => "creeper", Kind::Spider => "spider", Kind::Cow => "cow", Kind::Pig => "pig", Kind::Sheep => "sheep", Kind::Chicken => "chicken" } }
+    pub const ALL: [Kind; 9] = [Kind::Zombie, Kind::Skeleton, Kind::Creeper, Kind::Spider, Kind::Cow, Kind::Pig, Kind::Sheep, Kind::Chicken, Kind::IronGolem];
+    pub fn name(self) -> &'static str { match self { Kind::Zombie => "zombie", Kind::Skeleton => "skeleton", Kind::Creeper => "creeper", Kind::Spider => "spider", Kind::Cow => "cow", Kind::Pig => "pig", Kind::Sheep => "sheep", Kind::Chicken => "chicken", Kind::IronGolem => "iron_golem" } }
     pub fn of(n: &str) -> Option<Kind> { Kind::ALL.iter().copied().find(|k| k.name() == n.trim_start_matches("minecraft:")) }
-    pub fn cat(self) -> Cat { match self { Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider => Cat::Monster, _ => Cat::Creature } }
+    pub fn cat(self) -> Cat { match self { Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider => Cat::Monster, Kind::IronGolem => Cat::Misc, _ => Cat::Creature } }
     /// EntityType.Builder.sized and eyeHeight (default height x 0.85).
     pub fn dims(self) -> (f32, f32, f32) {
         match self { Kind::Zombie => (0.6, 1.95, 1.74), Kind::Skeleton => (0.6, 1.99, 1.74), Kind::Creeper => (0.6, 1.7, 1.7 * 0.85), Kind::Spider => (1.4, 0.9, 0.65),
-            Kind::Cow => (0.9, 1.4, 1.3), Kind::Pig => (0.9, 0.9, 0.9 * 0.85), Kind::Sheep => (0.9, 1.3, 1.235), Kind::Chicken => (0.4, 0.7, 0.644) }
+            Kind::Cow => (0.9, 1.4, 1.3), Kind::Pig => (0.9, 0.9, 0.9 * 0.85), Kind::Sheep => (0.9, 1.3, 1.235), Kind::Chicken => (0.4, 0.7, 0.644),
+            Kind::IronGolem => (1.4, 2.7, 2.7 * 0.85) }
     }
     /// EntityType.clientTrackingRange (chunks).
     pub fn tracking(self) -> i32 { if self.cat() == Cat::Monster { 8 } else { 10 } }
@@ -78,6 +80,8 @@ impl Kind {
             Kind::Pig => { a.max_health.base = 10.0; a.speed.base = 0.25; }
             Kind::Sheep => { a.max_health.base = 8.0; a.speed.base = 0.23f32 as f64; }
             Kind::Chicken => { a.max_health.base = 4.0; a.speed.base = 0.25; }
+            // IronGolem.createAttributes
+            Kind::IronGolem => { a.max_health.base = 100.0; a.speed.base = 0.25; a.kb_res.base = 1.0; a.damage.base = 15.0; a.step.base = 1.0; }
         }
         a
     }
@@ -85,8 +89,12 @@ impl Kind {
     pub fn xp(self) -> i32 { if self.monster() { 5 } else { 0 } }
     /// EntityTypeTags.CAN_BREATHE_UNDER_WATER (#undead).
     pub fn breathes_water(self) -> bool { self.undead() }
-    /// EntityTypeTags.FALL_DAMAGE_IMMUNE: none of these (chickens fall slowly instead).
-    pub fn fall_immune(self) -> bool { self == Kind::Chicken }
+    /// EntityTypeTags.FALL_DAMAGE_IMMUNE (EntityTypeTagsProvider): chickens and iron golems of the modelled types.
+    pub fn fall_immune(self) -> bool { matches!(self, Kind::Chicken | Kind::IronGolem) }
+    /// LivingEntity.decreaseAirSupply overridden to keep the air (IronGolem).
+    pub fn keeps_air(self) -> bool { self == Kind::IronGolem }
+    /// Mob.getAmbientSound is not null (Creeper and AbstractGolem have none: Mob.playAmbientSound then draws no pitch).
+    pub fn has_ambient_sound(self) -> bool { !matches!(self, Kind::Creeper | Kind::IronGolem) }
     pub fn fire_immune(self) -> bool { false }
 }
 
@@ -111,6 +119,9 @@ pub struct Own {
     pub climbing: bool,
     /// The fire bit of DATA_SHARED_FLAGS_ID as last set.
     pub fire_flag: bool,
+    // IronGolem: DATA_FLAGS_ID bit 0 (isPlayerCreated), attackAnimationTick, offerFlowerTick; NeutralMob: remainingPersistentAngerTime and
+    // persistentAngerTarget (the entity id stands for the UUID)
+    pub player_created: bool, pub attack_anim: i32, pub offer_flower: i32, pub anger_time: i32, pub anger_target: Option<i32>,
 }
 
 #[derive(Clone, Debug)]
@@ -397,6 +408,7 @@ impl Server {
         if c.combat {
             if !t.enemy_ok() || (t.player.is_some() && self.difficulty == 0) { return false; }
             if t.kind.map_or(false, |k| k == m.kind) && false { return false; }
+            if !golem::can_attack_type(m, t) { return false; }
         }
         if c.range > 0.0 {
             let d = if c.test_invisible { t.visibility() } else { 1.0 };
@@ -653,8 +665,8 @@ impl Server {
         if m.no_action > 600 && m.rng.next_int_b(800) == 0 && d > l && far { m.removed = true; }
         else if d < l { m.no_action = 0; }
     }
-    /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey).
-    fn remove_when_far(&self, m: &Mob) -> bool { !m.kind.animal() }
+    /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey), AbstractGolem never.
+    fn remove_when_far(&self, m: &Mob) -> bool { !m.kind.animal() && m.kind != Kind::IronGolem }
 
     /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
     fn mob_tick(&mut self, m: &mut Mob) {
@@ -716,7 +728,8 @@ impl Server {
     }
     /// Entity.baseTick, LivingEntity.baseTick, Mob.baseTick.
     fn base_tick(&mut self, m: &mut Mob) {
-        // Entity.baseTick
+        // Entity.baseTick: IronGolem.canSpawnSprintParticle (moving sideways and 1 in 5) -> spawnSprintParticle's two draws
+        if m.kind == Kind::IronGolem { self.golem_sprint_particle(m); }
         self.fluids(m);
         self.fluid_on_eyes(m);
         if m.fire > 0 {
@@ -733,7 +746,7 @@ impl Server {
             if self.in_wall(m) { self.mob_hurt(m, 1.0, Src::env("in_wall")); }
             let eye_cell = [m.pos[0].floor() as i32, m.eye_y().floor() as i32, m.pos[2].floor() as i32];
             if m.eye_water && !self.bf(eye_cell).bubble {
-                if !m.kind.breathes_water() {
+                if !m.kind.breathes_water() && !m.kind.keeps_air() {
                     m.air -= 1;
                     if m.air == -20 {
                         m.air = 0;
@@ -758,10 +771,11 @@ impl Server {
         if m.alive() {
             let r = m.rng.next_int_b(1000);
             let t = m.ambient; m.ambient += 1;
-            if r < t { m.ambient = -self.ambient_interval(m); m.voice(); }
+            if r < t { m.ambient = -self.ambient_interval(m); if m.kind.has_ambient_sound() { m.voice(); } }
         }
     }
-    fn ambient_interval(&self, m: &Mob) -> i32 { if m.kind.animal() { 120 } else { 80 } }
+    /// Mob.getAmbientSoundInterval (Animal and AbstractGolem 120).
+    fn ambient_interval(&self, m: &Mob) -> i32 { if m.kind.animal() || m.kind == Kind::IronGolem { 120 } else { 80 } }
     fn extinguish(&mut self, m: &mut Mob) { if m.fire > 0 { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } m.fire = 0; m.dirty.flags = true; }
     /// Entity.lavaHurt.
     fn lava_hurt(&mut self, m: &mut Mob) {
@@ -845,6 +859,7 @@ impl Server {
         // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
         if m.kind.animal() { self.animal_step(m); }
         if m.kind == Kind::Chicken { self.chicken_step(m); }
+        if m.kind == Kind::IronGolem { self.golem_ai_step(m); }
     }
     /// AgeableMob.aiStep: a baby's age counts up to 0 and it grows; Animal.aiStep: inLove counts down.
     fn animal_step(&mut self, m: &mut Mob) {
@@ -1147,6 +1162,8 @@ impl Server {
         let i = 24;
         if list.len() > i - 1 && m.rng.next_int_b(4) == 0 && list.len() > i - 1 { self.mob_hurt(m, 6.0, Src::env("cramming")); }
         for l in list {
+            // IronGolem.doPush: an Enemy that is not a creeper becomes the target 1 in 20
+            if m.kind == Kind::IronGolem && l.kind.map_or(false, |k| k.monster() && k != Kind::Creeper) && m.rng.next_int_b(20) == 0 { m.target = Some(l.id); }
             // entity2.push(mob): both move apart by 0.05 x (1 / sqrt(absMax)) along the larger axis distance
             let (mut d, mut e) = (m.pos[0] - l.pos[0], m.pos[2] - l.pos[2]);
             let mut f = d.abs().max(e.abs());

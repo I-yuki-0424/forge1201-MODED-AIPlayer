@@ -61,6 +61,8 @@ impl Server {
                 Kind::Sheep => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } let w = m.own.color as i64 | if m.own.sheared { 16 } else { 0 }; if !all || w != 0 { out.push(e(17, "byte", J::n(w as f64))); } }
                 Kind::Cow | Kind::Pig | Kind::Chicken => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } }
                 Kind::Skeleton => {}
+                // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
+                Kind::IronGolem => { if !all || m.own.player_created { out.push(e(16, "byte", J::n(m.own.player_created as i64 as f64))); } }
             }
         }
         out
