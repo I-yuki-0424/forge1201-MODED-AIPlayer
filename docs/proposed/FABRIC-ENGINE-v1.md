@@ -206,7 +206,8 @@ Still open after this unit:
   from an emitter; a step costs max(1, light block). Face occlusion (slabs, stairs) is ignored except for grass's covered-top check.
 - No weather or biomes: no rain draws, no freezing or snow, no lightning, no INCREASED_FIRE_BURNOUT. Natural spawning's draws between chunks are
   missing (no spawning). The chunk list before the shuffle is the tile's order, not ChunkMap's hash order.
-- TNT caught by fire is only removed (no primed TNT, no explosions: `fire::tnt_caught_fire` is the hook).
+- TNT caught by fire is only removed (no primed TNT, no explosions: `fire::tnt_caught_fire` is the hook). Done in unit 7b (section 9);
+  natural spawning's draws between the chunks too.
 - Falling anvils and dripstone hurt nobody; scaffolding and pointed dripstone keep their old rules; cobwebs do not slow a falling block;
   falling blocks tick before item entities (vanilla: one list in spawn order).
 - Leaf, crop and other drops are the table's first drop (no loot tables); fire's flag-4 age changes reach the clients.
@@ -266,5 +267,118 @@ Still open (hooks are marked in components.rs):
   (signal and analog 0), chiseled bookshelf slots, item frames under comparators, arrows holding wooden buttons and plates.
 - Crafting by crafters (no crafter Items or menu in serve yet: `Effect::Craft` does nothing, which is exact for an empty crafter).
 - Sculk sensors and calibrated sculk sensors: the vibration system (game event dispatch, listeners, frequencies) is not modelled.
-- TNT priming and explosions (the explosions unit), shears disarming string (playerWillDestroy), bell attachment updates, the wire's
+- TNT priming and explosions (done in unit 7b, section 9), shears disarming string (playerWillDestroy), bell attachment updates, the wire's
   dot / cross toggle by click (audit 2 D13), daylight detectors of a loaded world join the ticker list only when placed.
+
+## 9. Parity: entities, spawning, mobs (unit 7b)
+
+The unit (2026-12-03) adds the mob foundation and the first families to the test server. Code: `tools/sim/src/serve/mob/` (mod.rs: Entity,
+LivingEntity, Mob, damage and the player's attack; path.rs: the pathfinder; goals.rs: GoalSelector, the goals, the controls, the navigation;
+spawn.rs: NaturalSpawner; boom.rs: Explosion and PrimedTnt; arrow.rs; loot.rs; track.rs: the client packets; blocks.rs: the per-state
+facts), `anvil.rs` (biomes from the region files), `level.rs` (steps `SpawnState`, `Spawn(cx, cz)`, `Mobs`), `ticking.rs` (the chunk loop
+as a queue so spawning runs per chunk before its random ticks), and the Rust front end (`mob_spawn`, `mob_meta`, `damage_event`,
+`animation`, `explosion`; `use_entity` attacks). The game's own tables come from the server jar and minecraft-data
+(`tools/sim/gen_mobs.py` -> `data/mobs-1.21.1.json`: every overworld biome's spawners and spawn costs, the entity loot tables of the
+modelled mobs verbatim, the blocks' explosion resistance). `SIM_MOBS=0` turns the mob world off. Every function names the vanilla
+class:method it follows.
+
+Now as vanilla:
+
+- **Entity**: move with the block collision shapes and step-up (collectCandidateStepUpHeights, collideWithShapes, the axis order, Mth.equal
+  for sideways collisions), the supporting block (findSupportingBlock with its tie rule), getOnPos, fall distance, fallOn (hay, beds, slime,
+  farmland trampling), updateEntityAfterFallOn (slime and bed bounces), stepOn (magma, slime), checkInsideBlocks (cobweb, berry bush, powder
+  snow, cactus, fire), the speed factor, the fire clock, lava, the void, the water and lava push (`fluid::entity_push`, the same getFlow as the
+  items), the eyes in water, the splash's random draws, push(Entity).
+- **LivingEntity**: baseTick (in wall, air and drowning, hurtTime, invulnerableTime, tickDeath with status 60 after 20 ticks, the
+  hurt-by memory of 100 ticks), tick's body rotation (BodyRotationControl), aiStep (the 0.003 cut, jumping with noJumpDelay 10, the fluid
+  jump threshold, travel in water, lava and on the ground with friction x 0.91 and 0.21600002 / f^3, climbing, pushEntities with cramming),
+  hurt (the 10-tick cooldown with the difference rule, armour by CombatRules.getDamageAfterAbsorb, knockback 0.4 from the source position or
+  the projectile's motion, the hurt and death sounds' random draws, lastHurtByPlayer for 100 ticks), die (the loot table, the equipment drops
+  with their chances and wear roll), causeFallDamage. Every entity has its own LegacyRandomSource; the level's draws use Level.random.
+- **Mob**: serverAiStep (sensing cleared, the target then goal selector, full selection when (tickCount + id) is even or tickCount <= 1,
+  else only the every-tick goals), GoalSelector (insertion order, the four flags, canBeReplacedBy by priority, canUse evaluated only when the
+  goal could take its flags), LookControl, MoveControl (MOVE_TO with the jump decision, STRAFE with the walkable check, JUMPING), JumpControl,
+  Sensing's per-tick line-of-sight cache (eye to eye, COLLIDER clip, 128 blocks), checkDespawn (128 at once, 1 / 800 beyond 32 after 600 idle
+  ticks, Animal never), finalizeSpawn (the follow-range triangle, left-handedness, Zombie's baby, break-door, equipment and attribute rolls,
+  AbstractSkeleton's bow, Sheep's colour, AgeableMob's pack babies, Spider's jockey roll), the local difficulty (day time and moon phase),
+  populateDefaultEquipmentSlots, isSunBurnTick, doHurtTarget with the attack knockback.
+- **Pathfinding**: PathFinder (BinaryHeap, the 1.5 heuristic fudge, maxVisitedNodes = FOLLOW_RANGE x 16 fixed at creation, the best node per
+  target), WalkNodeEvaluator (getStart, the four sides then the diagonals, findAcceptedNode with tryJumpOn, water and ground search,
+  getPathTypeOfMob over the mob's box, getPathTypeStatic with checkNeighbourBlocks, isPathfindable per block class), Path, PathNavigation +
+  GroundPathNavigation (the ground snap of the target, moveTo, followThePath, shouldTargetNextNodeInDirection, stuck detection every 100 ticks,
+  the node timeout, trimPath for cauldrons and avoidSun, recomputePath), WallClimberNavigation for spiders.
+- **Goals**: FloatGoal, MeleeAttackGoal (the 20-tick canUse cooldown, path recalculation 4..10 ticks with the distance additions, the 20-tick
+  attack cooldown), ZombieAttackGoal (raised arms), Spider's attack and target goals (light), NearestAttackableTargetGoal with TargetGoal and
+  TargetingConditions (the range fixed at registration, invisibility by crouching, line of sight), HurtByTargetGoal (with Zombie's alertOthers),
+  LookAtPlayerGoal, RandomLookAroundGoal, WaterAvoidingRandomStrollGoal with DefaultRandomPos / LandRandomPos / RandomPos and the walk target
+  values, PanicGoal (the panic_causes damage types, water search), TemptGoal, FollowParentGoal, EatBlockGoal, LeapAtTargetGoal, SwellGoal,
+  RangedBowAttackGoal (seeTime, strafing, the 20-tick draw, BowItem.getPowerForTime), AbstractSkeleton.reassessWeaponGoal, RestrictSunGoal,
+  FleeSunGoal, Zombie's turtle-egg goal (its retry draws).
+- **Families**: Zombie (attributes, baby speed, sun burning, drowned conversion clock, reinforcements on hard, fire spreading by hits), Skeleton
+  (bow, arrows: setBaseDamageFromMob, shoot's triangles and inaccuracy 14 - 4 x difficulty, AbstractArrow's flight, entity and block hits,
+  stuck arrows, despawn after 1200), Creeper (swell 30, fall damage swell, Explosion radius 3 / 6 powered, DESTROY_WITH_DECAY under
+  mobGriefing), Spider (wall climbing flag, cobweb immunity, leap), Cow, Pig, Sheep (wool colour, grass eating), Chicken (eggs every
+  6000..12000 ticks, slow fall, no fall damage).
+- **NaturalSpawner**: createState and LocalMobCapCalculator (the mobs that may despawn, per-player counts, 17 x 17 spawnable chunks per player),
+  spawnForChunk per ticking chunk before its random ticks in the shuffled order, the categories (CREATURE only every 400 ticks), the caps,
+  getRandomPosWithin (WORLD_SURFACE + 1), the three packs of up to four tries walking +-5, the 24-block distance to the player and the world
+  spawn, the weighted pick from the biome's list (biomes read from the region files), the pack size, ON_GROUND placement (isValidSpawn, empty
+  cells), Monster.isDarkEnoughToSpawn (sky light against nextInt(32), block light 0, the local brightness against UniformInt(0, 7)),
+  Animal.checkAnimalSpawnRules (grass, raw brightness over 8), the spawn box, the walk target value and the spawn obstruction, the cluster size.
+- **Explosion** (1.21.1's Explosion): the 1,352 rays with Level.random's strength, resistance (+0.3) x 0.3 and 0.22500001 per step, the
+  HashSet iteration order of the cells (Vec3i.hashCode buckets), the shuffle, air for every cell with its drops (survives_explosion under
+  decay), TNT in the blast primed with fuse 10..29, the entities within 2r hurt by getEntityDamageAmount with getSeenPercent and pushed, the
+  explode packet with each player's knockback. **PrimedTnt** (fuse 80, gravity 0.04, drag 0.98, the ground bounce, the blast at 1/16 of its
+  height) lit by TntBlock.onPlace / neighborChanged with a signal and by fire (`fire::tnt_caught_fire`).
+- **Players**: targets through ServerPlayer.hurt -> Player.hurt (difficulty scaling for mob attacks and explosions) -> the existing
+  `take_damage` cooldown, armour with wear, the knockback sent as the player's own entity_velocity, damage_event. Player.attack on mobs
+  (attack strength by the held item's speed, crits, sprint knockback, sword sweep, the weapon's wear, exhaustion 0.1).
+- **Clients** (ServerEntity): pairing within min(tracking range, view distance) and the chunk view (spawn_entity with the type, the entity
+  data that is not at its default, attributes, equipment, head rotation), sendChanges every 3 ticks (velocity first, then the move, look,
+  teleport on overflow / 400 ticks / ground change, dirty data, head), hurtMarked velocity, swing animation, damage_event, entity_status 3 and
+  60, entity_destroy. Arrows (interval 20) and primed TNT (10) get teleports and velocities.
+
+Approximations (each a later step or a known gap):
+
+- Loot tables draw from Level.random; vanilla's LootContext takes the table's RandomSequence (Xoroshiro, seeded from the world seed and the
+  table's name): the same calls, another stream. Block drops in explosions are still the table's first drop.
+- The biome of a spawn position is the stored 4 x 4 x 4 cell (BiomeManager's seed-based zoom is not applied); structure spawn lists
+  (fortresses, monuments, swamp huts, outposts) and the spawn potential of the soul sand valley-type biomes are missing; the chunks'
+  inhabited time is 0. Types the server does not model (bats, slimes, endermen, witches, zombie villagers, squids, fish, axolotls, horses,
+  rabbits, wolves ...) are picked as vanilla picks them and then refused, so their own spawn rules' draws are missing.
+- The light used for spawning and sun burning is unit 3's search (unit 7a replaces it).
+- Mob equipment enchanting (EnchantmentHelper.enchantItemFromProvider) only rolls; the Halloween pumpkins, chicken jockeys and spider jockeys
+  roll but nobody rides; BreakDoorGoal, item pickup by mobs, breeding (BreedGoal never starts: feeding is not modelled), the effects of
+  spider jockey effects, experience orbs and riding are missing.
+- Entity sections hold mobs and players (players are filed when first seen in a section); vanilla's single entity list in spawn order is
+  three lists here: mobs, arrows and TNT in spawn order first, then falling blocks, then item entities. Items and falling blocks do not take
+  part in pushing or entity hit tests.
+- Knockback's degenerate-direction Math.random uses a private stream; sound random draws are made where vanilla makes them, but sounds are
+  not sent. The pathfinder keys nodes by position (vanilla's Node hash collides only 128+ blocks apart).
+- isSolidRender is a full collision cube that blocks all light; isSuffocating excludes glass and leaves by name.
+
+Remaining families and systems (rough Rust lines, audit 5's scale):
+
+| family / system | what is missing | lines |
+|---|---|---|
+| Iron golem + villagers | Villager brain (sensors, memories, schedules, POI manager and job sites, gossip, trading, sleeping), golem summoning by panicking villagers (GolemSensor, VillagerMakeLove, SpawnUtil), IronGolem goals (defend village, offer flower, attack), village detection for MoveThroughVillageGoal | 3,500 |
+| Zombie variants | husk, drowned (conversion target, trident AI, swimming navigation), zombie villager (cure), zombified piglin (anger), babies' jockeys | 900 |
+| Skeleton variants | stray, wither skeleton, bogged, conversion in powder snow | 300 |
+| Endermen, slimes, witches, cave spiders, phantoms, silverfish | their AI, spawn rules (slime chunks: the seed's chunk random) and special behaviour | 2,800 |
+| Water mobs | SwimNodeEvaluator, squid, fish, dolphins, axolotls, guardians, spawn rules in water | 2,000 |
+| Nether and End mobs | piglins (brain), hoglins, ghasts, blazes, magma cubes, striders, endermites, shulkers, dragon | 5,500 |
+| Other land animals | horses, llamas, wolves, cats, foxes, rabbits, goats, bees, frogs, armadillos ... | 5,000 |
+| Breeding and feeding | Animal.mobInteract, BreedGoal, AgeableMob.spawnChildFromBreeding, shearing, milking, saddles | 400 |
+| Loot exactness | RandomSequences (Xoroshiro128++, MD5 seeds), block loot tables with conditions, looting and enchantments | 600 |
+| Experience | ExperienceOrb entities, merging, pickup, mending | 300 |
+| Riding | passengers, jockeys, boats, minecarts | 900 |
+| Effects | MobEffect instances, potions, the spider and witch effects | 600 |
+| BiomeManager zoom, structures' spawns | the seed hash zoom, fortress / monument / hut / outpost lists | 400 |
+
+Tests (`cargo test serve::mob`, 11): a path around a wall, path types and jumps, a zombie reaching and hitting a player (3 per hit, the
+20-tick cooldown, the goal restarting after its path ends, the player's 10-tick hurt cooldown), despawn distances, natural spawning at night on
+a 9 x 9 chunk stone world (monsters only, only at the surface, under the cap; 289 spawnable chunks), the explosion's crater against a direct
+transcription of the ray loop with the same seed, a creeper swelling and exploding at the player, TNT's fuse of 80 and chain priming, the
+zombie's packets and death, a skeleton's arrows hitting, animals wandering and laying eggs, the tick cost with 50 zombies: 0.37 ms a tick
+in a release build (5 ms in a debug build), pathfinding included.
+
