@@ -382,6 +382,8 @@ fn after_put(s: &mut Sim, p: P, old: u16, new: u16, flags: u32, rec: i32) -> boo
         let f = flags & !(NEIGHBORS | NO_DROPS);
         indirect_shapes(s, old, p, f, rec - 1); neighbour_shapes(s, new, p, f, rec - 1); indirect_shapes(s, new, p, f, rec - 1);
     }
+    // Level.onBlockStateChange, after the updates (a nested change of this cell has reported itself first): the POI index
+    crate::poi::on_block_state_change(s, p, old, new);
     true
 }
 /// Block.updateOrDestroy.

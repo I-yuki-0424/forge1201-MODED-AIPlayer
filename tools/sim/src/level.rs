@@ -4,7 +4,7 @@
 //!
 //! Order of one tick (ServerLevel.tick:328-426): handlingTick on; tickTime (gameTime + 1); block ticks, then fluid ticks (two LevelTicks,
 //! each collected first and then run, at most 65,536 a tick; one subTickOrder counter for both, LevelAccessor.createTick); raids (none);
-//! the chunk source: random ticks (ticking.rs: ServerChunkCache.tickChunks -> ServerLevel.tickChunk, when `rt.on`); block events
+//! the chunk source: random ticks (ticking.rs: ServerChunkCache.tickChunks -> ServerLevel.tickChunk, when `rt.on`), then PoiManager.tick; block events
 //! (runBlockEvents, a linked set drained until empty); handlingTick off; entities (falling blocks, then the item entities one by one: an
 //! item whose move ends in a hopper comes back to the caller as Step::Inside for HopperBlock.entityInside); block entities
 //! (Level.tickBlockEntities: the tickers added since the last phase first, then one list in insertion order). Players tick after the
@@ -122,7 +122,7 @@ pub fn next(s: &mut Sim) -> Option<Step> {
             }
             // ServerChunkCache.tickChunks -> ServerLevel.tickChunk (lightning, ice and snow, random ticks): ticking.rs
             Phase::RandomTicks => {
-                if !s.rt.on { s.rs.phase = Phase::BlockEvents; continue; }
+                if !s.rt.on { crate::poi::tick(s); s.rs.phase = Phase::BlockEvents; continue; }
                 if s.rs.chunks_started.is_none() {
                     s.rs.chunks_started = Some(());
                     // ServerChunkCache.tickChunks: NaturalSpawner.createState, then the shuffle
@@ -132,7 +132,8 @@ pub fn next(s: &mut Sim) -> Option<Step> {
                 match crate::ticking::chunks_next(s) {
                     Some((cx, cz, true)) => return Some(Step::Spawn(cx, cz)),
                     Some(_) => return Some(Step::Ran),
-                    None => { s.rs.chunks_started = None; s.rs.phase = Phase::BlockEvents; }
+                    // then ServerChunkCache.tick's "unload" step: ChunkMap.tick -> PoiManager.tick, before the block events
+                    None => { s.rs.chunks_started = None; crate::poi::tick(s); s.rs.phase = Phase::BlockEvents; }
                 }
             }
             // ServerLevel.runBlockEvents, still inside handlingTick

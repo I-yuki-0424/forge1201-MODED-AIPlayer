@@ -131,6 +131,7 @@ impl Server {
         // the world rules over time (SIM_FLUIDS=0 / SIM_REDSTONE=0 switch one off, to find which rule a divergence comes from)
         s.fluids = std::env::var("SIM_FLUIDS").map_or(true, |v| v != "0"); s.redstone = std::env::var("SIM_REDSTONE").map_or(true, |v| v != "0");
         s.rt.on = std::env::var("SIM_BLOCKS").map_or(true, |v| v != "0");          // random ticks, fire, falling blocks, growth (ticking.rs)
+        crate::poi::build(&mut s);                                                  // the level's points of interest (poi.rs)
         let signals: Rc<RefCell<HashMap<[i32; 3], i32>>> = Rc::default();
         let read = signals.clone();
         s.rs.container_signal = Some(Box::new(move |p| read.borrow().get(&p).copied().unwrap_or(0)));
@@ -315,6 +316,8 @@ impl Server {
         let i = |k: &str| q.get(k).i() as i32;
         let pi = self.pidx(q.get("p").s());
         let mut extra: Vec<(&str, J)> = vec![];
+        // a packet or a command is a server task (MinecraftServer.execute inside it queues, poi.rs); the tick is not
+        self.s.rt.poi.in_task = !matches!(q.get("op").s(), "tick" | "chunk" | "block");
         match q.get("op").s() {
             "chunk" => {
                 let (cx, cz) = (i("cx"), i("cz"));
@@ -369,6 +372,7 @@ impl Server {
         self.refresh_signals();
         self.effects();
         self.flush_items();
+        crate::poi::run_tasks(&mut self.s);
         // The vanilla order of a tick (MinecraftServer.tickChildren, every packet held by suspendFlushing until the tick's end):
         //   ServerLevel.tick -> ServerChunkCache.tick -> ChunkHolder.broadcastChanges: every block changed since the last tick, to every client of
         //     the chunk (this answer's `changes`, which the front end delivers before `out`): a placement's cell, a dig's air, a setblock;

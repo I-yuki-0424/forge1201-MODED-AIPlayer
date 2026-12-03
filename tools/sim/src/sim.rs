@@ -165,12 +165,14 @@ impl Sim {
     }
     pub fn set(&mut self, x: i32, y: i32, z: i32, b: u16) {
         let rules = self.redstone || self.fluids;
-        let old = if self.journal.is_some() || rules || self.rt.on { self.blk(x, y, z).unwrap_or(self.d.air) } else { 0 };
+        let old = if self.journal.is_some() || rules || self.rt.on || self.rt.poi.built { self.blk(x, y, z).unwrap_or(self.d.air) } else { 0 };
         if let Some(j) = self.journal.as_mut() { j.push(((x, y, z), old)); }
         self.edits.insert((x, y, z), b); self.reach = None;
         if self.rt.on { crate::ticking::changed(self, [x, y, z], old, b); }
         // the level's rules (redstone.rs: Level.setBlock with its neighbour and shape updates, which also schedule the fluid ticks)
         if rules { crate::redstone::on_set(self, [x, y, z], old, b); }
+        // without them nothing runs Level.setBlock's tail: ServerLevel.onBlockStateChange from here (else redstone.rs after_put)
+        else if self.rt.poi.built && old != b { crate::poi::on_block_state_change(self, [x, y, z], old, b); }
     }
     pub fn center(&self) -> [f64; 3] { [self.pos[0] as f64 + 0.5, self.pos[1] as f64, self.pos[2] as f64 + 0.5] }
     pub fn is_night(&self) -> bool { let t = self.tick % DAY; (12542..23460).contains(&t) }

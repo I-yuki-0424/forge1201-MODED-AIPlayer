@@ -43,6 +43,8 @@ pub struct Rt {
     built: bool,
     /// The level's light engine (light.rs).
     pub light: crate::light::Light,
+    /// The level's points of interest (poi.rs, ServerLevel.getPoiManager).
+    pub poi: crate::poi::PoiManager,
     /// The falling block entities (gravity.rs) and their events for the server.
     pub falling: Vec<crate::gravity::FallingEnt>, pub fev: Vec<crate::gravity::FallEv>,
     /// Seeds of the entities' own random sources (Entity.random; vanilla seeds them from the clock).
@@ -55,7 +57,7 @@ pub struct Rt {
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false }
+            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false }
     }
 }
 
