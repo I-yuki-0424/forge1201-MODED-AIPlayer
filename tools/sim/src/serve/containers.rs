@@ -23,6 +23,9 @@ impl Kind {
         match self { Kind::Chest(6) => "Large Chest", Kind::Chest(_) => "Chest", Kind::Shulker => "Shulker Box", Kind::Hopper => "Item Hopper", Kind::Dispenser => "Dispenser",
             Kind::Furnace(1) => "Blast Furnace", Kind::Furnace(2) => "Smoker", Kind::Furnace(_) => "Furnace", Kind::Crafting => "Crafting", Kind::Inventory => "" }
     }
+    /// The default name of the block entity's container (getDefaultName): a barrel is "Barrel" and a dropper "Dropper", though they show the chest
+    /// and the 3x3 menus; a trapped chest is "Chest" (container.chest).
+    pub fn title_of(self, block: &str) -> &'static str { match block { "barrel" => "Barrel", "dropper" => "Dropper", _ => self.title() } }
 }
 /// The block entity a block keeps Items in: its menu and its number of slots. Barrels and trapped chests show the 9x3 chest menu.
 pub fn container_of(block: &str) -> Option<(Kind, usize)> {
@@ -69,9 +72,15 @@ impl<'a> Menu<'a> {
             _ => true,
         }
     }
-    fn may_pickup(&self, _i: usize) -> bool { true }
-    /// Slot.getMaxStackSize(stack): the armour slots hold one, the rest the stack's own size (Container max 99 is above every item's).
-    fn max_of(&self, i: usize, it: &Item) -> u32 { if self.kind == Kind::Inventory && (5..=8).contains(&i) { 1 } else { it.max(self.d) } }
+    /// Slot.mayPickup: armour with the curse of binding stays on a survival player (ArmorSlot: `!(binding curse && !player.isCreative())`).
+    fn may_pickup(&self, i: usize) -> bool {
+        !(self.kind == Kind::Inventory && (5..=8).contains(&i) && !self.creative && self.items[i].as_ref().map_or(false, |a| a.level("binding_curse") > 0))
+    }
+    /// Slot.getMaxStackSize(stack): the armour slots hold one, so does the furnace fuel slot for a bucket (FurnaceFuelSlot), the rest the stack's own
+    /// size (Container max 99 is above every item's).
+    fn max_of(&self, i: usize, it: &Item) -> u32 {
+        if (self.kind == Kind::Inventory && (5..=8).contains(&i)) || (matches!(self.kind, Kind::Furnace(_)) && i == 1 && it.id == "bucket") { 1 } else { it.max(self.d) }
+    }
     fn set(&mut self, i: usize, s: Slot) { self.items[i] = s.filter(|x| x.n > 0); }
     /// Inventory index (0-8 hotbar, 9-35 main) -> index in this menu.
     fn inv_index(&self, k: usize) -> usize { if k < 9 { self.inv0() + 27 + k } else { self.inv0() + k - 9 } }
@@ -141,10 +150,11 @@ impl<'a> Menu<'a> {
                 else if i < 45 { self.move_to(&mut st, 9, 36, false) }
                 else { self.move_to(&mut st, 9, 45, false) }
             }
-            Kind::Furnace(_) => {
+            Kind::Furnace(ft) => {
                 if i == 2 { self.move_to(&mut st, 3, 39, true) }
                 else if i > 2 {
-                    if Sim::smelt_result(&st.id).is_some() { self.move_to(&mut st, 0, 1, false) }
+                    // AbstractFurnaceMenu.canSmelt: a recipe of the menu's own type (smelting, blasting or smoking)
+                    if super::craft::cooking(ft, &st.id).is_some() { self.move_to(&mut st, 0, 1, false) }
                     else if Sim::fuel_value(&st.id) > 0.0 { self.move_to(&mut st, 1, 2, false) }
                     else if i < 30 { self.move_to(&mut st, 30, 39, false) } else { self.move_to(&mut st, 3, 30, false) }
                 } else { self.move_to(&mut st, 3, 39, false) }
@@ -183,10 +193,12 @@ impl<'a> Menu<'a> {
             if it.n > 0 { self.items[i] = Some(it); if let Some(r) = rem { if let Some(x) = self.inv_add(r) { self.drops.push(x); } } } else { self.items[i] = rem; }
         }
     }
-    /// A click on the result slot: PICKUP takes the result onto the cursor (or onto a carried stack of the same item that has room), QUICK_MOVE
-    /// crafts into the inventory as long as the result stays the same item (CraftingMenu.quickMoveStack, the doClick loop), THROW throws one.
+    /// A click on the result slot (ResultSlot: mayPlace false, and ResultContainer.removeItem takes the whole result whatever the count asked):
+    /// PICKUP takes the result onto the cursor (or onto a carried stack of the same item that has room; with a smaller room Slot.tryRemove refuses),
+    /// QUICK_MOVE crafts into the inventory as long as the result stays the same item (CraftingMenu / InventoryMenu.quickMoveStack in the doClick
+    /// loop; what does not fit is thrown, `player.drop(stack, false)`), THROW (either button) throws the whole result for one craft (safeTake).
+    /// Every take runs ResultSlot.onTake once (`take_craft`).
     fn result_click(&mut self, mode: i32) {
-        let inv = if self.kind == Kind::Inventory { (9, 45) } else { (10, 46) };
         match mode {
             PICKUP => {
                 let Some(r) = self.items[0].clone() else { return };
@@ -197,17 +209,29 @@ impl<'a> Menu<'a> {
                 }
                 self.take_craft();
             }
-            QUICK_MOVE => for _ in 0..64 {
-                let Some(r) = self.items[0].clone() else { break };
-                let mut st = r.clone();
-                if !self.move_to(&mut st, inv.0, inv.1, true) { break; }
-                self.take_craft();
-                self.recompute();
-                if st.n > 0 || self.items[0].as_ref().map_or(true, |x| x.id != r.id) { break; }
-            },
-            THROW if self.carried.is_none() => { if let Some(r) = self.items[0].clone() { self.drops.push(r.with(1)); self.take_craft(); } }
+            QUICK_MOVE => {
+                // the doClick loop: quickMoveStack again while the slot holds the same item (isSameItem) as the stack just moved
+                let mut moved = self.quick_move_result();
+                for _ in 0..4096 {
+                    match moved { Some(m) if self.items[0].as_ref().map_or(false, |x| x.id == m.id) => moved = self.quick_move_result(), _ => break }
+                }
+            }
+            THROW if self.carried.is_none() => { if let Some(r) = self.items[0].clone() { self.drops.push(r); self.take_craft(); } }
             _ => {}
         }
+    }
+    /// CraftingMenu / InventoryMenu.quickMoveStack(slot 0): the result into the player's slots from the end; nothing moved is no move; the rest is
+    /// thrown after onTake. Returns the stack as it was (empty = None).
+    fn quick_move_result(&mut self) -> Slot {
+        let inv = if self.kind == Kind::Inventory { (9, 45) } else { (10, 46) };
+        let r = self.items[0].clone()?;
+        let mut st = r.clone();
+        if !self.move_to(&mut st, inv.0, inv.1, true) || st.n == r.n { return None; }
+        self.items[0] = if st.n == 0 { None } else { Some(st.clone()) };
+        self.take_craft();
+        self.recompute();
+        if st.n > 0 { self.drops.push(st); }
+        Some(r)
     }
     /// AbstractContainerMenu.doClick: one click on `slot` (-999 outside the window) with `button` in `mode`; a crafting grid's result follows.
     pub fn click(&mut self, slot: i32, button: i32, mode: i32) {
@@ -294,7 +318,8 @@ impl<'a> Menu<'a> {
                 let put_other = |m: &mut Menu, v: Slot| match tgt { Some(t) => m.set(t, v), None => m.offhand = v };
                 match (other, here) {
                     (None, None) => {}
-                    (None, Some(h)) => if self.may_pickup(i) { put_other(self, Some(h)); self.set(i, None); },
+                    // a crafting result goes to the empty hotbar slot and ResultSlot.onTake follows (slot.onSwapCraft, setByPlayer(EMPTY), onTake)
+                    (None, Some(h)) => if self.may_pickup(i) { put_other(self, Some(h)); self.set(i, None); if i == 0 && self.grid().is_some() { self.take_craft(); } },
                     (Some(mut o), None) => if self.may_place(i, &o) {
                         let k = self.max_of(i, &o);
                         if o.n > k { let part = o.split(k); self.set(i, Some(part)); put_other(self, Some(o)); } else { put_other(self, None); self.set(i, Some(o)); }
@@ -326,9 +351,9 @@ impl<'a> Menu<'a> {
                     for &k in &order {
                         if c.n >= max { break; }
                         let Some(h) = self.items[k].clone() else { continue };
-                        // canTakeItemForPickAll: never out of a result slot
-                        let result = matches!(self.kind, Kind::Inventory | Kind::Crafting) && k == 0 || matches!(self.kind, Kind::Furnace(_)) && k == 2;
-                        if !result && self.quick_replace(k, &c) && h.same(&c) && (pass != 0 || h.n != h.max(self.d)) {
+                        // canTakeItemForPickAll: InventoryMenu and CraftingMenu never take out of their result slot (a furnace's output can be taken)
+                        let result = matches!(self.kind, Kind::Inventory | Kind::Crafting) && k == 0;
+                        if !result && self.may_pickup(k) && self.quick_replace(k, &c) && h.same(&c) && (pass != 0 || h.n != h.max(self.d)) {
                             if let Some(got) = self.try_remove(k, h.n, max - c.n) { c.n += got.n; }
                         }
                     }
@@ -387,10 +412,13 @@ impl Server {
     }
     /// broadcastChanges: a set_slot for every slot the client's copy differs in, each with the next state id; the carried stack as slot -1 of
     /// window -1 (ServerPlayer's synchronizer.sendCarriedChange).
-    pub fn sync(&mut self, pi: usize) {
-        let (items, carried) = self.menu_items(pi);
+    pub fn sync(&mut self, pi: usize) { self.sync_menu(pi, false) }
+    /// The same for the inventory menu whatever menu is open (handleSetCreativeModeSlot calls `inventoryMenu.broadcastChanges()`).
+    pub fn sync_inventory(&mut self, pi: usize) { self.sync_menu(pi, true) }
+    fn sync_menu(&mut self, pi: usize, inventory: bool) {
+        let (items, carried) = if inventory { (self.players[pi].inv.clone(), self.players[pi].carried.clone()) } else { self.menu_items(pi) };
         let p = &mut self.players[pi];
-        let (id, state, remote, rc) = match &mut p.open { Some(o) => (o.id as i32, &mut o.state, &mut o.remote, &mut o.rcarried), None => (0, &mut p.inv_state, &mut p.inv_remote, &mut p.inv_rcarried) };
+        let (id, state, remote, rc) = match &mut p.open { Some(o) if !inventory => (o.id as i32, &mut o.state, &mut o.remote, &mut o.rcarried), _ => (0, &mut p.inv_state, &mut p.inv_remote, &mut p.inv_rcarried) };
         if remote.len() != items.len() { *remote = vec![None; items.len()]; }
         let mut pk = vec![];
         for (i, it) in items.iter().enumerate() {
@@ -415,32 +443,77 @@ impl Server {
         let p = &mut self.players[pi];
         p.counter = p.counter % 100 + 1;
         let id = p.counter;
-        p.open = Some(Open { id, kind, cells, grid: vec![None; if kind == Kind::Crafting { 10 } else { 0 }], state: 0, remote: vec![], rcarried: None, carried: None, qc: (0, 0, vec![]) });
-        self.send(pi, "open_window", J::o(vec![("windowId", J::n(id)), ("inventoryType", J::st(kind.menu())), ("windowTitle", J::st(kind.title()))]));
+        p.open = Some(Open { id, kind, cells: cells.clone(), grid: vec![None; if kind == Kind::Crafting { 10 } else { 0 }], state: 0, remote: vec![], rcarried: None, carried: None, qc: (0, 0, vec![]) });
+        let title = cells.first().map_or(kind.title(), |c| kind.title_of(&self.name_at(*c)));
+        self.send(pi, "open_window", J::o(vec![("windowId", J::n(id)), ("inventoryType", J::st(kind.menu())), ("windowTitle", J::st(title))]));
         self.full_state(pi);
         if let (Kind::Furnace(_), Some(c)) = (kind, self.players[pi].open.as_ref().and_then(|o| o.cells.first().copied())) { self.furnace_data(pi, c, id); }
     }
     /// ServerPlayer.closeContainer (with the packet) / doCloseContainer: AbstractContainerMenu.removed puts the carried stack back into the
-    /// inventory (placeItemBackInInventory), CraftingMenu returns its grid; then the inventory menu again.
+    /// inventory (placeItemBackInInventory), CraftingMenu returns its grid; then `inventoryMenu.transferState(containerMenu)`: the inventory
+    /// menu takes over the client's copy of the player's slots, so the next broadcast sends only what changed since (not every slot the
+    /// container menu had moved).
     pub fn close_menu(&mut self, pi: usize, packet: bool) {
         let Some(o) = self.players[pi].open.take() else { return };
         if packet { self.send(pi, "close_window", J::o(vec![("windowId", J::n(o.id))])); }
         let d = self.d.clone();
+        // the player's 36 slots after the container part: main 9-35, then hotbar 36-44 of the inventory menu
+        let n = o.kind.size();
+        if o.remote.len() == n + 36 {
+            let p = &mut self.players[pi];
+            for k in 0..27 { p.inv_remote[9 + k] = o.remote[n + k].clone(); }
+            for k in 0..9 { p.inv_remote[36 + k] = o.remote[n + 27 + k].clone(); }
+        }
         // the grid without its result slot goes back (CraftingMenu.removed -> clearContainer)
         for it in o.carried.into_iter().chain(o.grid.into_iter().skip(1).flatten()) { if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); } }
     }
-    /// AbstractContainerMenu.stillValid each tick (Container.stillValidBlockEntity): the block still there, the player within reach + 4.
-    pub fn check_menu(&mut self, pi: usize) {
-        let Some(o) = &self.players[pi].open else { return };
-        if o.cells.is_empty() { return; }
-        let ok = o.cells.iter().all(|c| container_of(&self.name_at(*c)).is_some() && self.players[pi].can_reach(*c, 4.0));
-        if !ok { self.close_menu(pi, true); }
+    /// handleContainerClose -> ServerPlayer.doCloseContainer: closes whatever menu is current, without a window id check. With only the inventory
+    /// menu open, InventoryMenu.removed returns the carried stack and the 2x2 grid to the pack (the result slot is cleared).
+    #[allow(dead_code)] // wired by the "close" op in mod.rs (deferred)
+    pub fn close_current(&mut self, pi: usize) {
+        if self.players[pi].open.is_some() { return self.close_menu(pi, false); }
+        let d = self.d.clone();
+        let p = &mut self.players[pi];
+        p.inv[0] = None;
+        let back: Vec<Item> = p.carried.take().into_iter().chain((1..5).filter_map(|i| p.inv[i].take())).collect();
+        for it in back { if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); } }
+    }
+    /// The menu's `stillValid`: a block container is still there and within reach + 4.0 (Container.stillValidBlockEntity), a crafting table the
+    /// same (CraftingMenu: the block is a crafting table, canInteractWithBlock(pos, 4.0)); the inventory menu is always valid.
+    fn menu_valid(&self, pi: usize) -> bool {
+        let Some(o) = &self.players[pi].open else { return true };
+        if o.cells.is_empty() { return true; }
+        let p = &self.players[pi];
+        if o.kind == Kind::Crafting { return o.cells.iter().all(|c| self.name_at(*c) == "crafting_table" && p.can_reach(*c, 4.0)); }
+        o.cells.iter().all(|c| container_of(&self.name_at(*c)).is_some() && p.can_reach(*c, 4.0))
+    }
+    /// AbstractContainerMenu.stillValid each tick (ServerPlayer.tick): the menu closes (with the packet) when it is no longer valid.
+    pub fn check_menu(&mut self, pi: usize) { if !self.menu_valid(pi) { self.close_menu(pi, true); } }
+    /// handleSetCreativeModeSlot: in creative a slot 1..45 of the inventory menu is set (a stack above its max size is refused) and the inventory
+    /// menu broadcasts at once; a negative slot drops the stack (at most 10 drops per 200 ticks: dropSpamTickCount += 20 below 200, falling by 1 a tick).
+    #[allow(dead_code)] // wired by the "creative" op in mod.rs (deferred)
+    pub fn creative_slot(&mut self, pi: usize, slot: i32, item: Slot) {
+        if !self.players[pi].creative() { return; }
+        let ok = item.as_ref().map_or(true, |i| i.n <= i.max(&self.d));
+        if (1..=45).contains(&slot) && ok {
+            self.players[pi].inv[slot as usize] = item;
+            if (1..5).contains(&slot) { let r = super::craft::craft(&self.d, &self.players[pi].inv[1..5], 2); self.players[pi].inv[0] = r; }
+            self.sync_inventory(pi);
+        } else if slot < 0 && ok {
+            let now = self.now;
+            let (v, at) = self.players[pi].drop_spam;
+            let cur = (v as i64 - (now - at)).max(0);
+            if cur < 200 { self.players[pi].drop_spam = ((cur + 20) as i32, now); if let Some(it) = item { self.throw(pi, it); } }
+        }
     }
     /// handleContainerClick: the click with the server's rules, then the client's prediction taken as its copy (setRemoteSlotNoCopy,
     /// setRemoteCarried), then the differences sent, or every slot when the state id was stale (broadcastFullState).
     pub fn click(&mut self, pi: usize, q: &J) {
         let cur = self.players[pi].open.as_ref().map_or(0, |o| o.id as i64);
-        if q.get("win").i() != cur || self.players[pi].gm == 3 { return; }
+        if q.get("win").i() != cur { return; }
+        // a spectator gets every slot again (sendAllDataToRemote); a menu that is no longer valid ignores the click
+        if self.players[pi].gm == 3 { return self.full_state(pi); }
+        if !self.menu_valid(pi) { return; }
         let (items, carried) = self.menu_items(pi);
         let slot = q.get("slot").i() as i32;
         if !(slot == -1 || slot == -999 || (0..items.len() as i32).contains(&slot)) { return; }
@@ -564,5 +637,177 @@ mod tests {
         let before = m.items.clone();
         m.click(-999, 2, QUICK_CRAFT);
         assert_eq!(m.items, before);
+    }
+    /// The inventory menu's 46 slots (result 0, grid 1-4, armour 5-8, main 9-35, hotbar 36-44, offhand 45).
+    fn inv<'a>(d: &'a Data) -> Menu<'a> { Menu { kind: Kind::Inventory, items: vec![None; 46], carried: None, offhand: None, selected: 0, creative: false, drops: vec![], qc: (0, 0, vec![]), d } }
+    fn log(n: u32) -> Slot { it("oak_log", n) }
+    /// ResultSlot.onTake runs once for every way the result leaves the slot: a SWAP into an empty hotbar slot used to keep every ingredient (a dupe).
+    #[test]
+    fn result_swap_takes_the_ingredients() {
+        let d = d();
+        let mut m = inv(&d);
+        m.items[1] = log(2);
+        m.recompute();
+        assert_eq!(m.items[0].as_ref().map(|x| (x.id.as_str(), x.n)), Some(("oak_planks", 4)));
+        m.click(0, 0, SWAP);
+        assert_eq!(m.items[36].as_ref().map(|x| (x.id.as_str(), x.n)), Some(("oak_planks", 4)));
+        assert_eq!(m.items[1].as_ref().map(|x| x.n), Some(1), "one log used");
+        assert!(m.items[0].is_some(), "the result shows what the rest makes");
+        // a hotbar slot that is not empty: the result slot refuses (mayPlace false), nothing moves
+        m.click(0, 0, SWAP);
+        assert_eq!(m.items[1].as_ref().map(|x| x.n), Some(1));
+        assert_eq!(m.items[36].as_ref().map(|x| x.n), Some(4));
+    }
+    /// THROW on the result slot (Q or ctrl+Q) throws the whole result for one craft: ResultContainer.removeItem ignores the count.
+    #[test]
+    fn result_throw_is_the_whole_result_once() {
+        let d = d();
+        let mut m = inv(&d);
+        m.items[1] = log(3);
+        m.recompute();
+        m.click(0, 0, THROW);
+        assert_eq!(m.drops.iter().map(|x| (x.id.as_str(), x.n)).collect::<Vec<_>>(), vec![("oak_planks", 4)]);
+        assert_eq!(m.items[1].as_ref().map(|x| x.n), Some(2));
+        m.click(0, 1, THROW);
+        assert_eq!(m.drops.len(), 2);
+        assert_eq!(m.items[1].as_ref().map(|x| x.n), Some(1));
+    }
+    /// Shift-clicking the result crafts while the result stays the same item; what the pack cannot take is thrown after onTake
+    /// (`player.drop(stack, false)`) and the loop then ends.
+    #[test]
+    fn result_quick_move_throws_the_rest() {
+        let d = d();
+        let mut m = inv(&d);
+        for i in 9..45 { m.items[i] = it("dirt", 64); }
+        m.items[36] = it("oak_planks", 62);
+        m.items[1] = log(3);
+        m.recompute();
+        m.click(0, 0, QUICK_MOVE);
+        assert_eq!(m.items[36].as_ref().map(|x| x.n), Some(64));
+        assert_eq!(m.drops.iter().map(|x| x.n).sum::<u32>(), 2, "{:?}", m.drops);
+        assert_eq!(m.items[1].as_ref().map(|x| x.n), Some(2), "one craft was taken");
+        // with room for all of it the loop crafts every log
+        let mut m = inv(&d);
+        m.items[1] = log(5);
+        m.recompute();
+        m.click(0, 0, QUICK_MOVE);
+        assert!(m.items[1].is_none() && m.drops.is_empty());
+        assert_eq!(m.items[9..45].iter().flatten().map(|x| x.n).sum::<u32>(), 20);
+    }
+    /// A double click collects from a furnace's output slot (only the result slots of the inventory and crafting menus are excluded); a bucket in
+    /// the fuel slot stacks to one; armour with the curse of binding cannot be taken off in survival (but can in creative).
+    #[test]
+    fn furnace_output_fuel_bucket_and_binding_curse() {
+        let d = d();
+        let mut f = chest(&d, Kind::Furnace(0));
+        f.items[2] = it("iron_ingot", 3);
+        f.carried = it("iron_ingot", 1);
+        f.click(5, 0, PICKUP_ALL);
+        assert_eq!(f.carried.as_ref().map(|x| x.n), Some(4));
+        assert!(f.items[2].is_none());
+        let mut f = chest(&d, Kind::Furnace(0));
+        f.carried = it("bucket", 3);
+        f.click(1, 0, PICKUP);
+        assert_eq!((f.items[1].as_ref().map(|x| x.n), f.carried.as_ref().map(|x| x.n)), (Some(1), Some(2)));
+        let mut m = inv(&d);
+        let mut helm = Item::new("iron_helmet", 1);
+        helm.c.ench.push(("binding_curse".into(), 1));
+        m.items[5] = Some(helm);
+        m.click(5, 0, QUICK_MOVE);
+        assert!(m.items[5].is_some());
+        m.click(5, 0, PICKUP);
+        assert!(m.carried.is_none() && m.items[5].is_some());
+        m.creative = true;
+        m.click(5, 0, PICKUP);
+        assert!(m.carried.is_some() && m.items[5].is_none());
+    }
+    /// AbstractFurnaceMenu.canSmelt asks the menu's own recipe type: a blast furnace takes ores but not sand or food, a smoker food but not ores.
+    #[test]
+    fn furnace_quick_move_follows_the_recipe_type() {
+        let d = d();
+        let at = |kind: Kind, item: &str| { let mut m = chest(&d, kind); m.items[3] = it(item, 4); m.click(3, 0, QUICK_MOVE); m };
+        assert!(at(Kind::Furnace(1), "coal_ore").items[0].is_some());
+        assert!(at(Kind::Furnace(1), "sand").items[0].is_none());
+        assert!(at(Kind::Furnace(1), "beef").items[0].is_none());
+        assert!(at(Kind::Furnace(2), "beef").items[0].is_some());
+        assert!(at(Kind::Furnace(2), "kelp").items[0].is_some());
+        assert!(at(Kind::Furnace(2), "iron_ore").items[0].is_none());
+        assert!(at(Kind::Furnace(0), "sand").items[0].is_some());
+        assert!(at(Kind::Furnace(0), "oak_log").items[0].is_some());
+    }
+
+    use super::super::tests::{cmd, q, world};
+    fn packets(a: &J, name: &str) -> Vec<J> { a.get("out").arr().iter().filter(|p| p.at(1).s() == name).map(|p| p.at(2).clone()).collect() }
+    /// CraftingMenu.stillValid: the crafting menu closes when the table is broken or the player walks beyond 4.5 + 4 blocks; a click on a menu that
+    /// is no longer valid is ignored.
+    #[test]
+    fn crafting_menu_closes_with_its_table() {
+        let mut s = world();
+        cmd(&mut s, "setblock 1 64 0 minecraft:crafting_table");
+        let a = q(&mut s, r#"{"op":"use_on","p":"A","hand":0,"x":1,"y":64,"z":0,"face":1,"cx":0.5,"cy":1,"cz":0.5,"seq":1}"#);
+        assert_eq!(packets(&a, "open_window")[0].get("inventoryType").s(), "crafting");
+        assert_eq!(packets(&a, "open_window")[0].get("windowTitle").s(), "Crafting");
+        q(&mut s, r#"{"op":"tick"}"#);
+        assert!(s.players[0].open.is_some());
+        cmd(&mut s, "setblock 1 64 0 minecraft:air");
+        let a = q(&mut s, r#"{"op":"tick"}"#);
+        assert_eq!(packets(&a, "close_window").len(), 1);
+        assert!(s.players[0].open.is_none());
+        // walked away: 10 blocks from the table
+        cmd(&mut s, "setblock 1 64 0 minecraft:crafting_table");
+        q(&mut s, r#"{"op":"use_on","p":"A","hand":0,"x":1,"y":64,"z":0,"face":1,"cx":0.5,"cy":1,"cz":0.5,"seq":2}"#);
+        s.players[0].pos = [20.5, 64.0, 0.5];
+        let a = q(&mut s, r#"{"op":"tick"}"#);
+        assert_eq!(packets(&a, "close_window").len(), 1);
+    }
+    /// Window titles: a barrel is "Barrel", a dropper "Dropper", a trapped chest "Chest".
+    #[test]
+    fn window_titles_follow_the_block() {
+        let mut s = world();
+        for (b, t) in [("barrel", "Barrel"), ("dropper", "Dropper"), ("trapped_chest", "Chest"), ("dispenser", "Dispenser"), ("hopper", "Item Hopper")] {
+            cmd(&mut s, &format!("setblock 1 64 0 minecraft:{}", b));
+            let a = q(&mut s, r#"{"op":"use_on","p":"A","hand":0,"x":1,"y":64,"z":0,"face":1,"cx":0.5,"cy":1,"cz":0.5,"seq":1}"#);
+            assert_eq!(packets(&a, "open_window")[0].get("windowTitle").s(), t, "{}", b);
+            let win = s.players[0].open.as_ref().unwrap().id;
+            q(&mut s, &format!(r#"{{"op":"close","p":"A","win":{}}}"#, win));
+        }
+    }
+    /// ServerPlayer.doCloseContainer -> inventoryMenu.transferState: after a chest menu closes the next broadcast sends only what changed since,
+    /// not every pack slot the chest menu had changed.
+    #[test]
+    fn closing_a_menu_keeps_the_clients_copy() {
+        let mut s = world();
+        cmd(&mut s, "setblock 1 64 0 minecraft:chest");
+        cmd(&mut s, "item replace block 1 64 0 container.0 with minecraft:torch 16");
+        q(&mut s, r#"{"op":"use_on","p":"A","hand":0,"x":1,"y":64,"z":0,"face":1,"cx":0.5,"cy":1,"cz":0.5,"seq":1}"#);
+        let (id, st) = { let o = s.players[0].open.as_ref().unwrap(); (o.id, o.state) };
+        q(&mut s, &format!(r#"{{"op":"click","p":"A","win":{},"state":{},"slot":0,"button":0,"mode":1,"changed":[],"carried":null}}"#, id, st));
+        q(&mut s, &format!(r#"{{"op":"close","p":"A","win":{}}}"#, id));
+        let a = q(&mut s, r#"{"op":"tick"}"#);
+        assert!(packets(&a, "set_slot").is_empty(), "{:?}", packets(&a, "set_slot"));
+    }
+    /// handleSetCreativeModeSlot: slots 1..45 in creative only, an oversize stack refused, the inventory broadcast at once; a negative slot drops, at
+    /// most 10 times within 200 ticks (dropSpamTickCount). handleContainerClose closes the inventory menu too: the carried stack and the grid come back.
+    #[test]
+    fn creative_slot_and_closing_the_inventory_menu() {
+        let mut s = world();
+        s.creative_slot(0, 36, Some(Item::new("dirt", 5)));
+        assert!(s.players[0].inv[36].is_none(), "survival: refused");
+        cmd(&mut s, "gamemode creative A");
+        s.creative_slot(0, 36, Some(Item::new("dirt", 65)));
+        assert!(s.players[0].inv[36].is_none(), "above the max stack size: refused");
+        s.creative_slot(0, 36, Some(Item::new("dirt", 64)));
+        assert_eq!(s.players[0].inv[36].as_ref().map(|x| x.n), Some(64));
+        assert!(s.out.iter().any(|p| p.at(1).s() == "set_slot" && p.at(2).get("slot").i() == 36), "broadcast at once");
+        s.out.clear();
+        assert_eq!(packets(&q(&mut s, r#"{"op":"tick"}"#), "set_slot").len(), 0, "already sent");
+        s.creative_slot(0, 1, Some(Item::new("oak_log", 1)));
+        assert_eq!(s.players[0].inv[0].as_ref().map(|x| x.id.as_str()), Some("oak_planks"));
+        for _ in 0..12 { s.creative_slot(0, -1, Some(Item::new("stone", 1))); }
+        assert_eq!(s.players[0].drop_spam.0, 200);
+        s.players[0].carried = Some(Item::new("stone", 3));
+        s.close_current(0);
+        assert!(s.players[0].carried.is_none() && s.players[0].inv[1].is_none());
+        assert!(s.players[0].inv.iter().flatten().any(|x| x.id == "oak_log"));
     }
 }
