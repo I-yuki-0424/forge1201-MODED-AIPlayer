@@ -11,6 +11,7 @@ pub mod inflate;
 pub mod jrand;
 pub mod json;
 pub mod level;
+pub mod light;
 pub mod mobs;
 pub mod moves;
 pub mod nbt;
