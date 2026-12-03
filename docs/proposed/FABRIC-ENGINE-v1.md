@@ -428,3 +428,29 @@ transcription of the ray loop with the same seed, a creeper swelling and explodi
 zombie's packets and death, a skeleton's arrows hitting, animals wandering and laying eggs, the tick cost with 50 zombies: 0.37 ms a tick
 in a release build (5 ms in a debug build), pathfinding included.
 
+### 8a. POI manager
+
+The points of interest (2026-12-04) the villager and golem work builds on: `tools/sim/src/poi.rs`, owned by the level as `s.rt.poi`
+(ServerLevel.getPoiManager). No game behaviour uses it yet.
+
+As vanilla:
+
+- All 20 PoiTypes with their states (beds: head halves only), ticket counts, valid ranges and the three tags; PoiRecord, PoiSection (with
+  its "mismatch" ghost record) and PoiManager: add, remove, the getIn* / find* / take / getRandom (same draws) / release queries, lazy
+  where the Java stream is, in the Java's iteration order (including the HashSet bucket order inside a section).
+- The village DistanceTracker (SectionTracker, LeveledPriorityQueue) and ServerLevel.isVillage / isCloseToVillage / sectionsToVillage. A
+  section is a village centre only while a village POI in it has a ticket taken; a section a village has left reads 6, not 7.
+- onBlockStateChange at the end of Level.setBlock, deferred while a task (a packet, a command) runs and immediate during the tick;
+  PoiManager.tick after the chunk loop, before the block events.
+
+Differences:
+
+- The sections are built from the blocks when the server opens the level; `poi/*.mca` is neither read nor written, so a loaded world starts
+  with every ticket free.
+- Deferred changes run right after their own request, not after the tasks vanilla had already queued.
+- The order of types within a section is first-seen (vanilla: identity hashes, different each run); HashSet tree bins, chunk unloading and
+  ensureLoadedAndValid (the portal forcer) are not modelled.
+- release() returns `None` where the Java throws (a position never registered).
+
+Tests (`cargo test poi::`, 8): the types of states, the range filters with take / release, ties in findClosest, the HashSet order, getRandom's
+draws for seed 42, sectionsToVillage around bells, records following block changes (queued and immediate), the scan at opening.
