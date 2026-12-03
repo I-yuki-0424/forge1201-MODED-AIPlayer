@@ -708,7 +708,8 @@ fn tick_a(r: &R, s: &mut Sim, i: usize) -> bool {
         if v[1] != m[1] { e.vel[1] = 0.0; }
         let b = bbox(e.pos);
         for x in (b[0] + 1e-7).floor() as i32..=(b[3] - 1e-7).floor() as i32 { for y in (b[1] + 1e-7).floor() as i32..=(b[4] - 1e-7).floor() as i32 { for z in (b[2] + 1e-7).floor() as i32..=(b[5] - 1e-7).floor() as i32 {
-            if s.name(x, y, z) == "hopper" { cells.push([x, y, z]); }
+            let n = s.name(x, y, z);
+            if n == "hopper" || crate::redstone::triggers(n) { cells.push([x, y, z]); }
         } } }
     }
     s.fl.items[i] = e;

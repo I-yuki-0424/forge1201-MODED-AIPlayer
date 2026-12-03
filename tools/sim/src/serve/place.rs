@@ -136,32 +136,16 @@ impl Server {
             } else { self.open_menu(pi, kind, vec![c]); }
             return true;
         }
-        let toggle = |s: &Server, k: &str| (s.prop(c, k) != "true").to_string();
         match name.as_str() {
             "crafting_table" => self.open_menu(pi, Menu::Crafting, vec![c]),
-            // RepeaterBlock (delay 1 -> 4 -> 1), ComparatorBlock (compare <-> subtract), LeverBlock.pull, ButtonBlock.press: redstone.rs's use_block,
-            // with their neighbour updates and scheduled ticks; DaylightDetectorBlock, NoteBlock (note + 1 of 25)
-            "repeater" | "comparator" | "lever" => { crate::redstone::use_block(&mut self.s, c); }
+            // RepeaterBlock (delay 1 -> 4 -> 1), ComparatorBlock (compare <-> subtract), LeverBlock.pull, ButtonBlock.press, DaylightDetectorBlock
+            // (inverted), NoteBlock (note + 1 of 25, the note played), DoorBlock / TrapDoorBlock (not iron: BlockSetType.canOpenByHand; a door's
+            // other half follows by its shape update), FenceGateBlock (opening turns it to the player's facing when it faced the player):
+            // redstone.rs's use_block with vanilla's flags, neighbour updates and scheduled ticks
+            "repeater" | "comparator" | "lever" | "daylight_detector" | "note_block" => { crate::redstone::use_block(&mut self.s, c); }
             n if n.ends_with("_button") => { crate::redstone::use_block(&mut self.s, c); }
-            "daylight_detector" => { let v = toggle(self, "inverted"); self.set_props(c, &[("inverted", v)]); }
-            "note_block" => { let n = (self.prop(c, "note").parse::<i32>().unwrap_or(0) + 1) % 25; self.set_props(c, &[("note", n.to_string())]); }
-            // TrapDoorBlock / DoorBlock: not iron (BlockSetType.canOpenByHand); a door's other half follows (DoorBlock.updateShape)
-            n if n.ends_with("_trapdoor") && n != "iron_trapdoor" => { let v = toggle(self, "open"); self.set_props(c, &[("open", v)]); }
-            n if n.ends_with("_door") && n != "iron_door" => {
-                let v = toggle(self, "open");
-                let other = if self.prop(c, "half") == "lower" { [c[0], c[1] + 1, c[2]] } else { [c[0], c[1] - 1, c[2]] };
-                self.set_props(c, &[("open", v.clone())]);
-                if self.name_at(other) == n { self.set_props(other, &[("open", v)]); }
-            }
-            // FenceGateBlock: closing keeps the facing; opening turns it to the player's facing when the player stands on its far side
-            n if n.ends_with("_fence_gate") => {
-                if self.prop(c, "open") == "true" { self.set_props(c, &[("open", "false".into())]); }
-                else {
-                    let me = dir_of_yrot(self.players[pi].yaw);
-                    let f = if self.prop(c, "facing") == opp(me) { me.to_string() } else { self.prop(c, "facing") };
-                    self.set_props(c, &[("open", "true".into()), ("facing", f)]);
-                }
-            }
+            n if (n.ends_with("_trapdoor") && n != "iron_trapdoor") || (n.ends_with("_door") && n != "iron_door") => { crate::redstone::use_block(&mut self.s, c); }
+            n if n.ends_with("_fence_gate") => { let me = dir_of_yrot(self.players[pi].yaw); crate::redstone::use_block_facing(&mut self.s, c, Some(me)); }
             n if n.ends_with("_bed") => self.use_bed(pi, c),
             _ => return false,
         }

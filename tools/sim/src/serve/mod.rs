@@ -166,15 +166,20 @@ impl Server {
             // the simulator's own RL body has no part in serve: kept alive, or its clock would stop on its death
             self.s.dead = false; self.s.hp = 20.0; self.s.air = 300.0; self.s.food = 20.0;
             self.level_inputs();
-            // ServerLevel.tickTime: the day time moves with the game time, before the block ticks
+            // ServerLevel.updateSkyBrightness (before tickTime), then tickTime: the day time moves with the game time, before the block ticks
+            self.s.rs.sky_darken = crate::redstone::sky_darken(self.day);
+            self.sync_bodies();
             if self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
+            self.s.rs.day = self.day;
             crate::level::begin(&mut self.s);
             while let Some(step) = crate::level::next(&mut self.s) {
                 match step {
                     crate::level::Step::Ticker(p) => self.tick_block_entity(p),
-                    // Entity.checkInsideBlocks of an item's move: HopperBlock.entityInside of each hopper cell while the item lives
+                    // Entity.checkInsideBlocks of an item's move: entityInside of each hopper (HopperBlock), pressure plate and tripwire cell
+                    // (redstone.rs) in order, while the item lives
                     crate::level::Step::Inside(id) => for c in std::mem::take(&mut self.s.fl.inside) {
-                        if self.s.fl.items.iter().any(|e| e.id == id && e.n > 0) { self.hopper_entity_inside(c, id); }
+                        if !self.s.fl.items.iter().any(|e| e.id == id && e.n > 0) { continue; }
+                        if self.name_at(c) == "hopper" { self.hopper_entity_inside(c, id); } else { crate::redstone::inside_cell(&mut self.s, c); }
                     },
                     crate::level::Step::Ran => {}
                 }
@@ -199,6 +204,14 @@ impl Server {
     }
 
     // ---- players ----
+    /// The players' boxes for pressure plates and tripwire (Rs.bodies: alive, not spectators) and, per chest, trapped chest or barrel, how
+    /// many have its menu open (Rs.viewers, for ContainerOpenersCounter.recheckOpeners).
+    pub fn sync_bodies(&mut self) {
+        self.s.rs.bodies = self.players.iter().filter(|p| !p.dead && p.gm != 3).map(|p| { let h = p.height(); (p.eid as u32, [p.pos[0] - 0.3, p.pos[1], p.pos[2] - 0.3, p.pos[0] + 0.3, p.pos[1] + h, p.pos[2] + 0.3]) }).collect();
+        let mut v: HashMap<[i32; 3], i32> = HashMap::new();
+        for p in self.players.iter().filter(|p| p.gm != 3) { if let Some(o) = &p.open { for c in &o.cells { *v.entry(*c).or_default() += 1; } } }
+        self.s.rs.viewers = v;
+    }
     fn join(&mut self, name: &str) -> usize {
         if let Some(pi) = self.pidx(name) { self.players.remove(pi); }
         let eid = self.next_eid; self.next_eid += 1;

@@ -196,6 +196,8 @@ impl Server {
                     if container_of(&name).is_some() || self.bes.contains_key(&c) { let v = self.drop_be(c); self.drop_contents(c, v); }
                 }
                 Effect::Fire(c) => self.dispense(c),
+                // CrafterBlock.dispenseFrom: no crafter Items in serve yet, so no recipe matches and nothing comes out (levelEvent 1050)
+                Effect::Craft(_) => {}
             }
         }
     }

@@ -444,6 +444,8 @@ impl Server {
         p.counter = p.counter % 100 + 1;
         let id = p.counter;
         p.open = Some(Open { id, kind, cells: cells.clone(), grid: vec![None; if kind == Kind::Crafting { 10 } else { 0 }], state: 0, remote: vec![], rcarried: None, carried: None, qc: (0, 0, vec![]) });
+        // ChestMenu / BarrelBlockEntity.startOpen: the openers counter of each chest half or barrel (not for spectators)
+        if self.players[pi].gm != 3 { for c in &cells { crate::redstone::openers(&mut self.s, *c, true); } }
         let title = cells.first().map_or(kind.title(), |c| kind.title_of(&self.name_at(*c)));
         self.send(pi, "open_window", J::o(vec![("windowId", J::n(id)), ("inventoryType", J::st(kind.menu())), ("windowTitle", J::st(title))]));
         self.full_state(pi);
@@ -466,6 +468,8 @@ impl Server {
         }
         // the grid without its result slot goes back (CraftingMenu.removed -> clearContainer)
         for it in o.carried.into_iter().chain(o.grid.into_iter().skip(1).flatten()) { if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); } }
+        // ChestMenu.removed -> stopOpen: the openers counter (a container already broken is not counted)
+        if self.players[pi].gm != 3 { for c in &o.cells { crate::redstone::openers(&mut self.s, *c, false); } }
     }
     /// handleContainerClose -> ServerPlayer.doCloseContainer: closes whatever menu is current, without a window id check. With only the inventory
     /// menu open, InventoryMenu.removed returns the carried stack and the 2x2 grid to the pack (the result slot is cleared).

@@ -17,24 +17,33 @@
 //! The server provides `Rs.container_signal` (comparator reading of a container, block-entity inventories live elsewhere; a blocked chest,
 //! ChestBlock.isChestBlockedAt with a conductor above either half, reads 0 here) and drains
 //! `Rs.out` (blocks destroyed with drops, droppers / dispensers firing) after each step of the tick; it calls `use_block` on a right click
-//! of a redstone component and `container_changed` when an inventory changes (BlockEntity.setChanged).
+//! of a redstone component (`use_block_facing` with the player's facing for fence gates) and `container_changed` when an inventory changes
+//! (BlockEntity.setChanged). For the components in components.rs (a child module) it also keeps `Rs.bodies` (the players' boxes), calls
+//! `inside_cell` from Entity.checkInsideBlocks (players' moves, items' moves), `openers` when a chest, trapped chest or barrel menu opens or
+//! closes, and sets `Rs.viewers`, `Rs.day` and `Rs.sky_darken` before each tick.
+//!
+//! Every neighbour update names its source block type (Level.updateNeighborsAt / neighborChanged(pos, block, fromPos)): blockUpdated after a
+//! setBlock names the old block, the others the calling block, as vanilla does (doors and rails read it).
 //!
 //! Bounds (so nothing loops for ever): one chain of neighbour / shape updates stops after MAX_CHAIN updates (vanilla
 //! max-chained-neighbor-updates, 1,000,000), shape updates recurse at most 512 deep (Level.setBlock recursionLeft), one game tick runs at most
 //! MAX_TICKS scheduled ticks (ServerLevel.tick, 65,536) and MAX_EVENTS block events (vanilla: none); anything cut is counted in `Rs.skipped`.
 //!
 //! Simplified (documented, not modelled): slime / honey (sticky blocks are pushed as normal blocks), entities moved by pistons, item
-//! frames under comparators, doors / trapdoors / fence gates / rails / pressure plates / tripwire / target / daylight detector / TNT /
-//! bell / copper bulb / crafter / sculk (no behaviour; their signal-source and conductor facts are right), analog outputs other than
-//! containers (composter, cauldron, cake ... read 0), the world border, a cell set to an air variant in an all-air section (LevelChunk
-//! returns early there), the source block and position of a neighbour update (no block reads them yet). Support (`isFaceSturdy` FULL /
-//! CENTER / RIGID), redstone conductors, signal sources, analog outputs, push reactions and block entities come from the game's own
-//! per-state table (data/blockfacts-1.21.1.json, `Data::fact`).
+//! frames under comparators, TNT (no priming, no explosions), sculk sensors (no vibrations: their facts only), the world border, a cell set
+//! to an air variant in an all-air section (LevelChunk returns early there), the source position of a neighbour update (no modelled block
+//! reads it). components.rs lists its own approximations and hooks. Support (`isFaceSturdy` FULL / CENTER / RIGID), redstone conductors,
+//! signal sources, analog outputs, push reactions and block entities come from the game's own per-state table (data/blockfacts-1.21.1.json,
+//! `Data::fact`).
 use crate::data::{Data, Push};
 use crate::level::{LevelTicks, Phase, Step};
 use crate::sim::{Sim, FACES};
 use crate::tile::{HEIGHT, MINY};
 use std::collections::{HashMap, VecDeque};
+
+#[path = "components.rs"]
+mod components;
+pub use components::{inside_cell, lightning_strike, lectern_page, openers, sky_darken, target_hit, triggers};
 
 pub type P = [i32; 3];
 // Direction.get3DDataValue (= sim::FACES): down, up, north, south, west, east.
@@ -54,9 +63,10 @@ pub const MAX_EVENTS: usize = 65_536;
 // TickPriority.
 const EXTREMELY_HIGH: i8 = -3; const VERY_HIGH: i8 = -2; const HIGH: i8 = -1; const NORMAL: i8 = 0;
 
-/// What the server must act on: a block destroyed with its drops (Block.dropResources), a dropper / dispenser firing (DispenserBlock.dispenseFrom).
+/// What the server must act on: a block destroyed with its drops (Block.dropResources), a dropper / dispenser firing (DispenserBlock.dispenseFrom),
+/// a crafter's tick (CrafterBlock.dispenseFrom).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Effect { Drop(P, u16), Fire(P) }
+pub enum Effect { Drop(P, u16), Fire(P), Craft(P) }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]
@@ -65,7 +75,7 @@ pub struct Mover { pub pos: P, pub moved: u16, pub dir: usize, pub extending: bo
 /// One entry of CollectingNeighborUpdater's stack: MultiNeighborUpdate, SimpleNeighborUpdate, ShapeUpdate, FullNeighborUpdate (the state
 /// captured when it was queued: Level.neighborChanged(state, pos, ...), as updateNeighbourForOutputSignal queues it).
 #[derive(Clone, Copy)]
-enum Upd { Multi { at: P, skip: Option<usize>, idx: usize }, Simple { at: P }, Shape { dir: usize, state: u16, at: P, from: P, flags: u32, rec: i32 }, Full { at: P, state: u16 } }
+enum Upd { Multi { at: P, skip: Option<usize>, idx: usize, src: u16 }, Simple { at: P, src: u16 }, Shape { dir: usize, state: u16, at: P, from: P, flags: u32, rec: i32 }, Full { at: P, state: u16, src: u16 } }
 
 /// What a block-entity ticker is bound to (LevelChunk.RebindableTickingBlockEntityWrapper): nothing (NULL_TICKER, the wrapper leaves the
 /// list), the moving piston at its cell, or a block entity the server owns (furnaces, hoppers ...).
@@ -103,11 +113,19 @@ pub struct Rs {
     pub container_signal: Option<Box<dyn Fn(P) -> i32>>,
     pub out: Vec<Effect>,
     pub skipped: u64,
+    /// The players' boxes (entity id, AABB) pressure plates and tripwire see; the server keeps them current (spectators and the dead left out).
+    pub bodies: Vec<(u32, [f64; 6])>,
+    /// ContainerOpenersCounter.openCount of chests, trapped chests and barrels; the players with each one's menu open (the server's, for
+    /// recheckOpeners).
+    pub openers: HashMap<P, i32>, pub viewers: HashMap<P, i32>,
+    /// The level's day time after tickTime and its skyDarken (updateSkyBrightness, before tickTime): daylight detectors.
+    pub day: i64, pub sky_darken: i32,
 }
 impl Default for Rs {
     fn default() -> Rs {
         Rs { time: 0, ticks: LevelTicks::default(), sub: 0, events: VecDeque::new(), count_events: 0, movers: HashMap::new(), tickers: Tickers::default(), output: HashMap::new(), toggles: VecDeque::new(),
-            stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0 }
+            stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0,
+            bodies: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0 }
     }
 }
 impl Rs {
@@ -199,7 +217,8 @@ pub(crate) fn run_block_event(s: &mut Sim) -> bool {
     s.rs.count_events += 1;
     if s.rs.count_events > MAX_EVENTS { s.rs.skipped += 1 + s.rs.events.len() as u64; s.rs.events.clear(); return false; }
     let st = get(s, p);
-    if ty(&s.d, st) == ty0 { trigger_event(s, p, st, a, b); }
+    // doBlockEvent -> triggerEvent: only pistons change the world (note blocks, bells and chests play, shake or open on the clients)
+    if ty(&s.d, st) == ty0 && piston(nm(&s.d, st)) { trigger_event(s, p, st, a, b); }
     true
 }
 /// LevelChunk.updateBlockEntityTicker with a ticker: the wrapper at the cell is rebound (it keeps its place in the list), else a new one is
@@ -252,6 +271,7 @@ pub(crate) fn tickers_next(s: &mut Sim) -> Option<Step> {
         match b {
             Bound::Null => continue,
             Bound::Mover => { if s.rs.movers.contains_key(&p) && nm(&s.d, get(s, p)) == "moving_piston" { mover_tick(s, p); } return Some(Step::Ran); }
+            Bound::Other if nm(&s.d, get(s, p)) == "daylight_detector" => { components::daylight_tick(s, p); return Some(Step::Ran); }
             Bound::Other => return Some(Step::Ticker(p)),
         }
     }
@@ -284,16 +304,16 @@ fn run_updates(s: &mut Sim) {
 }
 fn step_update(s: &mut Sim, u: &mut Upd) -> bool {
     match u {
-        Upd::Multi { at, skip, idx } => {                                    // MultiNeighborUpdate.runNext
+        Upd::Multi { at, skip, idx, src } => {                                    // MultiNeighborUpdate.runNext
             let q = off(*at, UPDATE_ORDER[*idx]);
             *idx += 1;
             if *idx < 6 && Some(UPDATE_ORDER[*idx]) == *skip { *idx += 1; }
             let more = *idx < 6;
-            neighbor_changed(s, q);
+            neighbor_changed(s, q, *src);
             more
         }
-        Upd::Simple { at } => { neighbor_changed(s, *at); false }
-        Upd::Full { at, state } => { neighbor_changed_state(s, *at, *state); false }     // FullNeighborUpdate: the captured state
+        Upd::Simple { at, src } => { neighbor_changed(s, *at, *src); false }
+        Upd::Full { at, state, src } => { neighbor_changed_state(s, *at, *state, *src); false }     // FullNeighborUpdate: the captured state
         Upd::Shape { dir, state, at, from, flags, rec } => {                 // NeighborUpdater.executeShapeUpdate
             let cur = get(s, *at);
             let n = update_shape(s, *at, cur, *dir, *state, *from);
@@ -302,9 +322,11 @@ fn step_update(s: &mut Sim, u: &mut Upd) -> bool {
         }
     }
 }
-fn update_neighbors_at(s: &mut Sim, p: P) { add(s, Upd::Multi { at: p, skip: None, idx: 0 }); }
-fn update_neighbors_except(s: &mut Sim, p: P, skip: usize) { add(s, Upd::Multi { at: p, skip: Some(skip), idx: if UPDATE_ORDER[0] == skip { 1 } else { 0 } }); }
-fn notify(s: &mut Sim, p: P) { add(s, Upd::Simple { at: p }); }
+/// Level.updateNeighborsAt(pos, block): `src` is the block type (default state id) the neighbours are told changed.
+fn update_neighbors_at(s: &mut Sim, p: P, src: u16) { add(s, Upd::Multi { at: p, skip: None, idx: 0, src }); }
+fn update_neighbors_except(s: &mut Sim, p: P, skip: usize, src: u16) { add(s, Upd::Multi { at: p, skip: Some(skip), idx: if UPDATE_ORDER[0] == skip { 1 } else { 0 }, src }); }
+/// Level.neighborChanged(pos, block, fromPos).
+fn notify(s: &mut Sim, p: P, src: u16) { add(s, Upd::Simple { at: p, src }); }
 /// BlockBehaviour.updateNeighbourShapes.
 fn neighbour_shapes(s: &mut Sim, st: u16, p: P, flags: u32, rec: i32) {
     for d in SHAPE_ORDER { add(s, Upd::Shape { dir: opp(d), state: st, at: off(p, d), from: p, flags, rec }); }
@@ -323,14 +345,14 @@ fn indirect_shapes(s: &mut Sim, st: u16, p: P, flags: u32, rec: i32) {
 }
 /// Level.updateNeighbourForOutputSignal: the comparators beside a container, or behind a conductor beside it, each as a FullNeighborUpdate
 /// with the comparator's state as it is now (Level.neighborChanged(state, ...)).
-fn output_update(s: &mut Sim, p: P) {
+fn output_update(s: &mut Sim, p: P, src: u16) {
     let d = s.d.clone();
     for dir in HORIZ {
         let q = off(p, dir);
         if s.blk(q[0], q[1], q[2]).is_none() { continue; }
         let qs = get(s, q);
-        if nm(&d, qs) == "comparator" { add(s, Upd::Full { at: q, state: qs }); }
-        else if conductor(&d, qs) { let q2 = off(q, dir); let s2 = get(s, q2); if nm(&d, s2) == "comparator" { add(s, Upd::Full { at: q2, state: s2 }); } }
+        if nm(&d, qs) == "comparator" { add(s, Upd::Full { at: q, state: qs, src }); }
+        else if conductor(&d, qs) { let q2 = off(q, dir); let s2 = get(s, q2); if nm(&d, s2) == "comparator" { add(s, Upd::Full { at: q2, state: s2, src }); } }
     }
 }
 /// The world write; the simulator's journal sees it, the hook does not.
@@ -353,7 +375,7 @@ fn after_put(s: &mut Sim, p: P, old: u16, new: u16, flags: u32, rec: i32) -> boo
     on_place(s, p, new, old, moving);
     block_entity_placed(s, p, new);
     if get(s, p) != new { return true; }
-    if flags & NEIGHBORS != 0 { update_neighbors_at(s, p); if analog(&s.d, new) { output_update(s, p); } }
+    if flags & NEIGHBORS != 0 { update_neighbors_at(s, p, ty(&s.d, old)); if analog(&s.d, new) { output_update(s, p, ty(&s.d, new)); } }
     if flags & KNOWN_SHAPE == 0 && rec > 0 {
         let f = flags & !(NEIGHBORS | NO_DROPS);
         indirect_shapes(s, old, p, f, rec - 1); neighbour_shapes(s, new, p, f, rec - 1); indirect_shapes(s, new, p, f, rec - 1);
@@ -383,7 +405,7 @@ fn remove_block(s: &mut Sim, p: P, moving: bool) -> bool { let f = crate::fluid:
 /// changed and onRemove kept the new block.
 pub fn level_set(s: &mut Sim, p: P, st: u16, flags: u32) -> bool { s.rs.time = s.rs.time.max(s.tick); set_block(s, p, st, flags, REC) }
 /// Level.blockUpdated / updateNeighborsAt(pos, block): the six neighbours' neighborChanged.
-pub fn update_neighbors(s: &mut Sim, p: P) { s.rs.time = s.rs.time.max(s.tick); update_neighbors_at(s, p); }
+pub fn update_neighbors(s: &mut Sim, p: P) { s.rs.time = s.rs.time.max(s.tick); let src = ty(&s.d, get(s, p)); update_neighbors_at(s, p, src); }
 /// Level.destroyBlock(pos, drop) from outside the updater (setblock / fill `destroy`): the drop goes to `out`.
 pub fn level_destroy(s: &mut Sim, p: P, drop: bool) -> bool { s.rs.time = s.rs.time.max(s.tick); destroy_block(s, p, drop, REC) }
 /// Block.updateFromNeighbourShapes (BlockInput.place of /setblock and /fill).
@@ -436,7 +458,7 @@ fn block_signal(s: &Sim, q: P, st: u16, dir: usize) -> i32 {
         "repeater" | "observer" => if facing(d, st) == dir { lit("powered") } else { 0 },
         "comparator" => if on(d, st, "powered") && facing(d, st) == dir { *s.rs.output.get(&q).unwrap_or(&0) } else { 0 },
         n if n == "lever" || button(n) => lit("powered"),
-        _ => 0,
+        _ => components::signal(s, q, st, dir),
     }
 }
 fn block_direct(s: &Sim, q: P, st: u16, dir: usize) -> i32 {
@@ -445,7 +467,7 @@ fn block_direct(s: &Sim, q: P, st: u16, dir: usize) -> i32 {
         "redstone_wire" | "repeater" | "comparator" | "observer" => block_signal(s, q, st, dir),
         "redstone_torch" | "redstone_wall_torch" => if dir == DOWN { block_signal(s, q, st, dir) } else { 0 },
         n if n == "lever" || button(n) => if on(d, st, "powered") && attached_dir(d, st) == dir { 15 } else { 0 },
-        _ => 0,
+        _ => components::direct(s, q, st, dir),
     }
 }
 /// SignalGetter.getControlInputSignal.
@@ -551,12 +573,14 @@ fn wire_update(s: &mut Sim, p: P, st: u16) {
     if get(s, p) == st { let n = with(&s.d, st, "power", POW[i.clamp(0, 15) as usize]); set_block(s, p, n, 2, REC); }
     let mut ps = vec![p];
     ps.extend(ALL.iter().map(|&d| off(p, d)));
-    for q in java_order(&ps) { update_neighbors_at(s, q); }
+    let w = s.d.bid("redstone_wire");
+    for q in java_order(&ps) { update_neighbors_at(s, q, w); }
 }
 /// RedStoneWireBlock.updateNeighborsOfNeighboringWires / checkCornerChangeAt.
 fn wire_corners(s: &mut Sim, p: P) {
     let d = s.d.clone();
-    let corner = |s: &mut Sim, q: P| if nm(&d, get(s, q)) == "redstone_wire" { update_neighbors_at(s, q); for dir in ALL { update_neighbors_at(s, off(q, dir)); } };
+    let w = d.bid("redstone_wire");
+    let corner = |s: &mut Sim, q: P| if nm(&d, get(s, q)) == "redstone_wire" { update_neighbors_at(s, q, w); for dir in ALL { update_neighbors_at(s, off(q, dir), w); } };
     for h in HORIZ { corner(s, off(p, h)); }
     for h in HORIZ { let q = off(p, h); let c = conductor(&d, get(s, q)); corner(s, off(q, if c { UP } else { DOWN })); }
 }
@@ -587,7 +611,8 @@ fn diode_input(s: &Sim, p: P, st: u16) -> i32 {
     if i < 15 { let qs = get(s, q); if nm(d, qs) == "redstone_wire" { i = i.max(power(d, qs)); } }
     if nm(d, st) == "comparator" {
         let qs = get(s, q);
-        let read = |c: P| if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) };
+        // getAnalogOutputSignal: the state-based blocks here, the containers through the server (a blocked chest reads 0)
+        let read = |c: P| match components::analog_of(d, get(s, c)) { Some(v) => v, None => if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) } };
         if analog(d, qs) { i = read(q); } else if i < 15 && conductor(d, qs) { let q2 = off(q, f); if analog(d, get(s, q2)) { i = read(q2); } }
     }
     i
@@ -670,7 +695,7 @@ fn comparator_refresh(s: &mut Sim, p: P, st: u16) {
     }
 }
 /// DiodeBlock / ObserverBlock.updateNeighborsInFront: the cell they output into, then its other neighbours.
-fn front_update(s: &mut Sim, p: P, st: u16) { let f = facing(&s.d, st); let q = off(p, opp(f)); notify(s, q); update_neighbors_except(s, q, f); }
+fn front_update(s: &mut Sim, p: P, st: u16) { let (f, src) = (facing(&s.d, st), ty(&s.d, st)); let q = off(p, opp(f)); notify(s, q, src); update_neighbors_except(s, q, f, src); }
 /// ObserverBlock.startSignal.
 fn observer_start(s: &mut Sim, p: P, st: u16) { if !has_scheduled(s, p, st) { schedule(s, p, st, 2, NORMAL); } }
 /// ObserverBlock.tick: on for two ticks, then off.
@@ -681,7 +706,7 @@ fn observer_tick(s: &mut Sim, p: P, st: u16) {
     front_update(s, p, st);
 }
 /// LeverBlock / ButtonBlock.updateNeighbours: the cell and the block it hangs on.
-fn attached_update(s: &mut Sim, p: P, st: u16) { update_neighbors_at(s, p); let a = opp(attached_dir(&s.d, st)); update_neighbors_at(s, off(p, a)); }
+fn attached_update(s: &mut Sim, p: P, st: u16) { let src = ty(&s.d, st); update_neighbors_at(s, p, src); let a = opp(attached_dir(&s.d, st)); update_neighbors_at(s, off(p, a), src); }
 fn button_ticks(n: &str) -> i64 { if n == "stone_button" || n == "polished_blackstone_button" { 20 } else { 30 } }
 
 // ---- pistons (PistonBaseBlock, PistonStructureResolver, PistonMovingBlockEntity) ----
@@ -780,9 +805,9 @@ fn move_blocks(s: &mut Sim, p: P, f: usize, extending: bool, sticky: bool) -> bo
     let order = java_order(&left.iter().map(|e| e.0).collect::<Vec<_>>());
     for &q in &order { set_block(s, q, d.air, 82, REC); }
     for &q in &order { let st = left.iter().find(|e| e.0 == q).map_or(d.air, |e| e.1); indirect_shapes(s, st, q, 2, REC); neighbour_shapes(s, d.air, q, 2, REC); }
-    for (k, &q) in destroy.iter().rev().enumerate() { indirect_shapes(s, gone[k], q, 2, REC); update_neighbors_at(s, q); }
-    for &q in push.iter().rev() { update_neighbors_at(s, q); }
-    if extending { update_neighbors_at(s, head_at); }
+    for (k, &q) in destroy.iter().rev().enumerate() { indirect_shapes(s, gone[k], q, 2, REC); update_neighbors_at(s, q, ty(&d, gone[k])); }
+    for (l, &q) in push.iter().enumerate().rev() { update_neighbors_at(s, q, ty(&d, states[l])); }
+    if extending { update_neighbors_at(s, head_at, d.bid("piston_head")); }
     true
 }
 /// PistonBaseBlock.triggerEvent: 0 extend, 1 retract, 2 retract while the block in front is still moving out.
@@ -805,7 +830,7 @@ fn trigger_event(s: &mut Sim, p: P, st: u16, id: u8, param: u8) -> bool {
     set_block(s, p, mp, 20, REC);
     let base = with(&d, d.bid(nm(&d, st)), "facing", DIR[(param & 7).min(5) as usize]);
     add_mover(s, p, base, f, false, true);
-    update_neighbors_at(s, p);
+    update_neighbors_at(s, p, ty(&d, mp));
     neighbour_shapes(s, mp, p, 2, REC);
     if !sticky { remove_block(s, front, false); return true; }
     let b2 = off_n(p, f, 2); let s2 = get(s, b2);
@@ -827,7 +852,8 @@ fn final_tick(s: &mut Sim, p: P) {
     if nm(&s.d, get(s, p)) != "moving_piston" { return; }
     let st = if m.source { s.d.air } else { from_neighbour_shapes(s, m.moved, p) };
     set_block(s, p, st, 3, REC);
-    notify(s, p);
+    let src = ty(&s.d, st);
+    notify(s, p, src);
 }
 /// PistonMovingBlockEntity.tick: progress 0 -> 0.5 -> 1, then (the third tick after the event) the block entity goes and the moved block is
 /// placed: flags 84 and updateOrDestroy when its shape update says air, else flags 67 (waterlogged off) and a neighborChanged.
@@ -844,28 +870,28 @@ fn mover_tick(s: &mut Sim, p: P) {
     if air(&s.d, st) { set_block(s, p, moved, 84, REC); update_or_destroy(s, moved, st, p, 3, REC); }
     else {
         let st = if on(&s.d, st, "waterlogged") { with(&s.d, st, "waterlogged", "false") } else { st };
-        set_block(s, p, st, 67, REC); notify(s, p);
+        set_block(s, p, st, 67, REC); let src = ty(&s.d, st); notify(s, p, src);
     }
 }
 
 // ---- per-block behaviour ----
 /// Block.neighborChanged of the block at p (Simple and Multi updates read the cell's state when they run).
-fn neighbor_changed(s: &mut Sim, p: P) { let st = get(s, p); neighbor_changed_state(s, p, st); }
+fn neighbor_changed(s: &mut Sim, p: P, src: u16) { let st = get(s, p); neighbor_changed_state(s, p, st, src); }
 /// BlockBehaviour.neighborChanged of state `st` at p (a FullNeighborUpdate passes the state it captured). Redstone blocks only with
 /// `Sim::redstone`, liquids only with `Sim::fluids`.
-fn neighbor_changed_state(s: &mut Sim, p: P, st: u16) {
+fn neighbor_changed_state(s: &mut Sim, p: P, st: u16, src: u16) {
     let d = s.d.clone();
     let n = nm(&d, st);
     if matches!(n, "water" | "lava") { if s.fluids { crate::fluid::liquid_neighbor_changed(s, p, st); } return; }   // LiquidBlock.neighborChanged
     if !s.redstone { return; }
     match n {
         // PistonHeadBlock.neighborChanged: passed on to the base while the head can survive
-        "piston_head" => if head_survives(s, p, st) { let b = off(p, opp(facing(&d, st))); notify(s, b); },
+        "piston_head" => if head_survives(s, p, st) { let b = off(p, opp(facing(&d, st))); notify(s, b, src); },
         "redstone_wire" => if can_survive_on(&d, get(s, off(p, DOWN))) { wire_update(s, p, st) } else { s.rs.out.push(Effect::Drop(p, st)); remove_block(s, p, false); },
         "redstone_torch" | "redstone_wall_torch" => if on(&d, st, "lit") == torch_powered(s, p, st) && !will_tick(s, p, st) { schedule(s, p, st, 2, NORMAL); },
         "repeater" | "comparator" => {
             if diode_survives_on(&d, get(s, off(p, DOWN))) { diode_check(s, p, st); }
-            else { s.rs.out.push(Effect::Drop(p, st)); remove_block(s, p, false); for dir in ALL { update_neighbors_at(s, off(p, dir)); } }
+            else { s.rs.out.push(Effect::Drop(p, st)); remove_block(s, p, false); for dir in ALL { update_neighbors_at(s, off(p, dir), ty(&d, st)); } }
         }
         "piston" | "sticky_piston" => check_extend(s, p, st),
         "hopper" => { let en = !has_neighbor_signal(s, p); if en != on(&d, st, "enabled") { set_block(s, p, with(&d, st, "enabled", tf(en)), 2, REC); } }   // HopperBlock.checkPoweredState
@@ -879,8 +905,7 @@ fn neighbor_changed_state(s: &mut Sim, p: P, st: u16) {
             let lit = on(&d, st, "lit");
             if lit != has_neighbor_signal(s, p) { if lit { schedule(s, p, st, 4, NORMAL); } else { set_block(s, p, with(&d, st, "lit", "true"), 2, REC); } }
         }
-        "note_block" => { let pw = has_neighbor_signal(s, p); if pw != on(&d, st, "powered") { set_block(s, p, with(&d, st, "powered", tf(pw)), 3, REC); } }
-        _ => {}
+        _ => components::neighbor_changed(s, p, st, src),
     }
 }
 /// PistonHeadBlock.canSurvive: the fitting base behind it (isFittingBase), or a moving piston of the same facing.
@@ -911,7 +936,7 @@ fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, _np: P) -> u16
             st
         }
         _ if n == "lever" || button(n) => { let a = attached_dir(&d, st); if dir == opp(a) && !sturdy(&d, nst, a, false) { d.air } else { st } }
-        _ => st,
+        _ => components::update_shape(s, p, st, dir, nst, _np),
     }
 }
 /// onPlace of the new block.
@@ -922,15 +947,14 @@ fn on_place(s: &mut Sim, p: P, st: u16, old: u16, moving: bool) {
     if s.rt.on { crate::ticking::on_place(s, p, st, old); }                                                   // fire, falling blocks, plants
     if !s.redstone { return; }
     match n {
-        "redstone_wire" => if !same { wire_update(s, p, st); for v in [UP, DOWN] { update_neighbors_at(s, off(p, v)); } wire_corners(s, p); },
-        "redstone_torch" | "redstone_wall_torch" => for dir in ALL { update_neighbors_at(s, off(p, dir)); },
+        "redstone_wire" => if !same { wire_update(s, p, st); for v in [UP, DOWN] { update_neighbors_at(s, off(p, v), ty(&d, st)); } wire_corners(s, p); },
+        "redstone_torch" | "redstone_wall_torch" => for dir in ALL { update_neighbors_at(s, off(p, dir), ty(&d, st)); },
         "repeater" | "comparator" => { if n == "comparator" && !same { s.rs.output.insert(p, 0); } front_update(s, p, st); }
         "piston" | "sticky_piston" => if !same && !s.rs.movers.contains_key(&p) { check_extend(s, p, st); },
         "observer" => if !same && on(&d, st, "powered") && !has_scheduled(s, p, st) { let u = with(&d, st, "powered", "false"); set_block(s, p, u, 18, REC); front_update(s, p, u); },
-        "hopper" => if !same { neighbor_changed(s, p); },
-        _ => {}
+        "hopper" => if !same { neighbor_changed(s, p, ty(&d, st)); },
+        _ => components::on_place(s, p, st, old, moving),
     }
-    let _ = moving;
 }
 /// onRemove of the old block; BlockBehaviour.onRemove's default (and every override that calls it): a block entity goes when the block
 /// changes (removeBlockEntity, its ticker to NULL); MovingPistonBlock.onRemove instead ends its move (finalTick).
@@ -941,8 +965,8 @@ fn on_remove(s: &mut Sim, p: P, st: u16, new: u16, moving: bool) {
     if !same && d.fact(st).be { unbind_ticker(s, p); }
     if !s.redstone { return; }
     match n {
-        "redstone_wire" => if !moving && !same { for dir in ALL { update_neighbors_at(s, off(p, dir)); } wire_update(s, p, st); wire_corners(s, p); },
-        "redstone_torch" | "redstone_wall_torch" => if !moving { for dir in ALL { update_neighbors_at(s, off(p, dir)); } },
+        "redstone_wire" => if !moving && !same { for dir in ALL { update_neighbors_at(s, off(p, dir), ty(&d, st)); } wire_update(s, p, st); wire_corners(s, p); },
+        "redstone_torch" | "redstone_wall_torch" => if !moving { for dir in ALL { update_neighbors_at(s, off(p, dir), ty(&d, st)); } },
         "repeater" | "comparator" => if !moving && !same { if n == "comparator" { s.rs.output.remove(&p); } front_update(s, p, st); },
         "observer" => if !same && on(&d, st, "powered") && has_scheduled(s, p, st) { front_update(s, p, with(&d, st, "powered", "false")); },
         "piston_head" => if !same {                                                                                       // PistonHeadBlock.onRemove: the base goes too
@@ -951,7 +975,7 @@ fn on_remove(s: &mut Sim, p: P, st: u16, new: u16, moving: bool) {
             if nm(&d, bs) == base && on(&d, bs, "extended") && facing(&d, bs) == facing(&d, st) { destroy_block(s, b, true, REC); }
         },
         _ if n == "lever" || button(n) => if !moving && !same && on(&d, st, "powered") { attached_update(s, p, st); },
-        _ => {}
+        _ => components::on_remove(s, p, st, new, moving),
     }
 }
 /// getStateForPlacement where it reads the world, applied to whatever state the placer wrote.
@@ -960,13 +984,13 @@ fn placement_state(s: &Sim, p: P, st: u16) -> u16 {
     match nm(d, st) {
         "redstone_wire" => connection_state(s, cross(d), p),
         "repeater" => { let u = with(d, st, "powered", "false"); with(d, u, "locked", tf(repeater_locked(s, p, u))) }
-        "comparator" | "observer" | "note_block" => with(d, st, "powered", "false"),
+        "comparator" | "observer" => with(d, st, "powered", "false"),
         "redstone_torch" | "redstone_wall_torch" => with(d, st, "lit", "true"),
         "piston" | "sticky_piston" => with(d, st, "extended", "false"),
         "hopper" => with(d, st, "enabled", "true"),
         "dropper" | "dispenser" => with(d, st, "triggered", "false"),
         "redstone_lamp" => with(d, st, "lit", tf(has_neighbor_signal(s, p))),
-        _ => st,
+        _ => components::placement(s, p, st),
     }
 }
 /// Block.tick of a scheduled tick.
@@ -982,7 +1006,7 @@ fn tick_block(s: &mut Sim, p: P, st: u16) {
         "dropper" | "dispenser" => s.rs.out.push(Effect::Fire(p)),
         "redstone_lamp" => if on(&d, st, "lit") && !has_neighbor_signal(s, p) { set_block(s, p, with(&d, st, "lit", "false"), 2, REC); },
         n if button(n) => if on(&d, st, "powered") { let u = with(&d, st, "powered", "false"); set_block(s, p, u, 3, REC); attached_update(s, p, u); },
-        _ => {}
+        _ => components::tick(s, p, st),
     }
 }
 
@@ -1001,6 +1025,7 @@ pub fn on_set(s: &mut Sim, p: P, old: u16, new: u16) {
     if placed {
         if piston(n) { check_extend(s, p, new); }                                                           // PistonBaseBlock.setPlacedBy
         if diode(n) && diode_on(s, p, new) { schedule(s, p, new, 1, NORMAL); }                             // DiodeBlock.setPlacedBy
+        components::placed_by(s, p, new);
     } else if nm(&d, old) == n {
         if n == "lever" { attached_update(s, p, new); }                                                     // LeverBlock.pull: updateNeighbours after setBlock 3
         if button(n) && on(&d, new, "powered") { attached_update(s, p, new); schedule(s, p, new, button_ticks(n), NORMAL); }   // ButtonBlock.press
@@ -1009,7 +1034,10 @@ pub fn on_set(s: &mut Sim, p: P, old: u16, new: u16) {
 }
 /// A right click on a redstone component (LeverBlock.pull, ButtonBlock.press, RepeaterBlock / ComparatorBlock.useWithoutItem). False: not one.
 #[allow(dead_code)]
-pub fn use_block(s: &mut Sim, p: P) -> bool {
+pub fn use_block(s: &mut Sim, p: P) -> bool { use_block_facing(s, p, None) }
+/// use_block with the player's horizontal facing (Entity.getDirection: "north", ...), which a fence gate opening reads; also doors,
+/// trapdoors, note blocks and daylight detectors (components.rs).
+pub fn use_block_facing(s: &mut Sim, p: P, look: Option<&str>) -> bool {
     let d = s.d.clone();
     let st = get(s, p); let n = nm(&d, st);
     s.rs.time = s.rs.time.max(s.tick);
@@ -1018,13 +1046,13 @@ pub fn use_block(s: &mut Sim, p: P) -> bool {
         "repeater" => { let k = pr(&d, st, "delay").parse::<usize>().unwrap_or(1) % 4 + 1; set_block(s, p, with(&d, st, "delay", POW[k]), 3, REC); true }
         "comparator" => { let u = with(&d, st, "mode", if pr(&d, st, "mode") == "compare" { "subtract" } else { "compare" }); set_block(s, p, u, 2, REC); comparator_refresh(s, p, u); true }
         _ if button(n) => { if !on(&d, st, "powered") { let u = with(&d, st, "powered", "true"); set_block(s, p, u, 3, REC); attached_update(s, p, u); schedule(s, p, u, button_ticks(n), NORMAL); } true }
-        _ => false,
+        _ => components::use_block(s, p, st, look.map(dir_of)),
     };
     done
 }
 /// BlockEntity.setChanged of a container -> Level.updateNeighbourForOutputSignal: its comparators re-read it, now.
 #[allow(dead_code)]
-pub fn container_changed(s: &mut Sim, p: P) { s.rs.time = s.rs.time.max(s.tick); output_update(s, p); }
+pub fn container_changed(s: &mut Sim, p: P) { s.rs.time = s.rs.time.max(s.tick); let src = ty(&s.d, get(s, p)); output_update(s, p, src); }
 
 #[cfg(test)]
 mod tests {

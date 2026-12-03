@@ -226,6 +226,14 @@ impl Server {
         if self.players[pi].ground && !client_ground && rising { self.jump_exhaustion(pi); }
         let was_vcb = self.players[pi].conn.vcb;
         self.player_move(pi, [l, m, n]);
+        // Entity.move ends with checkInsideBlocks (not for spectators: noPhysics): pressure plates and tripwire under the moved box
+        if self.players[pi].gm != 3 {
+            self.sync_bodies();
+            let b = self.box_at(pi, self.players[pi].pos);
+            for x in (b[0] + 1e-7).floor() as i32..=(b[3] - 1e-7).floor() as i32 { for y in (b[1] + 1e-7).floor() as i32..=(b[4] - 1e-7).floor() as i32 { for z in (b[2] + 1e-7).floor() as i32..=(b[5] - 1e-7).floor() as i32 {
+                if crate::redstone::triggers(&self.name_at([x, y, z])) { crate::redstone::inside_cell(&mut self.s, [x, y, z]); }
+            } } }
+        }
         // `m` is zeroed by the game's test `m > -0.5 || m < 0.5` (always true): only the horizontal error counts
         let pos = self.players[pi].pos;
         let (l2, n2) = (d - pos[0], f - pos[2]);
@@ -310,6 +318,24 @@ mod tests {
         for _ in 0..6 { mv(&mut s, 24.5, 64.0, 0.5, true); }
         assert_eq!(positions(&mv(&mut s, 39.5, 64.0, 0.5, true)).len(), 1);
         assert_eq!(s.players[0].pos[0], 24.5);
+    }
+    /// Entity.move's checkInsideBlocks: a player's move onto a stone pressure plate presses it at once (BasePressurePlateBlock.entityInside); the
+    /// plate re-checks 20 ticks later and stays down while the player stands on it, then turns off on the first check after the player left.
+    #[test]
+    fn a_player_walking_onto_a_pressure_plate_presses_it() {
+        let mut s = world();
+        tick(&mut s);
+        cmd(&mut s, "setblock 2 64 0 minecraft:stone_pressure_plate");
+        cmd(&mut s, "setblock 2 64 1 minecraft:redstone_wire");
+        mv(&mut s, 1.5, 64.0, 0.5, true);
+        assert_eq!(s.prop([2, 64, 0], "powered"), "false");
+        mv(&mut s, 2.5, 64.0625, 0.5, true);
+        assert_eq!((s.prop([2, 64, 0], "powered"), s.prop([2, 64, 1], "power")), ("true".into(), "15".into()));
+        for _ in 0..25 { tick(&mut s); }
+        assert_eq!(s.prop([2, 64, 0], "powered"), "true");
+        mv(&mut s, 0.5, 64.0, 0.5, true);
+        for _ in 0..20 { tick(&mut s); }
+        assert_eq!((s.prop([2, 64, 0], "powered"), s.prop([2, 64, 1], "power")), ("false".into(), "0".into()));
     }
     /// updateAwaitingTeleport: a move packet 20 ticks after an unconfirmed teleport sends it again (with the next id); sooner it only waits.
     #[test]
