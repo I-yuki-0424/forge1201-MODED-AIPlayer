@@ -181,9 +181,9 @@ mod tests {
         }
         assert_eq!(hp_at, vec![20, 40]);
         assert_eq!(sat_at, vec![20, 40]);
-        assert_eq!((s.players[0].hp, s.players[0].food, s.players[0].sat), (12.0, 14.0, 2.0));
+        assert_eq!((s.players[0].hp, s.players[0].food, s.players[0].sat), (12.0, 14, 2.0));
         // the packet: one for the first sight, then only on a health or food change or the saturation flag
-        let count = |s: &mut Server| { let n = s.out.iter().filter(|p| p.at(1).s() == "update_health").count(); s.out.clear(); n };
+        let count = |s: &mut super::super::Server| { let n = s.out.iter().filter(|p| p.at(1).s() == "update_health").count(); s.out.clear(); n };
         s.out.clear();
         s.players[0].sent_health = (-1.0, -1, -1.0);
         s.food_phase(0);
