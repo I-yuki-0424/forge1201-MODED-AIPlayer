@@ -103,15 +103,19 @@ fn recipe(block: &str, input: &str) -> Option<(String, i32)> {
 }
 
 impl Server {
-    /// AbstractFurnaceBlockEntity.serverTick for every furnace, blast furnace and smoker with Items: burn down, light from the fuel slot when the
+    /// A block-entity ticker of the level's list that the server owns (level.rs Step::Ticker), at its place in Level.tickBlockEntities:
+    /// furnaces, blast furnaces and smokers; the other ticking block entities (hoppers ...) do nothing yet.
+    pub fn tick_block_entity(&mut self, c: [i32; 3]) {
+        let name = self.name_at(c);
+        if matches!(name.as_str(), "furnace" | "blast_furnace" | "smoker") { self.tick_furnace(c); }
+    }
+    /// AbstractFurnaceBlockEntity.serverTick of a furnace, blast furnace or smoker with Items: burn down, light from the fuel slot when the
     /// input can be smelted (the fuel's remainder, a bucket, stays), cook one tick, smelt at the total; unlit, the progress falls back 2 a tick;
-    /// the block's `lit` follows; the four values go to the players who have the menu open (ClientboundContainerSetDataPacket).
-    pub fn tick_furnaces(&mut self) {
-        let cells: Vec<[i32; 3]> = self.bes.iter().filter(|(c, v)| v.len() == 3 || self.furn.contains_key(*c)).map(|(c, _)| *c).collect();
-        for c in cells {
+    /// the block's `lit` follows (setBlock flags 3); the four values go to the players who have the menu open (ClientboundContainerSetDataPacket).
+    fn tick_furnace(&mut self, c: [i32; 3]) {
+        {
             let name = self.name_at(c);
-            if !matches!(name.as_str(), "furnace" | "blast_furnace" | "smoker") { self.furn.remove(&c); continue; }
-            let Some(mut v) = self.bes.get(&c).cloned() else { continue };
+            let Some(mut v) = self.bes.get(&c).cloned() else { return };
             let mut f = self.furn.get(&c).copied().unwrap_or_default();
             let rec = v[0].as_ref().and_then(|i| recipe(&name, &i.id));
             f.total = rec.as_ref().map_or(if name == "furnace" { 200 } else { 100 }, |r| r.1);
@@ -139,7 +143,7 @@ impl Server {
             if was != (f.lit > 0) { if let Some(b) = self.s.blk(c[0], c[1], c[2]) {
                 let mut kv = self.d.props_of_state(b);
                 if let Some(e) = kv.iter_mut().find(|e| e.0 == "lit") { e.1 = (f.lit > 0).to_string(); }
-                if let Some(st) = self.d.state_of(&name, &kv) { self.s.set(c[0], c[1], c[2], st); }
+                if let Some(st) = self.d.state_of(&name, &kv) { crate::redstone::level_set(&mut self.s, c, st, 3); }
             } }
             if self.bes.get(&c) != Some(&v) { if let Some(b) = self.be(c) { *b = v; } }
             let now = [f.lit, f.dur, f.cook, f.total];

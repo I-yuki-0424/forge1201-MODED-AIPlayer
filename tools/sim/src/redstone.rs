@@ -18,10 +18,10 @@
 //! border. Support (`isFaceSturdy` FULL / CENTER / RIGID), redstone conductors, signal sources, analog outputs, push reactions and block
 //! entities come from the game's own per-state table (data/blockfacts-1.21.1.json, `Data::fact`).
 use crate::data::{Data, Push};
+use crate::level::{LevelTicks, Phase, Step};
 use crate::sim::{Sim, FACES};
 use crate::tile::{HEIGHT, MINY};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 pub type P = [i32; 3];
 // Direction.get3DDataValue (= sim::FACES): down, up, north, south, west, east.
@@ -47,26 +47,45 @@ pub enum Effect { Drop(P, u16), Fire(P) }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]
-pub struct Mover { pub pos: P, pub moved: u16, pub dir: usize, pub extending: bool, pub source: bool, pub progress: f32, progress_o: f32, last_ticked: i64, dead: bool }
+pub struct Mover { pub pos: P, pub moved: u16, pub dir: usize, pub extending: bool, pub source: bool, pub progress: f32, progress_o: f32, last_ticked: i64 }
 
-/// One entry of CollectingNeighborUpdater's stack: MultiNeighborUpdate, SimpleNeighborUpdate, ShapeUpdate.
+/// One entry of CollectingNeighborUpdater's stack: MultiNeighborUpdate, SimpleNeighborUpdate, ShapeUpdate, FullNeighborUpdate (the state
+/// captured when it was queued: Level.neighborChanged(state, pos, ...), as updateNeighbourForOutputSignal queues it).
 #[derive(Clone, Copy)]
-enum Upd { Multi { at: P, skip: Option<usize>, idx: usize }, Simple { at: P }, Shape { dir: usize, state: u16, at: P, from: P, flags: u32, rec: i32 } }
+enum Upd { Multi { at: P, skip: Option<usize>, idx: usize }, Simple { at: P }, Shape { dir: usize, state: u16, at: P, from: P, flags: u32, rec: i32 }, Full { at: P, state: u16 } }
+
+/// What a block-entity ticker is bound to (LevelChunk.RebindableTickingBlockEntityWrapper): nothing (NULL_TICKER, the wrapper leaves the
+/// list), the moving piston at its cell, or a block entity the server owns (furnaces, hoppers ...).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bound { Null, Mover, Other }
+/// Level.blockEntityTickers / pendingBlockEntityTickers / tickingBlockEntities and LevelChunk.tickersInLevel.
+#[derive(Default)]
+struct Tickers { list: Vec<u32>, pending: Vec<u32>, wraps: HashMap<u32, (P, Bound)>, at: HashMap<P, u32>, next: u32, ticking: bool, idx: usize }
 
 pub struct Rs {
-    /// The game time of the tick being run (between ticks: the last one run).
+    /// The level's game time: of the tick being run, between ticks the last one run (ServerLevel.getGameTime).
     pub time: i64,
-    pending: BinaryHeap<Reverse<(i64, i8, u64, P, u16)>>, pending_set: HashSet<(P, u16)>,
-    now: VecDeque<(P, u16)>, now_set: HashSet<(P, u16)>, seq: u64,
+    /// The block ticks (ServerLevel.blockTicks).
+    pub ticks: LevelTicks<u16>,
+    /// LevelAccessor.nextSubTickCount: one counter for block and fluid ticks.
+    pub sub: u64,
     events: VecDeque<(P, u16, u8, u8)>,
-    movers: Vec<Mover>,
+    /// Block events run in this tick (the MAX_EVENTS bound).
+    pub(crate) count_events: usize,
+    /// The moving pistons' block entities per cell (LevelChunk.blockEntities).
+    pub movers: HashMap<P, Mover>,
+    tickers: Tickers,
     /// ComparatorBlockEntity.output.
     output: HashMap<P, i32>,
     /// RedstoneTorchBlock.RECENT_TOGGLES.
     toggles: VecDeque<(P, i64)>,
     stack: Vec<Upd>, added: Vec<Upd>, count: usize,
     /// RedStoneWireBlock.shouldSignal == false (while a wire computes its own strength).
-    no_wire: bool, inner: bool, handling: bool,
+    no_wire: bool, inner: bool,
+    /// ServerLevel.handlingTick: true from the block ticks through the block events.
+    pub handling: bool,
+    /// Where the level is within its tick (level.rs).
+    pub phase: Phase,
     /// The analog output of the container at a cell (AbstractContainerMenu.getRedstoneSignalFromBlockEntity); None = 0.
     pub container_signal: Option<Box<dyn Fn(P) -> i32>>,
     pub out: Vec<Effect>,
@@ -74,8 +93,18 @@ pub struct Rs {
 }
 impl Default for Rs {
     fn default() -> Rs {
-        Rs { time: 0, pending: BinaryHeap::new(), pending_set: HashSet::new(), now: VecDeque::new(), now_set: HashSet::new(), seq: 0, events: VecDeque::new(), movers: vec![],
-            output: HashMap::new(), toggles: VecDeque::new(), stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, container_signal: None, out: vec![], skipped: 0 }
+        Rs { time: 0, ticks: LevelTicks::default(), sub: 0, events: VecDeque::new(), count_events: 0, movers: HashMap::new(), tickers: Tickers::default(), output: HashMap::new(), toggles: VecDeque::new(),
+            stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0 }
+    }
+}
+impl Rs {
+    /// LevelAccessor.nextSubTickCount.
+    pub fn next_sub(&mut self) -> u64 { let s = self.sub; self.sub += 1; s }
+    /// The block events waiting (tests, diagnostics).
+    pub fn events_len(&self) -> usize { self.events.len() }
+    /// The block-entity tickers in the level's list (and pending), live ones only, in tick order.
+    pub fn tickers(&self) -> Vec<(P, Bound)> {
+        self.tickers.list.iter().chain(self.tickers.pending.iter()).filter_map(|id| self.tickers.wraps.get(id).copied()).filter(|w| w.1 != Bound::Null).collect()
     }
 }
 
@@ -133,18 +162,94 @@ fn analog(d: &Data, id: u16) -> bool { d.fact(id).analog }
 /// BlockState.getPistonPushReaction (the game's table; PistonBaseBlock.isPushable keeps its own exceptions in code, see `pushable`).
 fn reaction(d: &Data, id: u16) -> Push { d.fact(id).push }
 
-// ---- scheduled ticks (LevelTicks), block events, the neighbour updater ----
+// ---- scheduled ticks (LevelTicks), block events, block-entity tickers, the neighbour updater ----
+/// LevelAccessor.scheduleTick(pos, block, delay, priority): due at the level's game time + delay (between ticks: the last tick's time).
 fn schedule(s: &mut Sim, p: P, id: u16, delay: i64, prio: i8) {
     let t = ty(&s.d, id);
-    if !s.rs.pending_set.insert((p, t)) { return; }                // LevelChunkTicks.schedule: one per position and block
-    s.rs.seq += 1;
-    let at = s.rs.time + delay;
-    s.rs.pending.push(Reverse((at, prio, s.rs.seq, p, t)));
+    if s.rs.ticks.has_scheduled(p, t) { return; }                  // LevelChunkTicks.schedule: one per position and block
+    let (at, sub) = (s.rs.time + delay, s.rs.next_sub());
+    s.rs.ticks.schedule(p, t, at, prio, sub);
 }
-fn has_scheduled(s: &Sim, p: P, id: u16) -> bool { s.rs.pending_set.contains(&(p, ty(&s.d, id))) }
-fn will_tick(s: &Sim, p: P, id: u16) -> bool { s.rs.now_set.contains(&(p, ty(&s.d, id))) }
+fn has_scheduled(s: &Sim, p: P, id: u16) -> bool { s.rs.ticks.has_scheduled(p, ty(&s.d, id)) }
+fn will_tick(s: &Sim, p: P, id: u16) -> bool { s.rs.ticks.will_tick(p, ty(&s.d, id)) }
+/// ServerLevel.tickBlock: a collected block tick runs only if the cell still holds that block (level.rs drives it).
+pub(crate) fn tick_scheduled(s: &mut Sim, p: P, ty0: u16) {
+    let st = get(s, p);
+    if ty(&s.d, st) == ty0 { tick_block(s, p, st); }
+}
 /// Level.blockEvent: the events are a linked set (an equal event already queued is dropped).
 fn block_event(s: &mut Sim, p: P, id: u16, a: u8, b: u8) { let e = (p, ty(&s.d, id), a, b); if !s.rs.events.contains(&e) { s.rs.events.push_back(e); } }
+/// ServerLevel.runBlockEvents, one event (doBlockEvent: only if the cell still holds that block); false when none is left. No cap (vanilla
+/// has none); MAX_EVENTS events in one tick count as a loop and drop the rest into `skipped`.
+pub(crate) fn run_block_event(s: &mut Sim) -> bool {
+    let Some((p, ty0, a, b)) = s.rs.events.pop_front() else { return false };
+    s.rs.count_events += 1;
+    if s.rs.count_events > MAX_EVENTS { s.rs.skipped += 1 + s.rs.events.len() as u64; s.rs.events.clear(); return false; }
+    let st = get(s, p);
+    if ty(&s.d, st) == ty0 { trigger_event(s, p, st, a, b); }
+    true
+}
+/// LevelChunk.updateBlockEntityTicker with a ticker: the wrapper at the cell is rebound (it keeps its place in the list), else a new one is
+/// added (Level.addBlockEntityTicker: to the pending list while the block entities tick).
+fn bind_ticker(s: &mut Sim, p: P, b: Bound) {
+    let t = &mut s.rs.tickers;
+    if let Some(id) = t.at.get(&p) { if let Some(w) = t.wraps.get_mut(id) { w.1 = b; } return; }
+    let id = t.next; t.next += 1;
+    t.wraps.insert(id, (p, b)); t.at.insert(p, id);
+    if t.ticking { t.pending.push(id); } else { t.list.push(id); }
+}
+/// LevelChunk.removeBlockEntityTicker: the wrapper is rebound to NULL_TICKER (it leaves the list when next reached).
+fn unbind_ticker(s: &mut Sim, p: P) { let t = &mut s.rs.tickers; if let Some(id) = t.at.remove(&p) { if let Some(w) = t.wraps.get_mut(&id) { w.1 = Bound::Null; } } }
+/// BlockState.getTicker on the server side (the blocks whose block entity has a server ticker in 1.21.1; a jukebox only with a record, a
+/// daylight detector only in a dimension with sky light).
+fn server_ticker(s: &Sim, st: u16) -> bool {
+    let n = nm(&s.d, st);
+    matches!(n, "beacon" | "calibrated_sculk_sensor" | "campfire" | "soul_campfire" | "bell" | "end_gateway" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "hopper"
+        | "conduit" | "sculk_catalyst" | "spawner" | "shulker_box" | "vault" | "beehive" | "bee_nest" | "crafter" | "sculk_sensor" | "sculk_shrieker" | "trial_spawner")
+        || n.ends_with("_shulker_box") || n.ends_with("_sign") || (n == "jukebox" && on(&s.d, st, "has_record")) || (n == "daylight_detector" && !s.fl.nether)
+}
+/// LevelChunk.setBlockState's block-entity part after onPlace (the new state has a block entity): a kept or new one gets its ticker bound,
+/// or removed when the state has none. Moving pistons get theirs from Level.setBlockEntity (`add_mover`).
+fn block_entity_placed(s: &mut Sim, p: P, st: u16) {
+    if !s.d.fact(st).be || nm(&s.d, st) == "moving_piston" { return; }
+    if server_ticker(s, st) { bind_ticker(s, p, Bound::Other); } else { unbind_ticker(s, p); }
+}
+/// A block entity of the loaded world the server meets for the first time (its chunk was loaded before the simulator knew it): its ticker
+/// joins the list now (vanilla: at chunk load, in the chunk's block-entity order).
+pub fn register_ticker(s: &mut Sim, p: P) {
+    let st = get(s, p);
+    if s.d.fact(st).be && server_ticker(s, st) && !s.rs.tickers.at.contains_key(&p) { bind_ticker(s, p, Bound::Other); }
+}
+/// Level.tickBlockEntities, begin: the pending tickers join the list; tickingBlockEntities on.
+pub(crate) fn tickers_begin(s: &mut Sim) {
+    let t = &mut s.rs.tickers;
+    t.ticking = true;
+    let p = std::mem::take(&mut t.pending);
+    t.list.extend(p);
+    t.idx = 0;
+}
+/// The next ticker of the list: a moving piston ticks here (BoundTickingBlockEntity: not removed, the cell still a moving piston); the server's
+/// own come back as Step::Ticker. None at the end of the list.
+pub(crate) fn tickers_next(s: &mut Sim) -> Option<Step> {
+    loop {
+        let t = &mut s.rs.tickers;
+        let id = *t.list.get(t.idx)?;
+        t.idx += 1;
+        let Some(&(p, b)) = t.wraps.get(&id) else { continue };
+        match b {
+            Bound::Null => continue,
+            Bound::Mover => { if s.rs.movers.contains_key(&p) && nm(&s.d, get(s, p)) == "moving_piston" { mover_tick(s, p); } return Some(Step::Ran); }
+            Bound::Other => return Some(Step::Ticker(p)),
+        }
+    }
+}
+/// Level.tickBlockEntities, end: the removed wrappers are gone from the list (iterator.remove), tickingBlockEntities off.
+pub(crate) fn tickers_end(s: &mut Sim) {
+    let t = &mut s.rs.tickers;
+    let wraps = &mut t.wraps;
+    t.list.retain(|id| { let keep = wraps.get(id).map_or(false, |w| w.1 != Bound::Null); if !keep { wraps.remove(id); } keep });
+    t.ticking = false;
+}
 /// CollectingNeighborUpdater.addAndRun: depth first, like recursion, but on an explicit stack.
 fn add(s: &mut Sim, u: Upd) {
     let nested = s.rs.count > 0;
@@ -175,6 +280,7 @@ fn step_update(s: &mut Sim, u: &mut Upd) -> bool {
             more
         }
         Upd::Simple { at } => { neighbor_changed(s, *at); false }
+        Upd::Full { at, state } => { neighbor_changed_state(s, *at, *state); false }     // FullNeighborUpdate: the captured state
         Upd::Shape { dir, state, at, from, flags, rec } => {                 // NeighborUpdater.executeShapeUpdate
             let cur = get(s, *at);
             let n = update_shape(s, *at, cur, *dir, *state, *from);
@@ -202,49 +308,83 @@ fn indirect_shapes(s: &mut Sim, st: u16, p: P, flags: u32, rec: i32) {
         }
     }
 }
-/// Level.updateNeighbourForOutputSignal: the comparators beside a container, or behind a conductor beside it.
+/// Level.updateNeighbourForOutputSignal: the comparators beside a container, or behind a conductor beside it, each as a FullNeighborUpdate
+/// with the comparator's state as it is now (Level.neighborChanged(state, ...)).
 fn output_update(s: &mut Sim, p: P) {
     let d = s.d.clone();
     for dir in HORIZ {
         let q = off(p, dir);
         if s.blk(q[0], q[1], q[2]).is_none() { continue; }
         let qs = get(s, q);
-        if nm(&d, qs) == "comparator" { notify(s, q); } else if conductor(&d, qs) { let q2 = off(q, dir); if nm(&d, get(s, q2)) == "comparator" { notify(s, q2); } }
+        if nm(&d, qs) == "comparator" { add(s, Upd::Full { at: q, state: qs }); }
+        else if conductor(&d, qs) { let q2 = off(q, dir); let s2 = get(s, q2); if nm(&d, s2) == "comparator" { add(s, Upd::Full { at: q2, state: s2 }); } }
     }
 }
 /// The world write; the simulator's journal sees it, the hook does not.
 fn put(s: &mut Sim, p: P, b: u16) { let was = s.rs.inner; s.rs.inner = true; s.set(p[0], p[1], p[2], b); s.rs.inner = was; }
-/// Level.setBlock(pos, state, flags, recursionLeft) after the chunk's onRemove / onPlace.
+/// Level.setBlock(pos, state, flags, recursionLeft).
 fn set_block(s: &mut Sim, p: P, new: u16, flags: u32, rec: i32) -> bool {
     let old = match s.blk(p[0], p[1], p[2]) { Some(b) => b, None => return false };
-    if old == new { return false; }
+    if old == new { return false; }                                       // LevelChunk.setBlockState: the same state, null
     put(s, p, new);
-    after_set(s, p, old, new, flags, rec);
-    true
+    after_put(s, p, old, new, flags, rec)
 }
-fn after_set(s: &mut Sim, p: P, old: u16, new: u16, flags: u32, rec: i32) {
+/// The rest of Level.setBlock once the section holds the new state: LevelChunk.setBlockState's onRemove, its abort when onRemove replaced the
+/// block (null: no onPlace, no updates, setBlock false), onPlace and the block entity; then Level.setBlock's updates, only if the cell still
+/// holds exactly the new state (Level.java:226): flag 1 blockUpdated + updateNeighbourForOutputSignal, unless flag 16 the shape updates with
+/// flags & ~33 and recursion - 1 (old's indirect, new's neighbour shapes, new's indirect).
+fn after_put(s: &mut Sim, p: P, old: u16, new: u16, flags: u32, rec: i32) -> bool {
     let moving = flags & MOVED != 0;
-    on_remove(s, p, old, new, moving);                                     // LevelChunk.setBlockState
+    on_remove(s, p, old, new, moving);
+    if ty(&s.d, get(s, p)) != ty(&s.d, new) { return false; }
     on_place(s, p, new, old, moving);
+    block_entity_placed(s, p, new);
+    if get(s, p) != new { return true; }
     if flags & NEIGHBORS != 0 { update_neighbors_at(s, p); if analog(&s.d, new) { output_update(s, p); } }
     if flags & KNOWN_SHAPE == 0 && rec > 0 {
         let f = flags & !(NEIGHBORS | NO_DROPS);
         indirect_shapes(s, old, p, f, rec - 1); neighbour_shapes(s, new, p, f, rec - 1); indirect_shapes(s, new, p, f, rec - 1);
     }
+    true
 }
 /// Block.updateOrDestroy.
 fn update_or_destroy(s: &mut Sim, old: u16, new: u16, p: P, flags: u32, rec: i32) {
     if new == old { return; }
     if air(&s.d, new) { destroy_block(s, p, flags & NO_DROPS == 0, rec); } else { set_block(s, p, new, flags & !NO_DROPS, rec); }
 }
-/// Level.destroyBlock.
-fn destroy_block(s: &mut Sim, p: P, drop: bool, rec: i32) {
+/// Level.destroyBlock: the drops (Block.dropResources, the server's), then the cell's fluid as a block (FluidState.createLegacyBlock: a
+/// waterlogged block leaves its water), flags 3.
+fn destroy_block(s: &mut Sim, p: P, drop: bool, rec: i32) -> bool {
     let st = get(s, p);
-    if air(&s.d, st) { return; }
+    if air(&s.d, st) { return false; }
     if drop { s.rs.out.push(Effect::Drop(p, st)); }
-    set_block(s, p, s.d.air, 3, rec);
+    let f = crate::fluid::legacy_block(s, p);
+    set_block(s, p, f, 3, rec)
 }
-fn remove_block(s: &mut Sim, p: P, moving: bool) { set_block(s, p, s.d.air, 3 | if moving { MOVED } else { 0 }, REC); }
+/// Level.removeBlock: the cell's fluid as a block, flags 3 (| 64 when moved).
+fn remove_block(s: &mut Sim, p: P, moving: bool) -> bool { let f = crate::fluid::legacy_block(s, p); set_block(s, p, f, 3 | if moving { MOVED } else { 0 }, REC) }
+
+// ---- the level's entry points for the rest of the simulator (fluids, the server, commands) ----
+/// Level.setBlock(pos, state, flags) from outside the updater (a fluid tick, a bucket, a command, a block entity): the updates it sets off run
+/// before it returns, unless an update chain is already running (then they join it, as CollectingNeighborUpdater does). True if the cell
+/// changed and onRemove kept the new block.
+pub fn level_set(s: &mut Sim, p: P, st: u16, flags: u32) -> bool { s.rs.time = s.rs.time.max(s.tick); set_block(s, p, st, flags, REC) }
+/// Level.blockUpdated / updateNeighborsAt(pos, block): the six neighbours' neighborChanged.
+pub fn update_neighbors(s: &mut Sim, p: P) { s.rs.time = s.rs.time.max(s.tick); update_neighbors_at(s, p); }
+/// Level.destroyBlock(pos, drop) from outside the updater (setblock / fill `destroy`): the drop goes to `out`.
+pub fn level_destroy(s: &mut Sim, p: P, drop: bool) -> bool { s.rs.time = s.rs.time.max(s.tick); destroy_block(s, p, drop, REC) }
+/// Block.updateFromNeighbourShapes (BlockInput.place of /setblock and /fill).
+pub fn shaped(s: &mut Sim, st: u16, p: P) -> u16 { from_neighbour_shapes(s, st, p) }
+/// Level.scheduleTick(pos, fluid, delay) of fluid.rs: the shared subTickOrder, NORMAL priority, due at game time + delay.
+pub(crate) fn schedule_fluid(s: &mut Sim, p: P, ty: u8, delay: i64) {
+    if s.fl.ticks.has_scheduled(p, ty) { return; }
+    let (at, sub) = (s.rs.time + delay, s.rs.next_sub());
+    s.fl.ticks.schedule(p, ty, at, NORMAL, sub);
+}
+/// LevelTicks.copyAreaFrom of the block ticks (CloneCommands): the ticks waiting in lo..=hi again at `off` from it.
+pub fn copy_block_ticks(s: &mut Sim, lo: P, hi: P, off: P) { s.rs.ticks.copy_area(lo, hi, off); }
+/// The flags of Level.setBlock for callers outside.
+pub const FLAG_NEIGHBORS: u32 = NEIGHBORS; pub const FLAG_CLIENTS: u32 = 2; pub const FLAG_KNOWN_SHAPE: u32 = KNOWN_SHAPE;
 /// Block.updateFromNeighbourShapes.
 fn from_neighbour_shapes(s: &mut Sim, mut st: u16, p: P) -> u16 { for dir in SHAPE_ORDER { let q = off(p, dir); let qs = get(s, q); st = update_shape(s, p, st, dir, qs, q); } st }
 
@@ -512,14 +652,17 @@ fn piston_powered(s: &Sim, p: P, f: usize) -> bool {
     let a = off(p, UP);
     ALL.iter().any(|&d| d != DOWN && has_signal(s, off(a, d), d))
 }
-fn mover_at(s: &Sim, p: P) -> Option<usize> { s.rs.movers.iter().position(|m| !m.dead && m.pos == p) }
 /// The moving piston at a cell (the block entity the client is sent): moved state, piston facing, extending, progress.
 #[allow(dead_code)]
-pub fn moving(s: &Sim, p: P) -> Option<Mover> { mover_at(s, p).map(|i| s.rs.movers[i]) }
+pub fn moving(s: &Sim, p: P) -> Option<Mover> { s.rs.movers.get(&p).copied() }
+/// Level.setBlockEntity(MovingPistonBlock.newMovingBlockEntity(...)): the cell's block entity replaced (the old one setRemoved), its ticker
+/// rebound in place or added (LevelChunk.addAndRegisterBlockEntity -> updateBlockEntityTicker).
 fn add_mover(s: &mut Sim, pos: P, moved: u16, dir: usize, extending: bool, source: bool) {
-    if let Some(i) = mover_at(s, pos) { s.rs.movers[i].dead = true; }
-    s.rs.movers.push(Mover { pos, moved, dir, extending, source, progress: 0.0, progress_o: 0.0, last_ticked: 0, dead: false });
+    s.rs.movers.insert(pos, Mover { pos, moved, dir, extending, source, progress: 0.0, progress_o: 0.0, last_ticked: 0 });
+    bind_ticker(s, pos, Bound::Mover);
 }
+/// Level.removeBlockEntity of a moving piston (its ticker to NULL).
+fn remove_mover(s: &mut Sim, p: P) { s.rs.movers.remove(&p); unbind_ticker(s, p); }
 fn moving_state(d: &Data, f: usize, sticky: bool) -> u16 { state(d, "moving_piston", &[("facing", DIR[f]), ("type", if sticky { "sticky" } else { "normal" })]) }
 /// PistonBaseBlock.checkIfExtend.
 fn check_extend(s: &mut Sim, p: P, st: u16) {
@@ -533,7 +676,7 @@ fn check_extend(s: &mut Sim, p: P, st: u16) {
         let b2 = off_n(p, f, 2); let s2 = get(s, b2);
         let mut id = 1;
         if nm(&d, s2) == "moving_piston" && facing(&d, s2) == f {
-            if let Some(i) = mover_at(s, b2) { let m = s.rs.movers[i]; if m.extending && (m.progress_o < 0.5 || s.rs.time == m.last_ticked || s.rs.handling) { id = 2; } }
+            if let Some(m) = s.rs.movers.get(&b2) { if m.extending && (m.progress_o < 0.5 || s.rs.time == m.last_ticked || s.rs.handling) { id = 2; } }
         }
         block_event(s, p, st, id, f as u8);
     }
@@ -618,7 +761,7 @@ fn trigger_event(s: &mut Sim, p: P, st: u16, id: u8, param: u8) -> bool {
         return true;
     }
     let front = off(p, f);
-    if let Some(i) = mover_at(s, front) { final_tick(s, i); }
+    if s.rs.movers.contains_key(&front) { final_tick(s, front); }
     let mp = moving_state(&d, f, sticky);
     set_block(s, p, mp, 20, REC);
     let base = with(&d, d.bid(nm(&d, st)), "facing", DIR[(param & 7).min(5) as usize]);
@@ -628,44 +771,57 @@ fn trigger_event(s: &mut Sim, p: P, st: u16, id: u8, param: u8) -> bool {
     if !sticky { remove_block(s, front, false); return true; }
     let b2 = off_n(p, f, 2); let s2 = get(s, b2);
     if nm(&d, s2) == "moving_piston" {
-        if let Some(i) = mover_at(s, b2) { if s.rs.movers[i].dir == f && s.rs.movers[i].extending { final_tick(s, i); return true; } }
+        if let Some(m) = s.rs.movers.get(&b2).copied() { if m.dir == f && m.extending { final_tick(s, b2); return true; } }
     }
     let pull = id == 1 && !air(&d, s2) && pushable(s, s2, b2, opp(f), false, f) && (reaction(&d, s2) == Push::Normal || piston(nm(&d, s2)));
     if pull { move_blocks(s, p, f, false, sticky); } else { remove_block(s, front, false); }
     true
 }
-/// PistonMovingBlockEntity.finalTick: the move ends now (a retract cuts an extension short).
-fn final_tick(s: &mut Sim, i: usize) {
-    let m = s.rs.movers[i];
-    if m.dead || m.progress_o >= 1.0 { return; }
-    s.rs.movers[i].dead = true;
-    if nm(&s.d, get(s, m.pos)) != "moving_piston" { return; }
-    let st = if m.source { s.d.air } else { from_neighbour_shapes(s, m.moved, m.pos) };
-    set_block(s, m.pos, st, 3, REC);
-    notify(s, m.pos);
+/// PistonMovingBlockEntity.finalTick of the moving piston at `p`: the move ends now (a retract cuts an extension short): the block entity
+/// goes (removeBlockEntity, setRemoved), then, if the cell is still a moving piston, the moved block (air for the source) with flags 3 and
+/// a neighborChanged of the cell.
+fn final_tick(s: &mut Sim, p: P) {
+    let Some(m) = s.rs.movers.get(&p).copied() else { return };
+    if m.progress_o >= 1.0 { return; }
+    if let Some(x) = s.rs.movers.get_mut(&p) { x.progress = 1.0; x.progress_o = 1.0; }
+    remove_mover(s, p);
+    if nm(&s.d, get(s, p)) != "moving_piston" { return; }
+    let st = if m.source { s.d.air } else { from_neighbour_shapes(s, m.moved, p) };
+    set_block(s, p, st, 3, REC);
+    notify(s, p);
 }
-/// PistonMovingBlockEntity.tick: progress 0 -> 0.5 -> 1, then the moved block is placed (the third tick after the event).
-fn mover_tick(s: &mut Sim, i: usize) {
+/// PistonMovingBlockEntity.tick: progress 0 -> 0.5 -> 1, then (the third tick after the event) the block entity goes and the moved block is
+/// placed: flags 84 and updateOrDestroy when its shape update says air, else flags 67 (waterlogged off) and a neighborChanged.
+fn mover_tick(s: &mut Sim, p: P) {
     let t = s.rs.time;
-    let m = &mut s.rs.movers[i];
-    if m.dead { return; }
+    let Some(m) = s.rs.movers.get_mut(&p) else { return };
     m.last_ticked = t;
     m.progress_o = m.progress;
     if m.progress_o < 1.0 { m.progress = (m.progress + 0.5).min(1.0); return; }
-    m.dead = true;
-    let (p, moved) = (m.pos, m.moved);
+    let moved = m.moved;
+    remove_mover(s, p);
     if nm(&s.d, get(s, p)) != "moving_piston" { return; }
     let st = from_neighbour_shapes(s, moved, p);
     if air(&s.d, st) { set_block(s, p, moved, 84, REC); update_or_destroy(s, moved, st, p, 3, REC); }
-    else { set_block(s, p, st, 67, REC); notify(s, p); }
+    else {
+        let st = if on(&s.d, st, "waterlogged") { with(&s.d, st, "waterlogged", "false") } else { st };
+        set_block(s, p, st, 67, REC); notify(s, p);
+    }
 }
 
 // ---- per-block behaviour ----
-/// Block.neighborChanged of the block at p.
-fn neighbor_changed(s: &mut Sim, p: P) {
+/// Block.neighborChanged of the block at p (Simple and Multi updates read the cell's state when they run).
+fn neighbor_changed(s: &mut Sim, p: P) { let st = get(s, p); neighbor_changed_state(s, p, st); }
+/// BlockBehaviour.neighborChanged of state `st` at p (a FullNeighborUpdate passes the state it captured). Redstone blocks only with
+/// `Sim::redstone`, liquids only with `Sim::fluids`.
+fn neighbor_changed_state(s: &mut Sim, p: P, st: u16) {
     let d = s.d.clone();
-    let st = get(s, p);
-    match nm(&d, st) {
+    let n = nm(&d, st);
+    if matches!(n, "water" | "lava") { if s.fluids { crate::fluid::liquid_neighbor_changed(s, p, st); } return; }   // LiquidBlock.neighborChanged
+    if !s.redstone { return; }
+    match n {
+        // PistonHeadBlock.neighborChanged: passed on to the base while the head can survive
+        "piston_head" => if head_survives(s, p, st) { let b = off(p, opp(facing(&d, st))); notify(s, b); },
         "redstone_wire" => if can_survive_on(&d, get(s, off(p, DOWN))) { wire_update(s, p, st) } else { s.rs.out.push(Effect::Drop(p, st)); remove_block(s, p, false); },
         "redstone_torch" | "redstone_wall_torch" => if on(&d, st, "lit") == torch_powered(s, p, st) && !will_tick(s, p, st) { schedule(s, p, st, 2, NORMAL); },
         "repeater" | "comparator" => {
@@ -688,20 +844,24 @@ fn neighbor_changed(s: &mut Sim, p: P) {
         _ => {}
     }
 }
-/// BlockBehaviour.updateShape of the block at p (state st) for a change of its neighbour in `dir` (now nst at np).
+/// PistonHeadBlock.canSurvive: the fitting base behind it (isFittingBase), or a moving piston of the same facing.
+fn head_survives(s: &Sim, p: P, st: u16) -> bool {
+    let d = &s.d;
+    let b = get(s, off(p, opp(facing(d, st)))); let bn = nm(d, b);
+    let base = if pr(d, st, "type") == "sticky" { "sticky_piston" } else { "piston" };
+    (bn == base && on(d, b, "extended") && facing(d, b) == facing(d, st)) || (bn == "moving_piston" && facing(d, b) == facing(d, st))
+}
+/// BlockBehaviour.updateShape of the block at p (state st) for a change of its neighbour in `dir` (now nst at np). Liquids and blocks that
+/// hold water schedule their fluid tick here (LiquidBlock / SimpleWaterloggedBlock / SeagrassBlock / BubbleColumnBlock.updateShape).
 fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, _np: P) -> u16 {
     let d = s.d.clone();
     let n = nm(&d, st);
+    if s.fluids { crate::fluid::fluid_update_shape(s, p, st, nst); }
+    if !s.redstone { return st; }
     match n {
         "redstone_wire" => wire_shape(s, p, st, dir, nst),
         "observer" => { if facing(&d, st) == dir && !on(&d, st, "powered") { observer_start(s, p, st); } st }
-        "piston_head" => {                                                                                       // PistonHeadBlock.canSurvive
-            if dir != opp(facing(&d, st)) { return st; }
-            let b = get(s, off(p, dir)); let bn = nm(&d, b);
-            let base = if pr(&d, st, "type") == "sticky" { "sticky_piston" } else { "piston" };
-            let fits = (bn == base && on(&d, b, "extended") && facing(&d, b) == facing(&d, st)) || (bn == "moving_piston" && facing(&d, b) == facing(&d, st));
-            if fits { st } else { d.air }
-        }
+        "piston_head" => if dir == opp(facing(&d, st)) && !head_survives(s, p, st) { d.air } else { st },
         "redstone_torch" => if dir == DOWN && !sturdy(&d, nst, UP, true) { d.air } else { st },
         "redstone_wall_torch" => if dir == opp(facing(&d, st)) && !sturdy(&d, nst, facing(&d, st), false) { d.air } else { st },
         "repeater" | "comparator" => {
@@ -718,27 +878,32 @@ fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, _np: P) -> u16
 fn on_place(s: &mut Sim, p: P, st: u16, old: u16, moving: bool) {
     let d = s.d.clone();
     let (n, same) = (nm(&d, st), nm(&d, st) == nm(&d, old));
+    if matches!(n, "water" | "lava") { if s.fluids { crate::fluid::liquid_on_place(s, p, st); } return; }   // LiquidBlock.onPlace
+    if !s.redstone { return; }
     match n {
         "redstone_wire" => if !same { wire_update(s, p, st); for v in [UP, DOWN] { update_neighbors_at(s, off(p, v)); } wire_corners(s, p); },
         "redstone_torch" | "redstone_wall_torch" => for dir in ALL { update_neighbors_at(s, off(p, dir)); },
         "repeater" | "comparator" => { if n == "comparator" && !same { s.rs.output.insert(p, 0); } front_update(s, p, st); }
-        "piston" | "sticky_piston" => if !same && mover_at(s, p).is_none() { check_extend(s, p, st); },
+        "piston" | "sticky_piston" => if !same && !s.rs.movers.contains_key(&p) { check_extend(s, p, st); },
         "observer" => if !same && on(&d, st, "powered") && !has_scheduled(s, p, st) { let u = with(&d, st, "powered", "false"); set_block(s, p, u, 18, REC); front_update(s, p, u); },
         "hopper" => if !same { neighbor_changed(s, p); },
         _ => {}
     }
     let _ = moving;
 }
-/// onRemove of the old block.
+/// onRemove of the old block; BlockBehaviour.onRemove's default (and every override that calls it): a block entity goes when the block
+/// changes (removeBlockEntity, its ticker to NULL); MovingPistonBlock.onRemove instead ends its move (finalTick).
 fn on_remove(s: &mut Sim, p: P, st: u16, new: u16, moving: bool) {
     let d = s.d.clone();
     let (n, same) = (nm(&d, st), nm(&d, st) == nm(&d, new));
+    if n == "moving_piston" { if !same && s.rs.movers.contains_key(&p) { final_tick(s, p); } return; }
+    if !same && d.fact(st).be { unbind_ticker(s, p); }
+    if !s.redstone { return; }
     match n {
         "redstone_wire" => if !moving && !same { for dir in ALL { update_neighbors_at(s, off(p, dir)); } wire_update(s, p, st); wire_corners(s, p); },
         "redstone_torch" | "redstone_wall_torch" => if !moving { for dir in ALL { update_neighbors_at(s, off(p, dir)); } },
         "repeater" | "comparator" => if !moving && !same { if n == "comparator" { s.rs.output.remove(&p); } front_update(s, p, st); },
         "observer" => if !same && on(&d, st, "powered") && has_scheduled(s, p, st) { front_update(s, p, with(&d, st, "powered", "false")); },
-        "moving_piston" => if !same { if let Some(i) = mover_at(s, p) { s.rs.movers[i].dead = true; } },
         "piston_head" => if !same {                                                                                       // PistonHeadBlock.onRemove: the base goes too
             let b = off(p, opp(facing(&d, st))); let bs = get(s, b);
             let base = if pr(&d, st, "type") == "sticky" { "sticky_piston" } else { "piston" };
@@ -766,6 +931,7 @@ fn placement_state(s: &Sim, p: P, st: u16) -> u16 {
 /// Block.tick of a scheduled tick.
 fn tick_block(s: &mut Sim, p: P, st: u16) {
     let d = s.d.clone();
+    if !s.redstone { return; }
     match nm(&d, st) {
         "redstone_torch" | "redstone_wall_torch" => torch_tick(s, p, st),
         "repeater" => repeater_tick(s, p, st),
@@ -784,22 +950,20 @@ fn tick_block(s: &mut Sim, p: P, st: u16) {
 pub fn on_set(s: &mut Sim, p: P, old: u16, new: u16) {
     if s.rs.inner || old == new { return; }
     s.rs.time = s.rs.time.max(s.tick);
-    s.rs.inner = true;
     let d = s.d.clone();
     let placed = nm(&d, old) != nm(&d, new) && !air(&d, new);
     let mut new = new;
-    if placed { let f = placement_state(s, p, new); if f != new { put(s, p, f); new = f; } }
-    after_set(s, p, old, new, 3, REC);
+    if placed && s.redstone { let f = placement_state(s, p, new); if f != new { put(s, p, f); new = f; } }
+    if !after_put(s, p, old, new, 3, REC) || !s.redstone { return; }
     let n = nm(&d, new);
     if placed {
         if piston(n) { check_extend(s, p, new); }                                                           // PistonBaseBlock.setPlacedBy
         if diode(n) && diode_on(s, p, new) { schedule(s, p, new, 1, NORMAL); }                             // DiodeBlock.setPlacedBy
     } else if nm(&d, old) == n {
-        if n == "lever" { let a = opp(attached_dir(&d, new)); update_neighbors_at(s, off(p, a)); }
-        if button(n) && on(&d, new, "powered") { let a = opp(attached_dir(&d, new)); update_neighbors_at(s, off(p, a)); schedule(s, p, new, button_ticks(n), NORMAL); }
+        if n == "lever" { attached_update(s, p, new); }                                                     // LeverBlock.pull: updateNeighbours after setBlock 3
+        if button(n) && on(&d, new, "powered") { attached_update(s, p, new); schedule(s, p, new, button_ticks(n), NORMAL); }   // ButtonBlock.press
         if n == "comparator" && pr(&d, old, "mode") != pr(&d, new, "mode") { comparator_refresh(s, p, new); }
     }
-    s.rs.inner = false;
 }
 /// A right click on a redstone component (LeverBlock.pull, ButtonBlock.press, RepeaterBlock / ComparatorBlock.useWithoutItem). False: not one.
 #[allow(dead_code)]
@@ -807,7 +971,6 @@ pub fn use_block(s: &mut Sim, p: P) -> bool {
     let d = s.d.clone();
     let st = get(s, p); let n = nm(&d, st);
     s.rs.time = s.rs.time.max(s.tick);
-    s.rs.inner = true;
     let done = match n {
         "lever" => { let u = with(&d, st, "powered", tf(!on(&d, st, "powered"))); set_block(s, p, u, 3, REC); attached_update(s, p, u); true }
         "repeater" => { let k = pr(&d, st, "delay").parse::<usize>().unwrap_or(1) % 4 + 1; set_block(s, p, with(&d, st, "delay", POW[k]), 3, REC); true }
@@ -815,59 +978,11 @@ pub fn use_block(s: &mut Sim, p: P) -> bool {
         _ if button(n) => { if !on(&d, st, "powered") { let u = with(&d, st, "powered", "true"); set_block(s, p, u, 3, REC); attached_update(s, p, u); schedule(s, p, u, button_ticks(n), NORMAL); } true }
         _ => false,
     };
-    s.rs.inner = false;
     done
 }
-/// A container's contents changed (the server's inventory module): its comparators re-read it.
+/// BlockEntity.setChanged of a container -> Level.updateNeighbourForOutputSignal: its comparators re-read it, now.
 #[allow(dead_code)]
-pub fn container_changed(s: &mut Sim, p: P) { s.rs.time = s.rs.time.max(s.tick); s.rs.inner = true; output_update(s, p); s.rs.inner = false; }
-/// Sim::advance: the next `ticks` game ticks (stretches with nothing scheduled are skipped). The redstone clock runs every tick it is asked
-/// for, also when `advance` stops early on the bot's death (the server's clock does not stop).
-pub fn run(s: &mut Sim, ticks: i64) {
-    let mut t = s.rs.time.max(s.tick);
-    let end = t + ticks.max(0);
-    s.rs.inner = true;
-    while t < end {
-        if s.rs.events.is_empty() && s.rs.movers.is_empty() {
-            match s.rs.pending.peek() { None => break, Some(Reverse(top)) => if top.0 > t + 1 { t = (top.0 - 1).min(end); if t >= end { break; } } }
-        }
-        t += 1;
-        s.rs.time = t;
-        step(s);
-    }
-    s.rs.time = end;
-    s.rs.inner = false;
-}
-/// ServerLevel.tick, the parts that are redstone: block ticks, block events, block entities.
-fn step(s: &mut Sim) {
-    let t = s.rs.time;
-    // LevelTicks.tick: collect what is due, ordered by (time, priority, insertion), then run it
-    s.rs.handling = true;
-    while let Some(Reverse(top)) = s.rs.pending.peek() {
-        if top.0 > t || s.rs.now.len() >= MAX_TICKS { break; }
-        let Reverse((_, _, _, p, ty)) = s.rs.pending.pop().unwrap_or(Reverse((0, 0, 0, [0; 3], 0)));
-        s.rs.pending_set.remove(&(p, ty));
-        s.rs.now.push_back((p, ty)); s.rs.now_set.insert((p, ty));
-    }
-    while let Some((p, ty0)) = s.rs.now.pop_front() {
-        s.rs.now_set.remove(&(p, ty0));
-        let st = get(s, p);
-        if ty(&s.d, st) == ty0 { tick_block(s, p, st); }
-    }
-    s.rs.handling = false;
-    // ServerLevel.runBlockEvents
-    let mut n = 0;
-    while let Some((p, ty0, a, b)) = s.rs.events.pop_front() {
-        n += 1;
-        if n > MAX_EVENTS { s.rs.skipped += 1 + s.rs.events.len() as u64; s.rs.events.clear(); break; }
-        let st = get(s, p);
-        if ty(&s.d, st) == ty0 { trigger_event(s, p, st, a, b); }
-    }
-    // Level.tickBlockEntities: the moving pistons there were when the phase began, in the order they were made
-    let len = s.rs.movers.len();
-    for i in 0..len { mover_tick(s, i); }
-    s.rs.movers.retain(|m| !m.dead);
-}
+pub fn container_changed(s: &mut Sim, p: P) { s.rs.time = s.rs.time.max(s.tick); output_update(s, p); }
 
 #[cfg(test)]
 mod tests {
@@ -1116,6 +1231,111 @@ mod tests {
         assert_eq!((name(&s, [1, 0, 0]), name(&s, [2, 0, 0])), ("piston_head".into(), "air".into()), "moss is destroyed (DESTROY)");
     }
 
+    /// Level.setBlock (Level.java:226): when onPlace rewrites its own cell (a powered observer turning itself off with flags 18), the outer
+    /// neighbour and shape updates are skipped, so a piston beside it that waits for an update (quasi-connected) stays where it is; a plain
+    /// block set the same way updates it and it extends.
+    #[test]
+    fn set_block_skips_its_updates_when_on_place_rewrote_the_cell() {
+        for (what, extends) in [("observer[facing=up,powered=true]", false), ("smooth_stone", true)] {
+            let mut s = world(2);
+            place(&mut s, [1, 0, 0], "piston[facing=east]");
+            place(&mut s, [2, 1, 0], "redstone_block");                          // powers the cell above the piston: QC, no update to it
+            tick(&mut s, 3);
+            assert_eq!(prop(&s, [1, 0, 0], "extended"), "false");
+            let st = spec(&s.d.clone(), what);
+            assert_eq!(level_set(&mut s, [0, 0, 0], st, 3), true);
+            tick(&mut s, 3);
+            assert_eq!(prop(&s, [1, 0, 0], "extended") == "true", extends, "{}", what);
+        }
+    }
+    /// ServerLevel.handlingTick is true from the block ticks through the block events and false for entities and block entities; a piston
+    /// asked to retract while it holds (its front + 2 still moving out at progress 0.5, not yet ticked this tick) sends event 2 (the block is
+    /// left behind), outside it event 1 (PistonBaseBlock.checkIfExtend).
+    #[test]
+    fn handling_tick_covers_block_ticks_fluid_ticks_and_block_events() {
+        let mut s = world(2);
+        s.fluids = true;
+        place(&mut s, [0, 0, 0], "observer[facing=west]");
+        place(&mut s, [-1, 0, 0], "smooth_stone");                               // the observer's tick, due in 2
+        place(&mut s, [4, 0, 4], "water");                                       // a fluid tick, due in 5
+        place(&mut s, [0, 0, 3], "piston[facing=east]");
+        tick(&mut s, 1);
+        place(&mut s, [-1, 0, 3], "redstone_block");                             // a block event next tick
+        tick(&mut s, 3);
+        place(&mut s, [-1, 0, 3], "air");
+        let mut seen = vec![];
+        crate::level::begin(&mut s);
+        while crate::level::next(&mut s).is_some() { seen.push((s.rs.phase, s.rs.handling)); }
+        for (ph, h) in &seen { assert_eq!(*h, matches!(ph, Phase::BlockTicks | Phase::FluidTicks | Phase::BlockEvents), "{:?}", ph); }
+        assert!(seen.iter().any(|x| x.0 == Phase::BlockEvents) && seen.iter().any(|x| x.0 == Phase::FluidTicks));
+        // the retract while the front + 2 moves out
+        for (handling, id) in [(false, 1u8), (true, 2u8)] {
+            let mut s = world(2);
+            let d = s.d.clone();
+            let base = spec(&d, "sticky_piston[facing=east,extended=true]");
+            s.edits.insert((0, 0, 0), base);
+            s.edits.insert((1, 0, 0), spec(&d, "piston_head[facing=east,type=sticky]"));
+            s.edits.insert((2, 0, 0), spec(&d, "moving_piston[facing=east]"));
+            s.rs.time = s.tick;
+            s.rs.movers.insert([2, 0, 0], Mover { pos: [2, 0, 0], moved: d.bid("smooth_stone"), dir: EAST, extending: true, source: false, progress: 1.0, progress_o: 0.5, last_ticked: s.tick - 1 });
+            s.rs.handling = handling;
+            check_extend(&mut s, [0, 0, 0], base);
+            assert_eq!(s.rs.events.front().map(|e| e.2), Some(id), "handling {}", handling);
+        }
+    }
+    /// The fluid tick a piston's move sets off is due 5 ticks after the tick the move happened in (the shape update of the cell it left, at the
+    /// level's game time): a sticky piston pulling a block away from a walled-in water source lets the water in exactly 5 ticks after its
+    /// retract event, i.e. 6 ticks after the power went.
+    #[test]
+    fn a_fluid_tick_from_a_piston_move_is_due_from_that_tick() {
+        let mut s = world(2);
+        s.fluids = true;
+        for p in [[-1, 0, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0]] { place(&mut s, p, "smooth_stone"); }
+        place(&mut s, [3, 0, 0], "sticky_piston[facing=west]");
+        place(&mut s, [2, 0, 0], "smooth_stone");
+        place(&mut s, [4, 0, 0], "redstone_block");
+        tick(&mut s, 4);
+        assert_eq!((name(&s, [1, 0, 0]), name(&s, [2, 0, 0])), ("smooth_stone".into(), "piston_head".into()));
+        place(&mut s, [0, 0, 0], "water");
+        tick(&mut s, 10);
+        assert_eq!(name(&s, [1, 0, 0]), "smooth_stone");
+        place(&mut s, [4, 0, 0], "air");                                         // the retract event runs in the next tick
+        tick(&mut s, 5);
+        assert_eq!(name(&s, [1, 0, 0]), "air");
+        tick(&mut s, 1);
+        assert_eq!((name(&s, [1, 0, 0]), prop(&s, [1, 0, 0], "level")), ("water".into(), "1".into()));
+    }
+    /// PistonHeadBlock.neighborChanged passes an update of the head on to the base: an extended piston held by quasi-connected power retracts
+    /// when that power goes next to its head.
+    #[test]
+    fn an_update_at_the_head_reaches_the_piston() {
+        let mut s = world(2);
+        place(&mut s, [0, 0, 0], "piston[facing=east]");
+        place(&mut s, [1, 1, 0], "redstone_block");                              // QC power over the front; no update to the piston
+        place(&mut s, [0, 0, 1], "smooth_stone");                                // an update: it extends
+        tick(&mut s, 3);
+        assert_eq!((prop(&s, [0, 0, 0], "extended"), name(&s, [1, 0, 0])), ("true".into(), "piston_head".into()));
+        place(&mut s, [1, 1, 0], "air");                                         // updates the head only
+        tick(&mut s, 3);
+        assert_eq!((prop(&s, [0, 0, 0], "extended"), name(&s, [1, 0, 0])), ("false".into(), "air".into()));
+    }
+    /// One ticker list for the block entities: a moving piston replaced at the same cell keeps its place (LevelChunk.updateBlockEntityTicker
+    /// rebinds the wrapper); furnaces join the same list in the order they were placed.
+    #[test]
+    fn block_entity_tickers_keep_their_place_when_rebound() {
+        let mut s = world(2);
+        let (stone, dirt) = (s.d.bid("stone"), s.d.bid("dirt"));
+        place(&mut s, [5, 0, 5], "furnace");
+        add_mover(&mut s, [0, 0, 0], stone, EAST, true, false);
+        place(&mut s, [5, 0, 6], "furnace");
+        add_mover(&mut s, [0, 0, 0], dirt, EAST, true, false);
+        let t = s.rs.tickers();
+        assert_eq!(t, vec![([5, 0, 5], Bound::Other), ([0, 0, 0], Bound::Mover), ([5, 0, 6], Bound::Other)]);
+        assert_eq!(s.rs.movers[&[0, 0, 0]].moved, s.d.bid("dirt"));
+        place(&mut s, [5, 0, 5], "air");
+        assert_eq!(s.rs.tickers().len(), 2);
+    }
+
     // ---- the iron farm: litematic reader (gzip + NBT, Litematica's packed palette indexes) ----
     fn gunzip(b: &[u8]) -> Option<Vec<u8>> {
         if b.len() < 18 || b[0] != 0x1f || b[1] != 0x8b { return None; }
@@ -1184,7 +1404,7 @@ mod tests {
         assert_eq!(occupied, 0, "cells taken before the builder got to them");
         tick(&mut s, 400);
         // at rest: nothing scheduled or moving, nothing cut by the bounds
-        assert_eq!((s.rs.skipped, s.rs.pending.len(), s.rs.movers.len(), s.rs.events.len()), (0, 0, 0, 0));
+        assert_eq!((s.rs.skipped, s.rs.ticks.count(), s.rs.movers.len(), s.rs.events.len()), (0, 0, 0, 0));
         // every component agrees with its inputs (the fixpoint vanilla rests in)
         for (c, n, _) in &cells {
             let p = at(*c); let st = get(&s, p);

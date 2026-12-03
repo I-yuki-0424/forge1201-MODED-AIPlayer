@@ -12,9 +12,8 @@
 //! first table drop (no loot-table chances); a bucket ray hits a fluid source as a box of the fluid's height; kelp / seagrass do not take
 //! the bucket's target as a container.
 use crate::data::{Data, Kind, NO_SHAPE};
+use crate::level::LevelTicks;
 use crate::sim::{Sim, FACES};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,9 +54,8 @@ pub struct BucketUse { pub item: &'static str, pub cells: Vec<[i32; 3]> }
 #[derive(Default)]
 pub struct Fluids {
     pub nether: bool,
-    /// Cells changed since the last look (Sim::set): their neighbours get the neighbour update.
-    pub touched: Vec<[i32; 3]>,
-    q: BinaryHeap<Reverse<(i64, u64, [i32; 3], u8)>>, pending: HashSet<([i32; 3], u8)>, seq: u64,
+    /// The fluid ticks (ServerLevel.fluidTicks; their subTickOrder comes from the block ticks' counter, Rs::next_sub).
+    pub ticks: LevelTicks<u8>,
     pub items: Vec<ItemEnt>, pub ev: Vec<ItemEv>,
     tab: Option<Rc<Vec<St>>>,
 }
@@ -70,12 +68,12 @@ impl Fluids {
     fn slope(&self, f: Fl) -> i32 { if f == Fl::Lava && !self.nether { 2 } else { 4 } }
     /// Ticks scheduled and not yet run (tests, diagnostics).
     #[allow(dead_code)]
-    pub fn scheduled(&self) -> usize { self.q.len() }
-    /// LevelTicks.schedule: a second tick for the same cell and type is ignored while one is pending.
-    fn schedule(&mut self, p: [i32; 3], ty: u8, due: i64) {
-        if self.pending.insert((p, ty)) { self.seq += 1; self.q.push(Reverse((due, self.seq, p, ty))); }
-    }
+    pub fn scheduled(&self) -> usize { self.ticks.count() }
 }
+/// Level.scheduleTick(pos, fluid, getTickDelay): the fluid type's own delay.
+fn schedule(s: &mut Sim, p: [i32; 3], fs: FS) { let d = s.fl.delay(fs.f); crate::redstone::schedule_fluid(s, p, fs.ty(), d); }
+/// Level.setBlock from a fluid rule (Level's updates included, redstone.rs).
+fn set(s: &mut Sim, p: [i32; 3], st: u16, flags: u32) -> bool { crate::redstone::level_set(s, p, st, flags) }
 
 fn add(p: [i32; 3], f: usize) -> [i32; 3] { [p[0] + FACES[f][0], p[1] + FACES[f][1], p[2] + FACES[f][2]] }
 const DOWN: usize = 0; const UP: usize = 1;
@@ -219,12 +217,16 @@ impl R {
     fn spread_to(&self, s: &mut Sim, to: [i32; 3], fi: usize, nf: FS) {
         let st = self.st(s, to);
         if nf.f == Fl::Lava && fi == DOWN && st.fs.map_or(false, |o| o.f == Fl::Water) {
-            if st.liquid { s.set(to[0], to[1], to[2], self.d.bid("stone")); }
+            if st.liquid { set(s, to, self.d.bid("stone"), 3); }
             return;
         }
-        if let Hold::Logger(_) = st.hold { if let Some(w) = self.with_prop(self.id(s, to), "waterlogged", "true") { s.set(to[0], to[1], to[2], w); } return; }
-        if nf.f == Fl::Water && !st.liquid { drop_block(s, to); }
-        s.set(to[0], to[1], to[2], self.legacy(nf));
+        // SimpleWaterloggedBlock.placeLiquid: waterlogged with flags 3, then the water's tick
+        if let Hold::Logger(_) = st.hold {
+            if let Some(w) = self.with_prop(self.id(s, to), "waterlogged", "true") { set(s, to, w, 3); schedule(s, to, nf); }
+            return;
+        }
+        if nf.f == Fl::Water && !st.liquid && !s.name(to[0], to[1], to[2]).ends_with("air") { drop_block(s, to); }   // WaterFluid.beforeDestroyingBlock
+        set(s, to, self.legacy(nf), 3);
     }
     fn spread_sides(&self, s: &mut Sim, p: [i32; 3], fs: FS) {
         let left = if fs.falling { 7 } else { fs.amount as i32 - s.fl.drop_off(fs.f) as i32 };
@@ -244,22 +246,22 @@ impl R {
             None => {}
         }
     }
-    /// FlowingFluid.tick: a flowing cell takes the state its neighbours give it (or dries up), then spreads.
-    fn tick(&self, s: &mut Sim, p: [i32; 3], ty: u8, now: i64) {
-        let Some(mut fs) = self.fs(s, p) else { return };
-        if fs.ty() != ty { return; }                                    // ServerLevel.tickFluid: only the scheduled type
+    /// FlowingFluid.tick: a flowing cell takes the state its neighbours give it (air with flags 3 when it dries up; else setBlock flags 2, its
+    /// tick after getSpreadDelay, updateNeighborsAt), then spreads.
+    fn tick(&self, s: &mut Sim, p: [i32; 3], mut fs: FS) {
         if !fs.source {
             let nf = self.new_liquid(s, p, fs.f);
             match nf {
-                None => { s.set(p[0], p[1], p[2], self.d.air); return; }
+                None => { set(s, p, self.d.air, 3); return; }
                 Some(n) if n != fs => {
-                    // LavaFluid.getSpreadDelay: rising lava waits 4x with 3/4 chance; setBlock's onPlace schedules first (see `touch`), so the
-                    // explicit schedule after it only counts when that one was refused
+                    // LavaFluid.getSpreadDelay (before the setBlock): rising lava waits 4x with 3/4 chance; setBlock's onPlace schedules first
+                    // (LiquidBlock.onPlace), so this schedule only counts when that one was refused
                     let lava_wait = fs.f == Fl::Lava && !fs.falling && !n.falling && n.amount > fs.amount && s.rng.below(4) != 0;
-                    s.set(p[0], p[1], p[2], self.legacy(n));
-                    touch(self, s, now);
+                    let st = self.legacy(n);
+                    set(s, p, st, 2);
                     let delay = s.fl.delay(n.f) * if lava_wait { 4 } else { 1 };
-                    s.fl.schedule(p, n.ty(), now + delay);
+                    crate::redstone::schedule_fluid(s, p, n.ty(), delay);
+                    crate::redstone::update_neighbors(s, p);
                     fs = n;
                 }
                 _ => {}
@@ -267,62 +269,53 @@ impl R {
         }
         self.spread(s, p, fs);
     }
-    /// LiquidBlock.onPlace / neighborChanged / updateShape for a cell next to a change: lava touching water from above or the side turns to
-    /// obsidian (source) or cobblestone (LiquidBlock.shouldSpreadLiquid; basalt over soul soil by blue ice), else the fluid's tick is scheduled.
-    fn neighbour(&self, s: &mut Sim, p: [i32; 3], now: i64) {
-        let st = self.st(s, p);
-        let Some(fs) = st.fs else { return };
+    /// LiquidBlock.shouldSpreadLiquid: lava touching water from above or the side (UP, N, S, W, E) turns to obsidian (source) or cobblestone,
+    /// over soul soil beside blue ice to basalt (setBlockAndUpdate), and then does not spread.
+    fn should_spread(&self, s: &mut Sim, p: [i32; 3], st: St) -> bool {
+        let Some(fs) = st.fs else { return false };
         if fs.f == Fl::Lava && st.liquid {
             let soul = s.name(p[0], p[1] - 1, p[2]) == "soul_soil";
             for fi in [UP, 2, 3, 4, 5] {
                 let q = add(p, fi);
-                if self.fs(s, q).map_or(false, |o| o.f == Fl::Water) { s.set(p[0], p[1], p[2], self.d.bid(if fs.source { "obsidian" } else { "cobblestone" })); return; }
-                if soul && s.name(q[0], q[1], q[2]) == "blue_ice" { s.set(p[0], p[1], p[2], self.d.bid("basalt")); return; }
+                if self.fs(s, q).map_or(false, |o| o.f == Fl::Water) { set(s, p, self.d.bid(if fs.source { "obsidian" } else { "cobblestone" }), 3); return false; }
+                if soul && s.name(q[0], q[1], q[2]) == "blue_ice" { set(s, p, self.d.bid("basalt"), 3); return false; }
             }
         }
-        let due = now + s.fl.delay(fs.f);
-        s.fl.schedule(p, fs.ty(), due);
+        true
     }
 }
-/// The neighbour updates of every cell changed since the last call (Level.updateNeighborsAt + onPlace), at game time `now`.
-fn touch(r: &R, s: &mut Sim, now: i64) {
-    let mut guard = 0;
-    while !s.fl.touched.is_empty() && guard < 100_000 {
-        for c in std::mem::take(&mut s.fl.touched) {
-            guard += 1;
-            r.neighbour(s, c, now);
-            for fi in [4, 5, 0, 1, 2, 3] { r.neighbour(s, add(c, fi), now); }   // updateNeighborsAt order: west, east, down, up, north, south
-        }
-    }
+/// LiquidBlock.neighborChanged / onPlace of the liquid block `st` at p: its fluid's tick unless lava turned to stone.
+pub(crate) fn liquid_neighbor_changed(s: &mut Sim, p: [i32; 3], st: u16) {
+    let r = R::of(s);
+    let Some(x) = r.t.get(st as usize).copied() else { return };
+    let Some(fs) = x.fs else { return };
+    if r.should_spread(s, p, x) { schedule(s, p, fs); }
 }
+pub(crate) fn liquid_on_place(s: &mut Sim, p: [i32; 3], st: u16) { liquid_neighbor_changed(s, p, st); }
+/// The fluid side of BlockBehaviour.updateShape for the state `st` at p beside `nst`: LiquidBlock schedules its fluid's tick when it or the
+/// neighbour holds a source; a waterlogged block (SimpleWaterloggedBlock and the others with WATERLOGGED), kelp, seagrass and bubble columns
+/// schedule water.
+pub(crate) fn fluid_update_shape(s: &mut Sim, p: [i32; 3], st: u16, nst: u16) {
+    let r = R::of(s);
+    let (Some(x), Some(y)) = (r.t.get(st as usize).copied(), r.t.get(nst as usize).copied()) else { return };
+    let Some(fs) = x.fs else { return };
+    if x.liquid { if fs.source || y.fs.map_or(false, |o| o.source) { schedule(s, p, fs); } return; }
+    schedule(s, p, FS::source(Fl::Water));
+}
+/// FluidState.createLegacyBlock of the cell's fluid (air when it holds none): what Level.removeBlock / destroyBlock leave.
+pub fn legacy_block(s: &mut Sim, p: [i32; 3]) -> u16 { let r = R::of(s); r.fs(s, p).map_or(r.d.air, |fs| r.legacy(fs)) }
+/// ServerLevel.tickFluid: a collected fluid tick runs only if the cell still holds that fluid type.
+pub(crate) fn tick_scheduled(s: &mut Sim, p: [i32; 3], ty: u8) {
+    let r = R::of(s);
+    let Some(fs) = r.fs(s, p) else { return };
+    if fs.ty() == ty { r.tick(s, p, fs); }
+}
+/// The item entities' part of the level's entity phase (ItemEntity.tick of each, in the order they were added).
+pub(crate) fn tick_entities(s: &mut Sim) { if s.fl.items.is_empty() { return; } let r = R::of(s); tick_items(&r, s); }
 /// Block.dropResources of a block a fluid washes away: its table drop as an item entity (Block.popResource).
 fn drop_block(s: &mut Sim, p: [i32; 3]) {
     let Some(id) = s.blk(p[0], p[1], p[2]) else { return };
     if let Some(item) = s.d.block(id).drops.first().cloned() { pop_resource(s, p, &item, 1); }
-}
-
-/// The world's clock for `ticks` game ticks from `s.tick` (called by Sim::advance before the clock moves): neighbour updates of the changes
-/// so far, then per tick the fluid ticks that fall due (ServerLevel.tick: scheduled fluid ticks before entities), then the item entities.
-pub fn run(s: &mut Sim, ticks: i64) {
-    if s.fl.touched.is_empty() && s.fl.q.is_empty() && s.fl.items.is_empty() { return; }
-    let r = R::of(s);
-    let (t0, end) = (s.tick, s.tick + ticks);
-    touch(&r, s, t0);
-    let mut t = t0 + 1;
-    while t <= end {
-        if s.fl.items.is_empty() {                                       // nothing moves between scheduled ticks: jump to the next one
-            match s.fl.q.peek() { Some(Reverse((due, ..))) if *due <= end => t = t.max(*due), _ => break }
-        }
-        while let Some(&Reverse((due, _, p, ty))) = s.fl.q.peek() {
-            if due > t { break; }
-            s.fl.q.pop(); s.fl.pending.remove(&(p, ty));
-            r.tick(s, p, ty, t);
-            touch(&r, s, t);
-        }
-        tick_items(&r, s);
-        touch(&r, s, t);
-        t += 1;
-    }
 }
 /// The fluid in a cell (None = empty), for the server and tests.
 #[allow(dead_code)]
@@ -392,12 +385,13 @@ pub fn use_bucket(s: &mut Sim, eye: [f64; 3], yaw: f64, pitch: f64, item: &str) 
     match (item, f) {
         ("bucket", _) => {                                               // BucketPickup.pickupBlock
             let id = r.id(s, p);
+            // LiquidBlock / PowderSnowBlock.pickupBlock: air with flags 11; SimpleWaterloggedBlock.pickupBlock: waterlogged off with flags 3
             if st.liquid && st.fs.map_or(false, |x| x.source) {
-                s.set(p[0], p[1], p[2], r.d.air);
+                set(s, p, r.d.air, 11);
                 return done(if st.fs.map_or(false, |x| x.f == Fl::Lava) { "lava_bucket" } else { "water_bucket" }, p);
             }
-            if st.hold == Hold::Logger(true) { let w = r.with_prop(id, "waterlogged", "false")?; s.set(p[0], p[1], p[2], w); return done("water_bucket", p); }
-            if s.name(p[0], p[1], p[2]) == "powder_snow" { s.set(p[0], p[1], p[2], r.d.air); return done("powder_snow_bucket", p); }
+            if st.hold == Hold::Logger(true) { let w = r.with_prop(id, "waterlogged", "false")?; set(s, p, w, 3); return done("water_bucket", p); }
+            if s.name(p[0], p[1], p[2]) == "powder_snow" { set(s, p, r.d.air, 11); return done("powder_snow_bucket", p); }
             None
         }
         (_, None) => {                                                   // powder snow: a block placed like any other (BlockItem.place)
@@ -416,17 +410,36 @@ pub fn use_bucket(s: &mut Sim, eye: [f64; 3], yaw: f64, pitch: f64, item: &str) 
     }
 }
 /// BucketItem.emptyContents at one cell: air, a block replaceable by fluid (BlockBehaviour.canBeReplaced(Fluid): replaceable or not solid,
-/// broken with its drops) or a waterloggable block for water.
+/// broken with its drops: Level.destroyBlock) or a waterloggable block for water (placeLiquid: flags 3 and the water's tick); the source
+/// with flags 11.
 fn empty_into(r: &R, s: &mut Sim, f: Fl, p: [i32; 3]) -> bool {
     let st = r.st(s, p);
     let can_replace = r.d.fact(r.id(s, p)).replaceable || !st.solid;
     let logs = f == Fl::Water && st.hold == Hold::Logger(false);
     if s.blk(p[0], p[1], p[2]).is_none() || !(can_replace || logs) { return false; }
     if s.fl.nether && f == Fl::Water { return true; }                   // ultraWarm: the water evaporates
-    if logs { if let Some(w) = r.with_prop(r.id(s, p), "waterlogged", "true") { s.set(p[0], p[1], p[2], w); } return true; }
-    if !st.liquid && s.kind(p[0], p[1], p[2]) != Kind::Air { drop_block(s, p); }   // level.destroyBlock(pos, true)
-    s.set(p[0], p[1], p[2], r.legacy(FS::source(f)));
+    if logs { if let Some(w) = r.with_prop(r.id(s, p), "waterlogged", "true") { set(s, p, w, 3); schedule(s, p, FS::source(Fl::Water)); } return true; }
+    if !st.liquid && !s.name(p[0], p[1], p[2]).ends_with("air") { drop_block(s, p); let l = legacy_block(s, p); set(s, p, l, 3); }   // Level.destroyBlock(pos, true)
+    set(s, p, r.legacy(FS::source(f)), 11);
     true
+}
+/// A dispenser's water or lava bucket (DispenseItemBehavior -> BucketItem.emptyContents without a player): true if the fluid went in.
+pub fn empty_bucket(s: &mut Sim, p: [i32; 3], item: &str) -> bool {
+    let f = match item { "water_bucket" => Fl::Water, "lava_bucket" => Fl::Lava, _ => return false };
+    let r = R::of(s);
+    empty_into(&r, s, f, p)
+}
+/// A dispenser's empty bucket (DispenseItemBehavior: BucketPickup.pickupBlock at the cell in front): the filled bucket, or None.
+pub fn fill_bucket(s: &mut Sim, p: [i32; 3]) -> Option<&'static str> {
+    let r = R::of(s);
+    let st = r.st(s, p);
+    if st.liquid && st.fs.map_or(false, |x| x.source) {
+        set(s, p, r.d.air, 11);
+        return Some(if st.fs.map_or(false, |x| x.f == Fl::Lava) { "lava_bucket" } else { "water_bucket" });
+    }
+    if st.hold == Hold::Logger(true) { let w = r.with_prop(r.id(s, p), "waterlogged", "false")?; set(s, p, w, 3); return Some("water_bucket"); }
+    if s.name(p[0], p[1], p[2]) == "powder_snow" { set(s, p, r.d.air, 11); return Some("powder_snow_bucket"); }
+    None
 }
 
 // ---- item entities (ItemEntity) ----

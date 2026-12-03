@@ -155,6 +155,14 @@ impl Server {
         }
         for c in changed { redstone::container_changed(&mut self.s, c); }
     }
+    /// BlockEntity.setChanged of the container at `c` -> Level.updateNeighbourForOutputSignal, at once: the readings of it and of its
+    /// double-chest partner brought up to date, then its comparators told (FullNeighborUpdate, whether or not the reading changed).
+    pub fn container_touched(&mut self, c: [i32; 3]) {
+        let mut cells = vec![c];
+        if let Some(o) = self.chest_partner(c) { cells.push(o); }
+        for k in cells { let v = self.signal_of(k); if v == 0 { self.signals.borrow_mut().remove(&k); } else { self.signals.borrow_mut().insert(k, v); } }
+        redstone::container_changed(&mut self.s, c);
+    }
     /// redstone.rs's effects: blocks destroyed with drops (a container's Items spill too: Containers.dropContents), droppers and dispensers firing.
     pub fn effects(&mut self) {
         for e in std::mem::take(&mut self.s.rs.out) {
@@ -184,6 +192,7 @@ impl Server {
         let one = it.with(1);
         let take = |s: &mut Server| { if let Some(v) = s.be(c) { if let Some(x) = v[k].as_mut() { x.n -= 1; if x.n == 0 { v[k] = None; } } } };
         if name == "dropper" && container_of(&self.name_at(front)).is_some() {
+            // HopperBlockEntity.addItem into the container in front (its setChanged first), then the dropper's setItem (its setChanged)
             let d = self.d.clone();
             let mut moved = false;
             if let Some(v) = self.be(front) {
@@ -191,25 +200,36 @@ impl Server {
                 for s in v.iter_mut() { match s { Some(h) if h.same(&one) && h.n < max => { h.n += 1; moved = true; break; } _ => {} } }
                 if !moved { if let Some(s) = v.iter_mut().find(|s| s.is_none()) { *s = Some(one.clone()); moved = true; } }
             }
-            if moved { take(self); }
+            if moved { self.container_touched(front); take(self); }
+            self.container_touched(c);
             return;
         }
         if name == "dispenser" && matches!(one.id.as_str(), "water_bucket" | "lava_bucket" | "bucket") {
-            let here = self.name_at(front);
-            let src = self.s.blk(front[0], front[1], front[2]).map_or(false, |b| self.d.prop_any(b, "level").as_deref() == Some("0"));
-            let out = match one.id.as_str() {
-                "bucket" if (here == "water" || here == "lava") && src => { self.s.set(front[0], front[1], front[2], self.d.air); Some(if here == "water" { "water_bucket" } else { "lava_bucket" }) }
-                "water_bucket" | "lava_bucket" if crate::sim::replaceable(&here) || here.ends_with("air") => {
-                    let fl = if one.id == "water_bucket" { "water" } else { "lava" };
-                    if let Some(st) = self.d.state_of(fl, &[("level".into(), "0".into())]) { self.s.set(front[0], front[1], front[2], st); }
-                    Some("bucket")
+            // DispenseItemBehavior of the buckets: BucketItem.emptyContents / BucketPickup.pickupBlock at the cell in front, the stack
+            // consumed with the remainder (consumeWithRemainder: the slot itself when it held one, else the dispenser's first free or
+            // matching slot, else thrown); nothing to empty into or pick up: thrown like any item (DefaultDispenseItemBehavior)
+            let got = if one.id == "bucket" { crate::fluid::fill_bucket(&mut self.s, front) } else if crate::fluid::empty_bucket(&mut self.s, front, &one.id) { Some("bucket") } else { None };
+            if let Some(o) = got {
+                let rem = Item::new(o, 1);
+                if it.n <= 1 { if let Some(v) = self.be(c) { v[k] = Some(rem); } }
+                else {
+                    take(self);
+                    let d = self.d.clone();
+                    let mut put = false;
+                    if let Some(v) = self.be(c) { if let Some(s) = v.iter_mut().find(|s| s.as_ref().map_or(true, |h| h.same(&rem) && h.n < rem.max(&d))) { match s { Some(h) => h.n += 1, None => *s = Some(rem.clone()) } put = true; } }
+                    if !put { self.throw_from(c, f, rem); }
                 }
-                _ => None,
-            };
-            if let Some(o) = out { if let Some(v) = self.be(c) { v[k] = Some(Item::new(o, 1)); } }
-            return;
+                self.container_touched(c);
+                return;
+            }
         }
         take(self);
+        self.throw_from(c, f, one);
+        self.container_touched(c);
+    }
+    /// DefaultDispenseItemBehavior.spawnItem: from DispenserBlock.getDispensePosition (0.7 out of the centre along the facing, lowered), speed 6
+    /// with a triangle spread, pickup delay 0.
+    fn throw_from(&mut self, c: [i32; 3], f: [i32; 3], one: Item) {
         // DispenserBlock.getDispensePosition: 0.7 out of the centre along the facing; spawnItem lowers it and throws with a triangle spread
         let mut pos = [c[0] as f64 + 0.5 + 0.7 * f[0] as f64, c[1] as f64 + 0.5 + 0.7 * f[1] as f64, c[2] as f64 + 0.5 + 0.7 * f[2] as f64];
         pos[1] -= if f[1] != 0 { 0.125 } else { 0.15625 };

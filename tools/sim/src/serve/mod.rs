@@ -133,6 +133,7 @@ impl Server {
     pub fn be(&mut self, c: [i32; 3]) -> Option<&mut Vec<Slot>> {
         let (_, n) = container_of(&self.name_at(c))?;
         self.be_dirty = true;
+        if !self.bes.contains_key(&c) { crate::redstone::register_ticker(&mut self.s, c); }
         let v = self.bes.entry(c).or_insert_with(|| vec![None; n]);
         if v.len() != n { *v = vec![None; n]; }
         Some(v)
@@ -141,21 +142,29 @@ impl Server {
     pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { self.be_dirty = true; self.furn.remove(&c); self.bes.remove(&c).unwrap_or_default() }
 
     // ---- the clock ----
-    /// One game tick (MinecraftServer.tickServer -> ServerLevel.tick -> ServerPlayer.tick).
+    /// One game tick (MinecraftServer.tickServer -> tickChildren): the time to every player every 20 ticks (synchronizeTime, before the level
+    /// ticks, so with the previous tick's times); ServerLevel.tick step by step (level.rs: tickTime with the day time, block ticks, fluid
+    /// ticks, block events, entities, block entities), each step's drops, dispensers and container readings handled before the next, the
+    /// server's own block-entity tickers (furnaces) at their place in the list; then the players (ServerPlayer.doTick).
     fn tick(&mut self) {
         self.now += 1;
+        if self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
         if !self.frozen {
             let mut ev = vec![];
-            // the simulator's own RL body has no part in serve: kept alive, or Sim::advance would stop the world clock on its death
+            // the simulator's own RL body has no part in serve: kept alive, or its clock would stop on its death
             self.s.dead = false; self.s.hp = 20.0; self.s.air = 300.0; self.s.food = 20.0;
-            self.s.advance(1, &mut ev);
+            // ServerLevel.tickTime: the day time moves with the game time, before the block ticks
             if self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
-            self.tick_furnaces();
+            crate::level::begin(&mut self.s);
+            while let Some(step) = crate::level::next(&mut self.s) {
+                if let crate::level::Step::Ticker(p) = step { self.tick_block_entity(p); }
+                self.effects();
+                self.refresh_signals();
+            }
+            self.s.body_clock(1, &mut ev);
             self.track_items();
         }
         self.pick_up();
-        // every 20 ticks the time to every player (MinecraftServer.tickChildren -> synchronizeTime)
-        if self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
         for pi in 0..self.players.len() {
             if self.players[pi].dead { continue; }
             self.delayed_destroy(pi);

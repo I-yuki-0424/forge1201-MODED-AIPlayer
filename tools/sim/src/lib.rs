@@ -7,6 +7,7 @@ pub mod export;
 pub mod fluid;
 pub mod inflate;
 pub mod json;
+pub mod level;
 pub mod mobs;
 pub mod moves;
 pub mod nbt;

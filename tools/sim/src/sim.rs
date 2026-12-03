@@ -161,11 +161,12 @@ impl Sim {
         match self.kind(x, y - 1, z) { Kind::Solid => !self.lava(x, y - 1, z), _ => f == Kind::Climb || f == Kind::Liquid }
     }
     pub fn set(&mut self, x: i32, y: i32, z: i32, b: u16) {
-        let old = if self.journal.is_some() || self.redstone { self.blk(x, y, z).unwrap_or(self.d.air) } else { 0 };
+        let rules = self.redstone || self.fluids;
+        let old = if self.journal.is_some() || rules { self.blk(x, y, z).unwrap_or(self.d.air) } else { 0 };
         if let Some(j) = self.journal.as_mut() { j.push(((x, y, z), old)); }
         self.edits.insert((x, y, z), b); self.reach = None;
-        if self.fluids { self.fl.touched.push([x, y, z]); }
-        if self.redstone { crate::redstone::on_set(self, [x, y, z], old, b); }
+        // the level's rules (redstone.rs: Level.setBlock with its neighbour and shape updates, which also schedule the fluid ticks)
+        if rules { crate::redstone::on_set(self, [x, y, z], old, b); }
     }
     pub fn center(&self) -> [f64; 3] { [self.pos[0] as f64 + 0.5, self.pos[1] as f64, self.pos[2] as f64 + 0.5] }
     pub fn is_night(&self) -> bool { let t = self.tick % DAY; (12542..23460).contains(&t) }
@@ -694,21 +695,25 @@ impl Sim {
     // ---- world clocks ----
     /// Advance `ticks`; mobs act, hunger and health follow. Stops early on death (the Out carries `died`).
     pub fn advance(&mut self, ticks: i64, ev: &mut Vec<Ev>) {
-        if self.redstone { crate::redstone::run(self, ticks); }
-        // gravity blocks that leave their cells within this stretch, then the falling blocks that land within it
+        // the level's rules: one ServerLevel.tick per game tick (level.rs), else the dug-column gravity of the RL rules
+        if self.redstone || self.fluids { for _ in 0..ticks.max(0) { crate::level::tick(self); } } else { self.gravity_until(self.tick + ticks); }
+        self.body_clock(ticks, ev);
+    }
+    /// Gravity blocks over a dug cell that leave their cells by game time `until`, then the falling blocks that land by then.
+    pub(crate) fn gravity_until(&mut self, until: i64) {
         if !self.lifting.is_empty() {
-            let until = self.tick + ticks;
             let (go, keep): (Vec<_>, Vec<_>) = self.lifting.drain(..).partition(|f| f.0 <= until);
             self.lifting = keep;
             for (_, c, b) in go { if self.blk(c[0], c[1], c[2]) == Some(b) { self.set(c[0], c[1], c[2], self.d.air); } }
         }
         if !self.falling.is_empty() {
-            let until = self.tick + ticks;
             let (land, keep): (Vec<_>, Vec<_>) = self.falling.drain(..).partition(|f| f.0 <= until);
             self.falling = keep;
             for (_, c, b) in land { if self.is_air(c[0], c[1], c[2]) { self.set(c[0], c[1], c[2], b); } }
         }
-        if self.fluids { crate::fluid::run(self, ticks); }
+    }
+    /// The RL body's clock over `ticks` (the game time `tick`, hunger, air, mobs); the level's own tick is `advance`'s or the server's.
+    pub fn body_clock(&mut self, ticks: i64, ev: &mut Vec<Ev>) {
         let mut left = ticks;
         while left > 0 && !self.dead {
             // Quarter-second steps while a hostile is within 8 blocks (attacks, knockback and chasing happen on the cooldown's clock, not at
