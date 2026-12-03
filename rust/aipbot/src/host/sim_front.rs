@@ -953,13 +953,17 @@ impl Front {
                 ]
             }
             "close_window" => vec![("op", J::st("close")), ("win", n("windowId"))],
-            // ServerboundInteractPacket: an attack (mouse 1) goes to Player.attack (serve/mob)
-            "use_entity" => {
-                if a.get("mouse").int() != Some(1) {
-                    return;
-                }
-                vec![("op", J::st("attack")), ("target", n("target"))]
-            }
+            // ServerboundInteractPacket: an attack (mouse 1) goes to Player.attack, INTERACT (mouse 0) to Player.interactOn (serve/mob);
+            // INTERACT_AT (mouse 2) reaches Entity.interactAt, which no modelled entity overrides (PASS)
+            "use_entity" => match a.get("mouse").int() {
+                Some(1) => vec![("op", J::st("attack")), ("target", n("target"))],
+                Some(0) => vec![
+                    ("op", J::st("interact")),
+                    ("target", n("target")),
+                    ("hand", n("hand")),
+                ],
+                _ => return,
+            },
             "arm_animation" => vec![("op", J::st("swing"))],
             "client_command" => {
                 let v = if a.has("payload") {
@@ -1365,7 +1369,7 @@ impl Front {
 
 /// The packet names serve sends as they are (a closed list: an unknown one is not sent).
 fn static_name(n: &str) -> &'static str {
-    const NAMES: [&str; 24] = [
+    const NAMES: [&str; 25] = [
         "animation",
         "damage_event",
         "acknowledge_player_digging",
@@ -1390,6 +1394,7 @@ fn static_name(n: &str) -> &'static str {
         "entity_velocity",
         "collect",
         "experience",
+        "world_event",
     ];
     NAMES
         .iter()
