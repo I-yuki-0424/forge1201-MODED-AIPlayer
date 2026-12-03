@@ -100,3 +100,54 @@ Still open after this unit (each a later unit or a known approximation):
 - A dropper still inserts by the old rule (audit 3 C8). Vanilla takes the first slot that is empty or mergeable, treats a double chest as one,
   and respects worldly faces. This comes with the hopper port.
 - Item merging ignores components (audit 3 B2).
+
+## 5. Parity: hoppers and item flow (unit 2)
+
+The second unit (2026-12-03) moves items the way vanilla does: hoppers, droppers into containers, spilled containers, and items carried by
+water and lava. Code: `tools/sim/src/serve/hopper.rs` (new), `fluid.rs` (item entities, fluid push), `level.rs` (the entity phase item by
+item), `serve/entities.rs`, `redstone.rs` (blocked chests). The two "still open" lines above about droppers and item components are done.
+
+Now as vanilla:
+
+- **HopperBlockEntity**: state cooldownTime (a new hopper starts at -1) and tickedGameTime; pushItemsTick at the hopper's place in the
+  ticker list; tryMoveItems ejects first, then sucks (`|=`, both run), only off cooldown and while `enabled`; a move sets cooldown 8 and
+  calls setChanged. ejectItems: isFullContainer through the opposite face, then one item of the first slot that goes, put back when it does
+  not. suckInItems: the container above through its DOWN face slots, else the item entities in SUCK_AABB (0, 11/16, 0 to 1, 2, 1) unless the
+  block above is a full collision cube (beehives and bee nests excepted). addItem(entity) takes the whole stack and discards the entity, or
+  leaves the rest without counting as a move. tryMoveInItem: an empty slot takes the stack, a matching one (item and components) what fits;
+  an empty hopper target not on a custom cooldown gets 8, or 7 when the source is a hopper that ticked no later in the same game tick.
+  A chain moves one item per 8 game ticks.
+- **Containers as getContainerAt finds them**: a double chest is one CompoundContainer, right half first, never blocked for hoppers;
+  furnaces, blast furnaces and smokers are WorldlyContainers (up: input; sides: fuel or a bucket; down: result, then fuel; only buckets come
+  out of the fuel slot); shulker boxes take no shulker boxes. A furnace's new input resets its cooking.
+- **HopperBlock.entityInside**: the entity phase ticks items one at a time. When an item's move (Entity.move, before checkInsideBlocks
+  returns) ends in hopper cells, the server runs entityInside for each while the item lives, then the item's tick goes on (merging,
+  age, the second push). The enabled state comes from HopperBlock.checkPoweredState (unit 1).
+- **ItemEntity.tick**: Entity.baseTick first (water push 0.014, then lava push 0.0023333, or 0.007 ultraWarm; water puts a fire out; fire
+  hurts 1 every 20 ticks outside lava; lava sets 15 s of fire and hurts 4, not on the first tick; health is an int; the void discards),
+  then the pickup delay, the motion (water above 0.1F: x 0.99F and +5e-4F up; lava 0.95F; else gravity 0.04), noPhysics with
+  moveTowardsClosestSpace, the move (skipped on the ground while still, but every 4th tick; position only when the move is over 1e-7;
+  Mth.equal for sideways collisions), friction at getOnPos(0.999999F) times 0.98F, the bounce, the merge (before age + 1), the second fluid
+  push, the despawn.
+- **FlowingFluid.getFlow** and **Entity.updateFluidHeightAndDoFluidPushing**: float heights, the neighbour-below rule, falling water beside
+  a solid face (isSolidFace asks the far face, as vanilla does; ice never), the running-maximum scale under 0.4, the mean, normalised, the
+  0.0045 kick for a still item.
+- **Merging** compares components as well as the item (a key of the stack's components), up to min(max, 64).
+- **Containers.dropContents** (a container broken by redstone, a piston or `setblock destroy`): after the block's own drop, each stack at
+  one random point of the cell in pieces of nextInt(21) + 10 with triangle motions and no pickup delay.
+- **Droppers** insert by HopperBlockEntity.addItem (the lowest slot that is empty or takes the item, the double chest as one, face slots
+  and rules, the hopper cooldown of the target).
+- **Comparators**: a double chest is read right half first. A chest with a redstone conductor above either half reads 0
+  (ChestBlock.getContainer(..., false)). The maximum counted per stack is min(99, its own).
+
+Still open after this unit:
+
+- Container entities (hopper and chest minecarts, chest boats), composters (WorldlyContainerHolder), brewing stands and crafters (no Items
+  yet), cats on chests.
+- getItemsAtAndAbove and the merge take items in spawn order, not entity-section order. The client id phase of the 4-tick resting move
+  comes from the simulator's ids.
+- Items: the supporting block's x / z for friction, block speed factors (soul sand, honey), stuck multipliers (cobweb, berries, powder
+  snow), slime and bed bounces, cactus and fire blocks, bubble columns, pistons pushing items, per-tick tracking packets for items in fluid
+  (hasImpulse).
+- A comparator re-reads only when something tells it (as in vanilla), but `item replace` and clicks notify only when the reading changes.
+- Block entities of a loaded world: Items and loot tables are not read from region files (audit 3 C2).
