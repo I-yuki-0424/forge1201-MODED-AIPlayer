@@ -38,7 +38,8 @@ one() {   # one <name> <script> <seed> <cap minutes> <kind> [args...]
   local left; left=$(mins_to_3)
   if [ "$left" -lt $((cap + 4)) ]; then echo "$name $kind $seed skipped (would run into 03:00 JST)"; echo "skip $name $kind $seed reboot-window" >> "$OUT/tests.txt"; return; fi
   local sp; sp=$(tw_speed "$name"); local t0; t0=$(date +%s)
-  if ! SPEED=$sp "$SRC/scripts/t26/up.sh" "$SLOT" --new $([ "$seed" = random ] || echo --seed "$seed") > "$OUT/up-$name-$kind.log" 2>&1; then
+  local flat=; [[ " $* " == *" FLAT=1 "* ]] && flat=--flat
+  if ! SPEED=$sp "$SRC/scripts/t26/up.sh" "$SLOT" --new $flat $([ "$seed" = random ] || echo --seed "$seed") > "$OUT/up-$name-$kind.log" 2>&1; then
     echo "$name $kind: world did not come up"; echo "noworld $name $kind $seed $(( $(date +%s) - t0 ))" >> "$OUT/tests.txt"; return
   fi
   local s; s=$("$SRC/scripts/t26/rcon.sh" "$SLOT" seed | grep -o -- '-\?[0-9]\{4,\}' | head -1)

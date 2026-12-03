@@ -20,7 +20,8 @@ services:
       VERSION: ${TW_MC:?}
       MEMORY: ${HEAP:-3000M}
       USE_AIKAR_FLAGS: "true"
-      LEVEL_TYPE: minecraft:normal
+      LEVEL_TYPE: ${LEVEL_TYPE:-minecraft:normal}          # up.sh --flat: superflat (grass at y -61), no structures
+      GENERATE_STRUCTURES: "${STRUCTURES:-true}"
       SEED: ${SEED:-}
       MODE: survival
       DIFFICULTY: normal

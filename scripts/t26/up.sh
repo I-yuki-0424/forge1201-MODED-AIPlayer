@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# scripts/t26/up.sh N [--new] [--seed S]   [SPEED=k: game speed for this start, default the profile's `speed`]   start test world N of the current profile (docs/implemented/TEST-WORLDS-T26.md; the version comes from docker/tw/PROFILE or TW_PROFILE).
+# scripts/t26/up.sh N [--new] [--seed S] [--flat]   [SPEED=k: game speed for this start, default the profile's `speed`]   start test world N of the current profile (docs/implemented/TEST-WORLDS-T26.md; the version comes from docker/tw/PROFILE or TW_PROFILE).
 # --new throws the old world away: a NEW random seed (or --seed S). Game port 100.77.246.23:(portBase+N) (tailnet only; harness containers join the world's network).
 # Data: docker volume <project>_data. Secrets: /mnt/data/forgeaip-play/t26/.env (RCON password, mode 600).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
 N=${1:?number 1..9}; shift; tw_names "$N"
-NEW=0; SEED=""; while [ $# -gt 0 ]; do case $1 in --new) NEW=1;; --seed) SEED=$2; shift;; *) echo "unknown $1" >&2; exit 2;; esac; shift; done
+NEW=0; SEED=""; FLAT=0; while [ $# -gt 0 ]; do case $1 in --new) NEW=1;; --flat) FLAT=1;; --seed) SEED=$2; shift;; *) echo "unknown $1" >&2; exit 2;; esac; shift; done
 export SEED
+# --flat: a superflat world without structures (flat-ground tests, FLAT=1 of build_t.js); the level type is fixed when the world is made
+[ $FLAT = 0 ] || { [ $NEW = 1 ] || { echo "--flat needs --new" >&2; exit 2; }; export LEVEL_TYPE=minecraft:flat STRUCTURES=false; }
 # the port plan (docker/tw/ports.json): a test world's game port must lie in the reserved Minecraft range
 [ "$TW_PORT" -ge 25620 ] && [ "$TW_PORT" -le 25639 ] || { [ "${PORT_PLAN:-1}" = 0 ] && echo "warning: world $N game port $TW_PORT is outside the reserved range 25620-25639 (docker/tw/ports.json)" >&2 || { echo "world $N: game port $TW_PORT is outside the reserved range 25620-25639 (docker/tw/ports.json; the frozen 26.x profile: PORT_PLAN=0)" >&2; exit 2; }; }
 # up to nine worlds run at once (owner 2026-11-29: eight is usual): a server takes up to 4 GB, a console 1 GB; refuse to start one the host has no room for rather than let the kernel pick a victim

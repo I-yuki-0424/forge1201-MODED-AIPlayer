@@ -5,6 +5,7 @@
 // (power, connections, lit, extended, occupied, flowing fluid levels are the world's and are reported apart); a trial passes when the job ends by itself and no cell is wrong. The untouched site
 // must fail the same judge (the negative control). (Before 2026-11-21 20:00 a reference copy made by commands was compared: its own lava ran over the sky and made thousands of false differences.)
 //   scripts/t26/run.sh N build_t.js LITEMATIC=/app/tests/fixtures/iron-farm-34.litematic [DIM=nether] [BOTS=8] [LIMIT_MIN=120] [SEED_SITE=n] [CONTROL=noop] [WAIT_FOR=Seia_Y]
+//   FLAT=1 [SITE_DY=0]: a superflat world (up.sh N --new --flat): no site draws; the box starts on a chunk corner two chunks from the spawn, its lowest layer SITE_DY above the first air cell
 const fs = require('fs');
 const T = require('./lib');
 const SUP = require('../../src/build/supply');
@@ -21,6 +22,7 @@ const { Target } = require('../../src/build/target');
 const P = require('../../src/build/pistons');
 const PZ = require('../../src/build/pauses');
 
+const FLAT = process.env.FLAT === '1', SITE_DY = Number(process.env.SITE_DY || 0);
 const NETHER = (process.env.DIM || 'overworld') === 'nether', BOTS = Math.min(12, Math.max(1, Number(process.env.BOTS || 8))), LIMIT_MIN = Number(process.env.LIMIT_MIN || 120);
 const FILE = process.env.LITEMATIC || '/app/tests/fixtures/iron-farm-34.litematic';
 // CREW=k (0..3): several crews build at once on one world, each its own site far from the others (sample efficiency, owner 2026-11-23 list 4 problem 9)
@@ -74,7 +76,7 @@ async function main() {
             return null;
     };
 
-    const groundYAt = async (x, z) => { for (let y = 200; y > -60; y--) { const b = await at(x, y, z); if (b && !/^(air|cave_air|void_air|.*_leaves|.*_log|vine|short_grass|tall_grass|snow)$/.test(b)) return y; } return null; };
+    const groundYAt = async (x, z) => { for (let y = 200; y > -65; y--) { const b = await at(x, y, z); if (b && !/^(air|cave_air|void_air|.*_leaves|.*_log|vine|short_grass|tall_grass|snow)$/.test(b)) return y; } return null; };
     // SITE_BIOME=<biome id> (TASK-075, a site with a given kind of trees: old_growth_spruce_taiga, snowy_taiga, dark_forest, jungle, birch_forest ...): the server's `locate biome` from the
     // spawn gives the first draws' centre (each later draw a little farther from it), else the random draw
     let around = null; const SITE_DRAWS = Math.max(1, Math.min(6, Number(process.env.SITE_DRAWS || 1))), dryDraws = [];
@@ -86,7 +88,12 @@ async function main() {
     // SITE_BOX=x,y,z: the box's corner given (the same situation again: a run's world seed with `up.sh N --new --seed S` and its box from the log's 'box' line); no draws
     const FIXED = /^-?\d+,-?\d+,-?\d+$/.test(process.env.SITE_BOX || '') ? process.env.SITE_BOX.split(',').map(Number) : null;
     if (FIXED) { cx = FIXED[0] + Math.floor(sx / 2); cz = FIXED[2] + Math.floor(sz / 2); await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); rd.fresh(); dry = true; console.log(`[build_t] site given: box corner ${FIXED.join(' ')}`); }
-    for (let draw = 0; !FIXED && draw < 30; draw++) {
+    else if (FLAT) {
+        if (NETHER) throw new Error('FLAT=1 is for the Overworld');
+        cx = ((Math.floor(sp.x) >> 4) + 2) * 16 + Math.floor(sx / 2); cz = (Math.floor(sp.z) >> 4) * 16 + Math.floor(sz / 2);
+        await srv.must(`tp ${names[0]} ${cx + 0.5} 0 ${cz + 0.5}`); await sleep(9000); rd.fresh(); dry = true;
+    }
+    for (let draw = 0; !FIXED && !FLAT && draw < 30; draw++) {
         const ang = CREW * 2.4 + rnd() * 1.2, dist = around ? draw * 24 : 40 + rnd() * 60 + draw * 60 + CREW * 160, base = around || { x: NETHER ? sp.x / 8 : sp.x, z: NETHER ? sp.z / 8 : sp.z };
         cx = Math.floor(base.x + Math.cos(ang) * dist); cz = Math.floor(base.z + Math.sin(ang) * dist);
         await srv.must(`tp ${names[0]} ${cx + 0.5} ${NETHER ? 100 : 250} ${cz + 0.5}`);
@@ -126,9 +133,10 @@ async function main() {
     // no draw was dry land: the run does not start in the sea (two crews got ocean sites with 55 000 cells of water to fill and drowned, live 2026-11-23 ha8); multi.sh draws again
     if (!NETHER && !dry) throw new Error('no dry site in 30 draws');
     const GROUNDLESS = /^(air|cave_air|void_air|.*_leaves|.*_log|.*_wood|vine|short_grass|tall_grass|fern|large_fern|.*_flower|dandelion|poppy|snow|water|lava|bamboo|sugar_cane)$/;
-    const groundY = async (x, z, top) => { for (let y = top; y > (NETHER ? 32 : -60); y--) { const n = await at(x, y, z); if (n && !GROUNDLESS.test(n)) return y; } return null; };
+    const groundY = async (x, z, top) => { for (let y = top; y > (NETHER ? 32 : -65); y--) { const n = await at(x, y, z); if (n && !GROUNDLESS.test(n)) return y; } return null; };
     if (NETHER) { if (nY === null) throw new Error('no dry site in 30 draws (nether: open air over the lava sea or a fortress)'); y0 = nY; }
     else if (FIXED) y0 = FIXED[1];
+    else if (FLAT) { const g = await groundY(cx, cz, 200); if (g === null) throw new Error('no ground under the flat site'); y0 = g + 1 + SITE_DY; }
     else { const g = await groundY(cx, cz, 200); if (g === null) throw new Error('no ground under the site'); y0 = g + Math.floor(rnd() * 4) - 2; }
     const M = { x: cx - Math.floor(sx / 2), y: y0, z: cz - Math.floor(sz / 2) }; M0 = { x: M.x + sx / 2, z: M.z + sz / 2 };
     const pos = { x: M.x - placed0.origin.x, y: M.y - placed0.origin.y, z: M.z - placed0.origin.z };

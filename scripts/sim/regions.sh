@@ -3,7 +3,7 @@
 # Starts test world N (use 8 or 9) on a NEW world of SEED, reads the world spawn, pregenerates every chunk within R_CHUNKS of the spawn chunk with no player
 # (vanilla `forceload add` in blocks of at most 16 x 16 = 256 chunks, each waited for with `execute if loaded`, then `forceload remove all`), `save-off` + `save-all flush`,
 # and copies world/region/ and level.dat out of the world volume to $SIM_WORLDS/<SEED>/ with a meta.json {seed, spawn, r, version, made}. Then the world is purged
-# (KEEP=1 leaves it up). Overworld only. Never run it in 03:00-06:00 JST, never on a slot another session uses.
+# (KEEP=1 leaves it up; FLAT=1: a superflat world, for the plan's FLAT=1 lines). Overworld only. Never run it in 03:00-06:00 JST, never on a slot another session uses.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../t26/profile.sh"
 N=${1:?world slot}; SEED=${2:?seed}; R=${3:-16}
@@ -12,7 +12,7 @@ tw_names "$N"
 OUT=${SIM_WORLDS:-/mnt/data/forgeaip-play/sim/worlds}/$SEED
 rc() { "$TW_REPO/scripts/t26/rcon.sh" "$N" "$@"; }
 
-TW_CONSOLE=0 REPLAY=0 "$TW_REPO/scripts/t26/up.sh" "$N" --new --seed "$SEED" >/dev/null     # no console, no replay mod: only the server
+TW_CONSOLE=0 REPLAY=0 "$TW_REPO/scripts/t26/up.sh" "$N" --new --seed "$SEED" $([ "${FLAT:-0}" = 1 ] && echo --flat) >/dev/null     # no console, no replay mod: only the server
 rc seed | grep -- "$SEED" >/dev/null || { echo "world $N did not get seed $SEED" >&2; exit 1; }
 # the world spawn: Carpet's system_info (the dev script is loaded by up.sh); the output is " = [x, y, z] (5ms)"
 read -r SX SY SZ < <(rc script run "system_info('world_spawn_point')" | grep -o -- '-\?[0-9]\+' | head -3 | paste -sd' ')
