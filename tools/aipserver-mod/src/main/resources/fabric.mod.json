@@ -3,7 +3,7 @@
   "id": "aipserver",
   "version": "${version}",
   "name": "aipserver",
-  "description": "Start-up tick rate (-Daipserver.tps) for servers wrapped by the Rust launcher. Server-only.",
+  "description": "Start-up tick rate (-Daipserver.tps) and the block-state fact dump (-Daipserver.dump) for the Rust launcher's servers. Server-only.",
   "license": "MIT",
   "environment": "server",
   "entrypoints": {
@@ -15,5 +15,8 @@
     "fabricloader": ">=0.16.0",
     "minecraft": "1.21.1",
     "fabric-lifecycle-events-v1": "*"
-  }
+  },
+  "mixins": [
+    "aipserver.mixins.json"
+  ]
 }

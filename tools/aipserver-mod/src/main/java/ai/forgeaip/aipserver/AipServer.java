@@ -16,6 +16,15 @@ public final class AipServer implements ModInitializer {
     @Override
     public void onInitialize() {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            String dump = System.getProperty("aipserver.dump");
+            if (dump != null && !dump.isEmpty()) {
+                try {
+                    Dump.write(java.nio.file.Path.of(dump));
+                    LOG.info("block-state facts written to {}", dump);
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
             String tps = System.getProperty("aipserver.tps");
             if (tps == null || tps.isEmpty()) return;
             float r = Float.parseFloat(tps);
