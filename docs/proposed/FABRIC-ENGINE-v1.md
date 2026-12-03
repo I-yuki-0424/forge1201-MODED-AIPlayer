@@ -454,3 +454,67 @@ Differences:
 
 Tests (`cargo test poi::`, 8): the types of states, the range filters with take / release, ties in findClosest, the HashSet order, getRandom's
 draws for seed 42, sectionsToVillage around bells, records following block changes (queued and immediate), the scan at opening.
+
+
+### 8b. Brain framework (unit 8b, 2026-12-04)
+
+The framework the brain mobs (villagers first, then piglins, hoglins, axolotls, frogs, goats, allays, wardens, sniffers, camels,
+armadillos, breezes) build on. Code: `tools/sim/src/serve/mob/brain/` (mod.rs: Brain; behavior.rs: BehaviorControl, Behavior, OneShot,
+GateBehavior, ShufflingList, RunOne, DoNothing; behaviors.rs: the shared behaviours; sensor.rs: Sensor and the generic sensors;
+schedule.rs: Activity, Schedule; tests.rs). Hooks in mob/mod.rs: `Mob::brain` (None for the goal mobs, which are unchanged),
+`Mob::last_damage_by`, `Ents::sensor_rng`, and the call of `brain::custom_server_ai_step` in Mob.serverAiStep after the navigation and
+before the move, look and jump controls (where Villager / Goat ... call getBrain().tick in customServerAiStep).
+
+Now as vanilla:
+
+- **Brain**: memories registered from the type's list and the sensors' `requires`, Optional values with ExpirableValue (Long.MAX_VALUE =
+  never), setMemory / setMemoryWithExpiry / eraseMemory / getMemory / checkMemory (VALUE_PRESENT, VALUE_ABSENT, REGISTERED), an empty
+  collection erasing the memory, unregistered memories ignored; forgetOutdatedMemories (hasExpired asked before tick, so a ttl of n lives n
+  passes); tick = forget, sensors in registration order, startEachNonRunningBehavior (priorities ascending, inside a priority the activities
+  in java.util.HashMap order of Activity.hashCode = String.hashCode, only the active ones, each activity's behaviours in insertion order),
+  tickEachRunningBehavior over the list taken first; stopAll; core activities, the default activity, setActiveActivityIfPossible (an
+  activity never added is never possible), setActiveActivityToFirstValid, the requirements, the memories erased when an activity stops,
+  updateActivityFromSchedule (day time mod 24000, at most once in 21 game ticks); addActivity with consecutive priorities and its variants.
+- **Behaviours**: Behavior (entry conditions, checkExtraStartConditions, the duration min + Level.random.nextInt(max + 1 - min), timedOut,
+  canStillUse); OneShot; DoNothing; GateBehavior (running even when no member started, stopping when none runs, exit-erased memories) with
+  ORDERED / SHUFFLED and RUN_ONE / TRY_ALL; ShufflingList.shuffle (-nextFloat^(1/weight), the exponent a float, stable ascending sort);
+  RunOne; LookAtTargetSink, MoveToTargetSink (reachedTarget, tryComputePath with CANT_REACH_WALK_TARGET_SINCE and DefaultRandomPos.getPosTowards,
+  the 0..39 cooldown after getting stuck, re-pathing when the target moved over 2 blocks), Swim, SetWalkTargetFromLookTarget,
+  SetEntityLookTarget, SetEntityLookTargetSometimes (its Ticker), RandomStroll (land), StayCloseToTarget, SetWalkTargetAwayFrom (10 tries of
+  LandRandomPos.getPosAway), CopyMemoryWithExpiry, StopAttackingIfTargetInvalid, SetWalkTargetFromAttackTargetIfTargetOutOfReach,
+  MeleeAttack, BackUpIfTooClose, StartAttacking, UpdateActivityFromSchedule, InteractWithDoor; the BehaviorBuilder groups as memory
+  conditions checked in the group's order before the lambda.
+- **Sensors**: the initial offset nextInt(scanRate) from one shared random, doTick when --timeToTick <= 0; NearestLivingEntitySensor (the
+  box inflated 16, section order, stable sort by distance), NearestVisibleLivingEntities with the lazily cached Sensor.isEntityTargetable,
+  the six target conditions of Sensor, PlayerSensor, HurtBySensor (the 40-tick last damage source), NearestItemSensor (32 x 16 x 32, line of
+  sight to the item's eyes), DummySensor, AdultSensor, IsInWaterSensor.
+- **Schedules**: Timeline, Keyframe, ScheduleBuilder's keyframes (1 for the activity, 0 for the others), getActivityAt (the last keyframe
+  before the first one wraps around), EMPTY, SIMPLE, VILLAGER_BABY, VILLAGER_DEFAULT.
+
+Approximations:
+
+- The randoms vanilla seeds from the clock: Sensor.RANDOM is one level-wide JRandom (`Ents::sensor_rng`, fixed seed), each ShufflingList's
+  own random is seeded from the entity seed sequence when its gate is made.
+- MemoryModuleType has the identity hash in vanilla (no defined order); memories are walked in registry order, which no outcome depends on.
+- Memories hold entities by id: an entity that has left the world is treated as dead (vanilla keeps the object with its last position), so
+  an EntityTracker to it has no position and a walk target to it counts as reached.
+- PATH holds a copy of the navigation's path; vanilla shares the object. MoveToTargetSink keeps the copy's progress in step and
+  InteractWithDoor reads the navigation's own path while it is the same.
+- InteractWithDoor: the doors to close in insertion order (vanilla's HashSet<GlobalPos> order follows the dimension key's identity hash);
+  a door is opened and closed by its use (redstone::use_block), without the sound and game event; mob_interactable_doors is "a door that is
+  not iron or copper".
+- NearestBedSensor draws its offset but finds no bed until the POI manager exists; NearestItemSensor's items are not in entity sections
+  (the item list's order before the sort); Mob.canFireProjectileWeapon is false for every brain mob so far (no ranged brain family yet).
+- No home restriction (GoalUtils.mobRestricted false, no draws); LivingEntity.remove's clearMemories is not called (a removed mob is gone).
+- GoToTargetLocation, GoToWantedItem and the family behaviours (VillagerGoalPackages ...) are for the units that need them.
+
+How a later unit adds to it: a behaviour is a struct implementing `behavior::Task` (a Behavior subclass: `extra`, `start`, `tick`, `stop`,
+`still`, optionally `timed_out`) wrapped by `Ctl::beh(entry conditions, min, max, task)`, or `behavior::Trigger` (a BehaviorBuilder
+OneShot: check `br.cond(&[...])` in the group's order, then the lambda) wrapped by `Ctl::shot`; gates with `Ctl::gate` / `Ctl::run_one`. A
+sensor implements `sensor::SensorImpl` (`name`, `requires`, `do_tick`, `scan_rate`). The family's file builds the brain as its Java
+makeBrain does (`Brain::new(srv, MEMORY_TYPES, SENSOR_TYPES)`, `set_schedule`, `set_core_activities`, `add_activity*`,
+`use_default_activity`), sets `after_tick` (what customServerAiStep does after the tick, e.g. the activity update) and `wants_item`, and
+stores it in `Mob::brain`. `Mem` (all 106 MemoryModuleTypes) and `Act` (all 26 activities) are complete; a new value shape goes into `MemVal`.
+Tests: `cargo test --release brain` in tools/sim (11 tests: memory expiry and forgetting, the duration draw, RUN_ONE / TRY_ALL, the
+ShufflingList order against a hand computation, schedules and activity switching, the tick order, sensor scan rate and offset, the nearest
+living entities, HurtBySensor, a brain pig walking to its walk target through MoveToTargetSink).
