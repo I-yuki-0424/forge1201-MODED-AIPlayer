@@ -1,6 +1,6 @@
-//! The iron golem without its village goals (unit 8c, docs/proposed/FABRIC-ENGINE-v1.md section 9 "8c. Iron golem"). Each function names
+//! The iron golem (units 8c and 8e, docs/proposed/FABRIC-ENGINE-v1.md section 9 "8c. Iron golem"). Each function names
 //! the vanilla 1.21.1 class:method it follows:
-//!   IronGolem:      createAttributes (mod.rs Kind tables), registerGoals (goals.rs, the four village goals as G::None placeholders), aiStep
+//!   IronGolem:      createAttributes (mod.rs Kind tables), registerGoals (goals.rs), offerFlower, aiStep
 //!                   (attackAnimationTick, offerFlowerTick, updatePersistentAnger), canSpawnSprintParticle, doHurtTarget (the 7.5 + nextInt(15)
 //!                   roll, entity event 4, the 0.4 launch), getCrackiness (Crackiness.GOLEM), mobInteract (an iron ingot heals 25), canAttackType,
 //!                   doPush (mod.rs push_entities), decreaseAirSupply, checkSpawnObstruction, isPlayerCreated (DATA_FLAGS_ID bit 0, track.rs).
@@ -13,6 +13,9 @@
 //!                   BlockInWorld (a cache of the states read).
 //!   SpawnUtil:      trySpawnMob with Strategy LEGACY_IRON_GOLEM and ON_TOP_OF_COLLIDER (EntityType.create with finalizeSpawn, checkSpawnRules,
 //!                   checkSpawnObstruction).
+//!   Village goals:  MoveBackToVillageGoal (BehaviorUtils.findSectionClosestToVillage, DefaultRandomPos.getPosTowards),
+//!                   GolemRandomStrollInVillageGoal (LandRandomPos.getPos / getPosTowards, PoiManager.getInRange, Villager.wantsToSpawnGolem),
+//!                   OfferFlowerGoal, DefendVillageTargetGoal (their RandomStrollGoal / TargetGoal halves in goals.rs).
 //! Left out: the snow golem's pattern (CarvedPumpkinBlock checks it first), leads and name tags in Mob.interact, the advancement trigger.
 use super::goals::{self, Cond};
 use super::track::Ev;
@@ -297,6 +300,116 @@ pub fn random_direction_within_radians(r: &mut JRandom, i: i32, j: i32, k: i32, 
     Some([m.floor() as i32, o, n.floor() as i32])
 }
 
+// ---- the village goals ----
+/// BehaviorUtils.findSectionClosestToVillage: of SectionPos.cube(sec, r) (x fastest, then y, then z) the sections nearer to a village than
+/// `sec`, the nearest (the first of equals); None where vanilla returns `sec` itself.
+fn section_closest_to_village(srv: &mut Server, sec: (i32, i32, i32), r: i32) -> Option<(i32, i32, i32)> {
+    let poi = &mut srv.s.rt.poi;
+    let j = poi.sections_to_village(sec);
+    let mut best: Option<(i32, (i32, i32, i32))> = None;
+    for z in sec.2 - r..=sec.2 + r { for y in sec.1 - r..=sec.1 + r { for x in sec.0 - r..=sec.0 + r {
+        let l = poi.sections_to_village((x, y, z));
+        if l < j && best.map_or(true, |b| l < b.0) { best = Some((l, (x, y, z))); }
+    } } }
+    best.map(|b| b.1)
+}
+/// MoveBackToVillageGoal.getPosition: DefaultRandomPos.getPosTowards(10, 7, atBottomCenterOf(the section's centre), PI / 2).
+pub fn move_back_position(srv: &mut Server, m: &mut Mob) -> Option<[f64; 3]> {
+    let c = m.cell();
+    let s = section_closest_to_village(srv, (c[0] >> 4, c[1] >> 4, c[2] >> 4), 2)?;
+    let to = [(s.0 * 16 + 8) as f64 + 0.5, (s.1 * 16 + 8) as f64, (s.2 * 16 + 8) as f64 + 0.5];
+    default_random_pos_towards(srv, m, 10, 7, to, std::f32::consts::FRAC_PI_2 as f64)
+}
+/// GolemRandomStrollInVillageGoal.getPosition: two floats of Level.random; under 0.3 (the second) anywhere, else a villager who wants a
+/// golem and a POI, in the order the first float picks (under 0.7 the villager first), then anywhere.
+pub fn village_stroll_position(srv: &mut Server, m: &mut Mob) -> Option<[f64; 3]> {
+    let f = srv.s.rt.random.next_float();
+    if srv.s.rt.random.next_float() < 0.3 { return goals::land_random_pos(srv, m, 10, 7); }
+    let p = if f < 0.7 {
+        towards_villager_who_wants_golem(srv, m).or_else(|| towards_poi(srv, m))
+    } else {
+        towards_poi(srv, m).or_else(|| towards_villager_who_wants_golem(srv, m))
+    };
+    p.or_else(|| goals::land_random_pos(srv, m, 10, 7))
+}
+/// GolemRandomStrollInVillageGoal.getPositionTowardsVillagerWhoWantsGolem: the villagers meeting the box inflated by 32 that want a golem,
+/// one by Level.random.nextInt, LandRandomPos.getPosTowards its position.
+fn towards_villager_who_wants_golem(srv: &mut Server, m: &mut Mob) -> Option<[f64; 3]> {
+    let b = m.bb();
+    let mut list = srv.villagers_in([b[0] - 32.0, b[1] - 32.0, b[2] - 32.0, b[3] + 32.0, b[4] + 32.0, b[5] + 32.0]);
+    list.retain(|&v| srv.villager_wants_golem(v));
+    if list.is_empty() { return None; }
+    let i = srv.s.rt.random.next_int_b(list.len() as i32) as usize;
+    let to = srv.liv(*list.get(i)?)?.pos;
+    land_random_pos_towards(srv, m, 10, 7, to)
+}
+/// GolemRandomStrollInVillageGoal.getPositionTowardsPoi: getRandomVillageSection (of SectionPos.cube(the golem's, 2) those at distance 0,
+/// one by Level.random.nextInt), getRandomPoiWithinSection (the occupied POIs within 8 of its centre, one by nextInt),
+/// LandRandomPos.getPosTowards its bottom centre.
+fn towards_poi(srv: &mut Server, m: &mut Mob) -> Option<[f64; 3]> {
+    let c = m.cell();
+    let (sx, sy, sz) = (c[0] >> 4, c[1] >> 4, c[2] >> 4);
+    let mut secs = vec![];
+    for z in sz - 2..=sz + 2 { for y in sy - 2..=sy + 2 { for x in sx - 2..=sx + 2 {
+        if srv.s.rt.poi.sections_to_village((x, y, z)) == 0 { secs.push((x, y, z)); }
+    } } }
+    if secs.is_empty() { return None; }
+    let i = srv.s.rt.random.next_int_b(secs.len() as i32) as usize;
+    let s = *secs.get(i)?;
+    let list: Vec<P> = srv.s.rt.poi.get_in_range(&|_| true, [s.0 * 16 + 8, s.1 * 16 + 8, s.2 * 16 + 8], 8, crate::poi::Occupancy::IsOccupied).map(|r| r.pos()).collect();
+    if list.is_empty() { return None; }
+    let k = srv.s.rt.random.next_int_b(list.len() as i32) as usize;
+    let q = *list.get(k)?;
+    land_random_pos_towards(srv, m, 10, 7, [q[0] as f64 + 0.5, q[1] as f64, q[2] as f64 + 0.5])
+}
+/// LandRandomPos.getPosTowards (no restriction): ten tries of generateRandomDirectionWithinRadians (spread PI / 2) toward the target,
+/// generateRandomPosTowardDirection (the limits, a stable destination), movePosUpOutOfSolid; the best walk target value.
+pub fn land_random_pos_towards(srv: &mut Server, m: &mut Mob, i: i32, j: i32, to: [f64; 3]) -> Option<[f64; 3]> {
+    let v = [to[0] - m.pos[0], to[1] - m.pos[1], to[2] - m.pos[2]];
+    goals::pick(srv, m, &mut |srv: &mut Server, m: &mut Mob| {
+        let dir = random_direction_within_radians(&mut m.rng, i, j, 0, v[0], v[2], std::f32::consts::FRAC_PI_2 as f64)?;
+        let p = goals::toward(m, dir);
+        if goals::outside(p) || !goals::stable(srv, p) { return None; }
+        goals::move_up_out_of_solid(srv, m, p)
+    })
+}
+/// OfferFlowerGoal.canUse's search: Level.getNearestEntity(Villager.class, forNonCombat().range(6), golem, its position, its box inflated
+/// by 6, 2, 6): the nearest that passes, the first of equals.
+pub fn flower_villager(srv: &mut Server, m: &mut Mob) -> Option<i32> {
+    let b = m.bb();
+    let cond = Cond::non_combat(6.0);
+    let mut best: Option<(f64, i32)> = None;
+    for id in srv.villagers_in([b[0] - 6.0, b[1] - 2.0, b[2] - 6.0, b[3] + 6.0, b[4] + 2.0, b[5] + 6.0]) {
+        let Some(l) = srv.liv(id) else { continue };
+        if !srv.cond_test(m, &cond, &l) { continue; }
+        let d = dist2(l.pos, m.pos);
+        if best.map_or(true, |b| d < b.0) { best = Some((d, id)); }
+    }
+    best.map(|b| b.1)
+}
+/// IronGolem.offerFlower: offerFlowerTick 400 and entity event 11, or 0 and event 34.
+pub fn offer_flower(srv: &mut Server, m: &mut Mob, on: bool) {
+    m.own.offer_flower = if on { 400 } else { 0 };
+    srv.ents.ev.push(Ev::Status(m.id, if on { 11 } else { 34 }));
+}
+/// DefendVillageTargetGoal.canUse's search: the villagers and players (their position inside) of the box inflated by 10, 8, 10 that pass
+/// forCombat().range(64); the last player in the villagers x players loops whom a villager holds at -100 or less. None: no new one.
+pub fn defend_village_scan(srv: &mut Server, m: &mut Mob) -> Option<i32> {
+    let b = m.bb();
+    let a = [b[0] - 10.0, b[1] - 8.0, b[2] - 10.0, b[3] + 10.0, b[4] + 8.0, b[5] + 10.0];
+    let cond = Cond::combat(64.0);
+    let mut villagers = srv.villagers_in(a);
+    villagers.retain(|&id| srv.liv(id).map_or(false, |l| srv.cond_test(m, &cond, &l)));
+    let mut players = vec![];
+    for pi in 0..srv.players.len() {
+        let l = srv.player_liv(pi);
+        if (0..3).all(|k| l.pos[k] >= a[k] && l.pos[k] < a[k + 3]) && srv.cond_test(m, &cond, &l) { players.push(l.id); }
+    }
+    let mut found = None;
+    for &v in &villagers { for &p in &players { if srv.villager_reputation(v, p) <= -100 { found = Some(p); } } }
+    found
+}
+
 // ---- BlockPattern ----
 /// A BlockInWorld predicate: the state read at the cell (None: the chunk is not loaded, BlockInWorld.getState's null).
 pub type Pred = fn(&Sim, Option<u16>) -> bool;
@@ -417,10 +530,12 @@ mod tests {
         let mut m = m;
         s.cause_fall_damage(&mut m, 20.0, 1.0);
         assert_eq!(m.hp, 100.0);
-        // the goal lists in IronGolem.registerGoals' order with the village placeholders
+        // the goal lists in IronGolem.registerGoals' order
         let pr: Vec<i32> = m.goals.list.iter().map(|w| w.prio).collect();
         assert_eq!(pr, vec![1, 2, 2, 4, 5, 7, 8]);
-        assert!(matches!(m.goals.list[1].g, goals::G::MoveTowards { .. }) && matches!(m.goals.list[2].g, goals::G::None));
+        assert!(matches!(m.goals.list[1].g, goals::G::MoveTowards { .. }) && matches!(m.goals.list[2].g, goals::G::MoveBack { .. }));
+        assert!(matches!(m.goals.list[3].g, goals::G::VillageStroll { .. }) && matches!(m.goals.list[4].g, goals::G::OfferFlower { .. }));
+        assert!(matches!(m.targets.list[0].g, goals::G::DefendVillage { .. }));
         let tp: Vec<i32> = m.targets.list.iter().map(|w| w.prio).collect();
         assert_eq!(tp, vec![1, 2, 3, 3, 4]);
         assert!(matches!(m.targets.list[2].g, goals::G::Nearest { want: goals::Want::AngryPlayer, interval: 5, .. }));
@@ -685,5 +800,207 @@ mod tests {
             assert_eq!(r.state(), c.state());
         }
         assert!(inside > 0 && outside > 0);
+    }
+
+    /// A bed with its only ticket taken: an occupied POI, so its section is a village centre.
+    fn village_bed(s: &mut Server, head: P) {
+        for (q, part) in [(head, "head"), ([head[0], head[1], head[2] + 1], "foot")] {
+            let pr: Vec<(String, String)> = [("facing", "north"), ("part", part), ("occupied", "false")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let st = s.d.state_of("red_bed", &pr).expect("bed");
+            s.s.set(q[0], q[1], q[2], st);
+        }
+        if !s.s.rt.poi.exists(head, &|_| true) { s.s.rt.poi.add(head, crate::poi::PoiType::Home); }
+        assert_eq!(s.s.rt.poi.take(&|_| true, |_, p| p == head, head, 1), Some(head));
+    }
+    /// The first seed whose first draw passes `f`.
+    fn seed_where(f: impl Fn(&mut JRandom) -> bool) -> i64 { (0..2_000_000).find(|&n| f(&mut JRandom::new(n))).expect("a seed") }
+    /// A villager that slept just now and saw no golem: Villager.wantsToSpawnGolem.
+    fn willing(s: &mut Server, id: i32) {
+        use crate::serve::mob::brain::{Mem, MemVal};
+        let now = s.game_time();
+        s.ents.get_mut(id).and_then(|m| m.brain.as_mut()).expect("brain").put(Mem::LastSlept, MemVal::Long(now));
+    }
+
+    /// MoveBackToVillageGoal: in a village no draw; outside, nextInt(5) from the golem, then DefaultRandomPos.getPosTowards(10, 7) the
+    /// bottom centre of the nearest section by sectionsToVillage within 2; with no village anywhere nothing after the draw.
+    #[test]
+    fn golem_moves_back_to_a_village_when_outside_it() {
+        let mut s = flat(5);
+        let mut m = golem(&mut s, [-23.5, 64.0, 0.5]);
+        let new = || goals::G::MoveBack { speed: 0.6, want: [0.0; 3] };
+        let seed = seed_where(|r| r.next_int_b(5) == 0);
+        m.rng = JRandom::new(seed);
+        assert!(!goals::goal_can_use(&mut s, &mut m, &mut new()), "no village: no section is nearer");
+        let mut r = JRandom::new(seed); r.next_int_b(5);
+        assert_eq!(m.rng.state(), r.state());
+        village_bed(&mut s, [8, 64, 8]);   // section (0, 4, 0); the golem's is (-2, 4, 0)
+        assert_eq!(s.s.rt.poi.sections_to_village((-2, 4, 0)), 2);
+        let mut found = false;
+        for seed in 0..400 {
+            let mut c = m.clone();
+            c.rng = JRandom::new(seed);
+            if c.rng.next_int_b(5) != 0 { continue; }
+            let want = default_random_pos_towards(&mut s, &mut c, 10, 7, [8.5, 72.0, 8.5], std::f32::consts::FRAC_PI_2 as f64);
+            let mut g = new();
+            m.rng = JRandom::new(seed);
+            assert_eq!(goals::goal_can_use(&mut s, &mut m, &mut g), want.is_some());
+            assert_eq!(m.rng.state(), c.rng.state());
+            if let (goals::G::MoveBack { want: w, .. }, Some(p)) = (&g, want) {
+                assert_eq!(*w, p);
+                assert!(p[1] == 64.0 && (p[0] - m.pos[0]) * 32.0 + (p[2] - m.pos[2]) * 8.0 > -40.0, "{:?} is toward the village", p);
+                found = true;
+                break;
+            }
+        }
+        assert!(found);
+        m.pos = [8.5, 64.0, 2.5];
+        let st = m.rng.state();
+        assert!(!goals::goal_can_use(&mut s, &mut m, &mut new()));
+        assert_eq!(m.rng.state(), st);
+    }
+
+    /// GolemRandomStrollInVillageGoal.getPosition: Level.random's two floats pick anywhere (second < 0.3), the willing villager first
+    /// (first < 0.7: one nextInt over the willing) or the POI first (nextInt over the village sections, nextInt over its occupied POIs);
+    /// each falls back to the other.
+    #[test]
+    fn golem_strolls_toward_a_villager_a_poi_or_anywhere() {
+        let mut s = flat(5);
+        let v = spawn::summon(&mut s, Kind::Villager, [12.5, 64.0, 0.5]);
+        willing(&mut s, v);
+        village_bed(&mut s, [-15, 70, 8]);   // within 8 of its section's centre (-8, 72, 8), as getRandomPoiWithinSection asks
+        let m0 = { let mut m = golem(&mut s, [0.5, 64.0, 0.5]); m.rng = JRandom::new(4); m };
+        let level = |f: fn(f32, f32) -> bool| seed_where(move |r| { let a = r.next_float(); let b = r.next_float(); f(a, b) });
+        let anywhere = level(|_, b| b < 0.3);
+        let villager = level(|a, b| a < 0.7 && b >= 0.3);
+        let poi = level(|a, b| a >= 0.7 && b >= 0.3);
+        // (level seed, the expected position from the golem's draws, the level draws after the two floats)
+        let run = |s: &mut Server, seed: i64| { s.s.rt.random = JRandom::new(seed); let mut m = m0.clone(); let p = village_stroll_position(s, &mut m); (p, m.rng.state(), s.s.rt.random.state()) };
+        let after = |seed: i64, ints: &[i32]| { let mut r = JRandom::new(seed); r.next_float(); r.next_float(); for &n in ints { r.next_int_b(n); } r.state() };
+        let want_any = { let mut m = m0.clone(); (goals::land_random_pos(&mut s, &mut m, 10, 7), m.rng.state()) };
+        let want_vil = { let mut m = m0.clone(); (land_random_pos_towards(&mut s, &mut m, 10, 7, [12.5, 64.0, 0.5]), m.rng.state()) };
+        let want_poi = { let mut m = m0.clone(); (land_random_pos_towards(&mut s, &mut m, 10, 7, [-14.5, 70.0, 8.5]), m.rng.state()) };
+        // each within a quarter turn of its target (flooring aside)
+        let toward = |p: Option<[f64; 3]>, x: f64, z: f64| p.map_or(false, |p| (p[0] - 0.5) * x + (p[2] - 0.5) * z > -2.0 * (x * x + z * z).sqrt());
+        assert!(toward(want_vil.0, 12.0, 0.0) && toward(want_poi.0, -15.0, 8.0) && want_vil.0 != want_poi.0, "{:?} {:?}", want_vil.0, want_poi.0);
+        let sections = { let mut n = 0; for z in -2..=2 { for y in 2..=6 { for x in -2..=2 { if s.s.rt.poi.sections_to_village((x, y, z)) == 0 { n += 1; } } } } n };
+        assert_eq!(sections, 1);
+        assert_eq!(run(&mut s, anywhere), (want_any.0, want_any.1, after(anywhere, &[])));
+        assert_eq!(run(&mut s, villager), (want_vil.0, want_vil.1, after(villager, &[1])));
+        assert_eq!(run(&mut s, poi), (want_poi.0, want_poi.1, after(poi, &[1, 1])));
+        // nobody wants a golem: the villager branch falls back to the POI
+        if let Some(b) = s.ents.get_mut(v).and_then(|m| m.brain.as_mut()) { b.erase(crate::serve::mob::brain::Mem::LastSlept); }
+        assert_eq!(run(&mut s, villager), (want_poi.0, want_poi.1, after(villager, &[1, 1])));
+        // the POI free again (no village): the POI branch falls back to the villager, then anywhere
+        s.s.rt.poi.release([-15, 70, 8]);
+        willing(&mut s, v);
+        assert_eq!(run(&mut s, poi), (want_vil.0, want_vil.1, after(poi, &[1])));
+        if let Some(b) = s.ents.get_mut(v).and_then(|m| m.brain.as_mut()) { b.erase(crate::serve::mob::brain::Mem::LastSlept); }
+        assert_eq!(run(&mut s, poi), (want_any.0, want_any.1, after(poi, &[])));
+        // the goal's own gate: nextInt(reducedTickDelay(240) = 120) from the golem
+        let mut m = m0.clone();
+        let no = seed_where(|r| r.next_int_b(120) != 0);
+        m.rng = JRandom::new(no);
+        let st = s.s.rt.random.state();
+        assert!(!goals::goal_can_use(&mut s, &mut m, &mut goals::G::VillageStroll { speed: 0.6, want: [0.0; 3] }));
+        assert_eq!(s.s.rt.random.state(), st);
+    }
+
+    /// OfferFlowerGoal: by day, 1 in 8000 from the golem, a villager within 6; offerFlowerTick 400 and entity event 11, 400 game ticks
+    /// (adjustedTickDelay 200, ticked every other tick), then event 34; at night no draw, a villager 7 away is none.
+    #[test]
+    fn golem_offers_a_flower_to_a_nearby_villager() {
+        let mut s = flat(3);
+        let v = spawn::summon(&mut s, Kind::Villager, [3.5, 64.0, 0.5]);
+        let mut m = golem(&mut s, [0.5, 64.0, 0.5]);
+        let seed = seed_where(|r| r.next_int_b(8000) == 0);
+        let new = || goals::G::OfferFlower { villager: None, at: [0.0; 3], tick: 0 };
+        s.day = 18000;
+        m.rng = JRandom::new(seed);
+        assert!(!goals::goal_can_use(&mut s, &mut m, &mut new()));
+        assert_eq!(m.rng.state(), JRandom::new(seed).state());
+        s.day = 6000;
+        let mut g = new();
+        assert!(goals::goal_can_use(&mut s, &mut m, &mut g));
+        assert!(matches!(g, goals::G::OfferFlower { villager: Some(id), .. } if id == v));
+        s.ents.ev.clear();
+        goals::goal_start(&mut s, &mut m, &mut g);
+        assert_eq!(m.own.offer_flower, 400);
+        assert!(s.ents.ev.iter().any(|e| matches!(*e, Ev::Status(id, 11) if id == m.id)));
+        // GoalSelector as Mob.serverAiStep drives it, the goal alone
+        m.goals = goals::Sel::default();
+        m.goals.add(5, new());
+        m.rng = JRandom::new(seed);
+        s.ents.ev.clear();
+        let mut stopped = None;
+        for t in 0..500 {
+            if t % 2 != 0 { goals::tick_running(&mut s, &mut m, false, false); } else { goals::select(&mut s, &mut m, false); }
+            if t == 0 { assert!(m.goals.list[0].running); }
+            if s.ents.ev.iter().any(|e| matches!(*e, Ev::Status(_, 34))) { stopped = Some(t); break; }
+        }
+        assert_eq!(stopped, Some(400));
+        assert_eq!(m.own.offer_flower, 0);
+        if let Some(o) = s.ents.get_mut(v) { o.pos = [7.8, 64.0, 0.5]; }
+        m.rng = JRandom::new(seed);
+        m.seen.clear();
+        assert!(!goals::goal_can_use(&mut s, &mut m, &mut new()));
+    }
+
+    /// Event 11 reaches the clients that track the golem as entity_status (the path of event 4).
+    #[test]
+    fn golem_flower_event_is_sent_to_watchers() {
+        let mut s = flat(3);
+        let g = golem(&mut s, [2.5, 64.0, 0.5]);
+        let id = s.add_mob(g);
+        q(&mut s, r#"{"op":"tick"}"#);
+        s.ents.ev.push(Ev::Status(id, 11));
+        let a = q(&mut s, r#"{"op":"tick"}"#);
+        assert!(a.get("out").arr().iter().any(|p| p.at(1).s() == "entity_status" && p.at(2).get("entityId").i() == id as i64 && p.at(2).get("entityStatus").i() == 11));
+    }
+
+    /// DefendVillageTargetGoal: a player near whom a villager holds at -99 is left alone, at -100 targeted; never by a player-made golem
+    /// or a creative player; potentialTarget is kept afterwards (also past the player's death, as the dead object).
+    #[test]
+    fn golem_defends_the_village_against_a_hated_player_only() {
+        use super::super::villager::gossip::GossipType;
+        let mut s = flat(3);
+        s.difficulty = 2;
+        s.players[0].pos = [0.5, 64.0, 6.5];
+        let pe = s.players[0].eid;
+        let v = spawn::summon(&mut s, Kind::Villager, [3.5, 64.0, 0.5]);
+        let u = super::super::villager::uuid_of(&s, pe);
+        let gossip = |s: &mut Server, t: GossipType, n: i32| { let x = s.ents.get_mut(v).and_then(|m| m.vil.as_mut()).expect("villager"); x.gossips = Default::default(); x.gossips.add(u, t, n); };
+        let mut m = golem(&mut s, [0.5, 64.0, 0.5]);
+        let new = || goals::G::DefendVillage { t: goals::Tgt { must_reach: true, unseen_memory: 60, ..Default::default() }, potential: None, gone: false };
+        gossip(&mut s, GossipType::MinorNegative, 99);
+        assert_eq!(s.villager_reputation(v, pe), -99);
+        assert!(!goals::goal_can_use(&mut s, &mut m, &mut new()));
+        gossip(&mut s, GossipType::MajorNegative, 20);
+        assert_eq!(s.villager_reputation(v, pe), -100);
+        s.players[0].gm = 1;
+        assert!(!goals::goal_can_use(&mut s, &mut m, &mut new()));
+        s.players[0].gm = 0;
+        m.own.player_created = true;
+        assert!(!goals::goal_can_use(&mut s, &mut m, &mut new()));
+        m.own.player_created = false;
+        s.players[0].pos = [0.5, 64.0, 11.5];   // outside the box (z < 0.5 + 0.7 + 10)
+        assert!(!goals::goal_can_use(&mut s, &mut m, &mut new()));
+        s.players[0].pos = [0.5, 64.0, 6.5];
+        let mut g = new();
+        let st = m.rng.state();
+        assert!(goals::goal_can_use(&mut s, &mut m, &mut g));
+        assert_eq!(m.rng.state(), st, "no draws");
+        goals::goal_start(&mut s, &mut m, &mut g);
+        assert_eq!(m.target, Some(pe));
+        assert!(goals::goal_continue(&mut s, &mut m, &mut g));
+        gossip(&mut s, GossipType::MinorNegative, 2);
+        assert!(goals::goal_can_use(&mut s, &mut m, &mut g), "potentialTarget stays");
+        s.players[0].dead = true;
+        assert!(!goals::goal_continue(&mut s, &mut m, &mut g));
+        goals::goal_stop(&mut s, &mut m, &mut g);
+        assert_eq!(m.target, None);
+        s.players[0].dead = false;
+        assert!(goals::goal_can_use(&mut s, &mut m, &mut g));
+        goals::goal_start(&mut s, &mut m, &mut g);
+        assert_eq!(m.target, None, "the respawned player is not the one remembered");
     }
 }

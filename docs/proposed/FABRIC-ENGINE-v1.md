@@ -521,7 +521,7 @@ living entities, HurtBySensor, a brain pig walking to its walk target through Mo
 
 ### 8c. Iron golem (unit 8c, 2026-12-04)
 
-The iron golem without its village goals: `Kind::IronGolem` (MISC, `minecraft:iron_golem`) through the mob module, the golem's own code in
+The iron golem (its village goals: unit 8e, below): `Kind::IronGolem` (MISC, `minecraft:iron_golem`) through the mob module, the golem's own code in
 `tools/sim/src/serve/mob/golem.rs`, its goals in `goals.rs`, its entity data in `track.rs`. Every function names the vanilla method.
 
 Now as vanilla:
@@ -557,9 +557,6 @@ Now as vanilla:
 
 Approximated or missing:
 
-- The village goals are placeholders (`G::None` at their priorities, in order): MoveBackToVillageGoal(0.6, false) at 2,
-  GolemRandomStrollInVillageGoal(0.6) at 4, OfferFlowerGoal at 5, DefendVillageTargetGoal at target priority 1; the village unit fills them
-  (and villagers summoning golems through `try_spawn_mob`).
 - The snow golem's pattern (checked first by trySpawnGolem) is not modelled; the golem joins the level after the pumpkin's block step, so
   updatePatternBlocks' neighbour updates run before addFreshEntity rather than after it; the advancement trigger is left out.
 - Leads, name tags and spawn eggs in Mob.interact, the player's swing after a consumed interaction, and the iron ingot's own
@@ -573,6 +570,17 @@ crackiness thresholds, iron-ingot repair (survival, full health, creative, out o
 broken ones, summoning by placing the pumpkin last (and a jack o'lantern), targeting a zombie but not a creeper (and a zombie targeting the
 golem), the anger timer range and forgiveness, SpawnUtil LEGACY_IRON_GOLEM and ON_TOP_OF_COLLIDER over a flat floor, and
 generateRandomDirectionWithinRadians' draws.
+
+**Village goals (unit 8e)**, in the places registerGoals gives them (villagers summon golems through `try_spawn_mob`, 8d):
+MoveBackToVillageGoal(0.6) at 2 (outside a village, nextInt(5), DefaultRandomPos.getPosTowards the centre of the section within 2 that
+sectionsToVillage puts nearest); GolemRandomStrollInVillageGoal(0.6) at 4 (nextInt(120); Level.random's two floats choose anywhere, a
+villager that wants a golem or an occupied POI of a village section, with LandRandomPos.getPos / getPosTowards); OfferFlowerGoal at 5 (day,
+1 in 8000, the nearest villager within 6; offerFlowerTick 400, events 11 and 34, 400 game ticks); DefendVillageTargetGoal at target 1
+(players that a villager within 10 / 8 / 10 holds at -100 or less). As in vanilla, DefendVillageTargetGoal never clears potentialTarget: the
+golem takes that player again at any distance, and the goal keeps the lower target goals out. Approximated: the remembered player is an
+entity id marked `gone` once the goal sees it dead or absent (a death and respawn between two selections goes unseen), and the dead
+object is then no target at all (vanilla's golem still holds it for the tick, so MoveTowardsTargetGoal could walk to the corpse).
+Tests: moving back, the three stroll branches and their fallbacks, the flower offer and its event packet, defending at -100 but not -99.
 
 ### 8d. Villager (unit 8d, 2026-12-04)
 

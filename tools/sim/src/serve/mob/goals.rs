@@ -3,7 +3,8 @@
 //! TargetingConditions, HurtByTargetGoal with alertOthers, LookAtPlayerGoal, RandomLookAroundGoal, RandomStrollGoal and
 //! WaterAvoidingRandomStrollGoal with DefaultRandomPos / LandRandomPos / RandomPos, PanicGoal, TemptGoal, FollowParentGoal, EatBlockGoal,
 //! LeapAtTargetGoal, SwellGoal, RangedBowAttackGoal, RestrictSunGoal, FleeSunGoal, MoveThroughVillageGoal (no villages: never),
-//! RemoveBlockGoal for turtle eggs), LookControl, MoveControl, JumpControl, and the navigation (PathNavigation, GroundPathNavigation,
+//! RemoveBlockGoal for turtle eggs, the iron golem's MoveBackToVillageGoal, GolemRandomStrollInVillageGoal, OfferFlowerGoal and
+//! DefendVillageTargetGoal), LookControl, MoveControl, JumpControl, and the navigation (PathNavigation, GroundPathNavigation,
 //! WallClimberNavigation).
 use super::blocks::Pt;
 use super::path::{find_path, path_type_static, Path};
@@ -54,6 +55,12 @@ pub enum G {
     MoveTowards { speed: f64, within: f32, target: Option<i32>, want: [f64; 3] },
     /// ResetUniversalAngerTargetGoal (alertOthersOfSameType false: the golem's) with lastHurtByPlayerTimestamp.
     ResetAnger { ts: i32 },
+    /// MoveBackToVillageGoal and GolemRandomStrollInVillageGoal (RandomStrollGoals: speed, the wanted position; mob/golem.rs).
+    MoveBack { speed: f64, want: [f64; 3] }, VillageStroll { speed: f64, want: [f64; 3] },
+    /// OfferFlowerGoal: the villager, where it was last seen (its eyes), the ticks left.
+    OfferFlower { villager: Option<i32>, at: [f64; 3], tick: i32 },
+    /// DefendVillageTargetGoal: potentialTarget (never cleared); `gone`: that player object died or left (vanilla keeps the dead object).
+    DefendVillage { t: Tgt, potential: Option<i32>, gone: bool },
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -67,7 +74,8 @@ impl Sel {
 fn flags_of(g: &G) -> u8 {
     match g {
         G::Float => JUMP, G::Melee { .. } | G::Bow { .. } | G::Tempt { .. } => MOVE | LOOK, G::LookAt { .. } => LOOK, G::RandomLook { .. } => MOVE | LOOK,
-        G::Stroll { .. } | G::Swell { .. } | G::FleeSun { .. } | G::Panic { .. } | G::Village | G::Breed | G::FollowParent { .. } | G::MoveTowards { .. } => MOVE,
+        G::Stroll { .. } | G::Swell { .. } | G::FleeSun { .. } | G::Panic { .. } | G::Village | G::Breed | G::FollowParent { .. } | G::MoveTowards { .. } | G::MoveBack { .. } | G::VillageStroll { .. } => MOVE,
+        G::OfferFlower { .. } => MOVE | LOOK, G::DefendVillage { .. } => TARGET,
         G::TurtleEgg { .. } => MOVE | JUMP, G::EatBlock { .. } => MOVE | LOOK | JUMP, G::Leap { .. } => JUMP | MOVE,
         G::HurtBy { .. } | G::Nearest { .. } => TARGET, G::RestrictSun | G::None | G::ResetAnger { .. } => 0,
     }
@@ -126,17 +134,16 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         Kind::Cow => { g.add(0, G::Float); g.add(1, G::Panic { speed: 2.0, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.25, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.25, parent: None, recalc: 0 }); g.add(5, stroll(1.0)); g.add(6, look(6.0)); g.add(7, rl()); }
         Kind::Pig => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(3, G::Breed); g.add(4, tempt(1.2, STICK)); g.add(4, tempt(1.2, PIG_FOOD)); g.add(5, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
         Kind::Chicken => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.4, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.0, CHICKEN_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, stroll(1.0)); g.add(6, look(6.0)); g.add(7, rl()); m.malus[Pt::Water as usize] = Some(0.0); }
-        // IronGolem.registerGoals. The four village goals are placeholders (G::None, never used) at their priorities and in their order, for
-        // the village unit to fill: MoveBackToVillageGoal(0.6, false) at 2, GolemRandomStrollInVillageGoal(0.6) at 4, OfferFlowerGoal at 5,
-        // DefendVillageTargetGoal at target 1.
+        // IronGolem.registerGoals
         Kind::IronGolem => {
             g.add(1, melee(1.0, true, false, false, false));
             g.add(2, G::MoveTowards { speed: 0.9, within: 32.0, target: None, want: [0.0; 3] });
-            g.add(2, G::None);   // placeholder: MoveBackToVillageGoal(this, 0.6, false)
-            g.add(4, G::None);   // placeholder: GolemRandomStrollInVillageGoal(this, 0.6)
-            g.add(5, G::None);   // placeholder: OfferFlowerGoal(this)
+            g.add(2, G::MoveBack { speed: 0.6, want: [0.0; 3] });
+            g.add(4, G::VillageStroll { speed: 0.6, want: [0.0; 3] });
+            g.add(5, G::OfferFlower { villager: None, at: [0.0; 3], tick: 0 });
             g.add(7, look(6.0)); g.add(8, rl());
-            t.add(1, G::None);   // placeholder: DefendVillageTargetGoal(this)
+            // DefendVillageTargetGoal: TargetGoal(golem, mustSee false, mustReach true)
+            t.add(1, G::DefendVillage { t: Tgt { must_reach: true, ..tg(false) }, potential: None, gone: false });
             t.add(2, hurt(false));
             t.add(3, G::Nearest { t: tg(true), want: Want::AngryPlayer, interval: reduced(10), cond: Cond::combat(fol), target: None, spider: false });
             t.add(3, G::Nearest { t: tg(false), want: Want::Enemy, interval: reduced(5), cond: Cond::combat(fol), target: None, spider: false });
@@ -227,7 +234,7 @@ fn can_continue(srv: &mut Server, m: &mut Mob, tg: bool, i: usize) -> bool { let
 
 fn dist2(a: [f64; 3], b: [f64; 3]) -> f64 { (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2) }
 
-fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
+pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
     match g {
         G::None => false,
         G::Float => m.in_water && m.fh_water > m.fluid_jump_threshold() || m.in_lava(),
@@ -339,6 +346,33 @@ fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::ResetAnger { ts } => {
             srv.rule("universalAnger") && m.hurt_by.and_then(|h| srv.liv(h)).map_or(false, |l| l.player.is_some()) && m.hurt_by_ts > *ts
         }
+        // MoveBackToVillageGoal.canUse: not in a village, then RandomStrollGoal.canUse (interval 10, no noActionTime check)
+        G::MoveBack { want, .. } => {
+            let c = m.cell();
+            if srv.s.rt.poi.is_village(c) || m.rng.next_int_b(reduced(10)) != 0 { return false; }
+            match super::golem::move_back_position(srv, m) { Some(p) => { *want = p; true } None => false }
+        }
+        // GolemRandomStrollInVillageGoal: RandomStrollGoal.canUse (interval 240, no noActionTime check)
+        G::VillageStroll { want, .. } => {
+            if m.rng.next_int_b(reduced(240)) != 0 { return false; }
+            match super::golem::village_stroll_position(srv, m) { Some(p) => { *want = p; true } None => false }
+        }
+        // OfferFlowerGoal.canUse
+        G::OfferFlower { villager, at, .. } => {
+            if !srv.is_day() || m.rng.next_int_b(8000) != 0 { return false; }
+            *villager = super::golem::flower_villager(srv, m);
+            if let Some(l) = villager.and_then(|v| srv.liv(v)) { *at = [l.pos[0], l.eye_y(), l.pos[2]]; }
+            villager.is_some()
+        }
+        // DefendVillageTargetGoal.canUse
+        G::DefendVillage { potential, gone, .. } => {
+            note_gone(srv, *potential, gone);
+            if let Some(p) = super::golem::defend_village_scan(srv, m) { *potential = Some(p); *gone = false; }
+            match *potential {
+                None => false,
+                Some(p) => *gone || srv.liv(p).map_or(true, |l| !l.spectator && !l.creative),
+            }
+        }
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
             let c = m.cell();
@@ -346,7 +380,7 @@ fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         }
     }
 }
-fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
+pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
     match g {
         G::Melee { unseen, spider, .. } => {
             if *spider { let f = srv.light_magic(m); if f >= 0.5 && m.rng.next_int_b(100) == 0 { m.target = None; return false; } }
@@ -361,7 +395,9 @@ fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             !(dist2(m.pos, l.pos) > (*dist * *dist) as f64) && *time > 0
         }
         G::RandomLook { time, .. } => *time >= 0,
-        G::Stroll { .. } | G::FleeSun { .. } | G::Panic { .. } => !m.nav.is_done(),
+        G::Stroll { .. } | G::FleeSun { .. } | G::Panic { .. } | G::MoveBack { .. } | G::VillageStroll { .. } => !m.nav.is_done(),
+        G::OfferFlower { tick, .. } => *tick > 0,
+        G::DefendVillage { t, potential, gone } => { note_gone(srv, *potential, gone); target_continue(srv, m, t) }
         G::HurtBy { t, .. } | G::Nearest { t, .. } => target_continue(srv, m, t),
         G::FollowParent { parent, .. } => {
             if m.own.age >= 0 { return false; }
@@ -380,7 +416,7 @@ fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         _ => goal_can_use(srv, m, g),
     }
 }
-fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
+pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
     match g {
         G::Melee { speed, path, recalc, attack, raise, skeleton, .. } => {
             let p = path.take();
@@ -391,7 +427,11 @@ fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         }
         G::LookAt { time, .. } => *time = reduced(40 + m.rng.next_int_b(40)),
         G::RandomLook { rx, rz, time } => { let d = std::f64::consts::TAU * m.rng.next_double(); *rx = d.cos(); *rz = d.sin(); *time = 20 + m.rng.next_int_b(20); }
-        G::Stroll { want, speed, .. } => { let w = *want; srv.move_to_pos(m, w, *speed); }
+        G::Stroll { want, speed, .. } | G::MoveBack { want, speed } | G::VillageStroll { want, speed } => { let w = *want; srv.move_to_pos(m, w, *speed); }
+        // OfferFlowerGoal.start: adjustedTickDelay(400) of a goal that does not tick every tick
+        G::OfferFlower { tick, .. } => { *tick = reduced(400); super::golem::offer_flower(srv, m, true); }
+        // DefendVillageTargetGoal.start (a dead player object as the target is no target here)
+        G::DefendVillage { t, potential, gone } => { m.target = if *gone { None } else { *potential }; t.reach_cache = 0; t.reach_cache_time = 0; t.unseen = 0; }
         G::HurtBy { t, ts, alert } => {
             m.target = m.hurt_by; t.target_mob = m.target; *ts = m.hurt_by_ts; t.unseen_memory = 300;
             if *alert { alert_others(srv, m); }
@@ -420,7 +460,7 @@ fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         _ => {}
     }
 }
-fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
+pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
     match g {
         G::Melee { zombie, skeleton, .. } => {
             if let Some(t) = m.target.and_then(|t| srv.liv(t)) { if t.spectator || t.creative { m.target = None; } }
@@ -429,8 +469,9 @@ fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
             if *zombie || *skeleton { set_aggressive(m, false); }
         }
         G::LookAt { at, .. } => *at = None,
-        G::Stroll { .. } => m.nav.stop(),
-        G::HurtBy { t, .. } | G::Nearest { t, .. } => { m.target = None; t.target_mob = None; }
+        G::Stroll { .. } | G::MoveBack { .. } | G::VillageStroll { .. } => m.nav.stop(),
+        G::HurtBy { t, .. } | G::Nearest { t, .. } | G::DefendVillage { t, .. } => { m.target = None; t.target_mob = None; }
+        G::OfferFlower { villager, .. } => { super::golem::offer_flower(srv, m, false); *villager = None; }
         G::Swell { target } => *target = None,
         G::RestrictSun => m.nav.avoid_sun = false,
         G::Bow { see, attack, .. } => { set_aggressive(m, false); *see = 0; *attack = -1; if m.using.is_some() { m.using = None; m.using_ticks = 0; m.dirty.living_flags = true; } }
@@ -440,8 +481,14 @@ fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         _ => {}
     }
 }
-fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
+pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
     match g {
+        // OfferFlowerGoal.tick
+        G::OfferFlower { villager, at, tick } => {
+            if let Some(l) = villager.and_then(|v| srv.liv(v)) { *at = [l.pos[0], l.eye_y(), l.pos[2]]; }
+            set_look_at(m, *at, 30.0, 30.0);
+            *tick -= 1;
+        }
         G::Float => { if m.rng.next_float() < 0.8 { m.jump_ctl = true; } }
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
@@ -537,6 +584,10 @@ fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
         }
         _ => {}
     }
+}
+/// DefendVillageTargetGoal's potentialTarget is a player object: once it is seen dead or gone, the respawned player is another one.
+fn note_gone(srv: &Server, potential: Option<i32>, gone: &mut bool) {
+    if potential.map_or(false, |p| !srv.liv(p).map_or(false, |l| l.alive)) { *gone = true; }
 }
 /// Sheep.ate: the wool grows back; a lamb grows (ageUp 60).
 fn sheep_ate(_srv: &mut Server, m: &mut Mob) { if m.own.sheared { m.own.sheared = false; m.dirty.own = true; } if m.baby { m.own.age += 60 * 20; if m.own.age >= 0 { m.own.age = 0; m.baby = false; m.dirty.own = true; } } }
@@ -640,9 +691,14 @@ pub fn land_random_pos(srv: &mut Server, m: &mut Mob, i: i32, j: i32) -> Option<
     pick(srv, m, &mut |srv: &mut Server, m: &mut Mob| {
         let d = gen_dir(m, i, j); let mut p = toward(m, d);
         if outside(p) || !stable(srv, p) { return None; }
-        if srv.bf(p).solid { p[1] += 1; while p[1] < crate::tile::MINY + crate::tile::HEIGHT && srv.bf(p).solid { p[1] += 1; } }
-        if srv.bf(p).fluid == 1 || has_malus(srv, m, p) { None } else { Some(p) }
+        p = move_up_out_of_solid(srv, m, p)?;
+        Some(p)
     })
+}
+/// LandRandomPos.movePosUpOutOfSolid: up out of solid blocks, then neither water nor a malus.
+pub(super) fn move_up_out_of_solid(srv: &Server, m: &Mob, mut p: [i32; 3]) -> Option<[i32; 3]> {
+    if srv.bf(p).solid { p[1] += 1; while p[1] < crate::tile::MINY + crate::tile::HEIGHT && srv.bf(p).solid { p[1] += 1; } }
+    if srv.bf(p).fluid == 1 || has_malus(srv, m, p) { None } else { Some(p) }
 }
 
 // ---- controls ----
