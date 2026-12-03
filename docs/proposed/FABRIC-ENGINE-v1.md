@@ -53,7 +53,8 @@ both sides: [tick pipeline](fabric-engine/audit-1-tick.md), [redstone and piston
 
 Block-state facts the data files lack are read from the running game, not guessed from names. `-Daipserver.dump=FILE` on a wrapped server (Fabric API
 and aipserver only) writes `tools/sim/data/blockfacts-1.21.1.json`: conductor, push reaction, sturdy faces (full, centre, rigid), signal source,
-analog output, random ticking, replaceable, burn and ignite odds, lava ignition, light, skylight, motion blocking and block entity, for all 26,684 states.
+analog output, random ticking, replaceable, burn and ignite odds, lava ignition, light, skylight, motion blocking and block entity, and (unit 7a)
+useShapeForLightOcclusion, canOcclude and the six face occlusion shapes as 16 x 16 coverage masks, for all 26,684 states.
 
 Size of the gap (audit 5): 125 mechanics, of which 8 exact, 28 approximate and 89 missing. Porting them is about 57,000 Rust lines, about 27,000 of
 which matter heavily to contraptions. Mobs alone are about 29,000 lines.
@@ -202,8 +203,7 @@ Still open after this unit:
 
 - Tree growth (TreeGrower.growTree places features: a sapling stops at stage 1), mangrove propagules, azaleas, pitcher crops, chorus, vine and
   lichen spread, mushrooms, nylium, amethyst, copper, dripstone, sculk, bone meal.
-- No light engine: sky light is 15 above each column's first light-taking cell, else the best path to such a cell; block light the best path
-  from an emitter; a step costs max(1, light block). Face occlusion (slabs, stairs) is ignored except for grass's covered-top check.
+- (Done in unit 7a, section 8: the light engine.)
 - No weather or biomes: no rain draws, no freezing or snow, no lightning, no INCREASED_FIRE_BURNOUT. Natural spawning's draws between chunks are
   missing (no spawning). The chunk list before the shuffle is the tile's order, not ChunkMap's hash order.
 - TNT caught by fire is only removed (no primed TNT, no explosions: `fire::tnt_caught_fire` is the hook).
@@ -268,3 +268,48 @@ Still open (hooks are marked in components.rs):
 - Sculk sensors and calibrated sculk sensors: the vibration system (game event dispatch, listeners, frequencies) is not modelled.
 - TNT priming and explosions (the explosions unit), shears disarming string (playerWillDestroy), bell attachment updates, the wire's
   dot / cross toggle by click (audit 2 D13), daylight detectors of a loaded world join the ticker list only when placed.
+
+## 8. Parity: light (unit 7a)
+
+The light unit (2026-12-03) replaces the on-demand light search of unit 3 with vanilla's light engine. Code: `tools/sim/src/light.rs` (new),
+`ticking.rs` (`sky_light`, `block_light`, `raw_brightness`, `local_brightness` keep their signatures and read the engine), `level.rs` (the run
+between ticks), `serve/mod.rs` (`load_regions_lit`: the region files' light), `data.rs` and the aipserver mod's `Dump.java` (occlusion shapes).
+It runs with `Rt.on` (the test server); the RL `run` mode never reads light.
+
+Now as vanilla:
+
+- **LightEngine**: the two FIFO queues of (position, QueueEntry) with vanilla's bit layout (level, six direction bits, from-empty-shape,
+  increase-from-emission), checkNode, propagateDecreases before propagateIncreases, opacity max(1, getLightBlock), and shapeOccludes through
+  Shapes.faceShapeOccludes of the two face occlusion shapes. The shapes come from the game (getFaceOcclusionShape of every state with
+  canOcclude and useShapeForLightOcclusion: slabs, stairs, snow layers, farmland, dirt paths, daylight detectors, lecterns, pistons ...), as
+  16 x 16 masks per face; all of them lie on the 1/16 grid (the dump fails otherwise).
+- **BlockLightEngine** (getEmission with lightOnInSection, propagateLightSources over findBlockLightSources) and **SkyLightEngine** (sources
+  from ChunkSkyLightSources, updateSourcesInColumn with removeSourcesBelow and addSourcesAbove, countEmptySectionsBelowIfAtBorder and
+  propagateFromEmptySections, setLightEnabled filling empty layers above the highest source, propagateLightSources per chunk with the four
+  neighbour chunks' sources).
+- **Storage**: LayerLightSectionStorage's section states (has-data bit, 26-neighbour count), layers created with initializeSection and
+  dropped in markNewInconsistencies, queued section data and retained columns; SkyLightSectionStorage's topSections and currentLowestY,
+  createDataLayer repeating the bottom row of the layer above, and getLightValue reading through sections without a layer (15 above the
+  top). DataLayer is the nibble array with its default value.
+- **ChunkSkyLightSources**: fillFrom, update on every set (updateEdge, findLowestSourceBelow) and isEdgeOccluded (light block or closed faces).
+- **LevelChunk.setBlockState**: the section's emptiness (nonEmptyBlockCount) flips updateSectionStatus; hasDifferentLightProperties
+  updates the sky sources at once and queues checkBlock. The queue runs as ThreadedLevelLightEngine.runUpdate does (tasks in order, then
+  block then sky runLightUpdates) between ticks, at the start of the next level tick: reads during a tick see the last run's light, as the
+  server's visible section map does.
+- **Initial light**: chunks saved with isLightOn take their SkyLight / BlockLight arrays (queueSectionData, initializeLight, setLightEnabled);
+  the rest are lit as ChunkStatus LIGHT does (propagateLightSources). Region files written by a ScalableLux / Starlight server (the test
+  worlds) save isLightOn false, so vanilla, and the Rust server, relight them. Cells edited before the first read are checked against the
+  file's light.
+- **getLightBlockInto** (grass, mycelium) uses the same face shapes.
+- Measured: a fresh relight of 7 x 7 chunks of the CI world 1082013240725284109 equals ScalableLux's saved light in every one of the 884,736
+  cells of the middle 3 x 3 chunks (`light::tests::region_light_equals_a_recompute`, SIM_LIGHT_WORLD); it takes 24 ms (release), so a
+  33 x 33 chunk test world lights in about 0.5 s. A busy build (400 block changes a tick: walls, glass, slabs, torches over 3 x 3 chunks)
+  costs 3.8 ms of light work per tick (release), about 9 us per change.
+
+Still open after this unit:
+
+- blockNodesToCheck runs in insertion order (vanilla: LongOpenHashSet order); results do not depend on it.
+- No client light packets (the front ends send empty light masks, as before); no sectionsAffectedByLightUpdates.
+- Chunks are never unloaded; light at the tile's edge treats the chunks beyond as missing (bedrock to the engine, no sky sources), as a
+  server does for chunks not loaded.
+- The chunks of a loaded world are lit together in one batch, not in ChunkMap's generation order.
