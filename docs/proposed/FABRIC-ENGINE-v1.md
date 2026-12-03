@@ -34,3 +34,18 @@ RCON_PASSWORD=... aipserver run --jar fabric-server-mc.1.21.1-loader.0.20.1-laun
 - It then `exec`s java, so SIGTERM reaches the JVM, whose shutdown hook saves the world.
 - `--tps N` refuses N < 20, following the owner's restriction. The aipserver mod (tools/aipserver-mod, 40 lines, Fabric API lifecycle event) runs
   vanilla's `tickRateManager().setTickRate(N)` once the server has started, and changes nothing else.
+
+## 3. Test mode: the Rust engine against vanilla 1.21.1 (static audit 2026-12-03)
+
+The reference is the decompiled 1.21.1 server. Loom built it with Mojang names (`tools/aipserver-mod`, `genSourcesWithVineflower`) into
+`/mnt/data/forgeaip-play/vanilla/1.21.1/src`, which is kept out of git. Five audits compare tools/sim with it function by function, citing file:line on
+both sides: [tick pipeline](fabric-engine/audit-1-tick.md), [redstone and pistons](fabric-engine/audit-2-redstone.md),
+[fluids, items, hoppers](fabric-engine/audit-3-fluids-items.md), [player logic](fabric-engine/audit-4-player.md),
+[inventory of missing mechanics](fabric-engine/audit-5-missing.md). The line numbers are those of 2026-12-03 (main a9ef670f).
+
+Block-state facts the data files lack are read from the running game, not guessed from names. `-Daipserver.dump=FILE` on a wrapped server (Fabric API
+and aipserver only) writes `tools/sim/data/blockfacts-1.21.1.json`: conductor, push reaction, sturdy faces (full, centre, rigid), signal source,
+analog output, random ticking, replaceable, burn and ignite odds, lava ignition, light, skylight, motion blocking and block entity, for all 26,684 states.
+
+Size of the gap (audit 5): 125 mechanics, of which 8 exact, 28 approximate and 89 missing. Porting them is about 57,000 Rust lines, about 27,000 of
+which matter heavily to contraptions. Mobs alone are about 29,000 lines.
