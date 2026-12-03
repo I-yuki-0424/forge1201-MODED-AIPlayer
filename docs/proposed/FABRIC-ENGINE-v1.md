@@ -300,7 +300,7 @@ Now as vanilla:
   the rest are lit as ChunkStatus LIGHT does (propagateLightSources). Region files written by a ScalableLux / Starlight server (the test
   worlds) save isLightOn false, so vanilla, and the Rust server, relight them. Cells edited before the first read are checked against the
   file's light.
-- **getLightBlockInto** (grass, mycelium) uses the same face shapes.
+- **getLightBlockInto** (grass, mycelium) uses the same face shapes; the daylight detector (unit 6) reads the engine's sky light.
 - Measured: a fresh relight of 7 x 7 chunks of the CI world 1082013240725284109 equals ScalableLux's saved light in every one of the 884,736
   cells of the middle 3 x 3 chunks (`light::tests::region_light_equals_a_recompute`, SIM_LIGHT_WORLD); it takes 24 ms (release), so a
   33 x 33 chunk test world lights in about 0.5 s. A busy build (400 block changes a tick: walls, glass, slabs, torches over 3 x 3 chunks)

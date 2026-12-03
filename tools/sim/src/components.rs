@@ -663,10 +663,11 @@ pub fn sky_darken(day: i64) -> i32 {
     let f = 0.5 + 2.0 * (mth_cos(time_of_day(day) * std::f32::consts::TAU) as f64).clamp(-0.25, 0.25);
     ((1.0 - f) * 11.0) as i32
 }
-/// The sky light at p: 15 down the column, less max(1, lightBlock) for each block above that does not let the sky through (the straight
-/// column only: the engine's sideways spread is not modelled).
-fn sky_light(s: &Sim, p: P) -> i32 {
+/// The sky light at p (Level.getBrightness(SKY)): the light engine's (light.rs) when the level runs it (`rt.on`); otherwise 15 down the
+/// column, less max(1, lightBlock) for each block above that does not let the sky through. No sky light in the Nether.
+fn sky_light(s: &mut Sim, p: P) -> i32 {
     if s.fl.nether { return 0; }
+    if s.rt.on { return crate::ticking::sky_light(s, p); }
     let mut l = 15;
     for y in (p[1] + 1..crate::tile::MINY + crate::tile::HEIGHT).rev() {
         let f = s.d.fact(get(s, [p[0], y, p[2]]));
