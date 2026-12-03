@@ -34,7 +34,7 @@ const dimCmd = (c) => (NETHER ? (/^execute /.test(c) ? c.replace(/^execute /, 'e
 const STACK = (it) => (/(_bed|_bucket|flint_and_steel|shulker_box|_sword|_pickaxe|_shovel|_axe)$/.test(it) ? 1 : /(_sign|snowball|egg|ender_pearl)$/.test(it) ? 16 : 64);
 
 async function main() {
-    const rep = T.reporter(`${NETHER ? 'build_t_nether' : 'build_t'}${CREW ? `-c${CREW}` : ''}`);
+    const rep = T.reporter(`${FLAT ? 'build_ci' : NETHER ? 'build_t_nether' : 'build_t'}${CREW ? `-c${CREW}` : ''}`);          // the plan line's name (history.js finds the result by it)
     const { S: S0, svc, seed } = await T.open(names, { teleport: 'off', autoKit: false });
     // no weather for the build (owner's target note 2026-11-29: the test site must not collect snow while the crew works): b081af6 (1.21.1, seed -8020336877539039455) ended with
     // 2 091 snow layers in cells to stay empty and 1 840 clear tasks from them; WEATHER=1 keeps the world's weather
