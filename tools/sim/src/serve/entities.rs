@@ -198,6 +198,8 @@ impl Server {
                 Effect::Fire(c) => self.dispense(c),
                 // CrafterBlock.dispenseFrom: no crafter Items in serve yet, so no recipe matches and nothing comes out (levelEvent 1050)
                 Effect::Craft(_) => {}
+                Effect::LevelEvent(ty, c, data) => self.level_event(ty, c, data as i32),
+                Effect::Golem(c) => { self.spawn_player_golem(c); }
             }
         }
     }
