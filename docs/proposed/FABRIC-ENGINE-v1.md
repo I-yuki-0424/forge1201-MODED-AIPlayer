@@ -35,6 +35,14 @@ RCON_PASSWORD=... aipserver run --jar fabric-server-mc.1.21.1-loader.0.20.1-laun
 - `--tps N` refuses N < 20, following the owner's restriction. The aipserver mod (tools/aipserver-mod, 40 lines, Fabric API lifecycle event) runs
   vanilla's `tickRateManager().setTickRate(N)` once the server has started, and changes nothing else.
 
+### Bot debugging on the wrapped server (2026-12-03)
+
+`scripts/fabric/up.sh N [--new] [--flat] [--seed S] [--tps T] [--mod JAR]...` puts the wrapped Fabric 1.21.1 server (the profile's mods) into test-world slot N. It takes the
+slot's container name, network alias `mc`, RCON and tailnet port, so `scripts/t26/run.sh N <test>.js` (Rust or JS bots), `scripts/t26/rcon.sh N` and the owner's Fabric client
+(100.77.246.23:portBase+N) work as on a test world. The container is the profile's itzg image for its Java 21, rcon-cli and mc-health, with the launcher as entrypoint.
+`scripts/fabric/down.sh N [--purge]` stops it, and the JVM saves the world. `scripts/fabric/build.sh` builds the launcher. Checked 2026-12-03 on slot 7 (flat, 20 ticks/s): a Rust bot's
+login_probe PASSED (protocol 767). The ServerReplay recording and the scarpet `/dev` command of scripts/t26/up.sh are not set up here.
+
 ## 3. Test mode: the Rust engine against vanilla 1.21.1 (static audit 2026-12-03)
 
 The reference is the decompiled 1.21.1 server. Loom built it with Mojang names (`tools/aipserver-mod`, `genSourcesWithVineflower`) into
