@@ -203,4 +203,59 @@ Still open after this unit:
   falling blocks tick before item entities (vanilla: one list in spawn order).
 - Leaf, crop and other drops are the table's first drop (no loot tables); fire's flag-4 age changes reach the clients.
 - The JS front end (frozen) shows a falling block as an item entity; the Rust front end sends the falling_block type.
+## 7. Parity: redstone components (unit 6)
 
+The sixth unit (2026-12-03) adds the redstone components redstone.rs lacked (audit 2, section B and fixes 8-11). Code:
+`tools/sim/src/components.rs` (new, a child module of `redstone.rs`), `redstone.rs` (the hooks, the source block of a neighbour update),
+`serve/` (players on plates and string, chest openers, clicks, the day time), `fluid.rs` (items on plates and string),
+`data/instruments-1.21.1.txt` (NoteBlockInstrument per block, made by `tools/sim/gen_instruments.py` from the decompiled Blocks.java). Each
+function names the vanilla class:method it follows; ten unit tests and one server test check timings, priorities and signal strengths.
+
+Now as vanilla:
+
+- **Neighbour updates name their source block** (Level.updateNeighborsAt(pos, block), neighborChanged(pos, block, fromPos)): blockUpdated after
+  a setBlock names the old block, every other caller its own block, a piston's moved and destroyed blocks their own, the piston head its base.
+- **DoorBlock**: either half's cell powered opens and powers the half (flags 2), the other half follows by its shape update; an update named
+  with the door's own type is ignored; a click (not iron) cycles OPEN with flags 10; placement reads the signal at both cells, the upper half
+  is setPlacedBy's copy of the lower; the lower half drops without a sturdy top below and takes the upper with it.
+- **TrapDoorBlock, FenceGateBlock**: OPEN follows POWERED on each change (flags 2), a click toggles OPEN (trapdoor flags 2, gate flags 10, the
+  gate turning to the player's facing), waterlogged trapdoors schedule water, gates recompute in_wall.
+- **Rails**: RailState (placement, slopes, corners for plain rails, removeSoftConnections, connectTo), BaseRailBlock survival (rigid floor, a
+  slope's rigid block) and onRemove updates, RailBlock's re-shape on an update from a signal source with three possible links,
+  PoweredRailBlock's propagation (8 rails beyond the powered one, slopes, powered and activator rails each their own line).
+- **Pressure plates** (BasePressurePlateBlock, PressurePlateBlock EVERYTHING / MOBS, WeightedPressurePlateBlock 15 / 150): pressed from
+  entityInside, TOUCH_AABB, flags 2, re-checked 20 (weighted 10) ticks later; getSignal and direct signal UP.
+- **Tripwire and hooks** (TripWireBlock.checkPressed / updateSource, TripWireHookBlock.calculateState): attach across up to 41 strings, fire
+  for any entity in the string's shape, re-check 10 ticks later; a string broken without shears fires the hooks, which detach on their tick.
+- **Entities**: the players (alive, not spectators, boxes by pose) and the item entities. A player's move packet runs checkInsideBlocks on
+  the moved box (Entity.move); an item's move puts plate and string cells into the same ordered list as hoppers.
+- **Target** (power, its tick, flags 18 on place), **lightning rod** (power for 8 ticks), **lectern** (2-tick pulse), **copper bulbs**
+  (LIT toggles on each rising edge, no tick in 1.21.1; analog 15 while lit), **bells** (POWERED, the ring's block event), **crafters**
+  (TRIGGERED / CRAFTING, the tick 4 hands the server `Effect::Craft`), **note blocks** (instrument from the head above or the block below,
+  playNote's block event only with air or a head above, a click cycles the note), **daylight detectors** (the ticker every 20 game ticks,
+  skyDarken from updateSkyBrightness before tickTime, the sun angle with Mth's sine table, a click inverts at once).
+- **Trapped chests and ContainerOpenersCounter**: chests, trapped chests and barrels count their openers (the first open schedules the
+  recheck in 5, signalOpenCount sends block event 1; a barrel's OPEN follows with flags 3); a trapped chest's signal is its count, with
+  updates at itself and below.
+- **Comparator readings of state-based blocks**: composter, water / powder snow / lava cauldrons, cake and candle cakes, end portal frame,
+  respawn anchor, beehive and bee nest, copper bulbs. Wire connects to every signal source of the facts table (shouldConnectTo, verified
+  for the target block).
+- **Clicks** on doors, trapdoors, gates, note blocks and daylight detectors go through redstone.rs with vanilla's flags (before: a plain
+  flags 3 setBlock).
+
+Approximated:
+
+- The daylight detector's sky light is the straight column above it (15, minus max(1, lightBlock) per block that stops the sky); the light
+  engine's sideways spread is not modelled. Weather is not modelled, so skyDarken is clear weather's.
+- recheckOpeners counts every player with the menu open; vanilla counts those within reach + 4 of the block (the menu closes beyond reach +
+  4, so the two differ only in that margin).
+
+Still open (hooks are marked in components.rs):
+
+- Entities serve does not have: detector rails (no minecarts, so never pressed; analog 0), target hits and bell rings by projectiles
+  (`target_hit` exists for the projectile unit), lightning (`lightning_strike`), lectern books and pages (`lectern_page`), jukebox records
+  (signal and analog 0), chiseled bookshelf slots, item frames under comparators, arrows holding wooden buttons and plates.
+- Crafting by crafters (no crafter Items or menu in serve yet: `Effect::Craft` does nothing, which is exact for an empty crafter).
+- Sculk sensors and calibrated sculk sensors: the vibration system (game event dispatch, listeners, frequencies) is not modelled.
+- TNT priming and explosions (the explosions unit), shears disarming string (playerWillDestroy), bell attachment updates, the wire's
+  dot / cross toggle by click (audit 2 D13), daylight detectors of a loaded world join the ticker list only when placed.
