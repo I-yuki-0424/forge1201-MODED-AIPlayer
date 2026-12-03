@@ -6,6 +6,13 @@ this file**, this file wins over the parent file. MASTER_GUIDANCE holds the beha
 git, task tracking, response format); this file holds the commands and the map of the code, so it does not repeat the rules. Read the XML
 when a task touches tokens, scheduling, tracking or git hygiene.
 
+## JavaScript is frozen (owner 2026-12-03, binding)
+
+Rust is the main language. No fixes and no features in the JS bot body (`src/build/`, `src/work/` bot logic, `src/skills/`, `src/nav/`, `src/experts/`, `src/stack/`), and no
+JS runs as comparison experiments. A change to Rust behaviour may break a test that uses JS as the oracle: retire that test, do not port the change back. Still JS and still
+maintained only as far as Rust needs it: the web console and the test harness. Build behaviour is checked first on the Rust server (`scripts/sim/ci.sh`) and on a real world
+only for what it cannot model; a run is stopped as soon as the fault under study is visible (minutes, not hours).
+
 ## Verification standard (owner 2026-11-14, binding, MASTER_GUIDANCE `<verification>` "T26 STANDARD")
 
 Tests run on the test worlds of the current profile (Fabric 1.21.1 since 2026-11-25, `docker/tw/PROFILE`; 26.1.2 frozen; docs/implemented/TEST-WORLDS-T26.md): `scripts/t26/suite.sh <test> 3` (three NEW random-seed worlds in parallel, server-graded, the owner's
@@ -131,7 +138,7 @@ Running the bot needs a Forge 1.20.1 server and an Ollama-compatible endpoint, w
 
 Rust bot host (docs/implemented/BOT-RUST-v1.md; `rust/aipbot`, std only, links `rust/aipcore` and `tools/sim`). **The default bot runtime on Fabric 1.21.1 since
 2026-12-03**: `src/work/service/runtime.json` decides (BOT_RUNTIME=rust|js wins; Forge 1.20.1 and 26.x stay js). The JS bots stay the reference (parity oracle, corpus
-recorder) and the way back (`BOT_RUNTIME=js`):
+recorder) and the way back (`BOT_RUNTIME=js`) until the owner's freeze of 2026-12-03 (above): they are no longer developed:
 
 ```bash
 scripts/bot/test.sh [cargo test args]     # fmt, clippy -D warnings, every Rust test incl. the corpus parity levels (CORPUS=/mnt/data/forgeaip-play/corpus)
