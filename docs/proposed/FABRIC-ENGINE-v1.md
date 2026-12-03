@@ -428,3 +428,57 @@ transcription of the ray loop with the same seed, a creeper swelling and explodi
 zombie's packets and death, a skeleton's arrows hitting, animals wandering and laying eggs, the tick cost with 50 zombies: 0.37 ms a tick
 in a release build (5 ms in a debug build), pathfinding included.
 
+### 8c. Iron golem (unit 8c, 2026-12-04)
+
+The iron golem without its village goals: `Kind::IronGolem` (MISC, `minecraft:iron_golem`) through the mob module, the golem's own code in
+`tools/sim/src/serve/mob/golem.rs`, its goals in `goals.rs`, its entity data in `track.rs`. Every function names the vanilla method.
+
+Now as vanilla:
+
+- **IronGolem**: createAttributes (100 health, 0.25 speed, knockback resistance 1, 15 damage, step height 1, follow 16), 1.4 x 2.7 with the
+  default eye 2.295, FALL_DAMAGE_IMMUNE, decreaseAirSupply keeps the air, no ambient sound (the nextInt(1000) clock still runs, the
+  interval is 120), never despawns (AbstractGolem.removeWhenFarAway; the 1 / 800 idle draw is still made), not counted by the spawner.
+  canSpawnSprintParticle's nextInt(5) and spawnSprintParticle's two doubles; aiStep (attackAnimationTick, offerFlowerTick,
+  updatePersistentAnger); doHurtTarget (entity event 4, attackAnimationTick 10, 15 / 2 + nextInt(15) as mob_attack, the 0.4 launch scaled by
+  the target's knockback resistance, no attack knockback, no setLastHurtMob); getCrackiness (Crackiness.GOLEM 0.75 / 0.5 / 0.25);
+  mobInteract (an iron ingot heals 25, the repair pitch's two floats, the ingot used unless creative; PASS at full health); doPush (an Enemy
+  that is not a creeper becomes the target 1 in 20); canAttackType (a player-made golem never targets players; no golem targets creepers);
+  checkSpawnObstruction; DATA_FLAGS_ID bit 0 (isPlayerCreated) as entity data index 16.
+- **NeutralMob**: the persistent anger (UniformInt(400, 780) from the golem's random), updatePersistentAnger with `bl` true, isAngryAt and
+  universalAnger, stopBeingAngry, forgetCurrentTargetAndRefreshUniversalAnger, forgiveDeadPlayers (ServerPlayer.tellNeutralMobsThatIDied
+  over the player's cell inflated by 32, 10, 32). New game rules: `universalAnger` false, `forgiveDeadPlayers` true.
+- **Goals in registerGoals' order**: MeleeAttackGoal(1.0, true), MoveTowardsTargetGoal(0.9, 32) with DefaultRandomPos.getPosTowards and
+  RandomPos.generateRandomDirectionWithinRadians (the float, the double, the int only inside the radius), LookAtPlayerGoal(6),
+  RandomLookAroundGoal; targets HurtByTargetGoal, NearestAttackableTargetGoal<Player>(10, must see, isAngryAt),
+  NearestAttackableTargetGoal<Mob>(5, enemy and not a creeper: getEntitiesOfClass then getNearestEntity),
+  ResetUniversalAngerTargetGoal(false). Zombies, skeletons and spiders now target iron golems (their NearestAttackableTargetGoal<IronGolem>).
+- **Summoning**: CarvedPumpkinBlock.onPlace (carved pumpkins and jack o'lanterns, a new block only) -> BlockPattern.find with
+  BlockPatternBuilder's iron golem pattern (`~^~`, `###`, `~#~`), every cell of betweenClosed in its order and every forwards / up pair
+  of Direction.values(), translateAndRotate, the states cached as read; clearPatternBlocks (air with flags 2, level event 2001 with the
+  old state, column by column), the golem at getBlock(1, 2, 0) + (0.5, 0.05, 0.5) with yaw 0, no finalizeSpawn, player-made, then
+  updatePatternBlocks. The level event reaches the clients as `world_event` within 64 blocks.
+- **SpawnUtil.trySpawnMob** (`Server::try_spawn_mob`, public for the villagers): the offsets from Level.random, moveToPossibleSpawnPosition,
+  LEGACY_IRON_GOLEM and ON_TOP_OF_COLLIDER, EntityType.create (the yaw draw, finalizeSpawn with the reason, playAmbientSound), checkSpawnRules
+  (walk target value >= 0) and checkSpawnObstruction.
+- **Players**: ServerboundInteractPacket INTERACT reaches the server as `{"op":"interact","target","hand"}` (rust/aipbot's sim front maps
+  `use_entity` mouse 0; mouse 2, INTERACT_AT, stays a PASS), with the entity interaction range 3 (creative 5) + 1.
+- Found on the way: Creeper has no ambient sound either; its ambient clock no longer draws the pitch.
+
+Approximated or missing:
+
+- The village goals are placeholders (`G::None` at their priorities, in order): MoveBackToVillageGoal(0.6, false) at 2,
+  GolemRandomStrollInVillageGoal(0.6) at 4, OfferFlowerGoal at 5, DefendVillageTargetGoal at target priority 1; the village unit fills them
+  (and villagers summoning golems through `try_spawn_mob`).
+- The snow golem's pattern (checked first by trySpawnGolem) is not modelled; the golem joins the level after the pumpkin's block step, so
+  updatePatternBlocks' neighbour updates run before addFreshEntity rather than after it; the advancement trigger is left out.
+- Leads, name tags and spawn eggs in Mob.interact, the player's swing after a consumed interaction, and the iron ingot's own
+  interactLivingEntity are not modelled.
+- RenderShape.INVISIBLE for the sprint particle is a name list (air, fluids, barrier, light, structure void, moving piston, end portal and
+  gateway); Block.isFaceFull(UP) is one box covering the top face; isAngryAt's UUIDs are entity ids.
+- The launch of a player target is added to the hurt's velocity packet (the server does not hold the player's motion).
+
+Tests (`cargo test golem`, 10): attributes and dimensions with the goal lists, the doHurtTarget roll and launch with a seeded random,
+crackiness thresholds, iron-ingot repair (survival, full health, creative, out of reach), the BlockPattern in five orientations and the
+broken ones, summoning by placing the pumpkin last (and a jack o'lantern), targeting a zombie but not a creeper (and a zombie targeting the
+golem), the anger timer range and forgiveness, SpawnUtil LEGACY_IRON_GOLEM and ON_TOP_OF_COLLIDER over a flat floor, and
+generateRandomDirectionWithinRadians' draws.
