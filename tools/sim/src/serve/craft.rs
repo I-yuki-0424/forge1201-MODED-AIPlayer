@@ -51,16 +51,55 @@ pub fn remainder(id: &str) -> Option<&'static str> {
 #[derive(Clone, Copy, Default)]
 pub struct Furn { pub lit: i32, pub dur: i32, pub cook: i32, pub total: i32, sent: [i32; 4] }
 
-/// AbstractFurnaceBlockEntity.getTotalCookTime: 200 for a furnace, 100 for a blast furnace or a smoker; their recipes (smelting, blasting:
-/// ores and raw metal, smoking: food). The recipe table is the simulator's (Sim::smelt_result).
-fn recipe(block: &str, input: &str) -> Option<(&'static str, i32)> {
-    let r = Sim::smelt_result(input)?;
-    match block {
-        "furnace" => Some((r, 200)),
-        "blast_furnace" if r.ends_with("_ingot") => Some((r, 100)),
-        "smoker" if r.starts_with("cooked_") || r == "baked_potato" => Some((r, 100)),
+const COLORS: [&str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];
+/// The 1.21.1 smelting recipes (RecipeType.SMELTING: the furnace): result of an input item.
+pub fn smelting(id: &str) -> Option<String> {
+    if let Some(r) = blasting(id) { return Some(r); }
+    if let Some(r) = smoking(id) { return Some(r); }
+    let s = |r: &str| Some(r.to_string());
+    match id {
+        "sand" | "red_sand" => return s("glass"), "cobblestone" => return s("stone"), "cobbled_deepslate" => return s("deepslate"), "stone" => return s("smooth_stone"),
+        "sandstone" => return s("smooth_sandstone"), "red_sandstone" => return s("smooth_red_sandstone"), "quartz_block" => return s("smooth_quartz"), "basalt" => return s("smooth_basalt"),
+        "clay_ball" => return s("brick"), "netherrack" => return s("nether_brick"), "clay" => return s("terracotta"), "wet_sponge" => return s("sponge"),
+        "chorus_fruit" => return s("popped_chorus_fruit"), "cactus" => return s("green_dye"), "sea_pickle" => return s("lime_dye"),
+        "stone_bricks" => return s("cracked_stone_bricks"), "nether_bricks" => return s("cracked_nether_bricks"), "polished_blackstone_bricks" => return s("cracked_polished_blackstone_bricks"),
+        "deepslate_bricks" => return s("cracked_deepslate_bricks"), "deepslate_tiles" => return s("cracked_deepslate_tiles"),
+        _ => {}
+    }
+    // logs_that_burn: the overworld logs and woods, stripped or not, give charcoal
+    let wood = (id.ends_with("_log") || id.ends_with("_wood")) && !id.contains("crimson") && !id.contains("warped");
+    if wood { return s("charcoal"); }
+    // coloured terracotta -> glazed terracotta
+    if let Some(c) = id.strip_suffix("_terracotta") { if COLORS.contains(&c) { return Some(format!("{}_glazed_terracotta", c)); } }
+    None
+}
+/// RecipeType.BLASTING: the ores, raw metals and ancient debris, and the iron, gold and chain tools and armour that melt to nuggets.
+pub fn blasting(id: &str) -> Option<String> {
+    let s = |r: &str| Some(r.to_string());
+    let metal = |p: &str| matches!(id.strip_prefix(p), Some("pickaxe" | "shovel" | "axe" | "hoe" | "sword" | "helmet" | "chestplate" | "leggings" | "boots" | "horse_armor"));
+    match id {
+        "raw_iron" | "iron_ore" | "deepslate_iron_ore" => s("iron_ingot"), "raw_gold" | "gold_ore" | "deepslate_gold_ore" | "nether_gold_ore" => s("gold_ingot"),
+        "raw_copper" | "copper_ore" | "deepslate_copper_ore" => s("copper_ingot"), "coal_ore" | "deepslate_coal_ore" => s("coal"), "diamond_ore" | "deepslate_diamond_ore" => s("diamond"),
+        "emerald_ore" | "deepslate_emerald_ore" => s("emerald"), "lapis_ore" | "deepslate_lapis_ore" => s("lapis_lazuli"), "redstone_ore" | "deepslate_redstone_ore" => s("redstone"),
+        "nether_quartz_ore" => s("quartz"), "ancient_debris" => s("netherite_scrap"),
+        _ if metal("iron_") => s("iron_nugget"),
+        _ if metal("golden_") => s("gold_nugget"),
+        "chainmail_helmet" | "chainmail_chestplate" | "chainmail_leggings" | "chainmail_boots" => s("iron_nugget"),
         _ => None,
     }
+}
+/// RecipeType.SMOKING: the raw foods and kelp.
+pub fn smoking(id: &str) -> Option<String> {
+    Some(match id { "beef" => "cooked_beef", "porkchop" => "cooked_porkchop", "chicken" => "cooked_chicken", "mutton" => "cooked_mutton", "rabbit" => "cooked_rabbit", "cod" => "cooked_cod",
+        "salmon" => "cooked_salmon", "potato" => "baked_potato", "kelp" => "dried_kelp", _ => return None }.to_string())
+}
+/// AbstractFurnaceBlockEntity: the recipe of furnace type `kind` (0 furnace, 1 blast furnace, 2 smoker) for an input item and its cooking time
+/// (the recipe's: 200 smelting, 100 blasting and smoking). Also AbstractFurnaceMenu.canSmelt, which asks the menu's own recipe type.
+pub fn cooking(kind: u8, id: &str) -> Option<(String, i32)> {
+    match kind { 1 => blasting(id).map(|r| (r, 100)), 2 => smoking(id).map(|r| (r, 100)), _ => smelting(id).map(|r| (r, 200)) }
+}
+fn recipe(block: &str, input: &str) -> Option<(String, i32)> {
+    cooking(match block { "blast_furnace" => 1, "smoker" => 2, _ => 0 }, input)
 }
 
 impl Server {
@@ -75,8 +114,8 @@ impl Server {
             let Some(mut v) = self.bes.get(&c).cloned() else { continue };
             let mut f = self.furn.get(&c).copied().unwrap_or_default();
             let rec = v[0].as_ref().and_then(|i| recipe(&name, &i.id));
-            f.total = rec.map_or(if name == "furnace" { 200 } else { 100 }, |r| r.1);
-            let can = rec.map_or(false, |(r, _)| v[2].as_ref().map_or(true, |o| o.id == r && o.c == Default::default() && o.n < o.max(&self.d)));
+            f.total = rec.as_ref().map_or(if name == "furnace" { 200 } else { 100 }, |r| r.1);
+            let can = rec.as_ref().map_or(false, |(r, _)| v[2].as_ref().map_or(true, |o| o.id == *r && o.c == Default::default() && o.n < o.max(&self.d)));
             let was = f.lit > 0;
             if f.lit > 0 { f.lit -= 1; }
             if f.lit > 0 || (v[0].is_some() && v[1].is_some()) {
@@ -90,7 +129,7 @@ impl Server {
                     f.cook += 1;
                     if f.cook >= f.total {
                         f.cook = 0;
-                        if let Some((r, _)) = rec {
+                        if let Some((r, _)) = rec.as_ref() {
                             v[2] = Some(match v[2].take() { Some(o) => o.with(o.n + 1), None => Item::new(r, 1) });
                             if let Some(mut x) = v[0].take() { x.n -= 1; if x.n > 0 { v[0] = Some(x); } }
                         }
@@ -148,5 +187,26 @@ mod tests {
         assert_eq!((r(&axe, 3), r(&axe_m, 3)), (Some(("wooden_axe".into(), 1)), Some(("wooden_axe".into(), 1))));
         assert_eq!(r(&grid(3, &[(0, "oak_planks"), (4, "stick")]), 3), None);
         assert_eq!(r(&grid(2, &[(0, "stick"), (1, "stick"), (3, "dirt")]), 2), None);
+    }
+    /// The three recipe types: the furnace smelts everything (ores, food, logs, sand, glazed terracotta), the blast furnace only ores, raw metals and
+    /// the metal tools and armour (to nuggets), the smoker only food; 200 ticks for smelting, 100 for the other two.
+    #[test]
+    fn furnace_recipe_types() {
+        let c = |k: u8, i: &str| cooking(k, i);
+        assert_eq!(c(0, "iron_ore"), Some(("iron_ingot".into(), 200)));
+        assert_eq!(c(1, "iron_ore"), Some(("iron_ingot".into(), 100)));
+        assert_eq!(c(1, "coal_ore"), Some(("coal".into(), 100)));
+        assert_eq!(c(1, "golden_pickaxe"), Some(("gold_nugget".into(), 100)));
+        assert_eq!(c(1, "chainmail_boots"), Some(("iron_nugget".into(), 100)));
+        assert_eq!(c(1, "iron_nugget"), None);
+        assert_eq!((c(1, "sand"), c(1, "beef"), c(1, "oak_log")), (None, None, None));
+        assert_eq!(c(2, "kelp"), Some(("dried_kelp".into(), 100)));
+        assert_eq!((c(2, "iron_ore"), c(2, "sand")), (None, None));
+        assert_eq!(c(0, "beef"), Some(("cooked_beef".into(), 200)));
+        assert_eq!(c(0, "stripped_birch_wood"), Some(("charcoal".into(), 200)));
+        assert_eq!(c(0, "crimson_stem"), None);
+        assert_eq!(c(0, "white_terracotta"), Some(("white_glazed_terracotta".into(), 200)));
+        assert_eq!(c(0, "terracotta"), None);
+        assert_eq!(c(0, "cobblestone"), Some(("stone".into(), 200)));
     }
 }
