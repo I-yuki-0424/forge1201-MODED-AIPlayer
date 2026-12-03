@@ -6,7 +6,8 @@
 #   scripts/pc/rust.sh fixtures                    copy /mnt/data/forgeaip-play/{corpus,sim/worlds/<CI seed>,t26/out/simrec/capture-1.21.1.jsonl}
 #   scripts/pc/rust.sh test [cargo test args]      fmt, clippy -D warnings (1.99.1), cargo test of rust/aipbot (= scripts/bot/test.sh), then tools/sim
 #   scripts/pc/rust.sh run 'bash commands'         anything, in /root/aip/src/<name>, cargo on PATH
-# Uncommitted changes are NOT sent: commit (or WIP-commit) first. NAME (default: the branch) keeps parallel sessions apart.
+# By default only the committed HEAD is sent; DIRTY=1 sends the working tree (tracked + untracked, not ignored). NAME (default: the branch)
+# keeps parallel sessions apart.
 set -euo pipefail
 HOST=${FORGEAIP_PC:-sigure@100.120.92.113}; KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/vps-to-pc}
 pc() { ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -i "$KEY" "$HOST" 'wsl.exe -d Ubuntu-24.04 -- bash -s' | tr -d '\r'; }
@@ -18,7 +19,8 @@ env_lines() {
 }
 sync() {
   # stdin of wsl.exe carries the tar (binary-safe over the Windows OpenSSH), then the script runs in a second call
-  git -C "$root" archive --format=tar HEAD rust tools/sim tests/golden_native scripts |
+  if [ "${DIRTY:-0}" = 1 ]; then (cd "$root" && git ls-files -z -co --exclude-standard -- rust tools/sim tests/golden_native scripts | tar --null -T - -cf -)
+  else git -C "$root" archive --format=tar HEAD rust tools/sim tests/golden_native scripts; fi |
     ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -i "$KEY" "$HOST" "wsl.exe -d Ubuntu-24.04 -- bash -c \"rm -rf /root/aip/src/$name && mkdir -p /root/aip/src/$name && tar xf - -C /root/aip/src/$name\""
 }
 case ${1:-} in
