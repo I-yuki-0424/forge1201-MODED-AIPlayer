@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "aipserver",
+  "version": "${version}",
+  "name": "aipserver",
+  "description": "Start-up tick rate (-Daipserver.tps) for servers wrapped by the Rust launcher. Server-only.",
+  "license": "MIT",
+  "environment": "server",
+  "entrypoints": {
+    "main": [
+      "ai.forgeaip.aipserver.AipServer"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.21.1",
+    "fabric-lifecycle-events-v1": "*"
+  }
+}

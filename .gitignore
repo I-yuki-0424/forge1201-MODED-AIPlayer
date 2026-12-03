@@ -93,3 +93,5 @@ data/work/stuck/
 stuck/
 rust/aipbot/bin/
 rust/aipbot/target/
+rust/aipserver/bin/
+rust/aipserver/target/

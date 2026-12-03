@@ -1,0 +1,12 @@
+[package]
+name = "aipserver"
+version = "0.1.0"
+edition = "2021"
+description = "Wraps a Minecraft server jar (Fabric 1.21.1 with its mods, or vanilla) for normal play at 20 ticks/s or more (docs/proposed/FABRIC-ENGINE-v1.md); std only"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
