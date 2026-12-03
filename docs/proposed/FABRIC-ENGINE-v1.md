@@ -573,3 +573,88 @@ crackiness thresholds, iron-ingot repair (survival, full health, creative, out o
 broken ones, summoning by placing the pumpkin last (and a jack o'lantern), targeting a zombie but not a creeper (and a zombie targeting the
 golem), the anger timer range and forgiveness, SpawnUtil LEGACY_IRON_GOLEM and ON_TOP_OF_COLLIDER over a flat floor, and
 generateRandomDirectionWithinRadians' draws.
+
+### 8d. Villager (unit 8d, 2026-12-04)
+
+`Kind::Villager` (`minecraft:villager`, CREATURE; no overworld biome lists it, so the natural spawner never picks it) as a brain mob: the
+villager's own code in `tools/sim/src/serve/mob/villager/` (mod.rs: Villager, AbstractVillager, AgeableMob's age; behaviors.rs:
+VillagerGoalPackages and its behaviours; sensors.rs; gossip.rs; tests.rs), hooks in mob/mod.rs, goals.rs, golem.rs (the interaction) and
+track.rs (entity data). The region reader does not load entities, so villagers enter a world through `summon minecraft:villager` (and
+`spawn::summon`, `Server::villager_offspring`); finalizeSpawn's STRUCTURE case (assignProfessionWhenSpawned) is ported for a later loader.
+
+Now as vanilla:
+
+- **Villager**: createAttributes (speed 0.5, follow range 48), 0.6 x 1.95 with eye 1.62 (a baby x 0.5), never despawns (removeWhenFarAway
+  false; the idle draw is still made), canPickUpLoot, canOpenDoors / canFloat for the path, the DANGER_FIRE 16 / DAMAGE_FIRE -1 malus,
+  getWalkTargetValue 0; VillagerData (type by biome with BY_BIOME, profession, level 1); finalizeSpawn (type by biome for commands, spawn
+  eggs, spawners and dispensers, NONE for breeding, AbstractVillager's AgeableMobGroupData(false): no baby roll); customServerAiStep (Brain.tick
+  every tick, assignProfessionWhenSpawned cleared, the raid particle roll `random.nextInt(100)`); tick (the unhappy counter,
+  maybeDecayGossip every 24000 ticks); the food inventory (SimpleContainer(8): addItem, canAddItem, countItem, removeItemType backwards),
+  wantsToPickUp (WANTED_ITEMS and the profession's requested items, if it fits), Mob.aiStep's pickup within (1, 0, 1)
+  (InventoryCarrier.pickUpItem), eatUntilFull / eatAndDigestFood, canBreed, hasExcessFood (24), wantsMoreFood (12), hasFarmSeeds
+  (VILLAGER_PLANTABLE_SEEDS); mobInteract without offers (a baby or a main-hand click: setUnhappy, 40 ticks, the VILLAGER_NO pitch draws;
+  asleep / trading / dead: PASS); setLastHurtByMob (VILLAGER_HURT gossip, entity event 13 for players); die (tellWitnessesThatIWasMurdered
+  to the visible villagers, releaseAllPois, trading stopped); onReputationEventFrom (cured 20 + 25, trade 2, hurt 25, killed 25);
+  gossip (both off their 1200-tick cooldown, transferFrom with the villager's random, then spawnGolemIfNeeded(.., 5));
+  spawnGolemIfNeeded / wantsToSpawnGolem / golemSpawnConditionsMet (the villagers of the box inflated 10 in section order, the first five
+  wanting one, `try_spawn_mob(IRON_GOLEM, MOB_SUMMONED, cell, 10, 8, 6, LEGACY_IRON_GOLEM)`, GOLEM_DETECTED_RECENTLY 599 on all of the box);
+  startSleeping / stopSleeping (OCCUPIED on the bed, the SLEEPING pose 0.2 x 0.2 at the bed + 0.6875, LAST_SLEPT / LAST_WOKEN, WALK_TARGET
+  and CANT_REACH_WALK_TARGET_SINCE erased, BedBlock.findStandUpPosition with Direction.isFacingAngle and the 12 offsets, a hurt sleeper
+  wakes, a sleeper whose bed is gone wakes); getBreedOffspring (the type 0.5 biome / 0.25 each parent); AgeableMob.setAge with
+  ageBoundaryReached -> refreshBrain (stopAll, copyWithoutBehaviors: new sensors, the memories kept, registerBrainGoals).
+- **Brain**: MEMORY_TYPES and SENSOR_TYPES in order, registerBrainGoals (baby: VILLAGER_BABY and PLAY; adult: VILLAGER_DEFAULT and WORK
+  with JOB_SITE; CORE, MEET with MEETING_POINT, REST, IDLE, PANIC, PRE_RAID, RAID, HIDE; IDLE default; the schedule's activity at once).
+  Every package of VillagerGoalPackages with its priorities, weights and RunOne / GateBehavior / TriggerGate shapes: core (Swim, InteractWithDoor,
+  LookAtTargetSink, VillagerPanicTrigger, WakeUp, ReactToBell, SetRaidStatus, two ValidateNearbyPoi, MoveToTargetSink, PoiCompetitorScan,
+  LookAndFollowTradingPlayerSink, GoToWantedItem, AcquirePoi x 3 with JitteredLinearRetry, GoToPotentialJobSite, YieldJobSite,
+  AssignProfessionFromJobSite, ResetProfession), work (WorkAtPoi / WorkAtComposter with makeBread and compostItems, StrollAroundPoi,
+  StrollToPoi, StrollToPoiList, HarvestFarmland, UseBonemeal, ShowTradesToPlayer, SetLookAndInteract, SetWalkTargetFromBlockMemory,
+  GiveGiftToHero), play (PlayTagWithOtherKids, InteractWith, VillageBoundRandomStroll, JumpOnBed), rest (SleepInBed,
+  SetClosestHomeAsWalkTarget, InsideBrownianWalk, GoToClosestVillage), meet (SocializeAtBell, TradeWithVillager), idle (VillagerMakeLove with
+  the bed claim, the child and its HOME), panic (VillagerCalmDown, SetWalkTargetAwayFrom from NEAREST_HOSTILE and HURT_BY_ENTITY at 0.75,
+  VillageBoundRandomStroll(2, 2)), the full and minimal look RunOnes. Level.random draws where the Java draws them.
+- **Sensors**: VillagerHostilesSensor (ACCEPTABLE_DISTANCE_FROM_HOSTILES, squared), SecondaryPoiSensor (40, the farmer's farmland within
+  4 / 2 / 4), GolemSensor (200), VillagerBabiesSensor, NearestBedSensor now with the POI query (batch cache of 5, findPathToPois);
+  NearestItemSensor with the villager's wantsToPickUp.
+- **Gossip**: GossipType (weight, max, decay per day, decay per transfer), GossipContainer (add with mergeValuesForAddition and the clamp,
+  remove under 2, decay, getReputation, selectGossipsForTransfer's running sums and binary search, transferFrom by max), the targets in
+  HashMap order of UUID.hashCode.
+- **Pathfinding**: PathFinder.findPath over a set of targets (each Target's best node, the reached path with the fewest nodes, else the
+  smallest distance then the fewest nodes; the targets in the HashMap order of Node.createHash) and PathNavigation.createPath(Set, reach).
+- **Clients**: spawn_entity `villager`, entity data 16 (baby), 17 (unhappy counter), 18 (`villager_data`: type, profession, level
+  registry ids), 6 (pose, sleeping 2) and 14 (sleeping position); entity events 12, 13, 14, 18 through `entity_status`.
+- Zombies now target villagers (their NearestAttackableTargetGoal<AbstractVillager>).
+
+Approximated or missing:
+
+- Trading is the next unit: the offers are always empty, the villager's xp and level never change, restocking (WorkAtPoi's shouldRestock)
+  and updateSpecialPrices are not run; ShowTradesToPlayer only runs its 40-tick look; LookAndFollowTradingPlayerSink never starts.
+- Raids are not modelled: SetRaidStatus / ResetRaidStatus / RingBell make their draws, but PRE_RAID and RAID never become active, the
+  raid package's triggerIf sequences and CelebrateVillagersSurvivedRaid never start (`Inert`), entity event 42 is never sent; HIDE needs
+  HEARD_BELL_TIME, which nothing sets (bells ringing is not modelled), and LocateHidingPlace is inert.
+- The hero of the village effect is not modelled: GiveGiftToHero never starts. Lightning (witch) and the zombie conversion (zombie
+  villager) are out of scope; cats are not modelled (their look and interaction entries never match).
+- refreshBrain asked from inside the brain's tick (AssignProfessionFromJobSite, ResetProfession) stops the old behaviours and copies the
+  memories at once, but the new brain replaces the old one after the tick; the old brain's later writes in that tick are lost in both,
+  except vanilla's behaviours that call `villager.getBrain()` write into the new brain.
+- Orders vanilla leaves to identity hashes: a gossip target's types are walked in the enum's order, new targets of a transfer are added in
+  pick order, AcquirePoi's candidate set is walked closest first, PlayTagWithOtherKids' chaser counts in first-seen order;
+  InsideBrownianWalk's Collections.shuffle uses its own random (vanilla: a static clock-seeded one).
+- The bed's foot gets OCCUPIED by its own setBlock (vanilla: BedBlock.updateShape from the head's update); a sleeper still travels (it settles
+  on the bed) and is still pushed (LivingEntity.push skips sleepers); the composter's 7 -> 8 scheduled tick is not run, extractProduce drops a
+  bone meal without the sound; block drops of harvested crops are the server's first drop (as elsewhere).
+- Stats.TALKED_TO_VILLAGER, sounds, particles and DebugPackets are not sent.
+
+API for the follow-up units: `Server::villagers_in(box)` (Level.getEntitiesOfClass(Villager.class, box), section order) and
+`villagers_in_with(me, box)` (the mob being ticked included), `Server::villager_reputation(villager, player)` (getPlayerReputation),
+`Server::villager_profession(villager) -> (Prof, level)`, `Server::villager_wants_golem(villager)` (wantsToSpawnGolem),
+`Server::reputation_event(Rep, from, &mut Mob)`, `Mob::vil` (`villager::Vil`: `prof`, `level`, `xp`, `trading`, `gossips`, the
+inventory), `villager::request_refresh` (a profession or level change inside the brain's tick), and `Prof::poi / held / acquirable`.
+
+Tests (`cargo test --release villager`, 13): attributes, dimensions and the brain's sensors and memories; a fletching table making a fletcher
+and its loss resetting the profession; the schedule through a day (and a baby's); sleeping in a claimed bed at night (OCCUPIED on both
+halves) and waking at day; panic near a zombie with the hostile distances; golem summoning by three villagers that slept recently (two
+are not enough, 24000 ticks ago does not count, GOLEM_DETECTED_RECENTLY 599 afterwards); no summoning with a golem detected; gossip
+add / decay / transfer with a seeded random; bread pickup and a farmer's half stack thrown to a neighbour; breeding a baby into a free
+bed (and none without one); a farmer harvesting and replanting wheat; the client view, unhappiness and reputation from a hit; a death
+telling the witnesses and releasing the POIs.
