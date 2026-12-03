@@ -15,9 +15,9 @@
 //!
 //! Simplified (documented, not modelled): slime / honey (sticky blocks are pushed as normal blocks), entities moved by pistons, item
 //! frames under comparators, doors / trapdoors / rails / lamps' neighbours other than lamps and note blocks, waterlogging, the world
-//! border. Support (`isFaceSturdy`, `canSupportCenter`) is read from the state's collision boxes; push reactions and redstone conductors
-//! from block names (the tables carry neither).
-use crate::data::{Data, Kind, NO_SHAPE};
+//! border. Support (`isFaceSturdy` FULL / CENTER / RIGID), redstone conductors, signal sources, analog outputs, push reactions and block
+//! entities come from the game's own per-state table (data/blockfacts-1.21.1.json, `Data::fact`).
+use crate::data::{Data, Push};
 use crate::sim::{Sim, FACES};
 use crate::tile::{HEIGHT, MINY};
 use std::cmp::Reverse;
@@ -123,55 +123,15 @@ fn with(d: &Data, id: u16, k: &str, v: &str) -> u16 {
     id
 }
 fn state(d: &Data, name: &str, kv: &[(&str, &str)]) -> u16 { kv.iter().fold(d.bid(name), |id, (k, v)| with(d, id, k, v)) }
-fn boxes(d: &Data, id: u16) -> &[[f64; 6]] {
-    const FULL: [[f64; 6]; 1] = [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]];
-    let b = d.block(id);
-    if b.coll != NO_SHAPE { d.shapes.get(b.coll as usize).map_or(&[], |v| v.as_slice()) } else if b.kind == Kind::Solid { &FULL } else { &[] }
-}
-/// BlockState.isFaceSturdy(face, FULL): a collision box on the face's plane that covers the whole face (`centre`: canSupportCenter, the 2x2 middle).
-fn sturdy(d: &Data, id: u16, face: usize, centre: bool) -> bool {
-    let (ax, hi) = match face { DOWN => (1, false), UP => (1, true), NORTH => (2, false), SOUTH => (2, true), WEST => (0, false), _ => (0, true) };
-    let (lo, up) = if centre { (0.4375, 0.5625) } else { (0.0, 1.0) };
-    boxes(d, id).iter().any(|b| (if hi { b[ax + 3] >= 1.0 - 1e-6 } else { b[ax] <= 1e-6 }) && (0..3).filter(|&a| a != ax).all(|a| b[a] <= lo + 1e-6 && b[a + 3] >= up - 1e-6))
-}
-/// BlockState.isRedstoneConductor: a full collision cube, except the blocks registered with isRedstoneConductor(never) (Blocks.java).
-fn conductor(d: &Data, id: u16) -> bool {
-    let n = nm(d, id);
-    if matches!(n, "soul_sand" | "mud") { return true; }
-    d.block(id).kind == Kind::Solid && !matches!(n, "piston" | "sticky_piston" | "observer" | "redstone_block" | "glass" | "tinted_glass" | "slime_block" | "barrier" | "spawner")
-        && !n.ends_with("_stained_glass") && !n.ends_with("_leaves")
-}
-/// BlockState.hasAnalogOutputSignal (the containers a comparator reads).
-fn analog(d: &Data, id: u16) -> bool {
-    let n = nm(d, id);
-    matches!(n, "chest" | "trapped_chest" | "barrel" | "hopper" | "dropper" | "dispenser" | "furnace" | "blast_furnace" | "smoker" | "brewing_stand" | "shulker_box") || n.ends_with("_shulker_box")
-}
-fn has_block_entity(n: &str) -> bool {
-    matches!(n, "chest" | "trapped_chest" | "ender_chest" | "barrel" | "hopper" | "dropper" | "dispenser" | "furnace" | "blast_furnace" | "smoker" | "beacon" | "brewing_stand"
-        | "jukebox" | "lectern" | "spawner" | "enchanting_table" | "daylight_detector" | "campfire" | "soul_campfire" | "beehive" | "bee_nest" | "sculk_sensor"
-        | "calibrated_sculk_sensor" | "sculk_catalyst" | "sculk_shrieker" | "chiseled_bookshelf" | "crafter" | "trial_spawner" | "vault" | "conduit")
-        || n.ends_with("_sign") || n.ends_with("_banner")
-}
-#[derive(PartialEq, Clone, Copy)]
-enum Push { Normal, Destroy, Block, PushOnly }
-/// BlockState.getPistonPushReaction (Blocks.java pushReaction), with a block entity counting as BLOCK (PistonBaseBlock.isPushable).
-fn reaction(d: &Data, id: u16) -> Push {
-    let b = d.block(id); let n = b.name.as_str();
-    if matches!(n, "piston_head" | "moving_piston" | "obsidian" | "crying_obsidian" | "respawn_anchor" | "reinforced_deepslate") || b.hard < 0.0 { return Push::Block; }
-    if n.ends_with("_glazed_terracotta") { return Push::PushOnly; }
-    let destroy = matches!(n, "redstone_wire" | "redstone_torch" | "redstone_wall_torch" | "torch" | "wall_torch" | "soul_torch" | "soul_wall_torch" | "repeater" | "comparator"
-        | "lever" | "ladder" | "cobweb" | "vine" | "glow_lichen" | "snow" | "fire" | "soul_fire" | "water" | "lava" | "bubble_column" | "tripwire" | "tripwire_hook" | "cake"
-        | "dragon_egg" | "cocoa" | "pumpkin" | "carved_pumpkin" | "jack_o_lantern" | "melon" | "lantern" | "soul_lantern" | "sea_pickle" | "turtle_egg" | "sniffer_egg"
-        | "lily_pad" | "bamboo" | "cactus" | "sugar_cane" | "chorus_plant" | "chorus_flower" | "decorated_pot" | "bell" | "flower_pot" | "pointed_dripstone" | "big_dripleaf"
-        | "small_dripleaf" | "spore_blossom" | "hanging_roots" | "frogspawn" | "shulker_box" | "candle" | "amethyst_cluster" | "sweet_berry_bush" | "suspicious_sand" | "suspicious_gravel")
-        || ["_button", "_pressure_plate", "_carpet", "_leaves", "_bed", "_door", "_sapling", "_head", "_skull", "_candle", "_shulker_box", "_bud", "_coral", "_coral_fan"].iter().any(|s| n.ends_with(s))
-        || n.starts_with("potted_");
-    if destroy { return Push::Destroy; }
-    if has_block_entity(n) { return Push::Block; }
-    // no collision and no rail: plants, grass, flowers (their pushReaction(DESTROY)); fluids
-    if matches!(b.kind, Kind::Air | Kind::Liquid) && !n.contains("rail") { return Push::Destroy; }
-    Push::Normal
-}
+/// BlockState.isFaceSturdy(face) with SupportType FULL, or (`centre`) Block.canSupportCenter = SupportType.CENTER: the game's table (Data::facts),
+/// which reads getBlockSupportShape (soul sand and mud full, leaves empty, snow layers by height), not the collision boxes.
+fn sturdy(d: &Data, id: u16, face: usize, centre: bool) -> bool { if centre { d.sturdy_center(id, face) } else { d.sturdy(id, face) } }
+/// BlockState.isRedstoneConductor (the game's table).
+fn conductor(d: &Data, id: u16) -> bool { d.fact(id).conductor }
+/// BlockState.hasAnalogOutputSignal (the game's table).
+fn analog(d: &Data, id: u16) -> bool { d.fact(id).analog }
+/// BlockState.getPistonPushReaction (the game's table; PistonBaseBlock.isPushable keeps its own exceptions in code, see `pushable`).
+fn reaction(d: &Data, id: u16) -> Push { d.fact(id).push }
 
 // ---- scheduled ticks (LevelTicks), block events, the neighbour updater ----
 fn schedule(s: &mut Sim, p: P, id: u16, delay: i64, prio: i8) {
@@ -289,10 +249,8 @@ fn remove_block(s: &mut Sim, p: P, moving: bool) { set_block(s, p, s.d.air, 3 | 
 fn from_neighbour_shapes(s: &mut Sim, mut st: u16, p: P) -> u16 { for dir in SHAPE_ORDER { let q = off(p, dir); let qs = get(s, q); st = update_shape(s, p, st, dir, qs, q); } st }
 
 // ---- signals (SignalGetter, each block's getSignal / getDirectSignal) ----
-fn is_source(s: &Sim, id: u16) -> bool {
-    let n = nm(&s.d, id);
-    matches!(n, "redstone_block" | "redstone_torch" | "redstone_wall_torch" | "repeater" | "comparator" | "observer" | "lever") || button(n) || (n == "redstone_wire" && !s.rs.no_wire)
-}
+/// BlockState.isSignalSource (the game's table; RedStoneWireBlock.isSignalSource answers shouldSignal).
+fn is_source(s: &Sim, id: u16) -> bool { s.d.fact(id).source && !(s.rs.no_wire && nm(&s.d, id) == "redstone_wire") }
 /// Level.getSignal(pos, dir): what the block at q gives toward -dir, plus the strong power a conductor holds.
 fn signal(s: &Sim, q: P, dir: usize) -> i32 {
     let st = get(s, q);
@@ -343,7 +301,10 @@ fn wire_signal(s: &Sim, q: P, st: u16, dir: usize) -> i32 {
     if i == 0 || dir == UP { return i; }
     if pr(&s.d, connection_state(s, st, q), DIR[opp(dir)]) != "none" { i } else { 0 }
 }
+/// RedStoneWireBlock.canSurviveOn: isFaceSturdy(UP) or a hopper.
 fn can_survive_on(d: &Data, below: u16) -> bool { sturdy(d, below, UP, false) || nm(d, below) == "hopper" }
+/// DiodeBlock.canSurviveOn: isFaceSturdy(UP, SupportType.RIGID).
+fn diode_survives_on(d: &Data, below: u16) -> bool { d.sturdy_rigid(below, UP) }
 /// RedStoneWireBlock.shouldConnectTo.
 fn should_connect(s: &Sim, st: u16, dir: Option<usize>) -> bool {
     let d = &s.d;
@@ -585,8 +546,9 @@ fn pushable(s: &Sim, st: u16, q: P, mv: usize, allow_destroy: bool, piston_facin
     let n = nm(d, st);
     if matches!(n, "obsidian" | "crying_obsidian" | "respawn_anchor" | "reinforced_deepslate") { return false; }
     if (mv == DOWN && q[1] == MINY) || (mv == UP && q[1] == MINY + HEIGHT - 1) { return false; }
-    if piston(n) { return !on(d, st, "extended"); }
-    match reaction(d, st) { Push::Block => false, Push::Destroy => allow_destroy, Push::PushOnly => mv == piston_facing, Push::Normal => true }
+    if piston(n) { return !on(d, st, "extended") && !d.fact(st).be; }
+    if d.block(st).hard < 0.0 { return false; }                                                   // getDestroySpeed == -1
+    match reaction(d, st) { Push::Block => false, Push::Destroy => allow_destroy, Push::PushOnly => mv == piston_facing, Push::Normal => !d.fact(st).be }
 }
 /// PistonStructureResolver.resolve (no slime or honey): the line of blocks that moves and the ones it destroys, or None.
 fn resolve(s: &Sim, p: P, f: usize, extending: bool) -> Option<(Vec<P>, Vec<P>)> {
@@ -707,7 +669,7 @@ fn neighbor_changed(s: &mut Sim, p: P) {
         "redstone_wire" => if can_survive_on(&d, get(s, off(p, DOWN))) { wire_update(s, p, st) } else { s.rs.out.push(Effect::Drop(p, st)); remove_block(s, p, false); },
         "redstone_torch" | "redstone_wall_torch" => if on(&d, st, "lit") == torch_powered(s, p, st) && !will_tick(s, p, st) { schedule(s, p, st, 2, NORMAL); },
         "repeater" | "comparator" => {
-            if sturdy(&d, get(s, off(p, DOWN)), UP, false) { diode_check(s, p, st); }
+            if diode_survives_on(&d, get(s, off(p, DOWN))) { diode_check(s, p, st); }
             else { s.rs.out.push(Effect::Drop(p, st)); remove_block(s, p, false); for dir in ALL { update_neighbors_at(s, off(p, dir)); } }
         }
         "piston" | "sticky_piston" => check_extend(s, p, st),
@@ -743,8 +705,9 @@ fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, _np: P) -> u16
         "redstone_torch" => if dir == DOWN && !sturdy(&d, nst, UP, true) { d.air } else { st },
         "redstone_wall_torch" => if dir == opp(facing(&d, st)) && !sturdy(&d, nst, facing(&d, st), false) { d.air } else { st },
         "repeater" | "comparator" => {
-            if dir == DOWN { return if sturdy(&d, nst, UP, false) { st } else { d.air }; }
-            if n == "repeater" && dir >= NORTH && (dir >> 1) != (facing(&d, st) >> 1) { return with(&d, st, "locked", tf(repeater_locked(s, p, st))); }
+            // DiodeBlock.updateShape (canSurvive on RIGID), RepeaterBlock.updateShape: LOCKED again for any direction off the facing's axis
+            if dir == DOWN && !diode_survives_on(&d, nst) { return d.air; }
+            if n == "repeater" && (dir >> 1) != (facing(&d, st) >> 1) { return with(&d, st, "locked", tf(repeater_locked(s, p, st))); }
             st
         }
         _ if n == "lever" || button(n) => { let a = attached_dir(&d, st); if dir == opp(a) && !sturdy(&d, nst, a, false) { d.air } else { st } }
@@ -1114,6 +1077,43 @@ mod tests {
         let longest_off = lit.split(|x| *x).map(|r| r.len()).max().unwrap_or(0);
         assert!((150..=170).contains(&longest_off), "burnt out for {} ticks", longest_off);
         assert_eq!(s.rs.skipped, 0);
+    }
+
+    /// The game's facts table: wire and a repeater survive on soul sand, mud and (RIGID) a hopper, not on leaves; glowstone and sea lanterns
+    /// are no conductors (a torch on a powered one stays lit), slime is; carpets are pushed, anvils refuse, moss blocks are destroyed.
+    #[test]
+    fn support_conductors_and_push_reactions_come_from_the_game_table() {
+        let mut s = world(2);
+        for (x, floor) in [(0, "soul_sand"), (2, "mud"), (4, "oak_leaves[persistent=true]"), (6, "hopper")] {
+            place(&mut s, [x, 0, 0], floor);
+            place(&mut s, [x, 1, 0], "redstone_wire");
+            place(&mut s, [x, 0, 2], floor);
+            place(&mut s, [x, 1, 2], "repeater[facing=north]");
+        }
+        // a neighbour update on each, so canSurvive is asked
+        for x in [0, 2, 4, 6] { place(&mut s, [x + 1, 1, 0], "smooth_stone"); place(&mut s, [x + 1, 1, 2], "smooth_stone"); }
+        assert_eq!((name(&s, [0, 1, 0]), name(&s, [2, 1, 0]), name(&s, [4, 1, 0]), name(&s, [6, 1, 0])), ("redstone_wire".into(), "redstone_wire".into(), "air".into(), "redstone_wire".into()));
+        assert_eq!((name(&s, [0, 1, 2]), name(&s, [2, 1, 2]), name(&s, [4, 1, 2]), name(&s, [6, 1, 2])), ("repeater".into(), "repeater".into(), "air".into(), "repeater".into()));
+        // glowstone is not a conductor: a torch on it stays lit when a lever powers it; on slime it goes out
+        let mut s = world(2);
+        for (x, b) in [(0, "glowstone"), (3, "slime_block")] {
+            place(&mut s, [x, 0, 0], b);
+            place(&mut s, [x, 1, 0], "redstone_torch");
+            place(&mut s, [x + 1, 0, 0], "lever[face=wall,facing=east,powered=false]");
+            use_block(&mut s, [x + 1, 0, 0]);
+        }
+        tick(&mut s, 4);
+        assert_eq!((prop(&s, [0, 1, 0], "lit"), prop(&s, [3, 1, 0], "lit")), ("true".into(), "false".into()));
+        // push reactions
+        let mut s = piston_row(1, "white_carpet");
+        tick(&mut s, 3);
+        assert_eq!(name(&s, [2, 0, 0]), "white_carpet", "carpets are pushed (NORMAL)");
+        let mut s = piston_row(1, "anvil");
+        tick(&mut s, 3);
+        assert_eq!((prop(&s, [0, 0, 0], "extended"), name(&s, [1, 0, 0])), ("false".into(), "anvil".into()), "anvils refuse (BLOCK)");
+        let mut s = piston_row(1, "moss_block");
+        tick(&mut s, 3);
+        assert_eq!((name(&s, [1, 0, 0]), name(&s, [2, 0, 0])), ("piston_head".into(), "air".into()), "moss is destroyed (DESTROY)");
     }
 
     // ---- the iron farm: litematic reader (gzip + NBT, Litematica's packed palette indexes) ----

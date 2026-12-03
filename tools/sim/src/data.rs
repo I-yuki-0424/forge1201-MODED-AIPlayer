@@ -31,8 +31,41 @@ pub struct Data {
     pub light: Vec<u8>,
     /// Per item name: (max stack size, max damage) (Item.Properties stacksTo / durability). Tables with `istack` only.
     pub istack: HashMap<String, (u32, u32)>,
+    /// Per state id: the block-state facts read from the running game (data/blockfacts-1.21.1.json); empty for other tables (`fact` derives
+    /// them from the walking kind then).
+    pub facts: Vec<Facts>,
+}
+/// BlockState.getPistonPushReaction (PushReaction).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Push { #[default] Normal, Destroy, Block, PushOnly }
+/// One state's facts as the 1.21.1 game answers them (tools that dumped them: the aipserver mod; queried in an empty world at the origin):
+/// BlockState.isRedstoneConductor, getPistonPushReaction, isFaceSturdy per face for SupportType FULL / CENTER / RIGID (bit d =
+/// Direction.get3DDataValue: down, up, north, south, west, east), isSignalSource, hasAnalogOutputSignal, isRandomlyTicking, canBeReplaced,
+/// FireBlock burn / ignite odds, ignitedByLava, getLightEmission, getLightBlock, propagatesSkylightDown, blocksMotion, hasBlockEntity.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Facts {
+    pub conductor: bool, pub push: Push, pub full: u8, pub center: u8, pub rigid: u8, pub source: bool, pub analog: bool, pub random: bool,
+    pub replaceable: bool, pub burn: u8, pub ignite: u8, pub lava_ignites: bool, pub light: u8, pub light_block: u8, pub sky_down: bool,
+    pub motion: bool, pub be: bool,
 }
 const RAW: &str = include_str!("../data/data.json");
+/// The facts of every 1.21.1 block state, row = [id, name, conductor, push, sturdyFull, sturdyCenter, sturdyRigid, signalSource, analog,
+/// randomTicks, replaceable, burnOdds, igniteOdds, ignitedByLava, lightEmission, lightBlock, skyDown, blocksMotion, hasBlockEntity].
+const FACTS_1211: &str = include_str!("../data/blockfacts-1.21.1.json");
+fn parse_facts(raw: &str, n: usize) -> Result<Vec<Facts>, String> {
+    let j = json::parse(raw)?;
+    let mut v = vec![Facts::default(); n];
+    for r in j.arr() {
+        let id = r.at(0).i() as usize;
+        if id >= n { continue; }
+        let b = |k: usize| r.at(k).i() != 0;
+        let u = |k: usize| r.at(k).i().clamp(0, 255) as u8;
+        let push = match r.at(3).s() { "destroy" => Push::Destroy, "block" => Push::Block, "push_only" => Push::PushOnly, _ => Push::Normal };
+        v[id] = Facts { conductor: b(2), push, full: u(4), center: u(5), rigid: u(6), source: b(7), analog: b(8), random: b(9), replaceable: b(10), burn: u(11),
+            ignite: u(12), lava_ignites: b(13), light: u(14), light_block: u(15), sky_down: b(16), motion: b(17), be: b(18) };
+    }
+    Ok(v)
+}
 
 impl Data {
     /// The built-in tables (minecraft-data 1.20.1 + the RL vocabulary): what `run` and the RL training use.
@@ -89,8 +122,23 @@ impl Data {
         let fl: HashMap<String, u8> = j.get("blocks").arr().iter().filter(|b| !b.get("fl").is_null()).map(|b| (b.get("n").s().to_string(), b.get("fl").i() as u8)).collect();
         let light = blocks.iter().map(|b| *fl.get(&b.name).unwrap_or(&15)).collect();
         let istack = items.iter().zip(j.get("istack").arr()).map(|(n, v)| (n.clone(), (v.at(0).i() as u32, v.at(1).i() as u32))).collect();
-        Ok(Data { light, istack, items, entities, item_ix, ent_ix, blocks, block_ix, recipes, foods, unknown, air, cmds: strs("cmds"), categories: strs("categories"), version: j.get("version").s().to_string(), states: has_states, shapes, props_of })
+        let version = j.get("version").s().to_string();
+        let facts = if has_states && version == "1.21.1" { parse_facts(FACTS_1211, blocks.len())? } else { vec![] };
+        Ok(Data { facts, light, istack, items, entities, item_ix, ent_ix, blocks, block_ix, recipes, foods, unknown, air, cmds: strs("cmds"), categories: strs("categories"), version, states: has_states, shapes, props_of })
     }
+    /// The facts of a state (`facts`); tables without them: a solid block is a full sturdy conductor, air and plants are replaceable.
+    pub fn fact(&self, id: u16) -> Facts {
+        if let Some(f) = self.facts.get(id as usize) { return *f; }
+        let k = self.block(id).kind;
+        let solid = k == Kind::Solid;
+        let m = if solid { 63 } else { 0 };
+        Facts { conductor: solid, push: if matches!(k, Kind::Air | Kind::Passable | Kind::Liquid) { Push::Destroy } else { Push::Normal }, full: m, center: m, rigid: m,
+            replaceable: matches!(k, Kind::Air | Kind::Liquid), motion: solid || k == Kind::Partial, light_block: if solid { 15 } else { 0 }, ..Facts::default() }
+    }
+    /// BlockState.isFaceSturdy(face, SupportType.FULL / CENTER / RIGID): bit `face` (Direction.get3DDataValue) of the table's masks.
+    pub fn sturdy(&self, id: u16, face: usize) -> bool { self.fact(id).full >> face & 1 != 0 }
+    pub fn sturdy_center(&self, id: u16, face: usize) -> bool { self.fact(id).center >> face & 1 != 0 }
+    pub fn sturdy_rigid(&self, id: u16, face: usize) -> bool { self.fact(id).rigid >> face & 1 != 0 }
     pub fn item(&self, n: &str) -> u16 { *self.item_ix.get(n).unwrap_or(&0) }
     pub fn ent(&self, n: &str) -> u16 { *self.ent_ix.get(n).unwrap_or(&0) }
     pub fn block(&self, id: u16) -> &Block { self.blocks.get(id as usize).unwrap_or(&self.blocks[self.unknown as usize]) }

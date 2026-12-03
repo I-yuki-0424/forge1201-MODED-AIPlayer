@@ -230,8 +230,9 @@ impl Server {
             if s.d.block(b).name != item || !s.d.prop_any(b, prop).and_then(|v| v.parse::<u32>().ok()).map_or(false, |n| n < max) { return false; }
             if item == "snow" { !on_clicked || clicked == "up" } else { !sneak }
         };
-        // SnowLayerBlock.canBeReplaced: a snow layer only when it is a single one (stacking more of the same is `stack_here`)
-        let repl = |s: &Server, b: u16| { let n = &s.d.block(b).name; if n == "snow" { return s.d.prop_any(b, "layers").as_deref() == Some("1"); } crate::sim::replaceable(n) || n == "water" || n == "lava" };
+        // SnowLayerBlock.canBeReplaced: a snow layer only when it is a single one (stacking more of the same is `stack_here`); else
+        // BlockBehaviour.canBeReplaced(BlockPlaceContext): the state's replaceable flag (the game's table), not for the block's own item
+        let repl = |s: &Server, b: u16| { let n = &s.d.block(b).name; if n == "snow" { return s.d.prop_any(b, "layers").as_deref() == Some("1"); } s.d.fact(b).replaceable && *n != item };
         let t = if repl(self, cb) || slab_here(self, cb, true) || stack_here(self, cb, true) { c } else { let n = DIRS[face].1; [c[0] + n[0], c[1] + n[1], c[2] + n[2]] };
         let replacing = t == c;
         let Some(tb) = self.s.blk(t[0], t[1], t[2]) else { return false };
@@ -276,7 +277,7 @@ impl Server {
         if name.ends_with("_bed") {
             let fv = DIRS.iter().find(|d| d.0 == dir_of_yrot(yaw)).map(|d| d.1).unwrap_or([0, 0, 1]);
             let h = [t[0] + fv[0], t[1], t[2] + fv[2]];
-            if !self.s.blk(h[0], h[1], h[2]).map_or(false, |b| crate::sim::replaceable(&self.d.block(b).name)) { return false; }
+            if !self.s.blk(h[0], h[1], h[2]).map_or(false, |b| repl(self, b)) { return false; }
             let mut hk = kv.clone(); if let Some(e) = hk.iter_mut().find(|e| e.0 == "part") { e.1 = "head".into(); }
             second = self.d.state_of(&name, &hk).map(|s| (h, s));
         }

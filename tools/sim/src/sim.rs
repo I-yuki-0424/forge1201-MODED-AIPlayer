@@ -89,6 +89,7 @@ pub struct Sim {
 }
 pub const PASSIVE: [(&str, f64); 4] = [("cow", 10.0), ("pig", 10.0), ("sheep", 8.0), ("chicken", 4.0)];
 
+/// The max stack size by name for tables without item stack sizes (the 1.20.1 RL set); tables with them use Data::stack_size.
 pub(crate) fn stack_max(name: &str) -> u32 {
     if name.ends_with("_pickaxe") || name.ends_with("_axe") || name.ends_with("_shovel") || name.ends_with("_hoe") || name.ends_with("_sword") || name.ends_with("_helmet")
         || name.ends_with("_chestplate") || name.ends_with("_leggings") || name.ends_with("_boots") || name.ends_with("_bed") || name == "bow" || name == "bucket" || name == "shield" { 1 }
@@ -173,7 +174,8 @@ impl Sim {
     pub fn give(&mut self, name: &str, mut n: u32) -> u32 {
         let id = self.d.item(name);
         if id == 0 { return 0; }
-        let max = stack_max(name);
+        // Item.getMaxStackSize from the tables (1.21.1: istack); the old name rule for tables without it (the RL set)
+        let max = if self.d.istack.is_empty() { stack_max(name) } else { self.d.stack_size(name) };
         let mut put = 0;
         for s in self.inv.iter_mut().flatten() { if s.item == id && s.n < max && n > 0 { let a = (max - s.n).min(n); s.n += a; n -= a; put += a; } }
         for slot in self.inv.iter_mut() { if n == 0 { break; } if slot.is_none() { let a = max.min(n); *slot = Some(Stack { item: id, n: a }); n -= a; put += a; } }

@@ -12,7 +12,7 @@
 //! first table drop (no loot-table chances); a bucket ray hits a fluid source as a box of the fluid's height; kelp / seagrass do not take
 //! the bucket's target as a container.
 use crate::data::{Data, Kind, NO_SHAPE};
-use crate::sim::{replaceable, stack_max, Sim, FACES};
+use crate::sim::{Sim, FACES};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 use std::rc::Rc;
@@ -110,7 +110,7 @@ fn build(d: &Data) -> Vec<St> {
             let s = [bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]];
             (s[0] + s[1] + s[2]) / 3.0 >= 0.7291666666666666 || s[1] >= 1.0
         });
-        let motion = solid && n != "cobweb" && n != "bamboo_sapling";               // BlockStateBase.blocksMotion
+        let motion = if d.facts.is_empty() { solid && n != "cobweb" && n != "bamboo_sapling" } else { d.fact(id).motion };   // BlockStateBase.blocksMotion (the game's table)
         let never = n.ends_with("_door") || n.ends_with("_sign") || matches!(n, "ladder" | "sugar_cane" | "bubble_column" | "nether_portal" | "end_portal"
             | "end_gateway" | "structure_void" | "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass");
         let hold = match prop("waterlogged") { Some(v) => Hold::Logger(v == "true"), None if never || motion => Hold::Wall, None => Hold::Free };
@@ -401,9 +401,9 @@ pub fn use_bucket(s: &mut Sim, eye: [f64; 3], yaw: f64, pitch: f64, item: &str) 
             None
         }
         (_, None) => {                                                   // powder snow: a block placed like any other (BlockItem.place)
-            let t = if replaceable(s.name(p[0], p[1], p[2])) { p } else { rel };
-            let n = s.name(t[0], t[1], t[2]).to_string();
-            if !(replaceable(&n) || r.st(s, t).liquid) { return None; }
+            let repl = |s: &Sim, c: [i32; 3]| s.blk(c[0], c[1], c[2]).map_or(false, |b| r.d.fact(b).replaceable);   // BlockBehaviour.canBeReplaced
+            let t = if repl(s, p) { p } else { rel };
+            if !repl(s, t) { return None; }
             s.set(t[0], t[1], t[2], r.d.bid("powder_snow"));
             done("bucket", t)
         }
@@ -419,7 +419,7 @@ pub fn use_bucket(s: &mut Sim, eye: [f64; 3], yaw: f64, pitch: f64, item: &str) 
 /// broken with its drops) or a waterloggable block for water.
 fn empty_into(r: &R, s: &mut Sim, f: Fl, p: [i32; 3]) -> bool {
     let st = r.st(s, p);
-    let can_replace = replaceable(s.name(p[0], p[1], p[2])) || st.liquid || !st.solid;
+    let can_replace = r.d.fact(r.id(s, p)).replaceable || !st.solid;
     let logs = f == Fl::Water && st.hold == Hold::Logger(false);
     if s.blk(p[0], p[1], p[2]).is_none() || !(can_replace || logs) { return false; }
     if s.fl.nether && f == Fl::Water { return true; }                   // ultraWarm: the water evaporates
@@ -531,7 +531,7 @@ fn tick_items(r: &R, s: &mut Sim) {
             if e.ground && e.vel[1] < 0.0 { e.vel[1] *= -0.5; }
         }
         let moved = (0..3).any(|k| old[k].floor() != e.pos[k].floor());
-        let max = stack_max(&e.item).min(64);
+        let max = s.d.stack_size(&e.item);                              // ItemStack.getMaxStackSize (the item tables)
         let merge = e.ticks % (if moved { 2 } else { 40 }) == 0 && mergeable(&e, max);
         e.age += 1;
         if e.age >= 6000 { e.n = 0; }
@@ -783,6 +783,21 @@ mod tests {
         let n = spawn(&mut s, "netherite_ingot", 1, p, [0.0; 3], 0);
         adv(&mut s, 2);
         assert!(s.fl.items.iter().all(|e| e.id != l) && s.fl.items.iter().any(|e| e.id == n), "lava burns all but netherite");
+    }
+    /// ItemEntity.merge counts against ItemStack.getMaxStackSize from the item tables: water buckets (1) never merge, empty buckets (16) do.
+    #[test]
+    fn items_merge_up_to_the_items_own_stack_size() {
+        let (mut s, c) = world();
+        let p = [c as f64 + 0.5, 64.0, c as f64 + 0.5];
+        spawn(&mut s, "water_bucket", 1, p, [0.0; 3], 0);
+        spawn(&mut s, "water_bucket", 1, [p[0] + 0.3, 64.0, p[2]], [0.0; 3], 0);
+        spawn(&mut s, "bucket", 10, [p[0], 64.0, p[2] + 2.0], [0.0; 3], 0);
+        spawn(&mut s, "bucket", 6, [p[0] + 0.3, 64.0, p[2] + 2.0], [0.0; 3], 0);
+        spawn(&mut s, "bucket", 1, [p[0] - 0.3, 64.0, p[2] + 2.0], [0.0; 3], 0);
+        adv(&mut s, 40);
+        let n = |s: &Sim, it: &str| { let mut v: Vec<u32> = s.fl.items.iter().filter(|e| e.item == it).map(|e| e.n).collect(); v.sort(); v };
+        assert_eq!(n(&s, "water_bucket"), vec![1, 1]);
+        assert_eq!(n(&s, "bucket"), vec![1, 16]);
     }
     #[test]
     fn a_dug_cell_next_to_water_fills_over_time_only_with_the_flag() {
