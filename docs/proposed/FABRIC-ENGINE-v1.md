@@ -203,6 +203,7 @@ Still open after this unit:
   falling blocks tick before item entities (vanilla: one list in spawn order).
 - Leaf, crop and other drops are the table's first drop (no loot tables); fire's flag-4 age changes reach the clients.
 - The JS front end (frozen) shows a falling block as an item entity; the Rust front end sends the falling_block type.
+
 ## 7. Parity: redstone components (unit 6)
 
 The sixth unit (2026-12-03) adds the redstone components redstone.rs lacked (audit 2, section B and fixes 8-11). Code:

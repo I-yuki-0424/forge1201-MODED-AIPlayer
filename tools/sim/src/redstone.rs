@@ -422,8 +422,8 @@ pub fn copy_block_ticks(s: &mut Sim, lo: P, hi: P, off: P) { s.rs.ticks.copy_are
 pub(crate) fn schedule_block(s: &mut Sim, p: P, id: u16, delay: i64) { schedule(s, p, id, delay, NORMAL); }
 /// Level.removeBlock(pos, false) from inside a tick: the cell's fluid as a block, flags 3.
 pub(crate) fn remove(s: &mut Sim, p: P) -> bool { remove_block(s, p, false) }
-/// Level.neighborChanged(pos, block, fromPos): a SimpleNeighborUpdate through the updater.
-pub(crate) fn neighbor_changed_at(s: &mut Sim, p: P) { notify(s, p); }
+/// Level.neighborChanged(pos, block, fromPos): a SimpleNeighborUpdate through the updater, naming the block now at pos (IceBlock.melt: water).
+pub(crate) fn neighbor_changed_at(s: &mut Sim, p: P) { let src = ty(&s.d, get(s, p)); notify(s, p, src); }
 /// Level.setBlock(pos, state, flags) from inside the updater or a tick (the recursion left of a fresh call).
 pub(crate) fn set_flags(s: &mut Sim, p: P, st: u16, flags: u32) -> bool { set_block(s, p, st, flags, REC) }
 /// Level.destroyBlock(pos, drop) from inside a tick.
