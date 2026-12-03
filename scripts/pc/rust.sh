@@ -10,7 +10,7 @@
 set -euo pipefail
 HOST=${FORGEAIP_PC:-sigure@100.120.92.113}; KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/vps-to-pc}
 pc() { ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -i "$KEY" "$HOST" 'wsl.exe -d Ubuntu-24.04 -- bash -s' | tr -d '\r'; }
-root=$(git rev-parse --show-toplevel); name=${NAME:-$(git -C "$root" rev-parse --abbrev-ref HEAD | tr -c 'A-Za-z0-9._-\n' _)}
+root=$(git rev-parse --show-toplevel); name=${NAME:-$(git -C "$root" rev-parse --abbrev-ref HEAD | tr -c 'A-Za-z0-9._\n-' _)}
 FX=/mnt/data/forgeaip-play; SEED=1082013240725284109
 env_lines() {
   printf '%s\n' '. ~/.cargo/env; set -eo pipefail' "export CARGO_TARGET_DIR=/root/aip/target/$name AIPBOT_CORPUS=/root/aip/fx/corpus" \
