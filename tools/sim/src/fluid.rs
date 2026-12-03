@@ -3,14 +3,17 @@
 //! `use_bucket`, `toss`, `pop_resource`, `drop_pack`, `pickups`.
 //!
 //! On only when `Sim::fluids` (the RL `run` keeps the instant flood of sim.rs) and with the per-state tables (data-1.21.1.json: fluid `level`,
-//! `waterlogged`, collision shapes). Driven by the game clock: `Sim::set` notes every changed cell (`fl.touched`, the neighbour update),
-//! `Sim::advance` calls `run`, which turns the notes into scheduled ticks (LevelTicks: one per cell and fluid type) and runs those that fall
-//! due, then ticks the item entities. Nothing scans the world: only cells next to a change are looked at.
+//! `waterlogged`, collision shapes; blocksMotion and canBeReplaced from the game's facts table). The fluid ticks are a LevelTicks of their own
+//! (`Fluids::ticks`, ServerLevel.fluidTicks), fed as vanilla feeds it: from inside the level's neighbour updater (redstone.rs calls
+//! LiquidBlock.onPlace / neighborChanged / updateShape and the waterlogged blocks' updateShape here), at the level's game time, with the
+//! subTickOrder shared with the block ticks; level.rs runs them right after the block ticks and ticks the item entities in its entity phase.
+//! Every write goes through Level.setBlock with vanilla's flags (`redstone::level_set`). Nothing scans the world.
 //!
 //! Simplified (documented, not fitted): item entities collide with block collision boxes but are not pushed by flowing water nor pushed out of
-//! blocks (moveTowardsClosestSpace); fire, basalt from blue ice is kept, lava's random fire spread is not; drops broken by water are the block's
-//! first table drop (no loot-table chances); a bucket ray hits a fluid source as a box of the fluid's height; kelp / seagrass do not take
-//! the bucket's target as a container.
+//! blocks (moveTowardsClosestSpace); fire, basalt from blue ice is kept, lava's random fire spread (random ticks: a later unit) is not; drops
+//! broken by water are the block's first table drop (no loot-table chances); a bucket ray hits a fluid source as a box of the fluid's height;
+//! kelp / seagrass do not take the bucket's target as a container; every waterlogged state, kelp, seagrass and bubble column schedules its
+//! water on any shape update (vanilla: each block's updateShape, a few only when they survive).
 use crate::data::{Data, Kind, NO_SHAPE};
 use crate::level::LevelTicks;
 use crate::sim::{Sim, FACES};

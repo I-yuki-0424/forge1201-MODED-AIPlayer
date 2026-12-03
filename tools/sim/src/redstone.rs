@@ -1,22 +1,32 @@
 //! Redstone and pistons as vanilla 1.21.1 runs them, for the test server (docs/proposed/SIM-SERVER-v1.md, TASK-20261130-085).
 //!
-//! Off unless `Sim.redstone` is set (the RL `run` mode never sees it). Two hooks connect it to the simulator:
-//! - `on_set` from `Sim::set`: every change from outside (a player's placement or break, a command) is `Level.setBlock(pos, state, 3)` of a
-//!   player: placement state, onRemove / onPlace, neighbour updates, shape updates, setPlacedBy. A same-block change is a right click.
-//! - `run` from `Sim::advance`: one `ServerLevel.tick` per game tick: scheduled block ticks, block events (pistons), block entities (moving
-//!   pistons). The clock is `Sim.tick`; an outside change happens between two ticks, as a player's packet does.
+//! This file is also the level's block machinery: Level.setBlock (LevelChunk.setBlockState's onRemove / abort / onPlace / block entity, then
+//! the updates only if the cell still holds the new state), the CollectingNeighborUpdater (Multi, Simple, Shape and FullNeighborUpdate),
+//! destroyBlock / removeBlock (leaving the cell's fluid), the block ticks (LevelTicks, level.rs), block events and the block-entity ticker
+//! list (LevelChunk.updateBlockEntityTicker: rebinding keeps a ticker's place). It runs when `Sim.redstone` or `Sim.fluids` is set (the RL
+//! `run` mode sets neither); the redstone blocks' behaviour only with `redstone`, the liquids' (fluid.rs hooks) only with `fluids`. Entry
+//! points:
+//! - `on_set` from `Sim::set`: a change from a player (placement or break) is `Level.setBlock(pos, state, 3)` with the placement state and
+//!   setPlacedBy; a same-block change is a right click.
+//! - `level_set`, `update_neighbors`, `level_destroy`, `shaped`: Level.setBlock with flags, blockUpdated, destroyBlock and
+//!   updateFromNeighbourShapes for fluids, block entities and commands (no placement state).
+//! - level.rs drives one `ServerLevel.tick`: block ticks (`tick_scheduled`), block events (`run_block_event`), the ticker list
+//!   (`tickers_begin` / `tickers_next` / `tickers_end`: moving pistons tick here, the server's own block entities come back to it).
 //! The server provides `Rs.container_signal` (comparator reading of a container, block-entity inventories live elsewhere) and drains
-//! `Rs.out` (blocks destroyed with drops, droppers / dispensers firing); it calls `use_block` on a right click of a redstone component and
-//! `container_changed` when an inventory changes.
+//! `Rs.out` (blocks destroyed with drops, droppers / dispensers firing) after each step of the tick; it calls `use_block` on a right click
+//! of a redstone component and `container_changed` when an inventory changes (BlockEntity.setChanged).
 //!
 //! Bounds (so nothing loops for ever): one chain of neighbour / shape updates stops after MAX_CHAIN updates (vanilla
 //! max-chained-neighbor-updates, 1,000,000), shape updates recurse at most 512 deep (Level.setBlock recursionLeft), one game tick runs at most
 //! MAX_TICKS scheduled ticks (ServerLevel.tick, 65,536) and MAX_EVENTS block events (vanilla: none); anything cut is counted in `Rs.skipped`.
 //!
 //! Simplified (documented, not modelled): slime / honey (sticky blocks are pushed as normal blocks), entities moved by pistons, item
-//! frames under comparators, doors / trapdoors / rails / lamps' neighbours other than lamps and note blocks, waterlogging, the world
-//! border. Support (`isFaceSturdy` FULL / CENTER / RIGID), redstone conductors, signal sources, analog outputs, push reactions and block
-//! entities come from the game's own per-state table (data/blockfacts-1.21.1.json, `Data::fact`).
+//! frames under comparators, doors / trapdoors / fence gates / rails / pressure plates / tripwire / target / daylight detector / TNT /
+//! bell / copper bulb / crafter / sculk (no behaviour; their signal-source and conductor facts are right), analog outputs other than
+//! containers (composter, cauldron, cake ... read 0), the world border, a cell set to an air variant in an all-air section (LevelChunk
+//! returns early there), the source block and position of a neighbour update (no block reads them yet). Support (`isFaceSturdy` FULL /
+//! CENTER / RIGID), redstone conductors, signal sources, analog outputs, push reactions and block entities come from the game's own
+//! per-state table (data/blockfacts-1.21.1.json, `Data::fact`).
 use crate::data::{Data, Push};
 use crate::level::{LevelTicks, Phase, Step};
 use crate::sim::{Sim, FACES};

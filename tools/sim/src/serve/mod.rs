@@ -14,7 +14,10 @@
 //!   {"op":"creative","p","slot","item"}  {"op":"block","x","y","z"}
 //!
 //! The world rules over time are on: fluids and item entities (fluid.rs) and redstone with pistons (redstone.rs); every cell they change goes
-//! to the clients on the tick it changes.
+//! to the clients on the tick it changes. One tick runs in vanilla's order (level.rs, `Server::tick`): block ticks, fluid ticks, (random
+//! ticks: not yet), block events, entities, one block-entity ticker list (moving pistons and furnaces in the order they were made; hoppers
+//! and the other ticking block entities hold a place in it but do nothing yet), then the players. Dispensers fire and containers tell their
+//! comparators inside the step that changes them.
 //!
 //! Files: mod.rs (the loop, players' lifecycle, health, the clock, the client's copy of the slots), world.rs (setblock, fill, clone, block tests,
 //! the sky), commands.rs (the other commands and `execute`), dig.rs (digging), place.rs (using an item on a block: menus, toggles, beds,

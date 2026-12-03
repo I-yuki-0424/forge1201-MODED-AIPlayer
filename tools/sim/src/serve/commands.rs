@@ -82,7 +82,15 @@ impl Server {
         match a(0) {
             "setblock" => match self.cell(w, 1, ctx) { Some(c) => self.setblock(c, a(4), a(5)), None => "Expected integer".into() },
             "fill" => match (self.cell(w, 1, ctx), self.cell(w, 4, ctx)) { (Some(p), Some(q)) => { let f = w.get(9).map(|s| s.as_str()); self.fill(p, q, a(7), if a(8).is_empty() { "replace" } else { a(8) }, f) } _ => "Expected integer".into() },
-            "clone" => match (self.cell(w, 1, ctx), self.cell(w, 4, ctx), self.cell(w, 7, ctx)) { (Some(p), Some(q), Some(t)) => self.clone_blocks(p, q, t, a(10) == "masked"), _ => "Expected integer".into() },
+            // clone <from> <to> <dest> [replace|masked|filtered <filter>] [force|move|normal]
+            "clone" => match (self.cell(w, 1, ctx), self.cell(w, 4, ctx), self.cell(w, 7, ctx)) {
+                (Some(p), Some(q), Some(t)) => {
+                    let mask = if a(10).is_empty() { "replace" } else { a(10) };
+                    let (filter, mode) = if mask == "filtered" { (w.get(11).map(|s| s.as_str()), a(12)) } else { (None, a(11)) };
+                    self.clone_blocks(p, q, t, mask, filter, if mode.is_empty() { "normal" } else { mode })
+                }
+                _ => "Expected integer".into(),
+            },
             "execute" => self.execute(w, ctx),
             "seed" => format!("Seed: [{}]", self.seed),
             "list" => { let n: Vec<String> = self.players.iter().map(|p| p.name.clone()).collect(); format!("There are {} of a max of 20 players online: {}", n.len(), n.join(", ")) }
