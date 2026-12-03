@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Training on the owner's PC (owner 2026-11-02: "from bot 11 on, use the PC ... train with abundant resources"; SSH key
-# ~/.ssh/id_ed25519_pc, the PC allows only the VPS's tailnet address). Each PC group: a Forge 1.20.1 server bound to 127.0.0.1
+# ~/.ssh/vps-to-pc since the PC reinstall of 2026-11-28, the PC allows only the VPS's tailnet address). Each PC group: a Forge 1.20.1 server bound to 127.0.0.1
 # + one environment process; plus the learner for every group (DPOD botsystem_goal_ppo.py in a venv with the VPS's pinned jax).
 # scripts/train/pc/supervisor.js keeps them alive; scripts/train/relay.py (systemd user unit forgeaip-train-pc-relay) mirrors
 # between the two exchange/ directories what the other side reads. Nothing on the PC listens beyond loopback.
@@ -18,7 +18,7 @@ DPOD=${DPOD_DIR:-$(cd "$(dirname "$0")/../../../Decision-Process-order-driven" &
 PYPKG='jax==0.12.0.1 jaxlib==0.12.0.1 optax==0.2.8 numpy==2.5.4 ml_dtypes==0.6.0'   # = the VPS learner's venv (rl-jaxvenv)
 source "$(dirname "$0")/lib.sh"
 HOST=${FORGEAIP_PC:-sigure@100.120.92.113}
-KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/id_ed25519_pc}
+KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/vps-to-pc}
 SSH=(ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -i "$KEY" "$HOST")
 SHARD0=5                       # VPS groups are shards 0..4 (bots 1-10); the PC's start at 5 (bot 11 on)
 NODE_VER=v20.19.5 NODE_SHA=c48159529572a5a947eef2d55d6485dfdc4ce8e67216402e2f6de52ad5d95695

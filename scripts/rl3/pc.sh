@@ -10,7 +10,7 @@ set -u
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 OUT=${RL3_OUT:-/mnt/data/forgeaip/rl3}
 HOST=${FORGEAIP_PC:-sigure@100.120.92.113}
-KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/id_ed25519_pc}
+KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/vps-to-pc}
 SSH=(ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -i "$KEY" "$HOST")
 scp_to() { scp -q -o BatchMode=yes -o IdentitiesOnly=yes -i "$KEY" "$@"; }
 wsl_run() {
