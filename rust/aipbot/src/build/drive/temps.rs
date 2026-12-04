@@ -90,6 +90,9 @@ pub async fn release(
     // It goes when a step leads away (or down), at a supply trip and at the end, as before.
     let floor = dx.crew.job().t.bx[1];
     let high = |y: i32| y - floor >= KEEP_HIGH;
+    // (TASK-090) at height, a step with nothing claimable next ("other": waits, cooling) keeps the access as if the next stance were here:
+    // the next claim is usually beside it, and a released 13-high pillar was rebuilt one cell over (c5, Bd0b at 37,-22,12)
+    let next = next.or_else(|| (label == "other" && high(f0.1)).then_some(f0));
     if next.is_some_and(|n| {
         let flat = (n.0 - f0.0).abs().max((n.2 - f0.2).abs());
         (flat <= KEEP_NEAR && (n.1 - f0.1).abs() <= KEEP_DY)
