@@ -403,23 +403,26 @@ Approximations (each a later step or a known gap):
   not sent. The pathfinder keys nodes by position (vanilla's Node hash collides only 128+ blocks apart).
 - isSolidRender is a full collision cube that blocks all light; isSuffocating excludes glass and leaves by name.
 
-Remaining families and systems (rough Rust lines, audit 5's scale):
+Status of the families and systems (2026-12-04 evening). Each unit has its own page in `docs/proposed/fabric-engine/unit-<id>.md`
+with what matches vanilla, the differences and the tests; "open" there lists what each unit left.
 
-| family / system | what is missing | lines |
+| family / system | unit (page) | state |
 |---|---|---|
-| ~~Iron golem + villagers~~ | done in units 8a-8f (2026-12-04, subsections below); still open there: villagers from region-file entities, raids and bells, zombie villagers and witches, treasure maps, experience orbs, the hero effect, MoveThroughVillageGoal (zombies) | (~300) |
-| Zombie variants | husk, drowned (conversion target, trident AI, swimming navigation), zombie villager (cure), zombified piglin (anger), babies' jockeys | 900 |
-| Skeleton variants | stray, wither skeleton, bogged, conversion in powder snow | 300 |
-| Endermen, slimes, witches, cave spiders, phantoms, silverfish | their AI, spawn rules (slime chunks: the seed's chunk random) and special behaviour | 2,800 |
-| Water mobs | SwimNodeEvaluator, squid, fish, dolphins, axolotls, guardians, spawn rules in water | 2,000 |
-| Nether and End mobs | piglins (brain), hoglins, ghasts, blazes, magma cubes, striders, endermites, shulkers, dragon | 5,500 |
-| Other land animals | horses, llamas, wolves, cats, foxes, rabbits, goats, bees, frogs, armadillos ... | 5,000 |
-| Breeding and feeding | Animal.mobInteract, BreedGoal, AgeableMob.spawnChildFromBreeding, shearing, milking, saddles | 400 |
-| Loot exactness | RandomSequences (Xoroshiro128++, MD5 seeds), block loot tables with conditions, looting and enchantments | 600 |
-| Experience | ExperienceOrb entities, merging, pickup, mending | 300 |
-| Riding | passengers, jockeys, boats, minecarts | 900 |
-| Effects | MobEffect instances, potions, the spider and witch effects | 600 |
-| BiomeManager zoom, structures' spawns | the seed hash zoom, fortress / monument / hut / outpost lists | 400 |
+| Iron golem + villagers | 8a-8f (subsections below) | done; leftovers moved to U4/U9 |
+| All 81 kinds registered, `Kind::implemented()` / `Kind::family()`; MobEffect instances, `/effect` | P0 | done |
+| Loot exactness (RandomSequences, tables, conditions), BiomeManager zoom, structure spawn lists, entities from region files | 9j | done |
+| Riding: passengers, boats, minecarts, jockeys | 9k | done |
+| Zombie and skeleton variants, witch, thrown potions, experience orbs | U1 | done |
+| Breeding and feeding, horses, donkeys, mules, llamas, camel | U2 | done (no horse menu, no leads) |
+| Endermen, endermites, silverfish, cave spiders, slimes, magma cubes, phantoms, bats | U3 | done |
+| Illagers, ravager, vex, raids, patrols, ominous bottle, snow golem, MoveThroughVillageGoal | U4 | done (bell from players, villager raid activity open) |
+| Blaze, ghast, piglins, hoglin, zoglin, strider | U5 | done |
+| Swim navigation, guardians, squids, fish, dolphins | U6 | done |
+| Taming, wolf, cat, ocelot, parrot, rabbit, fox, polar bear, mooshroom | U7 | done |
+| Amphibious navigation, axolotl, turtle, frog, tadpole, shulker | U8 | done |
+| Weather, lightning, enchantments, wandering trader, bells | U9 | done |
+| Bees and hives, flying navigation, goat, armadillo, panda, sniffer, allay | U10 | in progress |
+| Wither, breeze and wind charges, warden and vibrations, ender dragon | U11 | in progress |
 
 Tests (`cargo test serve::mob`, 11): a path around a wall, path types and jumps, a zombie reaching and hitting a player (3 per hit, the
 20-tick cooldown, the goal restarting after its path ends, the player's 10-tick hurt cooldown), despawn distances, natural spawning at night on
