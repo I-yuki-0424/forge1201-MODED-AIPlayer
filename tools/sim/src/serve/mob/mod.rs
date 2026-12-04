@@ -34,6 +34,7 @@ pub mod horse;
 pub mod cave;
 pub mod slime;
 pub mod phantom;
+pub mod water;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -271,6 +272,8 @@ impl Kind {
             // unit U2 (mob/horse/)
             Kind::Horse | Kind::Donkey | Kind::Mule | Kind::SkeletonHorse | Kind::ZombieHorse | Kind::Llama | Kind::TraderLlama | Kind::Camel => true,
             Kind::Enderman | Kind::Endermite | Kind::Silverfish | Kind::CaveSpider | Kind::Slime | Kind::MagmaCube | Kind::Phantom | Kind::Bat => true,
+            // unit U6 (mob/water/)
+            Kind::Guardian | Kind::ElderGuardian | Kind::Squid | Kind::GlowSquid | Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish | Kind::Dolphin => true,
             _ => false,
         }
     }
@@ -503,6 +506,8 @@ pub struct Mob {
     pub hb: Option<Box<horse::Hb>>,
     /// The cave family's own state (cave.rs).
     pub cave: Option<Box<cave::Cave>>,
+    /// The water family's own state (water/).
+    pub wat: Option<Box<water::Wat>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -823,7 +828,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(), und: None, hb: None, cave: None,
+            fx: Default::default(), und: None, hb: None, cave: None, wat: None,
         };
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
@@ -870,6 +875,7 @@ impl Server {
     pub fn finalize_spawn(&mut self, m: &mut Mob, reason: &str, group: &mut Option<spawn::Group>) {
         // the cave family's own finalizeSpawn before Mob's (cave.rs); CaveSpider's skips it
         if cave::mine(m.kind) && self.cave_finalize_pre(m, reason) { return; }
+        if water::mine(m.kind) { self.water_finalize_pre(m); }
         let (_, special) = self.local_difficulty();
         // Sheep and AgeableMob roll before Mob.finalizeSpawn (they call super last)
         match m.kind {
@@ -930,6 +936,7 @@ impl Server {
                 }
             }
             k if undead::mine(k) => self.u1_finalize(m, reason, group, special),
+            k if water::mine(k) => self.water_finalize_post(m, group),
             _ => {}
         }
         let _ = reason;
@@ -1051,7 +1058,7 @@ impl Server {
     }
     /// Mob.checkDespawn.
     fn check_despawn(&mut self, m: &mut Mob) {
-        if m.persistent || cave::custom_persistence(m) { m.no_action = 0; return; }
+        if m.persistent || cave::custom_persistence(m) || water::custom_persistence(m) { m.no_action = 0; return; }
         // Level.getNearestPlayer(entity, -1): the nearest non-spectator
         let mut best: Option<f64> = None;
         for p in &self.players { if p.gm == 3 { continue; } let d = dist2(p.pos, m.pos); if best.map_or(true, |b| d < b) { best = Some(d); } }
@@ -1066,7 +1073,7 @@ impl Server {
         else if d < l { m.no_action = 0; }
     }
     /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey), AbstractGolem never.
-    fn remove_when_far(&self, m: &Mob) -> bool { (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Villager && undead::remove_when_far(m) }
+    fn remove_when_far(&self, m: &Mob) -> bool { (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Villager && undead::remove_when_far(m) && water::remove_when_far(m) }
 
     /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
     fn mob_tick(&mut self, m: &mut Mob) {
@@ -1083,7 +1090,9 @@ impl Server {
         }
         if m.removed { return; }
         if cave::mine(m.kind) { self.cave_tick_pre(m); }
+        if water::mine(m.kind) { self.water_tick_pre(m); }
         self.base_tick(m);
+        if water::mine(m.kind) { self.water_base_tick_post(m); }
         // LivingEntity.tick
         self.updating_using_item(m);
         if !m.removed { self.ai_step(m); }
@@ -1100,6 +1109,7 @@ impl Server {
         // AbstractHorse.tick and Camel.tick after super.tick (mob/horse/)
         if m.hb.is_some() { self.horse_tick_end(m); }
         if cave::mine(m.kind) { self.cave_tick_post(m); }
+        if water::mine(m.kind) && !m.removed { self.water_tick_post(m); }
         self.refile(m);
     }
     /// Creeper.setSwellDir (DATA_SWELL_DIR).
@@ -1182,7 +1192,7 @@ impl Server {
         }
     }
     /// Mob.getAmbientSoundInterval (Animal and AbstractGolem 120).
-    fn ambient_interval(&self, m: &Mob) -> i32 { if m.hb.is_some() { return horse::ambient_interval(m.kind); } if m.kind.animal() || m.kind == Kind::IronGolem { 120 } else { 80 } }
+    fn ambient_interval(&self, m: &Mob) -> i32 { if m.hb.is_some() { return horse::ambient_interval(m.kind); } if let Some(v) = water::ambient_interval(m.kind) { return v; } if m.kind.animal() || m.kind == Kind::IronGolem { 120 } else { 80 } }
     fn extinguish(&mut self, m: &mut Mob) { if m.fire > 0 { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } m.fire = 0; m.dirty.flags = true; }
     /// Entity.lavaHurt.
     fn lava_hurt(&mut self, m: &mut Mob) {
@@ -1206,6 +1216,7 @@ impl Server {
     /// Entity.updateInWaterStateAndDoFluidPushing: water (0.014; entering it splashes, resets the fall, puts fire out), then lava (0.0023333).
     fn fluids(&mut self, m: &mut Mob) {
         let b = m.bb();
+        let keep = m.vel;
         let (w, hw) = crate::fluid::entity_push(&mut self.s, b, &mut m.vel, false, 0.014);
         m.fh_water = hw;
         if w {
@@ -1214,6 +1225,8 @@ impl Server {
             if m.fire > 0 { m.fire = 0; m.dirty.flags = true; }
         } else { m.in_water = false; }
         let (_, hl) = crate::fluid::entity_push(&mut self.s, m.bb(), &mut m.vel, true, 0.0023333333333333335);
+        // WaterAnimal.isPushedByFluid: false (water/)
+        if !water::pushed_by_fluid(m.kind) { m.vel = keep; }
         m.fh_lava = hl;
     }
     /// Entity.doWaterSplashEffect's random draws (the sound's pitch, the bubbles and splashes it makes).
@@ -1237,6 +1250,7 @@ impl Server {
         // AbstractHorse.aiStep's tail draw comes before super.aiStep
         if m.hb.is_some() { self.horse_ai_step_pre(m); }
         if cave::mine(m.kind) { self.cave_ai_step_pre(m); }
+        if water::mine(m.kind) { self.water_ai_step_pre(m); }
         if m.kind.monster() && cave::monster_class(m.kind) {
             // Monster.aiStep: updateSwingTime, updateNoActionTime
             if m.swinging { m.swing_time += 1; if m.swing_time >= 6 { m.swing_time = 0; m.swinging = false; } } else { m.swing_time = 0; }
@@ -1269,6 +1283,7 @@ impl Server {
         if !self.travel_ridden(m, input) { if !horse::refuse_travel(m) { self.travel(m, input); } else { m.vel = [0.0, m.vel[1], 0.0]; self.travel(m, [0.0, input[1], 0.0]); } }
         if m.kind != Kind::Bat { self.push_entities(m); }
         if cave::mine(m.kind) { self.cave_ai_step_post(m); }
+        if water::mine(m.kind) { self.water_ai_step_post(m); }
         // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
         if m.kind.animal() { self.animal_step(m); }
         if m.hb.is_some() { self.horse_ai_step_post(m); }
@@ -1346,6 +1361,7 @@ impl Server {
         // CamelMoveControl stands up to walk; CamelLookControl does nothing while a rider controls it (mob/horse/camel.rs)
         if m.kind == Kind::Camel { self.camel_move_control_pre(m); }
         if cave::mine(m.kind) { self.cave_custom_step(m); }
+        if water::mine(m.kind) { self.water_custom_step(m); }
         goals::move_control(self, m);
         if !(m.kind == Kind::Camel && self.controller_of(m).is_some()) { goals::look_control(self, m); }
         m.jumping = m.jump_ctl; m.jump_ctl = false;
@@ -1355,6 +1371,7 @@ impl Server {
     fn travel(&mut self, m: &mut Mob, input: [f64; 3]) {
         if self.u1_travel(m, input) { return; }
         if self.cave_travel(m, input) { return; }
+        if self.water_travel(m, input) { return; }
         let d = m.a.gravity.value();
         let bl = m.vel[1] <= 0.0;
         if m.in_water {
@@ -1497,7 +1514,7 @@ impl Server {
             let stepped = (!legacy.air && (m.ground || legacy.climbable)) || (op != bp && !ost.air && (m.ground || climb));
             if stepped { m.next_step = (m.move_dist as i32 + 1) as f32; }
             // MovementEmission.EVENTS (silverfish, endermites, bats: cave.rs) makes no swim sound
-            else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } }
+            else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) && !water::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } }
         }
         self.inside_blocks(m);
         // the speed factor (soul sand, honey)
@@ -1617,6 +1634,7 @@ impl Server {
     pub fn mob_hurt(&mut self, m: &mut Mob, mut f: f32, src: Src) -> bool {
         if m.removed || m.hp <= 0.0 { return false; }
         if let Some(r) = self.cave_hurt(m, f, src) { return r; }
+        if water::mine(m.kind) { self.water_hurt_pre(m, &src); }
         if src.is_fire() && m.kind.fire_immune() { return false; }
         if src.is_fire() && m.fx.has(crate::serve::effect::Eff::FireResistance) { return false; }
         // LivingEntity.hurt: a sleeper wakes
@@ -1665,6 +1683,8 @@ impl Server {
         }
         // AbstractHorse.hurt: 1 in 3 it rears
         if m.hb.is_some() { self.horse_hurt(m); }
+        // Squid.hurt's ink, GlowSquid's dark ticks (water/)
+        if water::mine(m.kind) { self.water_hurt_post(m); }
         true
     }
     /// Zombie.hurt's reinforcement search: 50 tries at 7..40 blocks along each axis.

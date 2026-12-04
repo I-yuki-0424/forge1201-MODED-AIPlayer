@@ -27,6 +27,8 @@ impl Who {
 pub struct Node { pub x: i32, pub y: i32, pub z: i32, heap: i32, g: f32, h: f32, f: f32, came: Option<usize>, closed: bool, walked: f32, pub cost: f32, pub ty: Pt }
 impl Node {
     fn new(x: i32, y: i32, z: i32) -> Node { Node { x, y, z, heap: -1, g: 0.0, h: 0.0, f: 0.0, came: None, closed: false, walked: 0.0, cost: 0.0, ty: Pt::Blocked } }
+    /// A finished node of another evaluator's search (SwimNodeEvaluator: mob/water/swim.rs).
+    pub fn at(x: i32, y: i32, z: i32, ty: Pt, cost: f32) -> Node { Node { ty, cost, ..Node::new(x, y, z) } }
     fn dist(&self, o: &Node) -> f32 { let (a, b, c) = ((o.x - self.x) as f32, (o.y - self.y) as f32, (o.z - self.z) as f32); (a * a + b * b + c * c).sqrt() }
     fn dist_p(&self, p: [i32; 3]) -> f32 { let (a, b, c) = ((p[0] - self.x) as f32, (p[1] - self.y) as f32, (p[2] - self.z) as f32); (a * a + b * b + c * c).sqrt() }
     fn manhattan(&self, p: [i32; 3]) -> f32 { (p[0] - self.x).abs() as f32 + (p[1] - self.y).abs() as f32 + (p[2] - self.z).abs() as f32 }

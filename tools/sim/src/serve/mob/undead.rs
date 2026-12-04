@@ -92,7 +92,7 @@ pub fn alert_class(me: Kind, other: Option<Kind>) -> bool {
 /// HurtByTargetGoal's toIgnoreDamage classes: Drowned ignores drowned, Witch ignores raiders.
 pub fn ignores_damage_from(me: Kind, from: Option<Kind>) -> bool {
     let Some(f) = from else { return false };
-    match me { Kind::Drowned => f == Kind::Drowned, Kind::Witch => f.illager() || matches!(f, Kind::Witch | Kind::Ravager), _ => false }
+    match me { Kind::Drowned => f == Kind::Drowned, Kind::Dolphin => matches!(f, Kind::Guardian | Kind::ElderGuardian), Kind::Witch => f.illager() || matches!(f, Kind::Witch | Kind::Ravager), _ => false }
 }
 /// AbstractSkeleton.getHardAttackInterval / getAttackInterval (Bogged: 50 / 70).
 pub fn bow_interval(k: Kind, difficulty: usize) -> i32 { match (k, difficulty == 3) { (Kind::Bogged, true) => 50, (Kind::Bogged, false) => 70, (_, true) => 20, _ => 40 } }
@@ -121,6 +121,8 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
     let rl = || G::RandomLook { rx: 0.0, rz: 0.0, time: 0 };
     let melee = |zombie: bool, skeleton: bool, speed: f64| G::Melee { speed, unseen: false, path: None, pt: [0.0; 3], recalc: 0, attack: 0, last: i64::MIN / 2, raise: 0, zombie, spider: false, skeleton };
     let stroll = |s: f64| G::Stroll { speed: s, interval: 120, prob: 0.001, want: [0.0; 3], force: false };
+    // Drowned's two navigations (mob/water/swim.rs)
+    if m.kind == Kind::Drowned { super::water::drowned_init(m); }
     let (g, t) = (&mut m.goals, &mut m.targets);
     match m.kind {
         // Zombie.registerGoals + addBehaviourGoals (Husk and ZombieVillager inherit them)
@@ -335,6 +337,8 @@ impl Server {
         if m.kind == Kind::Drowned {
             let swim = m.in_water && self.drowned_wants_to_swim(m);
             if let Some(u) = m.und.as_mut() { u.swimming = swim; }
+            // Drowned.updateSwimming's navigation switch (mob/water/swim.rs)
+            self.water_drowned_switch(m, swim);
         }
     }
     /// Drowned.wantsToSwim: searching for land, or the target is in water.

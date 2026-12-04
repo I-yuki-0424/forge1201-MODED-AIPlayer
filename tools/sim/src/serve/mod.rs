@@ -254,6 +254,8 @@ impl Server {
             self.xp_player_tick(pi);
             // Player.touch of slimes, Stats.TIME_SINCE_REST (mob/cave.rs)
             self.cave_player_tick(pi);
+            // Player.touch of pufferfish (mob/water/)
+            self.water_player_tick(pi);
             if self.players[pi].dead { continue; }
             self.delayed_destroy(pi);
             self.check_menu(pi);

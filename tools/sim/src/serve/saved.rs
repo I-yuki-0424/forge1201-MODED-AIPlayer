@@ -99,6 +99,7 @@ impl Server {
         if let Some(u) = uuid(t.get("UUID")) { m.uuid = u; }
         // the cave family's readAdditionalSaveData (Slime's size before the health: mob/cave.rs)
         if super::mob::cave::mine(m.kind) { self.cave_read(m, t); }
+        if super::mob::water::mine(m.kind) { self.water_read(m, t); }
         // LivingEntity
         if let Some(h) = f(t.get("Health")) { m.hp = (h as f32).clamp(0.0, m.max_hp()); }
         m.hurt_time = t.get("HurtTime").map_or(0, |v| v.int() as i32);
