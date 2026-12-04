@@ -596,6 +596,7 @@ pub fn state_str(w: &St) -> String {
 
 mod claim;
 pub mod load;
+pub mod rails;
 mod stage;
 mod work;
 pub use claim::{bridge_from, Done, Prev};
@@ -722,6 +723,10 @@ pub struct BuildJob {
     revive_at: f64,
     pub frontier_at: f64,
     diag_at: f64,
+    /// the rail plan's progress per group (job/rails.rs)
+    pub rail_phase: Vec<rails::RailPhase>,
+    /// place tasks of planned rails (and their temporary rails) that must wait for their step
+    pub rail_hold: HashSet<String>,
 }
 
 fn stats0() -> OrdMap<String, Json> {
@@ -850,6 +855,8 @@ impl BuildJob {
             revive_at: 0.0,
             frontier_at: 0.0,
             diag_at: 0.0,
+            rail_phase: Vec::new(),
+            rail_hold: HashSet::new(),
         }
     }
 

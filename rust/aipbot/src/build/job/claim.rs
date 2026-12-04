@@ -407,6 +407,7 @@ impl BuildJob {
         let g = 8;
         let mut scanned = 0usize;
         self.offer_temps(now, false);
+        self.rail_sync(bot);
         let sec = self.sector_of(name);
         let in_sec = |x: i32, z: i32| x >= sec.x0 && x <= sec.x1 && z >= sec.z0 && z <= sec.z1;
         let busy = self.busy_sectors(name);

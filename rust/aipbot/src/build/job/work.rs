@@ -79,6 +79,9 @@ impl BuildJob {
         if self.parked.has(&tk.k) || self.cool.get(&tk.k).copied().unwrap_or(0.0) > now {
             return false;
         }
+        if tk.kind == Kind::Place && self.rail_hold.contains(&tk.k) {
+            return false;
+        }
         if tk.kind == Kind::Untemp {
             let up = key(tk.x, tk.y + 1, tk.z);
             if self.task(&up).is_some_and(|u| u.get().kind == Kind::Untemp) {
