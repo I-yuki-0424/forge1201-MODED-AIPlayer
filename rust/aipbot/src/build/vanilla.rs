@@ -425,18 +425,24 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
             None => false,
         };
         let door = |d: &str| match vec_of(d) {
-            Some(v) => (c.at)(v[0], 0, v[2])
-                .is_some_and(|s| S::bare(&s.name).ends_with("_door") && s.prop("half") == Some("lower")),
+            Some(v) => (c.at)(v[0], 0, v[2]).is_some_and(|s| {
+                S::bare(&s.name).ends_with("_door") && s.prop("half") == Some("lower")
+            }),
             None => false,
         };
-        let i = -(full(l, 0) as i32) - (full(l, 1) as i32) + (full(r, 0) as i32) + (full(r, 1) as i32);
+        let i =
+            -(full(l, 0) as i32) - (full(l, 1) as i32) + (full(r, 0) as i32) + (full(r, 1) as i32);
         let (bl, bl2) = (door(l), door(r));
         let hinge = if (!bl || bl2) && i <= 0 {
             if (!bl2 || bl) && i >= 0 {
                 let v = vec_of(dir).unwrap_or([0, 0, 0]);
                 let (j, k) = (v[0], v[2]);
                 let (d, e) = (c.hit_xz[0], c.hit_xz[1]);
-                if (j >= 0 || e >= 0.5) && (j <= 0 || e <= 0.5) && (k >= 0 || d <= 0.5) && (k <= 0 || d >= 0.5) {
+                if (j >= 0 || e >= 0.5)
+                    && (j <= 0 || e <= 0.5)
+                    && (k >= 0 || d <= 0.5)
+                    && (k <= 0 || d >= 0.5)
+                {
                     "left"
                 } else {
                     "right"
@@ -449,7 +455,12 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
         };
         return st(
             n,
-            pr(&[("facing", dir), ("half", "lower"), ("hinge", hinge), ("open", "false")]),
+            pr(&[
+                ("facing", dir),
+                ("half", "lower"),
+                ("hinge", hinge),
+                ("open", "false"),
+            ]),
         );
     }
     let half = if f != "down" && (f == "up" || c.hit_y.is_nan() || c.hit_y <= 0.5) {
@@ -532,7 +543,8 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
         let base = |p: [i32; 3]| {
             (c.at)(p[0], p[1], p[2]).and_then(|s| {
                 let b = S::bare(&s.name).to_string();
-                rails::is_rail(&b).then(|| (b, s.prop("shape").unwrap_or("north_south").to_string()))
+                rails::is_rail(&b)
+                    .then(|| (b, s.prop("shape").unwrap_or("north_south").to_string()))
             })
         };
         let mut m = rails::Overlay {
