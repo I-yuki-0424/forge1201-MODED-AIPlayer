@@ -431,6 +431,9 @@ fn pack(out: &mut Vec<u8>, vals: impl Iterator<Item = u32>, bits: u32) {
 
 // ---- the server --------------------------------------------------------------------------------------------------------------------------
 
+/// A cached chunk column: the level (serve's dims.rs) and the chunk.
+type ColKey = (u8, i32, i32);
+
 /// One client connection and its player.
 struct Client {
     peer: Peer,
@@ -439,6 +442,8 @@ struct Client {
     pos: [f64; 3],
     sent: HashSet<(i32, i32)>,
     joined: bool,
+    /// the level the player is in (serve's dims.rs: 0 overworld, 1 nether, 2 end), set by a respawn packet naming one
+    dim: u8,
 }
 
 /// Counters (front.js `stats`).
@@ -459,7 +464,7 @@ pub struct Front {
     cap: Capture,
     listener: Listener,
     clients: Vec<Client>,
-    cols: HashMap<(i32, i32), Option<Rc<Vec<u8>>>>,
+    cols: HashMap<ColKey, Option<Rc<Vec<u8>>>>,
     reg: Arc<Registry>,
     view: i32,
     state_bits: u32,
@@ -764,6 +769,7 @@ impl Front {
                 pos: [0.5, 100.0, 0.5],
                 sent: HashSet::new(),
                 joined: false,
+                dim: self.srv.dims.dim,
             });
         }
         let mut n = 0;
@@ -1114,11 +1120,13 @@ impl Front {
                 if !self.clients[ci].sent.insert(k) {
                     continue;
                 }
-                let data = match self.cols.get(&k) {
+                let dim = self.clients[ci].dim;
+                let data = match self.cols.get(&(dim, k.0, k.1)) {
                     Some(d) => d.clone(),
                     None => {
-                        let d = column(&self.srv, k.0, k.1, self.state_bits).map(Rc::new);
-                        self.cols.insert(k, d.clone());
+                        let lv = self.srv.level(dim).unwrap_or(&self.srv);
+                        let d = column(lv, k.0, k.1, self.state_bits).map(Rc::new);
+                        self.cols.insert((dim, k.0, k.1), d.clone());
                         d
                     }
                 };
@@ -1142,7 +1150,33 @@ impl Front {
 
     /// An answer of serve: its block changes to every client that has the chunk, its packets to their players in order (server.js `deliver`).
     pub fn deliver(&mut self, a: &J) {
-        for c in a.get("changes").arr() {
+        let main = self.srv.dims.dim;
+        self.deliver_changes(main, a.get("changes"));
+        // the other levels' changes (serve's dims.rs), to the clients in each
+        for d in a.get("dims").arr() {
+            self.deliver_changes(d.at(0).i() as u8, d.at(1));
+        }
+        for o in a.get("out").arr() {
+            let (to, name, params) = (o.at(0).s(), o.at(1).s(), o.at(2));
+            let Some(ci) = self.clients.iter().position(|c| c.joined && c.name == to) else {
+                continue;
+            };
+            // a respawn into another level: its chunks from scratch
+            if name == "respawn" && !params.get("dimension").is_null() {
+                self.clients[ci].dim = match params.get("dimension").s() {
+                    "minecraft:the_nether" => 1,
+                    "minecraft:the_end" => 2,
+                    _ => 0,
+                };
+                self.clients[ci].sent.clear();
+            }
+            self.deliver_one(ci, name, params);
+        }
+    }
+
+    /// The block changes of one level to the clients in it that have the chunk.
+    fn deliver_changes(&mut self, dim: u8, changes: &J) {
+        for c in changes.arr() {
             let (x, y, z, s) = (
                 c.at(0).i() as i32,
                 c.at(1).i() as i32,
@@ -1150,7 +1184,7 @@ impl Front {
                 c.at(3).f(),
             );
             let k = (x >> 4, z >> 4);
-            self.cols.remove(&k);
+            self.cols.remove(&(dim, k.0, k.1));
             let p = obj(vec![
                 (
                     "location",
@@ -1163,35 +1197,33 @@ impl Front {
                 ("type", num(s)),
             ]);
             for ci in 0..self.clients.len() {
-                if self.clients[ci].sent.contains(&k) {
+                if self.clients[ci].dim == dim && self.clients[ci].sent.contains(&k) {
                     self.send_json(ci, "block_change", &p);
                 }
             }
         }
-        for o in a.get("out").arr() {
-            let (to, name, params) = (o.at(0).s(), o.at(1).s(), o.at(2));
-            let Some(ci) = self.clients.iter().position(|c| c.joined && c.name == to) else {
-                continue;
-            };
-            if name == "position" {
-                self.clients[ci].pos = [
-                    params.get("x").f(),
-                    params.get("y").f(),
-                    params.get("z").f(),
-                ];
-                self.send_chunks(ci);
-            }
-            // ServerGamePacketListenerImpl.disconnect: the reason, then the connection closed (serve has already dropped the player)
-            if name == "kick" {
-                let reason = obj(vec![("reason", text(params.get("translate").s()))]);
-                self.send_json(ci, "kick_disconnect", &reason);
-                self.clients[ci].joined = false;
-                self.clients[ci].peer.close();
-                continue;
-            }
-            let (pname, shaped) = self.shape(name, params);
-            self.send_json(ci, pname, &shaped);
+    }
+
+    /// One packet of serve to its client.
+    fn deliver_one(&mut self, ci: usize, name: &str, params: &J) {
+        if name == "position" {
+            self.clients[ci].pos = [
+                params.get("x").f(),
+                params.get("y").f(),
+                params.get("z").f(),
+            ];
+            self.send_chunks(ci);
         }
+        // ServerGamePacketListenerImpl.disconnect: the reason, then the connection closed (serve has already dropped the player)
+        if name == "kick" {
+            let reason = obj(vec![("reason", text(params.get("translate").s()))]);
+            self.send_json(ci, "kick_disconnect", &reason);
+            self.clients[ci].joined = false;
+            self.clients[ci].peer.close();
+            return;
+        }
+        let (pname, shaped) = self.shape(name, params);
+        self.send_json(ci, pname, &shaped);
     }
 
     /// serve's packet params -> the protocol's shapes (server.js `shape`).
@@ -1337,10 +1369,18 @@ impl Shaper<'_> {
                 if let Json::Obj(v) = &mut ws {
                     v.retain(|(k, _)| k != "gamemode" && k != "death");
                     v.push(("gamemode".into(), Json::Str(gm.into())));
+                    // a level of serve's dims.rs: its key, its dimension type id, the portal cooldown
+                    if !a.get("dimension").is_null() {
+                        v.retain(|(k, _)| k != "name" && k != "dimension" && k != "portalCooldown");
+                        v.push(("dimension".into(), num(a.get("dimensionType").f())));
+                        v.push(("name".into(), Json::Str(a.get("dimension").s().into())));
+                        v.push(("portalCooldown".into(), num(a.get("portalCooldown").f())));
+                    }
                 }
+                let keep = a.get("copyMetadata").f();
                 (
                     "respawn",
-                    obj(vec![("worldState", ws), ("copyMetadata", num(0.0))]),
+                    obj(vec![("worldState", ws), ("copyMetadata", num(keep))]),
                 )
             }
             "spawn_entity" => (
@@ -1962,6 +2002,34 @@ mod tests {
             }
             _ => "",
         }
+    }
+
+    /// A respawn into another level (serve's dims.rs) carries the level's key, its dimension type id, the cooldown and the data kept.
+    #[test]
+    fn u16fam_respawn_into_another_level_encodes() {
+        let reg = reg();
+        let login = play_c::Login::default();
+        let sh = Shaper {
+            reg: &reg,
+            login: &login,
+            item_type: 1,
+            falling_type: 2,
+            player_type: 3,
+        };
+        let a = forgeaip_sim::json::parse(
+            r#"{"gamemode":0,"dimension":"minecraft:the_nether","dimensionType":3,"copyMetadata":3,"portalCooldown":10}"#,
+        )
+        .unwrap();
+        let (pname, params) = sh.shape("respawn", &a);
+        let p = V767::from_json(State::Play, Dir::ToClient, pname, &params)
+            .unwrap_or_else(|e| panic!("respawn: {} {params}", e.0));
+        let Packet::PlayC(play_c::Packet::Respawn(r)) = p else {
+            panic!("not a respawn")
+        };
+        assert_eq!(r.world_state.name, "minecraft:the_nether");
+        assert_eq!(r.world_state.dimension, 3);
+        assert_eq!(r.world_state.portal_cooldown, 10);
+        assert_eq!(r.copy_metadata, 3);
     }
 
     /// Every packet serve sends to players encodes as a 1.21.1 packet (the front end's `bad` stays 0): boss bars of raids, withers and the
