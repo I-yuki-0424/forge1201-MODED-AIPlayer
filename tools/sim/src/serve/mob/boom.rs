@@ -166,7 +166,7 @@ impl Server {
         let mut blow: Vec<[i32; 3]> = idx.into_iter().map(|e| e.2).collect();
         if inter != Interaction::Keep {
             crate::jrand::shuffle(&mut blow, &mut self.s.rt.random);
-            let mut drops: Vec<(String, u32, [i32; 3])> = vec![];
+            let mut drops: Vec<(super::super::items::Item, [i32; 3])> = vec![];
             for &p in &blow {
                 let id = self.s.blk(p[0], p[1], p[2]).unwrap_or(self.d.air);
                 let name = self.d.block(id).name.clone();
@@ -179,20 +179,24 @@ impl Server {
                     if let Some(x) = self.ents.tnt.iter_mut().find(|x| x.id == t) { x.fuse = f; }
                     continue;
                 }
-                let items = self.d.block(id).drops.first().cloned();
-                if let Some(item) = items {
-                    let keep = inter != Interaction::DestroyWithDecay || self.s.rt.random.next_float() <= 1.0 / radius;
-                    if keep && self.rule("doTileDrops") {
-                        let mut n = 1u32;
-                        for e in drops.iter_mut() { if e.0 == item && e.1 < 16 { let t = (e.1 + n).min(16); n -= t - e.1; e.1 = t; if n == 0 { break; } } }
-                        if n > 0 { drops.push((item, n, p)); }
+                // onExplosionHit: the block's loot table (serve/loot.rs) with the empty tool, the block entity, the direct source and, under
+                // DESTROY_WITH_DECAY, the radius; addOrAppendStack merges up to 16 into an earlier stack of the same item
+                let shulker = name.ends_with("shulker_box");
+                let mut items = self.drop_be(p);
+                let be = if shulker { Some((items.drain(..).enumerate().filter_map(|(k, s)| s.map(|it| (k as u8, it))).collect(), None)) } else { None };
+                let this = source.and_then(|s| self.loot_ent(s));
+                let got = self.block_loot(p, id, Some(super::super::items::Item::new("air", 0)), this, if inter == Interaction::DestroyWithDecay { Some(radius) } else { None }, be);
+                if self.rule("doTileDrops") {
+                    for it in got {
+                        let mut n = it.n;
+                        for e in drops.iter_mut() { if e.0.same(&it) && e.0.n < 16 { let t = (e.0.n + n).min(16); n -= t - e.0.n; e.0.n = t; if n == 0 { break; } } }
+                        if n > 0 { drops.push((it.with(n), p)); }
                     }
                 }
-                let items = self.drop_be(p);
                 crate::redstone::level_set(&mut self.s, p, self.d.air, 3);
                 for it in items.into_iter().flatten() { self.pop(p, it); }
             }
-            for (item, n, p) in drops { self.pop(p, super::super::items::Item::new(&item, n)); }
+            for (it, p) in drops { self.pop(p, it); }
         } else { blow.clear(); }
         // ServerLevel.explode: the packet to every player within 64 blocks, with its knockback
         for pi in 0..self.players.len() {

@@ -21,6 +21,7 @@ pub mod plants;
 pub mod poi;
 pub mod redstone;
 pub mod replay;
+pub mod rsupport;
 pub mod run;
 pub mod scan;
 pub mod scenario;

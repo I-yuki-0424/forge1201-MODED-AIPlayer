@@ -128,14 +128,27 @@ impl Server {
         if !tool.is_empty() { self.s.give(&tool, 1); }
         let mut ev = vec![];
         self.s.break_block_pub(c, &mut ev);
-        let mut drops: Vec<Item> = if creative || !harvest { vec![] } else { self.s.held().into_iter().filter_map(|(n, k)| { let k = if n == tool { k.saturating_sub(1) } else { k }; if k > 0 { Some(Item::new(&n, k)) } else { None } }).collect() };
+        let mut broke: Vec<Item> = if creative || !harvest { vec![] } else { self.s.held().into_iter().filter_map(|(n, k)| { let k = if n == tool { k.saturating_sub(1) } else { k }; if k > 0 { Some(Item::new(&n, k)) } else { None } }).collect() };
         self.s.inv = vec![None; 36];
         if let Some(pc) = partner { self.chest_single(pc); }
         let filled: Vec<(u8, Item)> = contents.iter().enumerate().filter_map(|(k, s)| s.clone().map(|it| (k as u8, it))).collect();
-        if is_shulker(&name) {
-            drops.retain(|d| !is_shulker(&d.id));
-            if !creative || !filled.is_empty() { let mut b = Item::new(&name, 1); b.c.container = filled; drops.push(b); }
-        } else { drops.extend(filled.into_iter().map(|e| e.1)); }
+        let mut drops: Vec<Item> = vec![];
+        if creative {
+            if is_shulker(&name) { if !filled.is_empty() { let mut b = Item::new(&name, 1); b.c.container = filled; drops.push(b); } } else { drops.extend(filled.into_iter().map(|e| e.1)); }
+        } else {
+            // Containers.dropContents (onRemove), what broke with the block, then Block.playerDestroy -> dropResources: the block's loot table
+            // (serve/loot.rs) in place of the simulator's own drop, with the tool as it was before mining (a shulker box copies its contents)
+            if let Some(own) = self.d.block(bid).drops.first() { if let Some(i) = broke.iter().position(|d| &d.id == own) { if broke[i].n > 1 { broke[i].n -= 1; } else { broke.remove(i); } } }
+            let shulker = is_shulker(&name);
+            if !shulker { drops.extend(filled.iter().map(|e| e.1.clone())); }
+            drops.extend(broke);
+            if harvest {
+                let this = Some(super::loot::EntInfo { ty: "player".into(), on_fire: false, mainhand: held.clone() });
+                let be = if shulker { Some((filled, None)) } else { None };
+                let loot = self.block_loot(c, bid, Some(held.clone().unwrap_or_else(|| Item::new("air", 0))), this, None, be);
+                drops.extend(loot);
+            }
+        }
         if !creative {
             // Item.mineBlock (Tool.damagePerBlock) then, when the tool harvests it, Block.playerDestroy: Player.causeFoodExhaustion(0.005)
             self.wear(pi, tool_wear(&tool, hard as f32, &name));

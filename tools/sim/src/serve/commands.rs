@@ -432,8 +432,8 @@ impl Server {
         self.set_slot(&t, k, it);
         match t { Target::Block(c) => format!("Replaced a slot at {}, {}, {} with [{}]", c[0], c[1], c[2], shown), Target::Ent(p) => format!("Replaced a slot on {} with [{}]", self.players[p].name, shown) }
     }
-    /// The items the block at `c` drops when mined with `tool` (its loot table): a shulker box with its contents (copy_components), any other
-    /// block its drop when the tool harvests it.
+    /// The items the block at `c` drops when mined with `tool` (its loot table, serve/loot.rs): a shulker box with its contents
+    /// (copy_components), any other block what its table gives for the tool.
     fn mine_loot(&mut self, c: [i32; 3], tool: &str) -> Vec<Item> {
         let Some(b) = self.s.blk(c[0], c[1], c[2]) else { return vec![] };
         let name = self.d.block(b).name.clone();
@@ -442,8 +442,9 @@ impl Server {
             if let Some(v) = self.be(c) { it.c.container = v.iter().enumerate().filter_map(|(k, s)| s.clone().map(|x| (k as u8, x))).collect(); }
             return vec![it];
         }
-        if !super::dig::break_progress(&self.d, b, bare(tool), 0).map_or(false, |v| v.1) { return vec![]; }
-        self.d.block(b).drops.first().map(|n| vec![Item::new(n, 1)]).unwrap_or_default()
+        // LootCommand.dropBlockLoot: the block's table with the tool (no harvest check: that is playerDestroy's)
+        let t = if tool.is_empty() { Item::new("air", 0) } else { Item::new(bare(tool), 1) };
+        self.block_loot(c, b, Some(t), None, None, None)
     }
     /// `loot (replace (block x y z | entity T) <slot> [count] | give T | insert x y z) mine x y z [tool]` (LootCommand).
     fn loot(&mut self, w: &[String], ctx: Ctx) -> String {

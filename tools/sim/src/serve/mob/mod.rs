@@ -1641,7 +1641,7 @@ impl Server {
         if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); }
         self.ents.ev.push(track::Ev::Status(m.id, 3));
     }
-    /// Mob.dropCustomDeathLoot: each equipment slot with its drop chance (0.085 by default; looting not modelled).
+    /// Mob.dropCustomDeathLoot: each equipment slot with its drop chance (0.085 by default, Looting's equipment_drops: loot.rs).
     fn drop_equipment(&mut self, m: &mut Mob, src: &Src) {
         let player = m.hurt_by_player_time > 0;
         for s in [0usize, 1, 2, 3, 4, 5] {
@@ -1649,6 +1649,7 @@ impl Server {
             let f = m.drop_chance[s];
             let bl = f > 1.0;
             if f == 0.0 { continue; }
+            let f = self.equipment_drop_chance(f, src);
             if (player || bl) && m.rng.next_float() < f {
                 let mut it = it;
                 if !bl && self.d.max_damage(&it.id) > 0 {
@@ -1661,16 +1662,9 @@ impl Server {
                 m.equip[s] = None;
             }
         }
-        let _ = src;
     }
     /// LivingEntity.dropFromLootTable through the type's loot table (loot.rs).
-    fn drop_loot(&mut self, m: &mut Mob, src: &Src) {
-        let ctx = loot::Ctx { killed_by_player: m.hurt_by_player_time > 0, on_fire: m.on_fire(), looting: 0, attacker_skeleton: src.attacker.and_then(|a| self.ents.get(a)).map_or(false, |a| a.kind == Kind::Skeleton) };
-        let name = if m.kind == Kind::Sheep && !m.own.sheared { format!("sheep/{}", spawn::COLORS[m.own.color as usize % 16]) } else { m.kind.name().to_string() };
-        let stacks = loot::roll(&self.ents.data, m.kind.name(), &ctx, &mut self.s.rt.random);
-        for (id, n) in stacks { self.spawn_at(m, &id, n, 0.0); }
-        if m.kind == Kind::Sheep && !m.own.sheared { let _ = name; let w = format!("{}_wool", spawn::COLORS[m.own.color as usize % 16]); self.spawn_at(m, &w, 1, 0.0); }
-    }
+    fn drop_loot(&mut self, m: &mut Mob, src: &Src) { self.drop_from_table(m, src); }
     /// Entity.spawnAtLocation: an item entity at the feet (+ y offset) with ItemEntity's level-random motion and the default pickup delay.
     pub fn spawn_at(&mut self, m: &Mob, item: &str, n: u32, dy: f64) { self.spawn_at_item(m, Item::new(item, n), dy); }
     pub fn spawn_at_item(&mut self, m: &Mob, it: Item, dy: f64) {
