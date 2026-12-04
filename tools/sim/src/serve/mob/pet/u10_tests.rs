@@ -65,7 +65,8 @@ fn u10fam_flying_move_control() {
     for (id, turn, hovers) in [(b, 20.0, true), (p, 10.0, false)] {
         let mut m = get(&s, id);
         m.ground = false;
-        goals::set_wanted(&mut m, [m.pos[0], m.pos[1] + 3.0, m.pos[2] + 1.0], 1.0);
+        let w = [m.pos[0], m.pos[1] + 3.0, m.pos[2] + 1.0];
+        goals::set_wanted(&mut m, w, 1.0);
         fly::fly_move_control(&mut m, turn, hovers);
         assert!(super::no_gravity(&m) && m.yya > 0.0 && m.zza == m.yya);
         assert_eq!(m.zza, (m.a.fly.value()) as f32);
