@@ -8,7 +8,10 @@ use std::collections::{HashMap, HashSet};
 pub type P = [i32; 3];
 
 pub fn is_rail(n: &str) -> bool {
-    matches!(n, "rail" | "powered_rail" | "detector_rail" | "activator_rail")
+    matches!(
+        n,
+        "rail" | "powered_rail" | "detector_rail" | "activator_rail"
+    )
 }
 
 /// `RailState.updateConnections`: the cells a shape connects to.
@@ -128,7 +131,12 @@ fn connect_to(m: &mut dyn RailMap, r: &mut Rs, o: &Rs) {
     r.conns.push(o.pos);
     let [x, y, z] = r.pos;
     let (n, s, w, e) = ([x, y, z - 1], [x, y, z + 1], [x - 1, y, z], [x + 1, y, z]);
-    let (bn, bs, bw, be) = (has_conn(r, n), has_conn(r, s), has_conn(r, w), has_conn(r, e));
+    let (bn, bs, bw, be) = (
+        has_conn(r, n),
+        has_conn(r, s),
+        has_conn(r, w),
+        has_conn(r, e),
+    );
     let mut sh: Option<&str> = None;
     if bn || bs {
         sh = Some("north_south");
@@ -323,7 +331,11 @@ fn try_step(
             .all(|p| m.get(p).is_some_and(|v| tg.get(p).is_some_and(|t| t == v)))
     };
     let mut out: Option<W> = None;
-    let mut order: Vec<P> = temps.iter().copied().filter(|p| !base.contains_key(p)).collect();
+    let mut order: Vec<P> = temps
+        .iter()
+        .copied()
+        .filter(|p| !base.contains_key(p))
+        .collect();
     let n = order.len();
     // every permutation (at most 4! = 24)
     let mut perms: Vec<Vec<P>> = Vec::new();
@@ -331,10 +343,7 @@ fn try_step(
     if n == 0 {
         perms.push(Vec::new());
     }
-    for (pm, look) in perms
-        .iter()
-        .flat_map(|pm| [(pm, "north"), (pm, "east")])
-    {
+    for (pm, look) in perms.iter().flat_map(|pm| [(pm, "north"), (pm, "east")]) {
         let mut m = base.clone();
         for p in pm {
             place(&mut m, *p, TEMP, look, false);
@@ -463,7 +472,14 @@ pub fn plan(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Vec<Grou
         let mut placed = Vec::new();
         let mut steps = Vec::new();
         let mut budget = 200_000usize;
-        if search(&HashMap::new(), &tg, &mut placed, &mut steps, free, &mut budget) {
+        if search(
+            &HashMap::new(),
+            &tg,
+            &mut placed,
+            &mut steps,
+            free,
+            &mut budget,
+        ) {
             if steps.iter().all(|s| s.temps.is_empty()) && tg.len() == 1 {
                 continue;
             }
@@ -486,7 +502,10 @@ mod tests {
         let mut m = w();
         assert_eq!(place(&mut m, [0, 0, 0], "rail", "east", false), "east_west");
         let mut m = w();
-        assert_eq!(place(&mut m, [0, 0, 0], "rail", "south", false), "north_south");
+        assert_eq!(
+            place(&mut m, [0, 0, 0], "rail", "south", false),
+            "north_south"
+        );
     }
 
     #[test]
@@ -494,7 +513,10 @@ mod tests {
         let mut m = w();
         place(&mut m, [0, 0, 1], "rail", "north", false);
         place(&mut m, [1, 0, 0], "rail", "north", false);
-        assert_eq!(place(&mut m, [0, 0, 0], "rail", "north", false), "south_east");
+        assert_eq!(
+            place(&mut m, [0, 0, 0], "rail", "north", false),
+            "south_east"
+        );
         assert_eq!(m[&[1, 0, 0]].1, "east_west");
         assert_eq!(m[&[0, 0, 1]].1, "north_south");
     }
@@ -506,12 +528,18 @@ mod tests {
             m.insert(p, ("rail".into(), "north_south".into()));
         }
         // the north and south rails point at the cell, the east one does not (its links are soft: no rails there)
-        assert_eq!(place(&mut m, [0, 0, 0], "rail", "north", false), "south_east");
+        assert_eq!(
+            place(&mut m, [0, 0, 0], "rail", "north", false),
+            "south_east"
+        );
         let mut m2 = w();
         for p in [[0, 0, -1], [0, 0, 1], [1, 0, 0]] {
             m2.insert(p, ("rail".into(), "north_south".into()));
         }
-        assert_eq!(place(&mut m2, [0, 0, 0], "rail", "north", true), "north_east");
+        assert_eq!(
+            place(&mut m2, [0, 0, 0], "rail", "north", true),
+            "north_east"
+        );
     }
 
     #[test]

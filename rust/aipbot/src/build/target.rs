@@ -370,10 +370,12 @@ impl Target {
                 return Vec::new();
             }
             let bare_at = |p: [i32; 3]| -> Option<String> {
-                self.at(p[0], p[1], p[2]).map(|w| S::bare(&w.name).to_string())
+                self.at(p[0], p[1], p[2])
+                    .map(|w| S::bare(&w.name).to_string())
             };
             let free = |p: [i32; 3]| -> bool {
-                let (Some(here), Some(below)) = (bare_at(p), bare_at([p[0], p[1] - 1, p[2]])) else {
+                let (Some(here), Some(below)) = (bare_at(p), bare_at([p[0], p[1] - 1, p[2]]))
+                else {
                     return false;
                 };
                 let light = S::is_air(&here)
