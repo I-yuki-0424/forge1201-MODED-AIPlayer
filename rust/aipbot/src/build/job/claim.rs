@@ -32,6 +32,9 @@ struct Best<W, C> {
     no_way: i64,
 }
 
+/// Stances whose batches are built and compared per seed (the first with a way to the seed was taken before).
+const EVAL: usize = 4;
+
 /// `w.replace(/ \d.*$/, '')`.
 fn cut_space_digit(s: &str) -> String {
     let b = s.as_bytes();
@@ -1125,7 +1128,14 @@ impl BuildJob {
             }
             cands.sort_by(|a, b| js_cmp(b.score - a.score));
             if best.is_none() {
+                // the stance whose batch (what can really be clicked from it, chains included) is largest among the first
+                // EVAL that reach the seed at all: a stance at height costs a pillar, so it should serve as many cells as it can
+                let mut tried = 0;
+                let t_eval = self.ms();
                 for c in cands.iter().take(12) {
+                    if tried >= EVAL || (tried > 0 && self.ms() - t_eval > 120.0) {
+                        break;
+                    }
                     let mut over = self.world_over(
                         if c.standing { None } else { Some(c.f) },
                         if c.dug { Some(c.f) } else { None },
@@ -1151,13 +1161,18 @@ impl BuildJob {
                         self.widen(bot, &mut over, c.f, &mut batch, has, now);
                     }
                     let nw = c.reach.len() as i64 + 1 - batch.len() as i64;
-                    best = Some(Best {
-                        f: c.f,
-                        batch,
-                        reach: c.reach.len(),
-                        no_way: nw,
-                    });
-                    break;
+                    tried += 1;
+                    if best.as_ref().is_none_or(|b| batch.len() > b.batch.len()) {
+                        best = Some(Best {
+                            f: c.f,
+                            batch,
+                            reach: c.reach.len(),
+                            no_way: nw,
+                        });
+                    }
+                    if c.reach.len() < 2 {
+                        break;
+                    }
                 }
             }
             if best.is_none()
