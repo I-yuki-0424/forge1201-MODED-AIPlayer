@@ -51,6 +51,7 @@ pub mod bell;
 pub mod boss;
 pub mod leash;
 pub mod enchant_more;
+pub mod hatch;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

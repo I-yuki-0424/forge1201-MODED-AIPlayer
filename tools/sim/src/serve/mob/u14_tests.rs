@@ -346,3 +346,88 @@ fn punch_pushes_the_mob_hit_u14fam() {
     let v = s.ents.get(c).unwrap().vel;
     assert!((v[0] - 1.2).abs() < 1e-9 && (v[1] - 0.1).abs() < 1e-9 && v[2] == 0.0, "{:?}", v);
 }
+
+fn hatches(s: &Server) -> Vec<(u8, [f64; 3], f32)> { s.s.rs.out.iter().filter_map(|e| if let crate::redstone::Effect::Hatch { kind, pos, yaw, .. } = e { Some((*kind, *pos, *yaw)) } else { None }).collect() }
+fn put_state(s: &mut Server, p: [i32; 3], name: &str, props: &[(&str, &str)]) -> u16 {
+    let mut st = s.d.bid(name);
+    for (k, v) in props { st = crate::redstone::with(&s.d, st, k, v); }
+    s.s.set(p[0], p[1], p[2], st);
+    st
+}
+/// TurtleEggBlock.randomTick: inside the 0.65 .. 0.69 time-of-day window no 1-in-500 draw; on sand HATCH goes up with one pitch draw, and
+/// at 2 the eggs hatch into baby turtles at x + 0.3 + 0.2 j with the egg's cell as home.
+#[test]
+fn turtle_eggs_crack_and_hatch_u14fam() {
+    let mut s = flat(3);
+    let f = hatch::time_of_day(21480);
+    assert!(f > 0.65 && f < 0.69, "{}", f);
+    s.s.rs.day = 21480;
+    put_state(&mut s, [2, 63, 2], "sand", &[]);
+    let st = put_state(&mut s, [2, 64, 2], "turtle_egg", &[("hatch", "0"), ("eggs", "2")]);
+    let mut c = s.s.rt.random.clone(); let _ = c.next_float();
+    hatch::turtle_egg_random_tick(&mut s.s, [2, 64, 2], st);
+    assert_eq!(crate::redstone::pr(&s.d, s.s.blk(2, 64, 2).unwrap(), "hatch"), "1");
+    assert_eq!(s.s.rt.random.next_int_b(1 << 30), c.next_int_b(1 << 30), "one draw");
+    let st = put_state(&mut s, [2, 64, 2], "turtle_egg", &[("hatch", "2"), ("eggs", "2")]);
+    s.s.rs.out.clear();
+    hatch::turtle_egg_random_tick(&mut s.s, [2, 64, 2], st);
+    assert_eq!(s.s.name(2, 64, 2), "air");
+    let h = hatches(&s);
+    assert_eq!(h.len(), 2);
+    assert!((h[1].1[0] - 2.5).abs() < 1e-9 && (h[1].1[2] - 2.3).abs() < 1e-9);
+    for (k, p, y) in h { s.hatch_spawn(k, p, y, [2, 64, 2]); }
+    let t: Vec<&Mob> = s.ents.live().filter(|m| m.kind == Kind::Turtle).collect();
+    assert!(t.len() == 2 && t.iter().all(|m| m.baby && m.own.age == -24000 && m.amph.as_ref().map(|a| a.home) == Some([2, 64, 2])));
+    // off sand nothing happens
+    put_state(&mut s, [3, 63, 3], "stone", &[]);
+    let st = put_state(&mut s, [3, 64, 3], "turtle_egg", &[("hatch", "0"), ("eggs", "1")]);
+    hatch::turtle_egg_random_tick(&mut s.s, [3, 64, 3], st);
+    assert_eq!(crate::redstone::pr(&s.d, s.s.blk(3, 64, 3).unwrap(), "hatch"), "0");
+}
+/// FrogspawnBlock.tick: over a water source with no fluid above, nextInt(2, 6) persistent tadpoles at clamped offsets, y - 0.5, yaw
+/// nextInt(1, 361); without the water it is only destroyed.
+#[test]
+fn frogspawn_hatches_tadpoles_u14fam() {
+    let mut s = flat(3);
+    put_state(&mut s, [2, 63, 2], "water", &[("level", "0")]);
+    let st = put_state(&mut s, [2, 64, 2], "frogspawn", &[]);
+    assert!(hatch::frogspawn_survives(&s.s, [2, 64, 2]));
+    let mut c = s.s.rt.random.clone();
+    let n = 2 + c.next_int_b(4);
+    let d = c.next_double().clamp(0.2f32 as f64, 0.7999999970197678);
+    let e = c.next_double().clamp(0.2f32 as f64, 0.7999999970197678);
+    let k = 1 + c.next_int_b(360);
+    s.s.rs.out.clear();
+    hatch::frogspawn_tick(&mut s.s, [2, 64, 2], st);
+    let h = hatches(&s);
+    assert_eq!(h.len() as i32, n);
+    assert_eq!(h[0], (hatch::TADPOLE, [2.0 + d, 63.5, 2.0 + e], k as f32));
+    assert_eq!(s.s.name(2, 64, 2), "air");
+    for (k, p, y) in h { s.hatch_spawn(k, p, y, [2, 64, 2]); }
+    assert!(s.ents.live().filter(|m| m.kind == Kind::Tadpole).all(|m| m.persistent));
+    put_state(&mut s, [3, 63, 3], "stone", &[]);
+    let st = put_state(&mut s, [3, 64, 3], "frogspawn", &[]);
+    s.s.rs.out.clear();
+    hatch::frogspawn_tick(&mut s.s, [3, 64, 3], st);
+    assert!(hatches(&s).is_empty() && s.s.name(3, 64, 3) == "air");
+}
+/// SnifferEggBlock.tick: HATCH + 1 after the crack's pitch draw; at 2 a baby sniffer at the cell's centre, yaw wrapDegrees(nextFloat x 360).
+#[test]
+fn sniffer_eggs_hatch_u14fam() {
+    let mut s = flat(3);
+    put_state(&mut s, [2, 63, 2], "moss_block", &[]);
+    let st = put_state(&mut s, [2, 64, 2], "sniffer_egg", &[("hatch", "1")]);
+    hatch::sniffer_egg_tick(&mut s.s, [2, 64, 2], st);
+    let st = s.s.blk(2, 64, 2).unwrap();
+    assert_eq!(crate::redstone::pr(&s.d, st, "hatch"), "2");
+    let mut c = s.s.rt.random.clone(); let _ = c.next_float(); let yaw = wrap(c.next_float() * 360.0);
+    s.s.rs.out.clear();
+    hatch::sniffer_egg_tick(&mut s.s, [2, 64, 2], st);
+    let h = hatches(&s);
+    assert_eq!(h, vec![(hatch::SNIFFER, [2.5, 64.5, 2.5], yaw)]);
+    s.hatch_spawn(h[0].0, h[0].1, h[0].2, [2, 64, 2]);
+    assert!(s.ents.live().any(|m| m.kind == Kind::Sniffer && m.baby));
+    s.s.rs.out.clear();
+    hatch::sniffer_egg_on_place(&mut s.s, [5, 64, 5], st);
+    assert!(!s.s.rs.out.iter().any(|e| matches!(e, crate::redstone::Effect::LevelEvent(3009, ..))), "no moss: no boost event");
+}
