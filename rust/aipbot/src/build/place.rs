@@ -34,6 +34,8 @@ pub fn placed(k: &str) -> bool {
             | "hanging"
             | "attachment"
             | "rotation"
+            | "orientation"
+            | "vertical_direction"
     )
 }
 
