@@ -30,7 +30,9 @@ pub struct Tgt { pub must_see: bool, pub must_reach: bool, pub reach_cache: i32,
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Want { Player, Golem, Villager, Turtle,
     /// IronGolem's NearestAttackableTargetGoal<Player> with the selector isAngryAt, and its <Mob> one with `instanceof Enemy && !Creeper`.
-    AngryPlayer, Enemy }
+    AngryPlayer, Enemy,
+    /// Any of these kinds (the illagers' AbstractVillager targets: mob/illager/).
+    Kinds(&'static [Kind]) }
 
 #[derive(Clone, Debug)]
 pub enum G {
@@ -66,6 +68,8 @@ pub enum G {
     DefendVillage { t: Tgt, potential: Option<i32>, gone: bool },
     /// The zombie / skeleton / witch family's goals (undead.rs).
     U1(super::undead::G1),
+    /// The raiders' and the vex's goals (mob/illager/goals.rs).
+    Ill(super::illager::IG),
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -84,10 +88,11 @@ fn flags_of(g: &G) -> u8 {
         G::TurtleEgg { .. } => MOVE | JUMP, G::EatBlock { .. } => MOVE | LOOK | JUMP, G::Leap { .. } => JUMP | MOVE,
         G::HurtBy { .. } | G::Nearest { .. } => TARGET, G::RestrictSun | G::None | G::ResetAnger { .. } => 0,
         G::U1(x) => x.flags(),
+        G::Ill(x) => x.flags(),
     }
 }
 /// Goal.requiresUpdateEveryTick.
-fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) }
+fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) || matches!(g, G::Ill(x) if x.every_tick()) }
 /// Goal.reducedTickDelay.
 pub fn reduced(i: i32) -> i32 { (i + 1).div_euclid(2) }
 
@@ -161,6 +166,8 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         k if super::undead::mine(k) => super::undead::register(srv, m),
         // AbstractHorse.registerGoals and its kinds', Camel's brain (mob/horse/)
         k if k.family() == super::Fam::Horse => super::horse::register(srv, m),
+        // the illagers, the ravager and the vex (mob/illager/)
+        k if super::illager::mine(k) => super::illager::register(srv, m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -280,7 +287,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             let Some(a) = m.hurt_by else { return false };
             if m.hurt_by_ts == *ts { return false; }
             let Some(l) = srv.liv(a) else { return false };
-            if super::undead::ignores_damage_from(m.kind, l.kind) { return false; }
+            if super::undead::ignores_damage_from(m.kind, l.kind) || super::illager::ignores_damage_from(m.kind, l.kind) { return false; }
             let c = Cond { los: false, test_invisible: false, ..Cond::combat(-1.0) };
             can_attack(srv, m, t, &l, &c)
         }
@@ -294,6 +301,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
                 Want::Golem => srv.nearest_mob(m, cond, eye, &|k| k == Kind::IronGolem),
                 Want::Enemy => srv.nearest_mob(m, cond, eye, &|k| k.monster() && k != Kind::Creeper),
                 Want::Villager => srv.nearest_mob(m, cond, eye, &|k| k == Kind::Villager),
+                Want::Kinds(ks) => srv.nearest_mob(m, cond, eye, &|k| ks.contains(&k)),
                 _ => None,   // turtles are not modelled
             };
             let _ = t;
@@ -387,6 +395,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             }
         }
         G::U1(x) => super::undead::can_use(srv, m, x),
+        G::Ill(x) => super::illager::goals::can_use(srv, m, x),
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
             let c = m.cell();
@@ -430,6 +439,7 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Leap { .. } => !m.ground,
         G::Bow { .. } => (goal_can_use(srv, m, g) || !m.nav.is_done()) && m.holding_bow(),
         G::U1(x) => super::undead::can_continue(srv, m, x),
+        G::Ill(x) => super::illager::goals::can_continue(srv, m, x),
         _ => goal_can_use(srv, m, g),
     }
 }
@@ -476,6 +486,7 @@ pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::MoveTowards { speed, want, .. } => { let (w, sp) = (*want, *speed); srv.move_to_pos(m, w, sp); }
         G::ResetAnger { ts } => { *ts = m.hurt_by_ts; m.forget_and_refresh_anger(); }
         G::U1(x) => super::undead::start(srv, m, x),
+        G::Ill(x) => super::illager::goals::start(srv, m, x),
         _ => {}
     }
 }
@@ -498,6 +509,7 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::EatBlock { tick } => *tick = 0,
         G::MoveTowards { target, .. } => *target = None,
         G::U1(x) => super::undead::stop(srv, m, x),
+        G::Ill(x) => super::illager::goals::stop(srv, m, x),
         G::Breed { partner, love, .. } => { *partner = None; *love = 0; }
         G::Horse(h) => h.stop(srv, m),
         _ => {}
@@ -513,6 +525,7 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
         }
         G::Float => { if m.rng.next_float() < 0.8 { m.jump_ctl = true; } }
         G::U1(x) => super::undead::tick(srv, m, x),
+        G::Ill(x) => super::illager::goals::tick(srv, m, x),
         G::Breed { speed, partner, love } => super::breed::breed_tick(srv, m, *speed, partner, love),
         G::Horse(h) => h.tick(srv, m),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
@@ -980,6 +993,8 @@ impl Server {
     pub fn do_hurt_target(&mut self, m: &mut Mob, t: &Liv) -> bool {
         if m.kind == Kind::Creeper { return true; }
         if m.kind == Kind::IronGolem { return self.golem_hurt_target(m, t); }
+        // Ravager.doHurtTarget: attackTick, event 4 (mob/illager/)
+        if m.kind == Kind::Ravager { self.ill_hurt_target(m); }
         let weapon = m.equip[0].as_ref().map(|i| weapon_damage(&i.id)).unwrap_or(0.0);
         let f = (m.a.damage.value() + weapon) as f32;
         let src = super::Src { ty: "mob_attack", attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), direct_vel: None };

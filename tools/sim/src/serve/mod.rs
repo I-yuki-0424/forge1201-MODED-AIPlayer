@@ -227,10 +227,11 @@ impl Server {
                     },
                     crate::level::Step::Ran => {}
                     // NaturalSpawner (mob/spawn.rs): the state before the chunk loop, then each ticking chunk before its random ticks
-                    crate::level::Step::SpawnState => if self.ents.on { self.spawn_state(); },
+                    // Raids.tick comes before the chunk source's tick (mob/illager/raid.rs)
+                    crate::level::Step::SpawnState => { self.raids_tick_once(); if self.ents.on { self.spawn_state(); } }
                     crate::level::Step::Spawn(cx, cz) => if self.ents.on { self.spawn_for_chunk(cx, cz); },
                     // the entity phase's mobs, arrows and primed TNT (mob/mod.rs tick_mobs)
-                    crate::level::Step::Mobs => self.tick_mobs(),
+                    crate::level::Step::Mobs => { self.raids_tick_once(); self.tick_mobs() }
                 }
                 self.lit_tnt();
                 self.effects();

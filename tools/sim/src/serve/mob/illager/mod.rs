@@ -9,14 +9,13 @@
 //!     ticks on normal / hard), SpellcasterIllager (spellCastingTickCount, DATA_SPELL_CASTING_ID, the casting and use-spell goals), Evoker
 //!     (fangs, vex summoning, wololo, AvoidEntityGoal from players), Illusioner (bow, mirror (invisibility) and blindness spells), Vex
 //!     (noPhysics flight, VexMoveControl, charge, random move, owner's target, limited life), Ravager (attack, stun and roar ticks, leaves,
-//!     immobility, roar damage and knockback), SnowGolem (snow trail, melting, snowballs, shearing, the pumpkin pattern), WanderingTrader
-//!     (goals, despawn delay, wander target, trades from WANDERING_TRADER_TRADES), the witch's raid goals, MoveThroughVillageGoal.
+//!     immobility, roar damage and knockback), the witch's raid goals; MoveThroughVillageGoal and the snowball are ported but not wired
+//!     (the snow golem and the wandering trader are open: docs/proposed/fabric-engine/unit-U4.md).
 //! Files: mod.rs (state, registration, spawn, hooks), goals.rs (the goals), raid.rs (Raids, Raid, omens, the hero), spell.rs (fangs, vexes,
-//! spells, snowballs, the ravager), village.rs (snow golem, wandering trader and its spawner, the patrol spawner).
+//! spells, snowballs, the ravager).
 pub mod goals;
 pub mod raid;
 pub mod spell;
-pub mod village;
 #[cfg(test)]
 mod tests;
 
@@ -25,13 +24,29 @@ use super::goals::{reduced, Cond, Tgt, Want, G};
 use super::{Fam, Kind, Liv, Mob, Server};
 pub use goals::IG;
 use crate::json::J;
+use std::collections::{BTreeMap, HashMap};
+
+/// The level's state of the family: Raids (the SavedData: nextAvailableID, tick, the raids by id), the raid omen positions of the players
+/// (ServerPlayer.raidOmenPosition, by entity id), the fangs and snowballs, and what the tracker sends next (entity events, the banners
+/// taken, the doors' break progress).
+#[derive(Default)]
+pub struct Store {
+    pub raids: BTreeMap<i32, raid::Raid>, pub next_id: i32, pub tick: i64, pub ticked: i64,
+    pub omen_pos: HashMap<i32, [i32; 3]>,
+    pub fangs: Vec<spell::Fangs>, pub snowballs: Vec<spell::Snowball>,
+    pub statuses: Vec<(i32, i8)>, pub takes: Vec<(u32, i32, i32)>, pub break_progress: Vec<(i32, [i32; 3], i32)>,
+}
 
 /// AbstractVillager's kinds (the illagers' and the zombies' AbstractVillager targets).
 pub const ABSTRACT_VILLAGER: &[Kind] = &[Kind::Villager, Kind::WanderingTrader];
 /// The kinds that are Raider subclasses (EntityTypeTags.RAIDERS).
 pub fn raider(k: Kind) -> bool { k.illager() || matches!(k, Kind::Ravager | Kind::Witch) }
-/// The kinds this unit runs (the snow golem and the wandering trader are registered under Fam::Pet).
-pub fn mine(k: Kind) -> bool { k.family() == Fam::Illager || matches!(k, Kind::SnowGolem | Kind::WanderingTrader) }
+/// The kinds this unit runs.
+pub fn mine(k: Kind) -> bool { k.family() == Fam::Illager }
+/// The kinds that carry `Mob::ill` (the raiders with the witch, and the vex).
+pub fn has_state(k: Kind) -> bool { raider(k) || k == Kind::Vex }
+/// The state of a new mob of such a kind (before registerGoals).
+pub fn init(m: &mut Mob) { if has_state(m.kind) { m.ill = Some(Box::new(Ill { can_attack: true, ..Ill::default() })); } }
 /// The spellcasters (SpellcasterIllager).
 pub fn caster(k: Kind) -> bool { matches!(k, Kind::Evoker | Kind::Illusioner) }
 
@@ -77,7 +92,6 @@ pub fn is_captain(m: &Mob) -> bool { m.ill.as_ref().map_or(false, |i| i.patrol_l
 
 /// Mob.registerGoals of the family's kinds.
 pub fn register(srv: &mut Server, m: &mut Mob) {
-    m.ill = Some(Box::new(Ill { can_attack: true, pumpkin: m.kind == Kind::SnowGolem, ..Ill::default() }));
     let fol = m.a.follow.value();
     let tg = |see: bool, mem: i32| Tgt { must_see: see, unseen_memory: mem, ..Tgt::default() };
     let near = |want: Want, see: bool, mem: i32| G::Nearest { t: tg(see, mem), want, interval: reduced(10), cond: Cond::combat(fol), target: None, spider: false };
@@ -127,13 +141,6 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
             g.add(0, G::Float); g.add(4, G::Ill(IG::VexCharge)); g.add(8, G::Ill(IG::VexRandom)); g.add(9, look(3.0, 1.0)); g.add(10, look(8.0, 0.02));
             t.add(1, hurt()); t.add(2, G::Ill(IG::CopyOwnerTarget { t: tg(false, 60) })); t.add(3, near(Want::Player, true, 60));
         }
-        // SnowGolem.registerGoals: RangedAttackGoal(1.25, 20, 10), WaterAvoidingRandomStrollGoal(1.0, 1.0000001E-5), NearestAttackableTargetGoal<Mob>(10, Enemy)
-        Kind::SnowGolem => {
-            g.add(1, G::U1(super::undead::G1::Ranged { speed: 1.25, min: 20, max: 20, radius: 10.0, target: None, see: 0, attack: -1, trident: false }));
-            g.add(2, G::Stroll { speed: 1.0, interval: 120, prob: 1.0000001E-5, want: [0.0; 3], force: false }); g.add(3, look(6.0, 0.02)); g.add(4, G::RandomLook { rx: 0.0, rz: 0.0, time: 0 });
-            t.add(1, G::Nearest { t: tg(true, 60), want: Want::Enemy, interval: reduced(10), cond: Cond::combat(fol), target: None, spider: false });
-        }
-        Kind::WanderingTrader => village::trader_goals(g),
         _ => {}
     }
     let _ = srv;
@@ -219,9 +226,9 @@ impl Server {
             }
         }
     }
-    /// The kinds' aiStep after LivingEntity.aiStep: Ravager's (speed, leaves, roar, attack and stun clocks), SnowGolem's.
+    /// The kinds' aiStep after LivingEntity.aiStep: Ravager's (speed, leaves, roar, attack and stun clocks).
     pub fn ill_ai_step_post(&mut self, m: &mut Mob) {
-        match m.kind { Kind::Ravager => self.ravager_ai_step(m), Kind::SnowGolem => self.snow_golem_ai_step(m), Kind::WanderingTrader => self.trader_ai_step(m), _ => {} }
+        if m.kind == Kind::Ravager { self.ravager_ai_step(m); }
     }
     /// customServerAiStep: SpellcasterIllager's spellCastingTickCount (Vindicator's setCanOpenDoors has no effect: // UNIT doors).
     pub fn ill_custom_step(&mut self, m: &mut Mob) {
@@ -259,7 +266,8 @@ impl Server {
         let e = |k: i64, t: &str, v: J| J::Arr(vec![J::n(k as f64), J::st(t), v]);
         let mut out = vec![];
         let Some(i) = m.ill.as_ref() else { return out };
-        if raider(m.kind) && (!all || i.celebrating) { out.push(e(16, "boolean", J::Bool(i.celebrating))); }
+        // the witch's own data change (drinking) leaves IS_CELEBRATING out
+        if raider(m.kind) && (i.celebrating || !all && m.kind != Kind::Witch) { out.push(e(16, "boolean", J::Bool(i.celebrating))); }
         match m.kind {
             Kind::Pillager => if !all || i.charging { out.push(e(17, "boolean", J::Bool(i.charging))); },
             Kind::Evoker | Kind::Illusioner => if !all || i.spell != 0 { out.push(e(17, "byte", J::n(i.spell as f64))); },

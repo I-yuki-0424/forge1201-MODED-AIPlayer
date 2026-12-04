@@ -222,14 +222,17 @@ impl Server {
             } } }
             if !bl && m.ground { let f = m.a.jump.value() as f32; if f > 1.0E-5 { m.vel[1] = f as f64; m.impulse = true; } }
         }
-        let Some(i) = m.ill.as_mut() else { return };
-        let mut roar = false;
-        if i.roar > 0 { i.roar -= 1; if i.roar == 10 { roar = true; } }
-        if i.attack_tick > 0 { i.attack_tick -= 1; }
-        let mut stun = false;
-        if i.stun > 0 { i.stun -= 1; stun = true; if i.stun == 0 { i.roar = 20; } }
+        let roar = match m.ill.as_mut() { Some(i) if i.roar > 0 => { i.roar -= 1; i.roar == 10 } _ => false };
         if roar { self.ravager_roar(m); }
-        if stun && m.rng.next_int_b(6) == 0 { let _ = m.rng.next_double(); let _ = m.rng.next_double(); }
+        let Some(i) = m.ill.as_mut() else { return };
+        if i.attack_tick > 0 { i.attack_tick -= 1; }
+        if i.stun > 0 {
+            i.stun -= 1;
+            let end = i.stun == 0;
+            // stunEffect: 1 in 6 a particle at two random offsets
+            if m.rng.next_int_b(6) == 0 { let _ = m.rng.next_double(); let _ = m.rng.next_double(); }
+            if end { if let Some(i) = m.ill.as_mut() { i.roar = 20; } }
+        }
     }
     /// Ravager.roar: 6 mob damage to every living non-ravager within 4 (illagers spared), strongKnockback to all of them; the 40 poofs'
     /// gaussians.

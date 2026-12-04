@@ -31,6 +31,7 @@ pub mod witch;
 pub mod xp;
 pub mod breed;
 pub mod horse;
+pub mod illager;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -265,6 +266,8 @@ impl Kind {
             Kind::Husk | Kind::Drowned | Kind::ZombieVillager | Kind::ZombifiedPiglin | Kind::Stray | Kind::WitherSkeleton | Kind::Bogged | Kind::Witch => true,
             // unit U2 (mob/horse/)
             Kind::Horse | Kind::Donkey | Kind::Mule | Kind::SkeletonHorse | Kind::ZombieHorse | Kind::Llama | Kind::TraderLlama | Kind::Camel => true,
+            // unit U4 (mob/illager/)
+            Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner | Kind::Ravager | Kind::Vex => true,
             _ => false,
         }
     }
@@ -495,6 +498,8 @@ pub struct Mob {
     pub und: Option<Box<undead::Und>>,
     /// AbstractHorse's own state (mob/horse/): horses, donkeys, mules, skeleton and zombie horses, llamas, camels.
     pub hb: Option<Box<horse::Hb>>,
+    /// The raiders' (illagers, ravager, witch) and the vex's own state (mob/illager/).
+    pub ill: Option<Box<illager::Ill>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -536,11 +541,13 @@ pub struct Ents {
     pub thrown: thrown::Store,
     /// The llamas' spit in flight (mob/horse/llama.rs).
     pub spits: Vec<horse::llama::Spit>,
+    /// Raids, the evoker fangs and the family's packets (mob/illager/).
+    pub ill: illager::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![] }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], ill: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -771,7 +778,7 @@ impl Server {
         if c.combat {
             if !t.enemy_ok() || (t.player.is_some() && self.difficulty == 0) { return false; }
             if t.kind.map_or(false, |k| k == m.kind) && false { return false; }
-            if !golem::can_attack_type(m, t) { return false; }
+            if !golem::can_attack_type(m, t) || !illager::can_attack(m, t) { return false; }
         }
         if c.range > 0.0 {
             let d = if c.test_invisible { t.visibility() } else { 1.0 };
@@ -813,8 +820,9 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(), und: None, hb: None,
+            fx: Default::default(), und: None, hb: None, ill: None,
         };
+        illager::init(&mut m);
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
         m
@@ -877,6 +885,8 @@ impl Server {
             }
             _ => {}
         }
+        // Pillager / Illusioner / Vex equipment, Raider.finalizeSpawn and PatrollingMonster.finalizeSpawn (mob/illager/)
+        if m.ill.is_some() { self.ill_finalize_pre(m, reason); }
         let r = &mut self.s.rt.random;
         if !m.a.follow.has("random_spawn_bonus") { let v = r.triangle(0.0, 0.11485000000000001); m.a.follow.set("random_spawn_bonus", Op::MulBase, v); }
         m.left_handed = r.next_float() < 0.05;
@@ -918,6 +928,8 @@ impl Server {
                 }
             }
             k if undead::mine(k) => self.u1_finalize(m, reason, group, special),
+            // Vindicator.finalizeSpawn after super (mob/illager/)
+            Kind::Vindicator => self.ill_finalize_post(m),
             _ => {}
         }
         let _ = reason;
@@ -1013,7 +1025,7 @@ impl Server {
                 Ent::Arrow(id) => self.arrow_tick(id),
                 Ent::Tnt(id) => self.tnt_tick(id),
                 Ent::Vehicle(id) => self.vehicle_tick_root(id),
-                Ent::Thrown(id) => self.thrown_tick(id),
+                Ent::Thrown(id) => if self.ents.thrown.alive(id) { self.thrown_tick(id) } else { self.ill_entity_tick(id) },
             }
         }
         // LlamaSpit.tick (mob/horse/llama.rs)
@@ -1025,7 +1037,7 @@ impl Server {
     pub fn sweep_ents(&mut self) {
         self.ride_sweep();
         let gone: Vec<i32> = self.ents.mobs.iter().flatten().filter(|m| m.removed).map(|m| m.id).collect();
-        let thrown = self.thrown_sweep();
+        let thrown = self.thrown_sweep() | self.ill_sweep();
         if gone.is_empty() && !thrown && !self.ents.arrows.iter().any(|a| a.removed) && !self.ents.tnt.iter().any(|t| t.removed) { return; }
         for id in &gone { if let Some(m) = self.ents.get(*id) { let s = m.section; self.ents.unfile(*id, s); } self.ents.ev.push(track::Ev::Gone(*id)); }
         for a in self.ents.arrows.iter().filter(|a| a.removed) { self.ents.ev.push(track::Ev::Gone(a.id)); }
@@ -1034,18 +1046,19 @@ impl Server {
         self.ents.arrows.retain(|a| !a.removed);
         self.ents.tnt.retain(|t| !t.removed);
         self.ents.ix = self.ents.mobs.iter().enumerate().filter_map(|(i, m)| m.as_ref().map(|m| (m.id, i))).collect();
-        let (ix, arrows, tnt, th) = (&self.ents.ix, &self.ents.arrows, &self.ents.tnt, &self.ents.thrown);
-        self.ents.order.retain(|e| match e { Ent::Mob(id) => ix.contains_key(id), Ent::Arrow(id) => arrows.iter().any(|a| a.id == *id), Ent::Tnt(id) => tnt.iter().any(|t| t.id == *id), Ent::Vehicle(_) => true, Ent::Thrown(id) => th.alive(*id) });
+        let (ix, arrows, tnt, th, ill) = (&self.ents.ix, &self.ents.arrows, &self.ents.tnt, &self.ents.thrown, &self.ents.ill);
+        self.ents.order.retain(|e| match e { Ent::Mob(id) => ix.contains_key(id), Ent::Arrow(id) => arrows.iter().any(|a| a.id == *id), Ent::Tnt(id) => tnt.iter().any(|t| t.id == *id), Ent::Vehicle(_) => true, Ent::Thrown(id) => th.alive(*id) || ill.fangs.iter().any(|f| f.id == *id) || ill.snowballs.iter().any(|f| f.id == *id) });
     }
     /// Mob.checkDespawn.
     fn check_despawn(&mut self, m: &mut Mob) {
-        if m.persistent { m.no_action = 0; return; }
+        // Raider.requiresCustomPersistence: in a raid (mob/illager/)
+        if m.persistent || illager::custom_persistence(m) { m.no_action = 0; return; }
         // Level.getNearestPlayer(entity, -1): the nearest non-spectator
         let mut best: Option<f64> = None;
         for p in &self.players { if p.gm == 3 { continue; } let d = dist2(p.pos, m.pos); if best.map_or(true, |b| d < b) { best = Some(d); } }
         let Some(d) = best else { return };
         let cat = m.kind.cat();
-        let far = self.remove_when_far(m);
+        let far = self.remove_when_far(m) && illager::remove_when_far(m, d);
         let j = (cat.despawn() * cat.despawn()) as f64;
         if d > j && far { m.removed = true; }
         let l = (cat.no_despawn() * cat.no_despawn()) as f64;
@@ -1086,6 +1099,8 @@ impl Server {
         if m.kind == Kind::Villager { self.villager_tick_end(m); }
         // AbstractHorse.tick and Camel.tick after super.tick (mob/horse/)
         if m.hb.is_some() { self.horse_tick_end(m); }
+        // Vex.tick's limited life (mob/illager/)
+        if m.kind == Kind::Vex { self.ill_tick_end(m); }
         self.refile(m);
     }
     /// Creeper.setSwellDir (DATA_SWELL_DIR).
@@ -1221,10 +1236,12 @@ impl Server {
     fn ai_step(&mut self, m: &mut Mob) {
         // AbstractHorse.aiStep's tail draw comes before super.aiStep
         if m.hb.is_some() { self.horse_ai_step_pre(m); }
+        // Raider.aiStep before Monster.aiStep: joining the raid at its position (mob/illager/)
+        if m.ill.is_some() { self.ill_ai_step_pre(m); }
         if m.kind.monster() {
-            // Monster.aiStep: updateSwingTime, updateNoActionTime
+            // Monster.aiStep: updateSwingTime, updateNoActionTime (Raider's: + 2 always; Vex's light value is 1)
             if m.swinging { m.swing_time += 1; if m.swing_time >= 6 { m.swing_time = 0; m.swinging = false; } } else { m.swing_time = 0; }
-            if self.light_magic(m) > 0.5 { m.no_action += 2; }
+            if illager::idles_fast(m.kind) { m.no_action += 2; } else if self.light_magic(m) > 0.5 { m.no_action += 2; }
         }
         if m.kind.undead() && undead::sun_sensitive(m.kind) && m.alive() && self.sun_burn_tick(m) {
             if let Some(h) = m.equip[5].as_mut() {
@@ -1235,7 +1252,7 @@ impl Server {
         if undead::mine(m.kind) { self.u1_ai_step(m); }
         if m.no_jump_delay > 0 { m.no_jump_delay -= 1; }
         for k in 0..3 { if m.vel[k].abs() < 0.003 { m.vel[k] = 0.0; } }
-        if m.hp <= 0.0 || horse::immobile(m) { m.jumping = false; m.xxa = 0.0; m.zza = 0.0; }
+        if m.hp <= 0.0 || horse::immobile(m) || illager::immobile(m) { m.jumping = false; m.xxa = 0.0; m.zza = 0.0; }
         else { self.server_ai_step(m); }
         if m.jumping {
             let g = if m.in_lava() { m.fh_lava } else { m.fh_water };
@@ -1255,6 +1272,7 @@ impl Server {
         // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
         if m.kind.animal() { self.animal_step(m); }
         if m.hb.is_some() { self.horse_ai_step_post(m); }
+        if m.kind == Kind::Ravager { self.ill_ai_step_post(m); }
         if m.kind == Kind::Chicken { self.chicken_step(m); }
         if m.kind == Kind::IronGolem { self.golem_ai_step(m); }
         // Mob.aiStep's pickup (the villager picks up what it wants), then AgeableMob.aiStep's age
@@ -1326,9 +1344,11 @@ impl Server {
         // customServerAiStep: the brain mobs' Brain.tick (brain/mod.rs)
         if m.brain.is_some() { brain::custom_server_ai_step(self, m); }
         if m.kind == Kind::ZombifiedPiglin { self.u1_custom_step(m); }
+        if illager::caster(m.kind) { self.ill_custom_step(m); }
         // CamelMoveControl stands up to walk; CamelLookControl does nothing while a rider controls it (mob/horse/camel.rs)
         if m.kind == Kind::Camel { self.camel_move_control_pre(m); }
-        goals::move_control(self, m);
+        // Vex.VexMoveControl (mob/illager/spell.rs)
+        if m.kind == Kind::Vex { self.vex_move_control(m); } else { goals::move_control(self, m); }
         if !(m.kind == Kind::Camel && self.controller_of(m).is_some()) { goals::look_control(self, m); }
         m.jumping = m.jump_ctl; m.jump_ctl = false;
     }
@@ -1336,6 +1356,8 @@ impl Server {
     /// LivingEntity.travel for a mob (no elytra, no riding, no effects).
     fn travel(&mut self, m: &mut Mob, input: [f64; 3]) {
         if self.u1_travel(m, input) { return; }
+        // the vex: noPhysics, no gravity (mob/illager/spell.rs)
+        if m.kind == Kind::Vex { self.vex_travel(m, input); return; }
         let d = m.a.gravity.value();
         let bl = m.vel[1] <= 0.0;
         if m.in_water {
@@ -1595,6 +1617,8 @@ impl Server {
     /// LivingEntity.hurt for a mob (with Mob.playHurtSound, Zombie's reinforcement roll on hard): whether it counted.
     pub fn mob_hurt(&mut self, m: &mut Mob, mut f: f32, src: Src) -> bool {
         if m.removed || m.hp <= 0.0 { return false; }
+        // Raider.hurt: the raid's boss bar before the damage (mob/illager/)
+        if m.ill.is_some() { self.ill_hurt(m); }
         if src.is_fire() && m.kind.fire_immune() { return false; }
         if src.is_fire() && m.fx.has(crate::serve::effect::Eff::FireResistance) { return false; }
         // LivingEntity.hurt: a sleeper wakes
@@ -1699,6 +1723,8 @@ impl Server {
         if m.removed || m.dead { return; }
         // Villager.die: the witnesses and the POIs before LivingEntity.die
         if m.kind == Kind::Villager { self.villager_die(m, &src); }
+        // Raider.die: the wave's leader, the hero, out of the raid (mob/illager/)
+        if m.ill.is_some() { self.ill_die(m, &src); }
         m.dead = true;
         // dropAllDeathLoot: the table, then Mob.dropCustomDeathLoot (the equipment), when loot is on (Monster: always; Animal: not a baby)
         if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); }

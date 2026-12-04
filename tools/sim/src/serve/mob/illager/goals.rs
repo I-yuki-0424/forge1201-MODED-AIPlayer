@@ -3,8 +3,7 @@
 //! Vindicator.VindicatorBreakDoorGoal (BreakDoorGoal / DoorInteractGoal), Vindicator.VindicatorJohnnyAttackGoal, the spellcasters'
 //! SpellcasterCastingSpellGoal and SpellcasterUseSpellGoal (spell.rs performs them), AvoidEntityGoal (the evoker from players), the vex's
 //! VexChargeAttackGoal, VexRandomMoveGoal and VexCopyOwnerTargetGoal, the witch's NearestHealableRaiderTargetGoal and
-//! NearestAttackableWitchTargetGoal, MoveThroughVillageGoal (zombies), the wandering trader's WanderToPositionGoal and
-//! MoveTowardsRestrictionGoal (village.rs).
+//! NearestAttackableWitchTargetGoal, MoveThroughVillageGoal (zombies: not wired yet).
 use super::super::goals::{self, reduced, set_look_at, Cond, Tgt, Want, G, LOOK, MOVE, TARGET};
 use super::super::golem::default_random_pos_towards;
 use super::super::path::Path;
@@ -46,14 +45,12 @@ pub enum IG {
     HealRaider(Box<G>), WitchAttack(Box<G>),
     /// MoveThroughVillageGoal(speed, onlyAtNight, distanceToPoi, canDealWithDoors): path, poiPos, visited.
     Village { speed: f64, night: bool, dist: i32, path: Option<Path>, poi: [i32; 3], visited: Vec<[i32; 3]> },
-    /// WanderingTrader.WanderToPositionGoal(stopDistance 2, speed 0.35) and MoveTowardsRestrictionGoal(0.35).
-    TraderWander, Restrict { want: [f64; 3] },
 }
 impl IG {
     pub fn flags(&self) -> u8 {
         match self {
             IG::LongPatrol { .. } | IG::ObtainBanner | IG::ToRaid { .. } | IG::RaidVillage { .. } | IG::Celebrate | IG::Stroll { .. } | IG::BreakDoor { .. } | IG::Avoid { .. }
-                | IG::VexCharge | IG::VexRandom | IG::Village { .. } | IG::TraderWander | IG::Restrict { .. } => MOVE,
+                | IG::VexCharge | IG::VexRandom | IG::Village { .. } => MOVE,
             IG::HoldGround { .. } | IG::Crossbow { .. } | IG::Casting => MOVE | LOOK,
             IG::Johnny(_) | IG::CopyOwnerTarget { .. } | IG::HealRaider(_) | IG::WitchAttack(_) => TARGET,
             IG::Spell { .. } => 0,
@@ -147,7 +144,6 @@ pub fn can_use(srv: &mut Server, m: &mut Mob, g: &mut IG) -> bool {
         }
         IG::WitchAttack(inner) => ill(m).can_attack && goals::goal_can_use(srv, m, inner),
         IG::Village { .. } => village_can_use(srv, m, g),
-        IG::TraderWander | IG::Restrict { .. } => super::village::trader_goal_can_use(srv, m, g),
     }
 }
 pub fn can_continue(srv: &mut Server, m: &mut Mob, g: &mut IG) -> bool {
@@ -188,7 +184,6 @@ pub fn can_continue(srv: &mut Server, m: &mut Mob, g: &mut IG) -> bool {
             let c = [poi[0] as f64 + 0.5, poi[1] as f64 + 0.5, poi[2] as f64 + 0.5];
             !(dist2(c, m.pos) < ((m.w + *dist as f32) as f64).powi(2))
         }
-        IG::TraderWander | IG::Restrict { .. } => !m.nav.is_done(),
     }
 }
 pub fn start(srv: &mut Server, m: &mut Mob, g: &mut IG) {
@@ -216,7 +211,6 @@ pub fn start(srv: &mut Server, m: &mut Mob, g: &mut IG) {
         }
         IG::CopyOwnerTarget { t } => { m.target = ill(m).owner.and_then(|o| srv.ents.get(o)).and_then(|o| o.target); t.reach_cache = 0; t.reach_cache_time = 0; t.unseen = 0; }
         IG::Village { speed, path, .. } => { let (p, s) = (path.take(), *speed); srv.move_to_path(m, p, s); }
-        IG::TraderWander | IG::Restrict { .. } => super::village::trader_goal_start(srv, m, g),
         _ => {}
     }
 }
@@ -235,7 +229,7 @@ pub fn stop(srv: &mut Server, m: &mut Mob, g: &mut IG) {
             set_aggressive(m, false); m.target = None; *see = 0;
             if m.using.is_some() { m.using = None; m.using_ticks = 0; m.dirty.living_flags = true; set_charging(m, false); if let Some(it) = m.equip[0].as_mut() { it.c.extra.retain(|e| e.0 != "charged_projectiles"); } }
         }
-        IG::Stroll { .. } | IG::TraderWander | IG::Restrict { .. } => m.nav.stop(),
+        IG::Stroll { .. } => m.nav.stop(),
         IG::BreakDoor { door, .. } => srv.ents.ill.break_progress.push((m.id, *door, -1)),
         IG::Johnny(inner) | IG::HealRaider(inner) | IG::WitchAttack(inner) => goals::goal_stop(srv, m, inner),
         IG::Casting => set_spell(m, 0),

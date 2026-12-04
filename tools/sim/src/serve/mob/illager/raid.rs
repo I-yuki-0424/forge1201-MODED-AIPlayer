@@ -52,6 +52,8 @@ impl Raid {
     pub fn enchant_odds(&self) -> f32 { match self.omen { 2 => 0.1, 3 => 0.25, 4 => 0.5, 5 => 0.75, _ => 0.0 } }
     fn uuid(&self) -> String { format!("{:032x}", 0x5A1D_0000_0000_0000_0000_0000_0000_0000u128 | self.id as u128) }
 }
+/// BlockPos.containing of a position.
+fn pcell(p: [f64; 3]) -> [i32; 3] { [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32] }
 /// Raid.getPotentialBonusSpawns on the raid's random.
 fn bonus_spawns(k: Kind, r: &mut JRandom, i: i32, difficulty: usize, bonus: bool) -> i32 {
     let (easy, normal) = (difficulty == 1, difficulty == 2);
@@ -74,6 +76,8 @@ impl Server {
     }
     /// Raids.canJoinRaid.
     pub fn can_join_raid(&self, m: &Mob, _rid: i32) -> bool { m.alive() && m.ill.as_ref().map_or(false, |i| i.can_join) && m.no_action <= 2400 }
+    /// Raids.tick once per game tick (at the first of the level steps that reach it).
+    pub fn raids_tick_once(&mut self) { if self.ents.ill.ticked == self.now { return; } self.ents.ill.ticked = self.now; self.raids_tick(); }
     /// Raids.tick (in ServerLevel.tick before the chunk source): disableRaids stops every raid, stopped ones leave, the rest tick.
     pub fn raids_tick(&mut self) {
         self.ents.ill.tick += 1;
@@ -301,7 +305,7 @@ impl Server {
     }
     /// Raid.updatePlayers: the living players whose raid is this one see the bar.
     fn raid_update_players(&mut self, r: &mut Raid) {
-        let now: Vec<i32> = (0..self.players.len()).filter(|&pi| !self.players[pi].dead && self.raid_at(self.players[pi].cell()) == Some(r.id)).map(|pi| self.players[pi].eid).collect();
+        let now: Vec<i32> = (0..self.players.len()).filter(|&pi| !self.players[pi].dead && self.raid_at(pcell(self.players[pi].pos)) == Some(r.id)).map(|pi| self.players[pi].eid).collect();
         for p in &now { if !r.bar.players.contains(p) { r.bar.players.push(*p); if r.bar.visible { self.bar_packet(r, *p, 0); } } }
         for p in r.bar.players.clone() { if !now.contains(&p) { r.bar.players.retain(|x| *x != p); if r.bar.visible { self.bar_packet(r, p, 1); } } }
     }
@@ -363,7 +367,7 @@ impl Server {
         if let Some(h) = m.equip[5].clone() { if (m.rng.next_float() - 0.1).max(0.0) < m.drop_chance[5] { self.spawn_at_item(m, h, 0.0); } }
         let Some(e) = self.s.fl.items.iter_mut().find(|e| e.id == item) else { return };
         let n = e.n; e.n = 0;
-        self.ents.ill.takes.push((item, m.id, n));
+        self.ents.ill.takes.push((item, m.id, n as i32));
         m.equip[5] = Some(super::ominous_banner()); m.dirty.equip = true;
         if let Some(r) = self.ents.ill.raids.get_mut(&rid) { Self::set_leader(r, wave, m); }
         if let Some(i) = m.ill.as_mut() { i.patrol_leader = true; i.patrolling = true; }
@@ -395,7 +399,7 @@ impl Server {
     /// at the same amplifier and the raid omen position; the bad omen ends (false).
     pub fn bad_omen_tick(&mut self, pi: usize, amp: i32) -> bool {
         if self.players[pi].gm == 3 || self.difficulty == 0 { return true; }
-        let c = self.players[pi].cell();
+        let c = pcell(self.players[pi].pos);
         if !self.s.rt.poi.is_village(c) { return true; }
         if self.raid_at(c).and_then(|r| self.ents.ill.raids.get(&r)).map_or(true, |r| r.omen < 5) {
             self.player_add_effect(pi, Inst::new(Eff::RaidOmen, 600, amp));

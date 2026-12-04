@@ -121,6 +121,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
     let rl = || G::RandomLook { rx: 0.0, rz: 0.0, time: 0 };
     let melee = |zombie: bool, skeleton: bool, speed: f64| G::Melee { speed, unseen: false, path: None, pt: [0.0; 3], recalc: 0, attack: 0, last: i64::MIN / 2, raise: 0, zombie, spider: false, skeleton };
     let stroll = |s: f64| G::Stroll { speed: s, interval: 120, prob: 0.001, want: [0.0; 3], force: false };
+    let fol_w = m.a.follow.value();
     let (g, t) = (&mut m.goals, &mut m.targets);
     match m.kind {
         // Zombie.registerGoals + addBehaviourGoals (Husk and ZombieVillager inherit them)
@@ -162,12 +163,14 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         // Witch.registerGoals: NearestHealableRaiderTargetGoal never runs without a raid; NearestAttackableWitchTargetGoal's canAttack stays
         // true while that goal's cooldown is not above 0
         Kind::Witch => {
+            // Raider.registerGoals (PatrollingMonster's first: mob/illager/)
+            super::illager::raider_goals(g);
             g.add(1, G::Float);
             g.add(2, G::U1(G1::Ranged { speed: 1.0, min: 60, max: 60, radius: 10.0, target: None, see: 0, attack: -1, trident: false }));
             g.add(2, stroll(1.0)); g.add(3, look(8.0)); g.add(3, rl());
             t.add(1, hurt(false));
-            // UNIT illager: NearestHealableRaiderTargetGoal (priority 2) needs a raid
-            t.add(3, near(Want::Player, true));
+            // NearestHealableRaiderTargetGoal (2) and NearestAttackableWitchTargetGoal (3) (mob/illager/goals.rs)
+            super::illager::goals::witch_targets(t, fol_w);
         }
         _ => {}
     }

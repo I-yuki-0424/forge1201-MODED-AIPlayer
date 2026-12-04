@@ -253,7 +253,7 @@ impl Server {
     /// Mob.getBaseExperienceReward with the types' own (Zombie's baby x 2.5, Animal's 1 + nextInt(3) on the level's random).
     pub fn mob_xp_reward(&mut self, m: &mut Mob) -> i32 {
         if m.kind.animal() && !m.kind.monster() { return 1 + self.s.rt.random.next_int_b(3); }
-        let mut x = if m.kind.monster() { 5 } else { 0 };
+        let mut x = super::illager::xp_reward(m.kind).unwrap_or(if m.kind.monster() { 5 } else { 0 });
         if super::undead::zombie_like(m.kind) && m.baby { x = (x as f64 * 2.5) as i32; }
         if x <= 0 { return x; }
         let mut i = x;
