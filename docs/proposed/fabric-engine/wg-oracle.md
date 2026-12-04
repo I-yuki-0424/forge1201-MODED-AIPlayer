@@ -93,6 +93,14 @@ strings, none so far). `biome` and `climate` belong to the quart holding the sam
   final ones; full keeps only the final ones), 256 values, index z * 16 + x, value = `getFirstAvailable` (the y above the top block).
 - `biomes`: the chunk's quart grid, index = (qy * 4 + qz) * 4 + qx, qy counted from the chunk's bottom, entries into `biomePalette`.
 
+**beard.json** (unit W1): the Beardifier's inputs of each chunk's NOISE stage as `Beardifier.forStructuresInChunk` collects them, in its
+order: `{"cx_cz": {"rigids": [[minX, minY, minZ, maxX, maxY, maxZ, "adaptation", groundLevelDelta], ...], "junctions": [[x, groundY, z], ...]}}`.
+Added to the fixed set on 2026-12-05 (the other files of that run were byte-identical to the fixed set).
+
+**biome_parameters.json** (only with `"biomeParameters": true` in the request): `MultiNoiseBiomeSourceParameterList.knownPresets()`, each
+preset's entries in list order as `[tmin, tmax, hmin, hmax, cmin, cmax, emin, emax, dmin, dmax, wmin, wmax, offset, "biome"]` (quantized).
+Input of `tools/sim/gen_wg.py`.
+
 **structures.json**: `{"cx_cz": [start, ...], ...}`. One start for each structure start the chunk references (STRUCTURE_REFERENCES: every
 start whose box reaches into the chunk, including the chunk's own starts):
 `{"structure": "minecraft:mineshaft", "start": [cx, cz], "box": [minX, minY, minZ, maxX, maxY, maxZ], "pieces": [{"type":

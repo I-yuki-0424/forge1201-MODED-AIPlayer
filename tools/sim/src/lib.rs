@@ -32,3 +32,4 @@ pub mod sim;
 pub mod ticking;
 pub mod tile;
 pub mod weather;
+pub mod wg;
