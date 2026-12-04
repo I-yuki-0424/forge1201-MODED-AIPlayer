@@ -30,4 +30,12 @@ impl Server {
         self.s.rt.random = level;
         for it in stacks { self.spawn_at_item(m, it, 0.0); }
     }
+    /// EnchantmentHelper.processEquipmentDropChance: the victim's own equipment_drops effects (none in vanilla's enchantments), then the
+    /// attacker's: Looting (requirements: the attacker is a player) adds 0.01 + 0.01 per level above the first (no draw).
+    pub fn equipment_drop_chance(&self, f: f32, src: &Src) -> f32 {
+        let Some(a) = src.attacker.and_then(|a| self.loot_ent(a)) else { return f };
+        if a.ty != "player" { return f; }
+        let l = a.mainhand.as_ref().map_or(0, |i| i.level("looting"));
+        if l > 0 { f + (0.01f32 + 0.01f32 * (l - 1) as f32) } else { f }
+    }
 }

@@ -1306,7 +1306,7 @@ impl Server {
         if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); }
         self.ents.ev.push(track::Ev::Status(m.id, 3));
     }
-    /// Mob.dropCustomDeathLoot: each equipment slot with its drop chance (0.085 by default; looting not modelled).
+    /// Mob.dropCustomDeathLoot: each equipment slot with its drop chance (0.085 by default, Looting's equipment_drops: loot.rs).
     fn drop_equipment(&mut self, m: &mut Mob, src: &Src) {
         let player = m.hurt_by_player_time > 0;
         for s in [0usize, 1, 2, 3, 4, 5] {
@@ -1314,6 +1314,7 @@ impl Server {
             let f = m.drop_chance[s];
             let bl = f > 1.0;
             if f == 0.0 { continue; }
+            let f = self.equipment_drop_chance(f, src);
             if (player || bl) && m.rng.next_float() < f {
                 let mut it = it;
                 if !bl && self.d.max_damage(&it.id) > 0 {
@@ -1326,7 +1327,6 @@ impl Server {
                 m.equip[s] = None;
             }
         }
-        let _ = src;
     }
     /// LivingEntity.dropFromLootTable through the type's loot table (loot.rs).
     fn drop_loot(&mut self, m: &mut Mob, src: &Src) { self.drop_from_table(m, src); }

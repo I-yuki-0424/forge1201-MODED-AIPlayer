@@ -369,6 +369,10 @@ impl Server {
 }
 
 #[cfg(test)]
+#[path = "loot_tests.rs"]
+mod scenario;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::jrand::JRandom;
