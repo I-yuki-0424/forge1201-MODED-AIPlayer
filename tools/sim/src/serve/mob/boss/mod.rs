@@ -1,8 +1,10 @@
 //! The bosses and the rest of Fam::End of vanilla 1.21.1 (unit U11, docs/proposed/fabric-engine/unit-U11.md): the wither (wither.rs), the
 //! breeze (breeze.rs) and the wind charges (wind.rs). This file holds the family's state, the goal dispatch, the hurting projectiles they
 //! shoot (WitherSkull, BreezeWindCharge and WindCharge as AbstractHurtingProjectile) and the ExplosionDamageCalculator their explosions use
-//! (boom.rs `explode_with`). The warden and the ender dragon are open (unit-U11.md).
+//! (boom.rs `explode_with`), and the GameEvent / vibration core with the sculk sensor (vibration.rs). The warden and the ender dragon are
+//! open (unit-U11.md).
 pub mod breeze;
+pub mod vibration;
 pub mod wind;
 pub mod wither;
 #[cfg(test)]
@@ -35,7 +37,9 @@ pub struct Boss {
 #[derive(Clone, Debug, Default)]
 pub struct Store { pub shots: Vec<Shot>, pub bars: std::collections::HashMap<(i32, i32), f32>,
     /// ItemCooldowns of the wind charge item per player (the game time it ends).
-    pub wind_cooldown: std::collections::HashMap<i32, i64> }
+    pub wind_cooldown: std::collections::HashMap<i32, i64>,
+    /// The sculk sensors' vibration data (vibration.rs).
+    pub vib: vibration::Store }
 
 /// The kind of a hurting projectile.
 #[derive(Clone, Copy, Debug, PartialEq)]

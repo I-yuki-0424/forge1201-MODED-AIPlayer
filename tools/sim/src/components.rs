@@ -45,7 +45,7 @@ pub(super) fn signal(s: &Sim, q: P, st: u16, _dir: usize) -> i32 {
     match n {
         _ if plate(n) => plate_signal(d, st),
         "detector_rail" | "tripwire_hook" | "lectern" | "lightning_rod" => lit("powered"),
-        "target" | "daylight_detector" => power(d, st),
+        "target" | "daylight_detector" | "sculk_sensor" => power(d, st),
         "trapped_chest" => s.rs.openers.get(&q).copied().unwrap_or(0).clamp(0, 15),   // TrappedChestBlock: ChestBlockEntity.getOpenCount
         _ => 0,                                                                           // jukebox: a record playing (none in serve)
     }
@@ -56,7 +56,7 @@ pub(super) fn direct(s: &Sim, q: P, st: u16, dir: usize) -> i32 {
     let n = nm(d, st);
     match n {
         _ if plate(n) => if dir == UP { plate_signal(d, st) } else { 0 },
-        "detector_rail" | "lectern" | "trapped_chest" => if dir == UP { signal(s, q, st, dir) } else { 0 },
+        "detector_rail" | "lectern" | "trapped_chest" | "sculk_sensor" => if dir == UP { signal(s, q, st, dir) } else { 0 },
         "tripwire_hook" | "lightning_rod" => if on(d, st, "powered") && facing(d, st) == dir { 15 } else { 0 },
         _ => 0,
     }
@@ -233,6 +233,17 @@ pub(super) fn tick(s: &mut Sim, p: P, st: u16) {
         // CrafterBlock.tick -> dispenseFrom: the server crafts (it keeps no crafter Items yet: nothing to craft)
         "crafter" => s.rs.out.push(Effect::Craft(p)),
         "chest" | "trapped_chest" | "barrel" => openers_recheck(s, p, st),
+        // SculkSensorBlock.tick: ACTIVE -> deactivate (COOLDOWN, power 0, 10 ticks, the neighbours and below); COOLDOWN -> INACTIVE
+        "sculk_sensor" => match pr(&d, st, "sculk_sensor_phase") {
+            "active" => {
+                let u = with(&d, with(&d, st, "sculk_sensor_phase", "cooldown"), "power", "0");
+                set_block(s, p, u, 3, REC);
+                schedule(s, p, u, 10, NORMAL);
+                let t = ty(&d, u); update_neighbors_at(s, p, t); update_neighbors_at(s, off(p, DOWN), t);
+            }
+            "cooldown" => { set_block(s, p, with(&d, st, "sculk_sensor_phase", "inactive"), 3, REC); }
+            _ => {}
+        },
         // ScaffoldingBlock.tick: distance and bottom again; at 7 it falls (FallingBlockEntity.fall) when it was 7 already, else breaks with drops
         "scaffolding" => {
             let i = scaffold_distance(s, p);

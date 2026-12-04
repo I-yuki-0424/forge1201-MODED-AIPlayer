@@ -417,3 +417,85 @@ fn u11fam_wither_powered_wind_charges() {
     assert!(!s.mob_hurt(&mut m, 1.0, Src { ty: "wind_charge", attacker: None, direct: Some(w), pos: None, direct_vel: None }));
     assert!(s.mob_hurt(&mut m, 1.0, Src { ty: "wind_charge", attacker: None, direct: Some(b), pos: None, direct_vel: None }));
 }
+
+// ---- game events, vibrations, the sculk sensor ----
+use super::vibration::{strength_for_distance, Ge};
+fn phase(s: &Server, c: [i32; 3]) -> String { crate::redstone::pr(&s.d, s.s.blk(c[0], c[1], c[2]).unwrap_or(0), "sculk_sensor_phase").to_string() }
+fn power(s: &Server, c: [i32; 3]) -> String { crate::redstone::pr(&s.d, s.s.blk(c[0], c[1], c[2]).unwrap_or(0), "power").to_string() }
+
+/// VIBRATION_FREQUENCY_FOR_EVENT and getRedstoneStrengthForDistance (listener range 8).
+#[test]
+fn u11fam_vibration_frequency_and_strength() {
+    assert_eq!((Ge::Step.frequency(), Ge::ProjectileLand.frequency(), Ge::BlockDestroy.frequency(), Ge::BlockPlace.frequency(), Ge::Explode.frequency()), (1, 2, 12, 13, 15));
+    assert_eq!((strength_for_distance(0.0, 8), strength_for_distance(1.0, 8), strength_for_distance(4.0, 8), strength_for_distance(8.0, 8)), (15, 14, 8, 1));
+}
+
+/// VibrationSystem.Listener.isOccluded: a wool block on the line occludes, stone does not.
+#[test]
+fn u11fam_vibration_wool_occludes() {
+    let mut s = world();
+    let (a, b) = ([5.5, 64.5, 0.5], [0.5, 64.5, 0.5]);
+    assert!(!s.vibration_occluded(a, b));
+    cmd(&mut s, "setblock 3 64 0 minecraft:stone");
+    assert!(!s.vibration_occluded(a, b));
+    cmd(&mut s, "setblock 3 64 0 minecraft:white_wool");
+    assert!(s.vibration_occluded(a, b));
+    let mut cells = vec![];
+    super::vibration::traverse([0.5, 0.5, 0.5], [3.5, 1.5, 0.5], &mut |c| { cells.push(c); false });
+    assert_eq!(cells.first(), Some(&[0, 0, 0])); assert_eq!(cells.last(), Some(&[3, 1, 0]));
+}
+
+/// A block placed 4 away: the sensor goes ACTIVE with power 8 after the travel time, the comparator frequency 13; 30 ticks later COOLDOWN
+/// with power 0, 10 ticks later INACTIVE.
+#[test]
+fn u11fam_sculk_sensor_hears_a_block_place() {
+    let mut s = world();
+    cmd(&mut s, "setblock 0 64 0 minecraft:sculk_sensor");
+    let c = [0, 64, 0];
+    assert_eq!(phase(&s, c), "inactive");
+    let st = s.d.bid("stone");
+    s.game_event(Ge::BlockPlace, [4.5, 64.5, 0.5], None, Some(st));
+    let mut on = None;
+    for t in 0..12 { q(&mut s, r#"{"op":"tick"}"#); if phase(&s, c) == "active" { on = Some(t); break; } }
+    assert!(on.map_or(false, |t| (3..=6).contains(&t)), "{:?}", on);
+    assert_eq!((power(&s, c), s.s.rs.sculk_freq.get(&c).copied()), ("8".to_string(), Some(13)));
+    let mut cool = None;
+    for t in 0..40 { q(&mut s, r#"{"op":"tick"}"#); if phase(&s, c) == "cooldown" { cool = Some(t); break; } }
+    assert!(cool.map_or(false, |t| (28..=31).contains(&t)), "{:?}", cool);
+    assert_eq!(power(&s, c), "0");
+    for _ in 0..11 { q(&mut s, r#"{"op":"tick"}"#); }
+    assert_eq!(phase(&s, c), "inactive");
+}
+
+/// isValidVibration: wool as the affected state, a sneaking player's step and a spectator's events are not heard; beyond 8 nothing is.
+#[test]
+fn u11fam_vibration_filters() {
+    let mut s = world();
+    cmd(&mut s, "setblock 0 64 0 minecraft:sculk_sensor");
+    let wool = s.d.bid("white_wool");
+    s.game_event(Ge::BlockPlace, [3.5, 64.5, 0.5], None, Some(wool));
+    let mut p = s.player_liv(0); p.sneak = true;
+    s.game_event(Ge::Step, [2.5, 64.0, 0.5], Some(&p), None);
+    let mut sp = s.player_liv(0); sp.spectator = true;
+    s.game_event(Ge::BlockDestroy, [2.5, 64.5, 0.5], Some(&sp), None);
+    s.game_event(Ge::Step, [9.5, 64.0, 0.5], None, None);
+    assert!(s.ents.boss.vib.sensors.is_empty());
+    // a sneaking player still places blocks audibly
+    s.game_event(Ge::BlockPlace, [3.5, 64.5, 0.5], Some(&p), None);
+    assert_eq!(s.ents.boss.vib.sensors.len(), 1);
+}
+
+/// VibrationSelector: of one tick's candidates the nearest wins, on equal distance the higher frequency.
+#[test]
+fn u11fam_vibration_selector() {
+    let mut s = world();
+    cmd(&mut s, "setblock 0 64 0 minecraft:sculk_sensor");
+    s.game_event(Ge::Step, [6.5, 64.5, 0.5], None, None);
+    s.game_event(Ge::ProjectileLand, [3.5, 64.5, 0.5], None, None);
+    s.game_event(Ge::Step, [5.5, 64.5, 0.5], None, None);
+    let d = &s.ents.boss.vib.sensors[&[0, 64, 0]];
+    assert_eq!(d.candidate.map(|c| c.0.ev), Some(Ge::ProjectileLand));
+    s.game_event(Ge::BlockDestroy, [0.5, 64.5, 3.5], None, None);
+    let d = &s.ents.boss.vib.sensors[&[0, 64, 0]];
+    assert_eq!(d.candidate.map(|c| c.0.ev), Some(Ge::BlockDestroy));
+}

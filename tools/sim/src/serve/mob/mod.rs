@@ -1100,6 +1100,8 @@ impl Server {
         if !self.ents.end.bullets.is_empty() { self.tick_bullets(); }
         if !self.ents.boss.shots.is_empty() { self.tick_shots(); }
         self.sweep_ents();
+        // the sculk sensors' VibrationSystem.Ticker (block entities tick after the entities: mob/boss/vibration.rs)
+        self.tick_vibrations();
     }
     fn chunk_loaded(&self, p: [f64; 3]) -> bool { self.s.blk(p[0].floor() as i32, 0, p[2].floor() as i32).is_some() }
     /// Removed entities leave the list, the index and their section (Entity.setRemoved).
@@ -1618,7 +1620,11 @@ impl Server {
         if m.move_dist > m.next_step && !ost.air {
             let legacy = self.bf(bp);
             let stepped = (!legacy.air && (m.ground || legacy.climbable)) || (op != bp && !ost.air && (m.ground || climb));
-            if stepped { m.next_step = (m.move_dist as i32 + 1) as f32; }
+            if stepped {
+                m.next_step = (m.move_dist as i32 + 1) as f32;
+                // Entity.move: GameEvent.STEP (mob/boss/vibration.rs; not on a block that occludes vibrations)
+                if !self.s.name(op[0], op[1], op[2]).ends_with("_wool") { let l = m.liv(); self.game_event(boss::vibration::Ge::Step, m.pos, Some(&l), None); }
+            }
             // MovementEmission.EVENTS (silverfish, endermites, bats: cave.rs) makes no swim sound
             else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) && !water::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } }
         }

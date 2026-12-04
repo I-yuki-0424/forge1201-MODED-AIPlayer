@@ -334,6 +334,9 @@ impl Server {
         self.drop_be(t);
         self.s.set(t[0], t[1], t[2], st);
         if let Some((h, s)) = second { self.s.set(h[0], h[1], h[2], s); }
+        // BlockItem.place: GameEvent.BLOCK_PLACE (mob/boss/vibration.rs)
+        let pl = self.player_liv(pi);
+        self.game_event(super::mob::boss::vibration::Ge::BlockPlace, [t[0] as f64 + 0.5, t[1] as f64 + 0.5, t[2] as f64 + 0.5], Some(&pl), Some(st));
         if name == "chest" || name == "trapped_chest" { self.chest_join(t); }
         // BlockItem.updateCustomBlockEntityTag / applyComponents: a shulker box item's contents become the block entity's Items
         if is_shulker(&name) && !it.c.container.is_empty() { if let Some(v) = self.be(t) { for (k, x) in &it.c.container { if let Some(s) = v.get_mut(*k as usize) { *s = Some(x.clone()); } } } }
