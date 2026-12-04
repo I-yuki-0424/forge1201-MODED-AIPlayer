@@ -67,7 +67,7 @@ const EXTREMELY_HIGH: i8 = -3; const VERY_HIGH: i8 = -2; const HIGH: i8 = -1; co
 /// a crafter's tick (CrafterBlock.dispenseFrom), a level event (ServerLevel.levelEvent: type, cell, data), an iron golem made by a carved
 /// pumpkin (CarvedPumpkinBlock.spawnGolemInWorld: the server adds it at the cell, serve/mob/golem.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Golem(P), SnowGolem(P) }
+pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Golem(P), SnowGolem(P), Wither(P) }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]
@@ -113,6 +113,8 @@ pub struct Rs {
     /// The analog output of the container at a cell (AbstractContainerMenu.getRedstoneSignalFromBlockEntity); None = 0.
     pub container_signal: Option<Box<dyn Fn(P) -> i32>>,
     pub out: Vec<Effect>,
+    /// SculkSensorBlockEntity.lastVibrationFrequency per sensor (serve/mob/boss/vibration.rs sets it).
+    pub sculk_freq: HashMap<P, i32>,
     pub skipped: u64,
     /// The players' boxes (entity id, AABB) pressure plates and tripwire see; the server keeps them current (spectators and the dead left out).
     pub bodies: Vec<(u32, [f64; 6])>,
@@ -131,7 +133,7 @@ pub struct Rs {
 impl Default for Rs {
     fn default() -> Rs {
         Rs { time: 0, ticks: LevelTicks::default(), sub: 0, events: VecDeque::new(), count_events: 0, movers: HashMap::new(), tickers: Tickers::default(), output: HashMap::new(), toggles: VecDeque::new(),
-            stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0,
+            stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0, sculk_freq: HashMap::new(),
             bodies: vec![], carts: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false, custom_done: false }
     }
 }
@@ -650,7 +652,7 @@ fn diode_input(s: &Sim, p: P, st: u16) -> i32 {
     if nm(d, st) == "comparator" {
         let qs = get(s, q);
         // getAnalogOutputSignal: the state-based blocks here, the containers through the server (a blocked chest reads 0)
-        let read = |c: P| if nm(d, get(s, c)) == "detector_rail" { components::detector_analog(s, c) } else { match components::analog_of(d, get(s, c)) { Some(v) => v, None => if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) } } };
+        let read = |c: P| if nm(d, get(s, c)) == "detector_rail" { components::detector_analog(s, c) } else if nm(d, get(s, c)) == "sculk_sensor" { if pr(d, get(s, c), "sculk_sensor_phase") == "active" { s.rs.sculk_freq.get(&c).copied().unwrap_or(0) } else { 0 } } else { match components::analog_of(d, get(s, c)) { Some(v) => v, None => if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) } } };
         if analog(d, qs) { i = read(q); } else if i < 15 && conductor(d, qs) { let q2 = off(q, f); if analog(d, get(s, q2)) { i = read(q2); } }
     }
     i
@@ -1089,6 +1091,47 @@ pub fn use_block_facing(s: &mut Sim, p: P, look: Option<&str>) -> bool {
         _ => components::use_block(s, p, st, look.map(dir_of)),
     };
     done
+}
+/// SculkSensorBlock.activate after the vibration's frequency was kept: ACTIVE with the power, the 30-tick block tick, the neighbours and the
+/// block below updated, the click sound's pitch on the level's random (not waterlogged). False when the sensor is not INACTIVE.
+pub fn sculk_activate(s: &mut Sim, p: P, power: i32, freq: i32) -> bool {
+    let d = s.d.clone();
+    let st = get(s, p);
+    if nm(&d, st) != "sculk_sensor" || pr(&d, st, "sculk_sensor_phase") != "inactive" { return false; }
+    s.rs.time = s.rs.time.max(s.tick);
+    s.rs.sculk_freq.insert(p, freq);
+    let u = with(&d, with(&d, st, "sculk_sensor_phase", "active"), "power", POW[power.clamp(0, 15) as usize]);
+    set_block(s, p, u, 3, REC);
+    schedule(s, p, u, 30, NORMAL);
+    let t = ty(&d, u); update_neighbors_at(s, p, t); update_neighbors_at(s, off(p, DOWN), t);
+    // UNIT U11: tryResonateVibration (amethyst resonators) and SCULK_SENSOR_TENDRILS_CLICKING (shriekers) are not modelled
+    if !on(&d, st, "waterlogged") { let _ = s.rt.random.next_float(); }
+    true
+}
+/// Block.onExplosionHit under Explosion.BlockInteraction.TRIGGER_BLOCK (the wind charges, serve/mob/boss/wind.rs) when the explosion can
+/// trigger blocks: LeverBlock.pull, ButtonBlock.press (not powered), DoorBlock.setOpen of the lower half (not iron, not powered: flags 10),
+/// TrapDoorBlock.toggle (not iron, not powered), FenceGateBlock (not powered: OPEN flipped with setBlockAndUpdate, the sound's pitch on the
+/// level's random), AbstractCandleBlock.extinguish (lit candles and candle cakes: flags 11). Whether the block reacted.
+pub fn wind_hit(s: &mut Sim, p: P) -> bool {
+    let d = s.d.clone();
+    let st = get(s, p); let n = nm(&d, st);
+    s.rs.time = s.rs.time.max(s.tick);
+    let powered = on(&d, st, "powered");
+    match n {
+        "lever" => use_block_facing(s, p, None),
+        _ if button(n) => !powered && use_block_facing(s, p, None),
+        _ if n.ends_with("_door") => n != "iron_door" && pr(&d, st, "half") == "lower" && !powered && use_block_facing(s, p, None),
+        _ if n.ends_with("_trapdoor") => n != "iron_trapdoor" && !powered && use_block_facing(s, p, None),
+        _ if n.ends_with("_fence_gate") => {
+            if powered { return false; }
+            set_block(s, p, with(&d, st, "open", tf(!on(&d, st, "open"))), 3, REC);
+            let _ = s.rt.random.next_float();
+            true
+        }
+        _ if (n == "candle" || n.ends_with("_candle") || n.ends_with("candle_cake")) && on(&d, st, "lit") => { set_block(s, p, with(&d, st, "lit", "false"), 11, REC); true }
+        // UNIT U9: BellBlock.attemptToRing (the bell's block entity lives with unit U9)
+        _ => false,
+    }
 }
 /// BlockEntity.setChanged of a container -> Level.updateNeighbourForOutputSignal: its comparators re-read it, now.
 #[allow(dead_code)]

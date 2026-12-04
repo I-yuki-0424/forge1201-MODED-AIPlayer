@@ -230,7 +230,8 @@ impl Server {
     // ---- mobs ----
     /// LivingEntity.addEffect for a mob (the source entity is only for advancements and passengers: unused).
     pub fn mob_add_effect(&mut self, m: &mut Mob, inst: Inst) -> bool {
-        if !can_be_affected(Some(m.kind), inst.eff) { return false; }
+        // WitherBoss.addEffect: never (mob/boss/)
+        if !can_be_affected(Some(m.kind), inst.eff) || crate::serve::mob::boss::refuses_effects(m.kind) { return false; }
         let r = match put(&mut m.fx, &inst) {
             // onEffectAdded (MobEffect.onEffectAdded plays the bad omen / trial omen / raid omen sound: no sound packets here)
             Change::Added(i) => { m.fx.dirty = true; add_mods(&mut m.a, i.eff, i.amp); true }
@@ -269,8 +270,8 @@ impl Server {
                 Eff::Oozing => self.oozing_slimes(m),
                 // UNIT cave: WeavingMobEffect.onMobRemoved (2-3 cobwebs in a 15-try random cube when mobGriefing)
                 Eff::Weaving => self.weaving_cobwebs(m),
-                // UNIT end: WindChargedMobEffect.onMobRemoved (a wind burst of power 3 + nextFloat x 2)
-                Eff::WindCharged => {}
+                // WindChargedMobEffect.onMobRemoved (mob/boss/wind.rs)
+                Eff::WindCharged => self.wind_charged_burst(m),
                 _ => {}
             }
         }

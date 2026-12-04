@@ -48,6 +48,7 @@ pub mod enchant;
 pub mod enchant_data;
 pub mod trader;
 pub mod bell;
+pub mod boss;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -301,6 +302,8 @@ impl Kind {
             Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom => true,
             // unit U8 (mob/amphib/, mob/shulker.rs)
             Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
+            // unit U11 (mob/boss/)
+            Kind::Wither | Kind::Breeze => true,
             _ => false,
         }
     }
@@ -545,6 +548,8 @@ pub struct Mob {
     pub amph: Option<Box<amphib::Amph>>,
     /// The shulker's own state (shulker.rs).
     pub end: Option<Box<shulker::Shul>>,
+    /// The bosses' own state (boss/).
+    pub boss: Option<Box<boss::Boss>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -601,11 +606,13 @@ pub struct Ents {
     pub traders: trader::Store,
     /// The bells that were rung (mob/bell.rs).
     pub bells: bell::Store,
+    /// The wither skulls (boss/).
+    pub boss: boss::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -742,7 +749,7 @@ impl Mob {
         if i < 0 { i = 0; }
         (i as f32 + 3.0).floor() as i32
     }
-    pub fn fluid_jump_threshold(&self) -> f64 { if (self.eye as f64) < 0.4 { 0.0 } else { 0.4 } }
+    pub fn fluid_jump_threshold(&self) -> f64 { if self.kind == Kind::Breeze { return self.eye as f64; } if (self.eye as f64) < 0.4 { 0.0 } else { 0.4 } }
     /// LivingEntity.getVoicePitch: two draws.
     pub fn voice(&mut self) { let _ = self.rng.next_float(); let _ = self.rng.next_float(); }
     pub fn holding_bow(&self) -> bool { self.equip[0].as_ref().map_or(false, |i| i.id == "bow") || self.equip[1].as_ref().map_or(false, |i| i.id == "bow") }
@@ -838,7 +845,7 @@ impl Server {
         if c.combat {
             if !t.enemy_ok() || (t.player.is_some() && self.difficulty == 0) { return false; }
             if t.kind.map_or(false, |k| k == m.kind) && false { return false; }
-            if !golem::can_attack_type(m, t) || !illager::can_attack(m, t) { return false; }
+            if !golem::can_attack_type(m, t) || !illager::can_attack(m, t) || !boss::can_attack_type(m, t) { return false; }
         }
         if c.range > 0.0 {
             let d = if c.test_invisible { t.visibility() } else { 1.0 };
@@ -880,7 +887,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, ill: None, pet: None, amph: None, end: None,
+            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, ill: None, pet: None, amph: None, end: None, boss: None,
         };
         illager::init(&mut m);
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
@@ -1117,7 +1124,10 @@ impl Server {
         if !self.ents.sky.bolts.is_empty() { self.tick_bolts(); }
         // BellBlockEntity.serverTick (mob/bell.rs)
         if !self.ents.bells.is_empty() { self.tick_bells(); }
+        if !self.ents.boss.shots.is_empty() { self.tick_shots(); }
         self.sweep_ents();
+        // the sculk sensors' VibrationSystem.Ticker (block entities tick after the entities: mob/boss/vibration.rs)
+        self.tick_vibrations();
     }
     fn chunk_loaded(&self, p: [f64; 3]) -> bool { self.s.blk(p[0].floor() as i32, 0, p[2].floor() as i32).is_some() }
     /// Removed entities leave the list, the index and their section (Entity.setRemoved).
@@ -1139,6 +1149,8 @@ impl Server {
     /// Mob.checkDespawn.
     fn check_despawn(&mut self, m: &mut Mob) {
         // Raider.requiresCustomPersistence: in a raid (mob/illager/)
+        // WitherBoss.checkDespawn: never (peaceful is the caller's) (boss/)
+        if boss::never_despawn(m) { m.no_action = 0; return; }
         if m.persistent || cave::custom_persistence(m) || water::custom_persistence(m) || illager::custom_persistence(m) || amphib::custom_persistence(m) { m.no_action = 0; return; }
         // Level.getNearestPlayer(entity, -1): the nearest non-spectator
         let mut best: Option<f64> = None;
@@ -1174,6 +1186,7 @@ impl Server {
         if water::mine(m.kind) { self.water_tick_pre(m); }
         if nether::mine(m.kind) { self.neth_tick_pre(m); }
         if amphib::mine(m.kind) { self.amph_tick_pre(m); }
+        if boss::mine(m.kind) { self.boss_tick_pre(m); }
         self.base_tick(m);
         if water::mine(m.kind) { self.water_base_tick_post(m); }
         if amphib::mine(m.kind) { self.amph_base_tick_post(m); }
@@ -1344,6 +1357,7 @@ impl Server {
         // Raider.aiStep before Monster.aiStep: joining the raid at its position (mob/illager/)
         if m.ill.is_some() { self.ill_ai_step_pre(m); }
         if pet::mine(m.kind) { self.pet_ai_step_pre(m); }
+        if boss::mine(m.kind) { self.boss_ai_step_pre(m); }
         if m.kind.monster() && cave::monster_class(m.kind) {
             // Monster.aiStep: updateSwingTime, updateNoActionTime (Raider's: + 2 always; Vex's light value is 1)
             if m.swinging { m.swing_time += 1; if m.swing_time >= 6 { m.swing_time = 0; m.swinging = false; } } else { m.swing_time = 0; }
@@ -1382,6 +1396,7 @@ impl Server {
         if nether::mine(m.kind) { self.neth_ai_step_post(m); }
         if pet::mine(m.kind) { self.pet_ai_step_post(m); }
         if amphib::mine(m.kind) && !m.removed { self.amph_ai_step_post(m); }
+        if boss::mine(m.kind) { self.boss_ai_step_post(m); }
         // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
         if m.kind.animal() { self.animal_step(m); }
         if m.hb.is_some() { self.horse_ai_step_post(m); }
@@ -1466,6 +1481,7 @@ impl Server {
         if water::mine(m.kind) { self.water_custom_step(m); }
         if nether::mine(m.kind) { self.neth_custom_step(m); }
         if pet::mine(m.kind) { self.pet_custom_step(m); }
+        if boss::mine(m.kind) { self.boss_custom_step(m); }
         // Vex.VexMoveControl (mob/illager/spell.rs)
         if m.kind == Kind::Vex { self.vex_move_control(m); } else { goals::move_control(self, m); }
         if !(m.kind == Kind::Camel && self.controller_of(m).is_some()) { goals::look_control(self, m); }
@@ -1486,7 +1502,7 @@ impl Server {
         // Shulker: getDeltaMovement is always zero (shulker.rs)
         if m.kind == Kind::Shulker { m.vel = [0.0; 3]; return; }
         // Entity.isNoGravity: the flying parrot (pet/parrot.rs)
-        let d = if pet::no_gravity(m) { 0.0 } else { m.a.gravity.value() };
+        let d = if pet::no_gravity(m) || boss::no_gravity(m) { 0.0 } else { m.a.gravity.value() };
         let bl = m.vel[1] <= 0.0;
         if m.in_water {
             let e = m.pos[1];
@@ -1524,7 +1540,8 @@ impl Server {
             let mut v = m.vel;
             if (m.hcoll || m.jumping) && self.on_climbable(m) { v[1] = 0.2; }
             let q = v[1] - d;
-            m.vel = [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64];
+            // LivingEntity.shouldDiscardFriction (the breeze's long jump: mob/boss/)
+            m.vel = if boss::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64] };
         }
     }
     /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).
@@ -1631,7 +1648,11 @@ impl Server {
         if m.move_dist > m.next_step && !ost.air {
             let legacy = self.bf(bp);
             let stepped = (!legacy.air && (m.ground || legacy.climbable)) || (op != bp && !ost.air && (m.ground || climb));
-            if stepped { m.next_step = (m.move_dist as i32 + 1) as f32; }
+            if stepped {
+                m.next_step = (m.move_dist as i32 + 1) as f32;
+                // Entity.move: GameEvent.STEP (mob/boss/vibration.rs; not on a block that occludes vibrations)
+                if !self.s.name(op[0], op[1], op[2]).ends_with("_wool") { let l = m.liv(); self.game_event(boss::vibration::Ge::Step, m.pos, Some(&l), None); }
+            }
             // MovementEmission.EVENTS (silverfish, endermites, bats: cave.rs) makes no swim sound
             else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) && !water::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } }
         }
@@ -1762,6 +1783,7 @@ impl Server {
         if m.kind == Kind::Axolotl { self.axolotl_hurt_pre(m, f, &src); }
         if let Some(r) = self.neth_hurt(m, f, src) { return r; }
         if let Some(r) = self.shulker_hurt(m, f, src) { return r; }
+        if let Some(r) = self.boss_hurt(m, f, src) { return r; }
         if src.is_fire() && m.kind.fire_immune() && !self.neth_bypass_fire(m) { return false; }
         if src.is_fire() && m.fx.has(crate::serve::effect::Eff::FireResistance) { return false; }
         // LivingEntity.hurt: a sleeper wakes
@@ -1877,7 +1899,7 @@ impl Server {
         m.dead = true;
         if pet::mine(m.kind) { self.pet_die(m); }
         // dropAllDeathLoot: the table, then Mob.dropCustomDeathLoot (the equipment), when loot is on (Monster: always; Animal: not a baby)
-        if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); self.cave_death_loot(m); self.neth_death_loot(m); }
+        if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); self.cave_death_loot(m); self.neth_death_loot(m); self.boss_death_loot(m); }
         // LivingEntity.dropEquipment: Pig's saddle, AbstractHorse's inventory and chest (mob/breed.rs)
         self.fam_drop_equipment(m);
         self.drop_experience(m, &src);

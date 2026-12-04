@@ -139,6 +139,9 @@ impl Server {
             a.pos = [a.pos[0] - k[0], a.pos[1] - k[1], a.pos[2] - k[2]];
             let _ = a.rng.next_float();
             a.in_ground = true; a.shake = 7;
+            // Projectile.onHit: GameEvent.PROJECTILE_LAND at the block hit (mob/boss/vibration.rs)
+            let st = self.s.blk(c[0], c[1], c[2]);
+            self.game_event(super::boss::vibration::Ge::ProjectileLand, [c[0] as f64 + 0.5, c[1] as f64 + 0.5, c[2] as f64 + 0.5], None, st);
         }
         if a.removed { self.ents.arrows[i] = a; return; }
         v = a.vel;

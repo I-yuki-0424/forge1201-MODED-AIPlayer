@@ -88,6 +88,8 @@ pub enum G {
     End(super::shulker::GE),
     /// The wandering trader's goals (mob/trader.rs).
     Wt(super::trader::GT),
+    /// The bosses' goals (boss/: the wither's).
+    Boss(super::boss::GB),
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -114,12 +116,13 @@ fn flags_of(g: &G) -> u8 {
         G::Amph(x) => x.flags(),
         G::End(x) => x.flags(),
         G::Wt(x) => x.flags(),
+        G::Boss(x) => x.flags(),
     }
 }
 pub(super) fn flags_of_pub(g: &G) -> u8 { flags_of(g) }
 pub(super) fn every_tick_pub(g: &G) -> bool { every_tick(g) }
 /// Goal.requiresUpdateEveryTick.
-fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) || matches!(g, G::Cave(x) if x.every_tick()) || matches!(g, G::Water(x) if x.every_tick()) || matches!(g, G::Neth(x) if x.every_tick()) || matches!(g, G::Ill(x) if x.every_tick()) || matches!(g, G::Pet(x) if x.every_tick()) || matches!(g, G::Amph(x) if x.every_tick()) || matches!(g, G::End(x) if x.every_tick()) }
+fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) || matches!(g, G::Cave(x) if x.every_tick()) || matches!(g, G::Water(x) if x.every_tick()) || matches!(g, G::Neth(x) if x.every_tick()) || matches!(g, G::Ill(x) if x.every_tick()) || matches!(g, G::Pet(x) if x.every_tick()) || matches!(g, G::Amph(x) if x.every_tick()) || matches!(g, G::End(x) if x.every_tick()) || matches!(g, G::Boss(x) if x.every_tick()) }
 /// Goal.reducedTickDelay.
 pub fn reduced(i: i32) -> i32 { (i + 1).div_euclid(2) }
 
@@ -206,6 +209,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         Kind::Shulker => super::shulker::register(srv, m),
         // the wandering trader (mob/trader.rs)
         Kind::WanderingTrader => Server::trader_goals(m),
+        k if super::boss::mine(k) => super::boss::register(srv, m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -446,6 +450,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Pet(x) => super::pet::can_use(srv, m, x),
         G::Amph(x) => super::amphib::can_use(srv, m, x),
         G::End(x) => super::shulker::can_use(srv, m, x),
+        G::Boss(x) => super::boss::can_use(srv, m, x),
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
             let c = m.cell();
@@ -497,6 +502,7 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Pet(x) => super::pet::can_continue(srv, m, x),
         G::Amph(x) => super::amphib::can_continue(srv, m, x),
         G::End(x) => super::shulker::can_continue(srv, m, x),
+        G::Boss(x) => super::boss::can_continue(srv, m, x),
         _ => goal_can_use(srv, m, g),
     }
 }
@@ -550,6 +556,7 @@ pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Pet(x) => super::pet::start(srv, m, x),
         G::Amph(x) => super::amphib::start(srv, m, x),
         G::End(x) => super::shulker::start(srv, m, x),
+        G::Boss(x) => super::boss::start(srv, m, x),
         _ => {}
     }
 }
@@ -582,6 +589,7 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Amph(x) => super::amphib::stop(srv, m, x),
         G::End(x) => super::shulker::stop(srv, m, x),
         G::Wt(x) => srv.trader_goal_stop(m, x),
+        G::Boss(x) => super::boss::stop(srv, m, x),
         _ => {}
     }
 }
@@ -605,6 +613,7 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Amph(x) => super::amphib::tick(srv, m, x),
         G::End(x) => super::shulker::tick(srv, m, x),
         G::Wt(x) => srv.trader_goal_tick(m, x),
+        G::Boss(x) => super::boss::tick(srv, m, x),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
             set_look_at_entity(m, &t, 30.0, 30.0);
@@ -866,6 +875,7 @@ pub fn move_control(srv: &mut Server, m: &mut Mob) {
     if srv.amph_move_control(m) || srv.water_move_control(m) { return; }
     if super::nether::move_control(srv, m) { return; }
     if super::pet::move_control(srv, m) { return; }
+    if super::boss::move_control(m) { return; }
     match m.mv.op {
         2 => {
             let f = m.a.speed.value() as f32;
@@ -996,7 +1006,7 @@ impl Server {
     }
     /// PathNavigation.tick (WallClimberNavigation's for spiders).
     pub fn nav_tick(&mut self, m: &mut Mob) {
-        if self.amph_nav_tick(m) || self.water_nav_tick(m) { return; }
+        if self.amph_nav_tick(m) || self.water_nav_tick(m) || self.boss_nav_tick(m) { return; }
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.nav.is_done() {
             if let Some(p) = m.nav_spider {
                 let w = m.w as f64;

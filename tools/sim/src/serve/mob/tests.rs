@@ -291,8 +291,8 @@ fn perf_probe_cached_world() {
 fn kinds_registry_covers_every_mob() {
     assert_eq!((Kind::ALL.len(), super::INFO.len()), (81, 81));
     for (i, &k) in Kind::ALL.iter().enumerate() { assert_eq!(k as usize, i); assert_eq!(Kind::by_name(k.name()), Some(k)); }
-    // the ten first kinds, unit U1's eight (zombie and skeleton variants, witch), U2's eight (horse family), U3's eight (cave family), U4's seven (illagers, ravager, vex, snow golem), U5's seven (nether family) U6's nine (water family) and U7's eight (pets) and U8's five (amphibians, shulker) and U9's wandering trader
-    assert_eq!(Kind::ALL.iter().filter(|k| k.implemented()).count(), 71);
+    // the ten first kinds, unit U1's eight (zombie and skeleton variants, witch), U2's eight (horse family), U3's eight (cave family), U4's seven (illagers, ravager, vex, snow golem), U5's seven (nether family) U6's nine (water family) and U7's eight (pets) and U8's five (amphibians, shulker) and U9's wandering trader, U11's two (wither, breeze)
+    assert_eq!(Kind::ALL.iter().filter(|k| k.implemented()).count(), 73);
     assert_eq!((Kind::of("minecraft:ender_dragon"), Kind::by_name("minecraft:ender_dragon"), Kind::of("zombie")), (None, Some(Kind::EnderDragon), Some(Kind::Zombie)));
     assert_eq!((Kind::WitherSkeleton.dims(), Kind::WitherSkeleton.fire_immune(), Kind::Warden.tracking(), Kind::Dolphin.tracking()), ((0.7, 2.4, 2.1), true, 16, 5));
     assert_eq!((Kind::Ravager.attrs().max_health.base, Kind::Camel.attrs().step.base, Kind::Donkey.attrs().jump.base), (100.0, 1.5, 0.5));
