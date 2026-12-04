@@ -289,3 +289,23 @@ fn u16fam_portal_breaks_with_its_frame() {
     cmd(&mut s, "setblock 13 66 3 minecraft:air");
     for c in [[11, 65, 3], [12, 67, 3], [11, 67, 3]] { assert_eq!(s.name_at(c), "air", "{:?}", c); }
 }
+
+/// A mob in a nether portal goes at once (transition time 0 for anything but a player): gone from the overworld, a new entity in the
+/// nether at the portal made there, with the 300-tick cooldown.
+#[test]
+fn u16fam_mob_goes_through_a_portal() {
+    let mut s = world();
+    s.dims.center = (0, 0, 1);
+    cmd(&mut s, "fill 10 64 3 13 68 3 minecraft:obsidian");
+    cmd(&mut s, "fill 11 65 3 12 67 3 minecraft:nether_portal[axis=x]");
+    let m = s.new_mob(super::mob::Kind::Pig, [11.5, 65.0, 3.5], 0.0);
+    let id = s.add_mob(m);
+    for _ in 0..3 { tick(&mut s); }
+    assert!(s.ents.get(id).map_or(true, |m| m.removed || !m.alive()), "the pig left the overworld");
+    let n = s.level(NETHER).expect("the nether");
+    let pig = n.ents.live().find(|m| m.kind == super::mob::Kind::Pig).map(|m| (m.id, m.pos));
+    let (nid, pos) = pig.expect("a pig in the nether");
+    assert_ne!(nid, id);
+    assert!(pos[0] > -1.0 && pos[0] < 3.0 && pos[2] > -1.0 && pos[2] < 2.0, "{:?}", pos);
+    assert!(s.dims.portal.get(&nid).map_or(false, |p| p.cooldown > 250));
+}

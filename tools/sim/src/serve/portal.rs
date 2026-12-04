@@ -142,17 +142,22 @@ impl Server {
     /// NetherPortalBlock.getPortalDestination for the player: the other level of the pair, the position scaled (8 or 1/8), the closest
     /// portal there or a new one, and the place in it matching the place in the portal left.
     pub fn nether_destination(&mut self, pi: usize, entry: P) -> Option<(u8, [f64; 3], f64, f64)> {
+        let p = &self.players[pi];
+        let (pos, yaw, pitch, h) = (p.pos, p.yaw, p.pitch, p.height());
+        self.nether_destination_for(entry, pos, yaw, pitch, 0.6f32 as f64, h as f32 as f64).map(|x| (x.0, x.1, x.2, x.3))
+    }
+    /// The nether portal's destination for an entity at `pos` of width `w` and height `h` (the level left active): the level, the position,
+    /// the yaw and pitch, and whether the portal there turns the entity (its motion turned too: createDimensionTransition's vec33).
+    pub fn nether_destination_for(&mut self, entry: P, pos: [f64; 3], yaw: f64, pitch: f64, w: f64, h: f64) -> Option<(u8, [f64; 3], f64, f64, bool)> {
         let from = self.dims.dim;
         let to = if from == NETHER { OVERWORLD } else { NETHER };
         if !self.ensure_level(to) { return None; }
-        let p = &self.players[pi];
-        let (pos, yaw, pitch, h) = (p.pos, p.yaw, p.pitch, p.height());
         let k = dims::teleportation_scale(from, to);
         let target = [(pos[0] * k).floor() as i32, pos[1].floor() as i32, (pos[2] * k).floor() as i32];
         // getDimensionTransitionFromExit's half in the level left: the rectangle of the portal and the place in it
         let st = self.s.blk(entry[0], entry[1], entry[2]);
         let (axis, rel) = match axis_of(self, entry) {
-            Some(a) => { let rect = largest_rectangle(entry, a, 21, 21, &|c| self.s.blk(c[0], c[1], c[2]) == st); (a, relative_position(rect, a, pos, 0.6f32 as f64, h as f32 as f64)) }
+            Some(a) => { let rect = largest_rectangle(entry, a, 21, 21, &|c| self.s.blk(c[0], c[1], c[2]) == st); (a, relative_position(rect, a, pos, w, h)) }
             None => (0, [0.5, 0.0, 0.0]),
         };
         let to_nether = to == NETHER;
@@ -165,13 +170,12 @@ impl Server {
             let (bp, d, e) = rect;
             let axis2 = axis_of(s, bp).unwrap_or(0);
             let turn = if axis == axis2 { 0.0 } else { 90.0 };
-            let w = 0.6f32 as f64;
             let hh = w / 2.0 + (d as f64 - w) * rel[0];
-            let j = (e as f64 - h as f32 as f64) * rel[1];
+            let j = (e as f64 - h) * rel[1];
             let kk = 0.5 + rel[2];
             let x = axis2 == 0;
             let v = [bp[0] as f64 + if x { hh } else { kk }, bp[1] as f64 + j, bp[2] as f64 + if x { kk } else { hh }];
-            Some((to, v, (yaw as f32 + turn as f32) as f64, pitch))
+            Some((to, v, (yaw as f32 + turn as f32) as f64, pitch, turn != 0.0))
         })?
     }
     /// PortalForcer.findClosestPortalPosition: the nether_portal POI records within 16 (to the nether) or 128 (to the overworld) on x and z
@@ -481,4 +485,68 @@ pub fn nether_portal_shape(s: &crate::sim::Sim, p: P, st: u16, dir: usize, nst: 
     if side || s.d.block(nst).name == "nether_portal" { return st; }
     let (valid, n, w, h) = portal_shape_at(s, p, axis2);
     if valid && n == w * h { st } else { s.d.air }
+}
+
+impl Server {
+    // ---- mobs in portals ----
+    /// entityInside of a portal block for a mob (canUsePortal: alive and not riding; the dragon and the wither never): setAsInsidePortal,
+    /// the end portal only when the box meets its shape.
+    pub fn mob_portal_inside(&mut self, m: &mut super::mob::Mob, c: P, b: [f64; 6]) {
+        use super::mob::Kind;
+        if !m.alive() || m.removed || matches!(m.kind, Kind::EnderDragon | Kind::Wither) { return; }
+        let kind = match self.s.name(c[0], c[1], c[2]) { "nether_portal" => PortalKind::Nether, "end_portal" => PortalKind::End, _ => return };
+        if kind == PortalKind::End && !(b[1] < c[1] as f64 + 12.0 / 16.0 && b[4] > c[1] as f64 + 6.0 / 16.0) { return; }
+        let st = self.dims.portal.entry(m.id).or_default();
+        // Entity.getDimensionChangingDelay: 300
+        if st.cooldown > 0 { st.cooldown = 300; return; }
+        if st.kind == Some(kind) { st.entry = c; st.inside = true; } else { *st = dims::Portal { kind: Some(kind), entry: c, time: 0, inside: true, cooldown: st.cooldown }; }
+    }
+    /// Entity.handlePortal for a mob: the transition time of both portals is 0 for anything but a player; on firing the cooldown (300) and
+    /// Entity.changeDimension: the mob leaves its level (removeAfterChangingDimensions) and a copy of it (restoreFrom) is added to the
+    /// other level after the tick (`dims_transfers`).
+    pub fn mob_portal_tick(&mut self, m: &mut super::mob::Mob) {
+        let id = m.id;
+        let Some(st) = self.dims.portal.get_mut(&id) else { return };
+        if st.cooldown > 0 { st.cooldown -= 1; }
+        let Some(kind) = st.kind else { if st.cooldown == 0 { self.dims.portal.remove(&id); } return };
+        let fire = if !st.inside { st.time = (st.time - 4).max(0); false } else { st.inside = false; m.alive() && { st.time += 1; true } };
+        if fire {
+            st.cooldown = 300;
+            let entry = st.entry;
+            if kind == PortalKind::Gateway { return; }
+            let mut copy = m.clone();
+            copy.removed = false;
+            m.removed = true;
+            let d = self.dims.dim;
+            self.dims.mob_moves.push((d, copy, kind, entry));
+            return;
+        }
+        if st.time <= 0 { st.kind = None; }
+    }
+    /// The mobs that went through a portal: the destination (computed in the level left), then a new entity (the next id) in the other level
+    /// at it, with the turned motion, its portal cooldown carried over.
+    pub(super) fn dims_transfers(&mut self) {
+        for (src, mut m, kind, entry) in std::mem::take(&mut self.dims.mob_moves) {
+            let old = m.id;
+            let bb = m.bb();
+            let (w, h) = (bb[3] - bb[0], bb[4] - bb[1]);
+            let dest = self.with_level(src, |s| match kind {
+                PortalKind::Nether => s.nether_destination_for(entry, m.pos, m.yaw as f64, m.pitch as f64, w, h),
+                PortalKind::End if src == END => { let sp = s.with_level(OVERWORLD, |o| o.world_spawn_cell()).or_else(|| { s.ensure_level(OVERWORLD); s.with_level(OVERWORLD, |o| o.world_spawn_cell()) })?; Some((OVERWORLD, sp, m.yaw as f64, m.pitch as f64, false)) }
+                PortalKind::End => { if !s.ensure_level(END) { return None; } s.with_level(END, |e| e.end_platform([100, 49, 0], true)); Some((END, [100.5, 50.0, 0.5], 90.0, m.pitch as f64, false)) }
+                PortalKind::Gateway => None,
+            }).flatten();
+            let Some((to, pos, yaw, pitch, turn)) = dest else { continue };
+            self.with_level(to, |s| {
+                m.id = s.next_eid; s.next_eid += 1;
+                m.pos = pos; m.old = pos; m.yaw = yaw as f32; m.yaw_o = m.yaw; m.pitch = pitch as f32; m.pitch_o = m.pitch;
+                if turn { m.vel = [m.vel[2], m.vel[1], -m.vel[0]]; }
+                m.sent = None; m.track_ticks = 0; m.target = None;
+                if let Some(p) = s.dims.portal.remove(&old) { s.dims.portal.insert(m.id, p); }
+                s.add_mob(m);
+            });
+        }
+    }
+    /// The shared spawn's cell bottom centre (getSharedSpawnPos().getBottomCenter()).
+    fn world_spawn_cell(&self) -> [f64; 3] { let sp = self.world_spawn(); [sp[0].floor() + 0.5, sp[1].floor(), sp[2].floor() + 0.5] }
 }

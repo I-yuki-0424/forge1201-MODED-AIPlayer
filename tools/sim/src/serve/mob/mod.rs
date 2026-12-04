@@ -1276,6 +1276,8 @@ impl Server {
     }
     /// Entity.baseTick, LivingEntity.baseTick, Mob.baseTick.
     fn base_tick(&mut self, m: &mut Mob) {
+        // Entity.handlePortal (serve/portal.rs)
+        if !self.dims.portal.is_empty() { self.mob_portal_tick(m); }
         // Entity.baseTick: IronGolem.canSpawnSprintParticle (moving sideways and 1 in 5) -> spawnSprintParticle's two draws
         if m.kind == Kind::IronGolem { self.golem_sprint_particle(m); }
         self.fluids(m);
@@ -1789,6 +1791,8 @@ impl Server {
                 "sweet_berry_bush" => { m.stuck = [0.8f32 as f64, 0.75, 0.8f32 as f64]; }
                 "powder_snow" => { m.stuck = [0.9f32 as f64, 1.5, 0.9f32 as f64]; }
                 "cactus" => { self.mob_hurt(m, 1.0, Src::env("cactus")); }
+                // NetherPortalBlock / EndPortalBlock.entityInside (serve/portal.rs)
+                "nether_portal" | "end_portal" => self.mob_portal_inside(m, [x, y, z], b),
                 "fire" | "soul_fire" => { if !m.kind.fire_immune() { if m.fire < 0 { m.fire += 1; } else if m.fire == 0 { m.fire = 160; m.dirty.flags = true; } } self.mob_hurt(m, if n == "fire" { 1.0 } else { 2.0 }, Src::env("in_fire")); }
                 _ => {}
             }

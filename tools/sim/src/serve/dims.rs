@@ -84,6 +84,8 @@ pub struct Dims {
     pub conn_done: HashSet<i32>, pub won: HashSet<i32>, pub seen_credits: HashSet<i32>,
     /// The end gateways' block entities by level and cell (portal.rs).
     pub gateways: HashMap<(u8, [i32; 3]), super::portal::Gateway>,
+    /// Mobs that went through a portal this tick: (the level left, the mob as it was, the portal, the cell entered).
+    pub mob_moves: Vec<(u8, super::mob::Mob, PortalKind, [i32; 3])>,
 }
 
 impl Server {

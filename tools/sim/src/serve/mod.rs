@@ -210,8 +210,9 @@ impl Server {
     fn tick(&mut self) {
         self.now += 1;
         // more than one level: MinecraftServer.tickChildren over each (dims.rs)
-        if !self.dims.parked.is_empty() { self.tick_levels(); return; }
-        self.tick_level(true);
+        if !self.dims.parked.is_empty() { self.tick_levels(); } else { self.tick_level(true); }
+        // the mobs that went through a portal arrive (portal.rs)
+        if !self.dims.mob_moves.is_empty() { self.dims_transfers(); }
     }
     /// One level's part of the tick; `first`: the level that runs the clock (tickTime) and sends its own time (dims.rs for the others).
     pub(super) fn tick_level(&mut self, first: bool) {
