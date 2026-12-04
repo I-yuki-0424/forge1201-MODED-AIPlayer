@@ -141,7 +141,10 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
             g.add(4, melee(1.2, false, false, false, true));
         }
         Kind::Creeper => {
-            g.add(1, G::Float); g.add(2, G::Swell { target: None }); g.add(4, melee(1.0, false, false, false, false)); g.add(5, stroll(0.8)); g.add(6, look(8.0)); g.add(6, rl());
+            g.add(1, G::Float); g.add(2, G::Swell { target: None });
+            // Creeper's AvoidEntityGoal<Ocelot> and <Cat> (6, 1.0, 1.2) (pet/)
+            g.add(3, G::Pet(super::pet::avoid(super::pet::PW::Ocelot, 6.0, 1.0, 1.2))); g.add(3, G::Pet(super::pet::avoid(super::pet::PW::Cat, 6.0, 1.0, 1.2)));
+            g.add(4, melee(1.0, false, false, false, false)); g.add(5, stroll(0.8)); g.add(6, look(8.0)); g.add(6, rl());
             t.add(1, near(Want::Player, true, fol, false)); t.add(2, hurt(false));
         }
         Kind::Spider | Kind::CaveSpider => {

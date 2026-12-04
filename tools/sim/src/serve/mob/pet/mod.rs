@@ -54,7 +54,7 @@ pub struct Store { pub hurt_by: HashMap<i32, (i32, i32)>, pub hurt: HashMap<i32,
 
 /// What a family avoid / target goal looks at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum PW { Llama, Player, Wolf, Monster, Prey, Rabbit, Chicken, Skeleton, AngryPlayer, FoxPrey, FoxFish, Creeper, Turtle, Fox }
+pub enum PW { Llama, Player, Wolf, Monster, Prey, Rabbit, Chicken, Skeleton, AngryPlayer, FoxPrey, FoxFish, Creeper, Turtle, Fox, Ocelot, Cat }
 
 /// The family's goals (goals.rs `G::Pet`).
 #[derive(Clone, Debug)]
@@ -508,6 +508,8 @@ fn wanted(srv: &Server, m: &Mob, w: PW, l: &Liv) -> bool {
         // Turtle.BABY_ON_LAND_SELECTOR (turtles are not modelled: never present)
         PW::Turtle => k == Some(Kind::Turtle) && l.baby,
         PW::Fox => k == Some(Kind::Fox),
+        PW::Ocelot => k == Some(Kind::Ocelot),
+        PW::Cat => k == Some(Kind::Cat),
     }
 }
 /// EntityGetter.getNearestEntity over the box inflated by (follow, 4, follow) for the goal's class and selector (players by Level.getNearestPlayer).
@@ -582,14 +584,13 @@ pub fn can_use(srv: &mut Server, m: &mut Mob, g: &mut GP) -> bool {
             let w = *who;
             let r = *dist as f64;
             let b = m.bb();
-            let c = Cond { los: true, ..Cond::non_combat(r) };
+            // TargetingConditions.forCombat().range(maxDist) with the goal's predicates; players come with the entity search
             let mut best: Option<(f64, Liv)> = None;
             for l in srv.entities_in([b[0] - r, b[1] - 3.0, b[2] - r, b[3] + r, b[4] + 3.0, b[5] + r], Some(m.id)) {
-                if !avoid_pred(srv, m, w, &l) || !srv.cond_test(m, &c, &l) { continue; }
+                if !avoid_pred(srv, m, w, &l) || !srv.cond_test(m, &Cond::combat(r), &l) { continue; }
                 let d = d2(l.pos, m.pos);
                 if best.as_ref().map_or(true, |x| d < x.0) { best = Some((d, l)); }
             }
-            if w == PW::Player { for pi in 0..srv.players.len() { let l = srv.player_liv(pi); if !avoid_pred(srv, m, w, &l) || d2(l.pos, m.pos) > r * r || !srv.cond_test(m, &c, &l) { continue; } let d = d2(l.pos, m.pos); if best.as_ref().map_or(true, |x| d < x.0) { best = Some((d, l)); } } }
             let Some((_, l)) = best else { return false };
             // the kinds' extra conditions
             if !avoid_extra(srv, m, w, &l) { return false; }

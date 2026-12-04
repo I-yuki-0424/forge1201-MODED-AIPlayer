@@ -357,3 +357,19 @@ fn u7fam_polar_bear_cub_alert() {
     assert_eq!(get(&s, c).target, None);
     assert_eq!(super::bear::spawn_rule(&mut s, Kind::PolarBear, [0, 64, 0]), Some(false));
 }
+
+/// Creeper.registerGoals' AvoidEntityGoal<Ocelot> and <Cat> (6, 1.0, 1.2): a creeper next to a cat runs from it.
+#[test]
+fn u7fam_creepers_flee_cats() {
+    let mut s = world();
+    put_player(&mut s, 0, 30.5, 64.0, 30.5);
+    let cr = spawn::summon(&mut s, Kind::Creeper, [0.5, 64.0, 0.5]);
+    let m = get(&s, cr);
+    let pr: Vec<(i32, PW)> = m.goals.list.iter().filter_map(|w| if let G::Pet(GP::Avoid { who, .. }) = w.g { Some((w.prio, who)) } else { None }).collect();
+    assert_eq!(pr, vec![(3, PW::Ocelot), (3, PW::Cat)]);
+    let cat = spawn::summon(&mut s, Kind::Cat, [2.5, 64.0, 0.5]);
+    let mut m = get(&s, cat); super::tame(&mut m, 12345); super::set_ordered_to_sit(&mut m, true); set(&mut s, m);
+    let mut ran = false;
+    for _ in 0..20 { tick(&mut s); if get(&s, cr).goals.list.iter().any(|w| w.running && matches!(w.g, G::Pet(GP::Avoid { who: PW::Cat, .. }))) { ran = true; break; } }
+    assert!(ran);
+}
