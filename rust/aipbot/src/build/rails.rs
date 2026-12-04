@@ -766,7 +766,13 @@ mod tests {
         };
         let g = plan(&rails, &free);
         for gr in &g {
-            eprintln!("group {:?}", gr.steps.iter().map(|s| (s.c, s.temps.clone())).collect::<Vec<_>>());
+            eprintln!(
+                "group {:?}",
+                gr.steps
+                    .iter()
+                    .map(|s| (s.c, s.temps.clone()))
+                    .collect::<Vec<_>>()
+            );
         }
         assert!(g.len() >= 2, "{g:?}");
         replay(&rails, &g, false);
