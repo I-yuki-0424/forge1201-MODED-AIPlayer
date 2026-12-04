@@ -504,15 +504,16 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
     if n.ends_with("_bed") {
         return st(n, pr(&[("facing", horizontal), ("part", "foot")]));
     }
+    // AnvilBlock.getStateForPlacement: the look turned clockwise (anvil is in HOR_SAME too: this must come first)
+    if n.ends_with("anvil") {
+        return st(n, pr(&[("facing", cw(horizontal).unwrap_or(""))]));
+    }
     if hor_same(n) {
         return if n.ends_with("_fence_gate") {
             st(n, pr(&[("facing", horizontal), ("open", "false")]))
         } else {
             st(n, pr(&[("facing", horizontal)]))
         };
-    }
-    if n.ends_with("anvil") {
-        return st(n, pr(&[("facing", cw(horizontal).unwrap_or(""))]));
     }
     if click_face(n) {
         return st(n, pr(&[("facing", f)]));
