@@ -795,6 +795,7 @@ pub fn walk_target(srv: &mut Server, m: &Mob, p: [i32; 3]) -> f32 {
     if let Some(v) = super::amphib::walk_target(srv, m, p) { return v; }
     if let Some(v) = super::pet::walk_target(srv, m, p) { return v; }
     if m.kind == Kind::IronGolem || m.kind == Kind::Villager { return 0.0; }   // PathfinderMob's default
+    if matches!(m.kind, Kind::Warden | Kind::Allay) { return 0.0; }   // Warden.getWalkTargetValue, the allay's PathfinderMob default (mob/boss/)
     if m.kind.monster() { return -(super::light_magic_at(srv, p) - 0.5); }
     if srv.s.name(p[0], p[1] - 1, p[2]) == "grass_block" { 10.0 } else { super::light_magic_at(srv, p) - 0.5 }
 }

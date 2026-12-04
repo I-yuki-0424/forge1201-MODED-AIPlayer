@@ -257,6 +257,7 @@ fn u12fam_allay_note_block_memory() {
     assert!(matches!(br.get(Mem::LikedNoteblockCooldownTicks), Some(MemVal::Int(600))));
     assert!(allay::can_receive(&m, [3, 64, 0]) && !allay::can_receive(&m, [5, 64, 0]));
     // a note block played next to an allay in the level reaches it
+    cmd(&mut s, "setblock 4 64 0 minecraft:note_block");
     let m2 = s.new_mob(Kind::Allay, [0.5, 65.0, 0.5], 0.0);
     let id = s.add_mob(m2);
     s.game_event(Ge::NoteBlockPlay, [4.5, 64.5, 0.5], None, None);
@@ -284,4 +285,28 @@ fn u12fam_allay_dances_and_duplicates() {
     cmd(&mut s, "setblock 2 64 0 minecraft:air");
     for _ in 0..21 { tick(&mut s); }
     assert!(!allay::dancing(s.ents.get(id).unwrap()));
+}
+
+/// A scripted fight: a player the warden is angry at (100) becomes the roar target, the warden roars (pose 11) for 84 ticks, then the
+/// player is the attack target (FIGHT) and the sonic boom hurts the player within 15.
+#[test]
+fn u12fam_warden_roars_then_fights() {
+    let mut s = world();
+    s.players[0].pos = [0.5, 64.0, 6.5];
+    let mut m = s.new_mob(Kind::Warden, [0.5, 64.0, 0.5], 0.0);
+    let e = s.players[0].eid;
+    // finalizeSpawn's DIG_COOLDOWN (else DIG comes before FIGHT once the roar target is gone)
+    m.brain.as_deref_mut().unwrap().put_expiry(Mem::DigCooldown, MemVal::Unit, 1200);
+    s.warden_anger(&mut m, e, 100);
+    let w = s.add_mob(m);
+    let mut roared = None;
+    for t in 0..10 { tick(&mut s); if s.ents.get(w).map_or(false, |m| warden::pose(m) == warden::ROARING) { roared = Some(t); break; } }
+    assert!(roared.is_some());
+    let mut fight = None;
+    for t in 0..100 { tick(&mut s); if s.ents.get(w).and_then(|m| m.brain.as_ref()).map_or(false, |b| b.get_entity(Mem::AttackTarget) == Some(e) && b.is_active(Act::Fight)) { fight = Some(t); break; } }
+    assert!(fight.map_or(false, |t| (80..=86).contains(&t)), "{:?}", fight);
+    assert_eq!(warden::pose(s.ents.get(w).unwrap()), warden::STANDING);
+    let hp = s.players[0].hp;
+    for _ in 0..300 { tick(&mut s); s.players[0].pos = [0.5, 64.0, 6.5]; if s.players[0].hp < hp { break; } }
+    assert!(s.players[0].hp < hp);
 }
