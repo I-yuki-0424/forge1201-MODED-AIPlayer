@@ -9,10 +9,10 @@
 //!     ticks on normal / hard), SpellcasterIllager (spellCastingTickCount, DATA_SPELL_CASTING_ID, the casting and use-spell goals), Evoker
 //!     (fangs, vex summoning, wololo, AvoidEntityGoal from players), Illusioner (bow, mirror (invisibility) and blindness spells), Vex
 //!     (noPhysics flight, VexMoveControl, charge, random move, owner's target, limited life), Ravager (attack, stun and roar ticks, leaves,
-//!     immobility, roar damage and knockback), the witch's raid goals; MoveThroughVillageGoal and the snowball are ported but not wired
-//!     (the snow golem and the wandering trader are open: docs/proposed/fabric-engine/unit-U4.md).
-//! Files: mod.rs (state, registration, spawn, hooks), goals.rs (the goals), raid.rs (Raids, Raid, omens, the hero), spell.rs (fangs, vexes,
-//! spells, snowballs, the ravager).
+//!     immobility, roar damage and knockback), the witch's raid goals, MoveThroughVillageGoal (zombies), SnowGolem, PatrolSpawner, the
+//!     saved raids and raiders. Open (the wandering trader, the bell, villagers' raid reactions): docs/proposed/fabric-engine/unit-U4.md.
+//! Files: mod.rs (state, registration, spawn, hooks), goals.rs (the goals), raid.rs (Raids, Raid, omens, the hero, saved data), spell.rs
+//! (fangs, vexes, spells, snowballs, the ravager), snow.rs (the snow golem), patrol.rs (PatrolSpawner).
 pub mod goals;
 pub mod patrol;
 pub mod raid;

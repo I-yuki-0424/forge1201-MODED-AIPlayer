@@ -190,6 +190,8 @@ pub fn start(srv: &mut Server, m: &mut Mob, g: &mut IG) {
     match g {
         IG::RaidVillage { poi, stuck, .. } => { m.no_action = 0; let p = [poi[0] as f64, poi[1] as f64, poi[2] as f64]; srv.move_to_pos(m, p, 1.05); *stuck = false; }
         IG::Celebrate => set_celebrating(m, true),
+        // RangedCrossbowAttackGoal.start
+        IG::Crossbow { .. } => set_aggressive(m, true),
         IG::HoldGround { .. } => {
             m.nav.stop();
             let t = m.target;
@@ -226,8 +228,9 @@ pub fn stop(srv: &mut Server, m: &mut Mob, g: &mut IG) {
             set_aggressive(m, true);
         },
         IG::Crossbow { see, .. } => {
+            // the charged projectiles are cleared on the use item after stopUsingItem: an empty stack, so the crossbow keeps its charge
             set_aggressive(m, false); m.target = None; *see = 0;
-            if m.using.is_some() { m.using = None; m.using_ticks = 0; m.dirty.living_flags = true; set_charging(m, false); if let Some(it) = m.equip[0].as_mut() { it.c.extra.retain(|e| e.0 != "charged_projectiles"); } }
+            if m.using.is_some() { m.using = None; m.using_ticks = 0; m.dirty.living_flags = true; set_charging(m, false); }
         }
         IG::Stroll { .. } => m.nav.stop(),
         IG::BreakDoor { door, .. } => srv.ents.ill.break_progress.push((m.id, *door, -1)),
@@ -274,7 +277,7 @@ pub fn tick(srv: &mut Server, m: &mut Mob, g: &mut IG) {
         }
         IG::HoldGround { r2 } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
-            if dist2(m.pos, t.pos) > *r2 as f64 { set_look_at(m, [t.pos[0], t.eye_y(), t.pos[2]], 30.0, 30.0); if m.rng.next_int_b(50) == 0 { m.ambient = -80; m.voice(); } }
+            if dist2(m.pos, t.pos) > *r2 as f64 { set_look_at(m, [t.pos[0], t.eye_y(), t.pos[2]], 30.0, 30.0); if m.rng.next_int_b(50) == 0 { m.voice(); } }
             else { set_aggressive(m, true); }
         }
         IG::Crossbow { speed, r2, state, see, delay, path_delay } => {
@@ -294,7 +297,8 @@ pub fn tick(srv: &mut Server, m: &mut Mob, g: &mut IG) {
                 1 => {
                     if m.using.is_none() { *state = 0; }
                     // CrossbowItem.getChargeDuration: 25 ticks (Quick Charge: // UNIT enchanting)
-                    if m.using_ticks >= 25 {
+                    // getTicksUsingItem: 0 when not using
+                    if m.using.is_some() && m.using_ticks >= 25 {
                         m.using = None; m.using_ticks = 0; m.dirty.living_flags = true;
                         // CrossbowItem.releaseUsing: the loading-end sound's pitch on the level's random
                         let _ = srv.s.rt.random.next_float();
