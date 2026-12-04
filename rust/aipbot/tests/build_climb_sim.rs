@@ -172,7 +172,21 @@ impl Brain for MoverBrain {
                             let b = io.bot();
                             (mv::feet(&b), b.act.body.entity.pos)
                         };
-                        let trace = m.trace.iter().cloned().collect();
+                        let mut trace: Vec<String> = m.trace.iter().cloned().collect();
+                        if !r.ok {
+                            let b = io.bot();
+                            let e = &b.act.body.entity;
+                            trace.push(format!("body pos {:?} vel {:?} og {}", e.pos, e.vel, e.on_ground));
+                            let fe = mv::feet(&b);
+                            for (dx, dy) in [(0, -1), (0, 0), (0, 1), (1, -1), (1, 0), (1, 1), (2, 0)] {
+                                let c = (fe[0] + dx, fe[1] + dy, fe[2]);
+                                let blk = mv::block_at(&b, c.0, c.1, c.2);
+                                trace.push(format!(
+                                    "cell {c:?}: {:?}",
+                                    blk.map(|k| (k.state, k.name, k.shapes, b.kit.table.num(k.state, aipcore::flags::N_PHYS1)))
+                                ));
+                            }
+                        }
                         out.lock().unwrap().push((name, r, f, p, trace));
                     }
                     done.store(true, Ordering::SeqCst);
