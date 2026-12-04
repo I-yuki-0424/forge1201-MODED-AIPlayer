@@ -34,26 +34,28 @@ fn is_air(n: &str) -> bool { matches!(n, "air" | "cave_air" | "void_air") }
 impl Server {
     /// The player's bounding box (0.6 wide, the pose's height) at `pos`.
     fn box_at(&self, pi: usize, pos: [f64; 3]) -> Bx { let h = self.players[pi].height(); [pos[0] - 0.3, pos[1], pos[2] - 0.3, pos[0] + 0.3, pos[1] + h, pos[2] + 0.3] }
-    /// Level.getBlockCollisions: the collision shape (as its boxes) of every cell with a shape that intersects `bx`; cells of unloaded chunks and
-    /// outside the world have none.
-    fn cell_shapes(&self, bx: &Bx) -> Vec<Vec<Bx>> {
+    /// Level.getBlockCollisions(player, bx): the collision shape (as its boxes, for the player's EntityCollisionContext: scaffolding and powder
+    /// snow depend on its height and sneaking, serve/ctx.rs) of every cell with a shape that intersects `bx`; cells of unloaded chunks and outside
+    /// the world have none.
+    fn cell_shapes(&self, pi: usize, bx: &Bx) -> Vec<Vec<Bx>> {
+        let ctx = self.player_ctx(pi);
         let (lo, hi) = (|v: f64| (v - 1e-7).floor() as i32, |v: f64| (v + 1e-7).floor() as i32);
         let mut out = vec![];
         for cy in lo(bx[1]) - 1..=hi(bx[4]) { for cz in lo(bx[2])..=hi(bx[5]) { for cx in lo(bx[0])..=hi(bx[3]) {
             let Some(b) = self.s.blk(cx, cy, cz) else { continue };
             let bl = self.d.block(b);
-            if bl.coll == crate::data::NO_SHAPE && bl.kind != crate::data::Kind::Solid { continue; }
-            let boxes: Vec<Bx> = self.boxes_at([cx, cy, cz]).iter().map(|s| shifted(s, [cx as f64, cy as f64, cz as f64])).collect();
+            if bl.coll == crate::data::NO_SHAPE && bl.kind != crate::data::Kind::Solid && !super::ctx::Ctx::dynamic(&self.d, b) { continue; }
+            let boxes: Vec<Bx> = self.boxes_for([cx, cy, cz], &ctx).iter().map(|s| shifted(s, [cx as f64, cy as f64, cz as f64])).collect();
             if boxes.iter().any(|s| intersects(s, bx)) { out.push(boxes); }
         } } }
         out
     }
     /// Level.noCollision(player, box): no block shape intersects the box.
-    fn no_collision(&self, bx: &Bx) -> bool { self.cell_shapes(bx).is_empty() }
+    fn no_collision(&self, pi: usize, bx: &Bx) -> bool { self.cell_shapes(pi, bx).is_empty() }
     /// Player.canFallAtLeast: nothing solid in the column `f` below the feet, shifted by (dx, dz).
     fn can_fall_at_least(&self, pi: usize, dx: f64, dz: f64, f: f32) -> bool {
         let b = self.box_at(pi, self.players[pi].pos);
-        self.no_collision(&[b[0] + dx, b[1] - f as f64 - DEFLATE, b[2] + dz, b[3] + dx, b[1], b[5] + dz])
+        self.no_collision(pi, &[b[0] + dx, b[1] - f as f64 - DEFLATE, b[2] + dz, b[3] + dx, b[1], b[5] + dz])
     }
     /// Player.maybeBackOffFromEdge (Entity.move, MoverType.PLAYER): a sneaking player standing above ground does not walk off an edge: the move
     /// is shortened in 0.05 steps while the box would be over a drop of the step height.
@@ -78,14 +80,14 @@ impl Server {
     fn collide(&self, pi: usize, v: [f64; 3]) -> [f64; 3] {
         let bx = self.box_at(pi, self.players[pi].pos);
         let flat = |c: &Vec<Vec<Bx>>| -> Vec<Bx> { c.iter().flatten().copied().collect() };
-        let v32 = if v.iter().map(|x| x * x).sum::<f64>() == 0.0 { v } else { collide_with_shapes(v, bx, &flat(&self.cell_shapes(&expand(&bx, v)))) };
+        let v32 = if v.iter().map(|x| x * x).sum::<f64>() == 0.0 { v } else { collide_with_shapes(v, bx, &flat(&self.cell_shapes(pi, &expand(&bx, v)))) };
         let (bl, bl2, bl3) = (v[0] != v32[0], v[1] != v32[1], v[2] != v32[2]);
         let bl4 = bl2 && v[1] < 0.0;
         if STEP > 0.0 && (bl4 || self.players[pi].ground) && (bl || bl3) {
             let b2 = if bl4 { shifted(&bx, [0.0, v32[1], 0.0]) } else { bx };
             let mut b3 = expand(&b2, [v[0], STEP as f64, v[2]]);
             if !bl4 { b3 = expand(&b3, [0.0, -DEFLATE, 0.0]); }
-            let cells = self.cell_shapes(&b3);
+            let cells = self.cell_shapes(pi, &b3);
             let list = flat(&cells);
             let f = v32[1] as f32;
             // collectCandidateStepUpHeights: the shape's Y coordinates above the box's feet, as floats, but not the one the y move reached
@@ -239,7 +241,7 @@ impl Server {
         let (l2, n2) = (d - pos[0], f - pos[2]);
         let gm = self.players[pi].gm;
         let wrong = l2 * l2 + n2 * n2 > 0.0625 && gm != 1 && gm != 3;
-        let ok = gm == 3 || ((!wrong || !self.no_collision(&old)) && !self.colliding_anything_new(&old, self.box_at(pi, [d, e, f])));
+        let ok = gm == 3 || ((!wrong || !self.no_collision(pi, &old)) && !self.colliding_anything_new(pi, &old, self.box_at(pi, [d, e, f])));
         if ok {
             self.players[pi].pos = [d, e, f];
             self.abs_rotate(pi, g, h);
@@ -258,9 +260,9 @@ impl Server {
     }
     /// isPlayerCollidingWithAnythingNew: a shape at the new position (the box `nb`) that does not touch the old box (both grown smaller by 1.0E-5):
     /// a block the player was not already inside.
-    fn colliding_anything_new(&self, old: &Bx, nb: Bx) -> bool {
+    fn colliding_anything_new(&self, pi: usize, old: &Bx, nb: Bx) -> bool {
         let o = deflate(old, DEFLATE);
-        self.cell_shapes(&deflate(&nb, DEFLATE)).iter().any(|shape| !shape.iter().any(|b| intersects(b, &o)))
+        self.cell_shapes(pi, &deflate(&nb, DEFLATE)).iter().any(|shape| !shape.iter().any(|b| intersects(b, &o)))
     }
     /// ServerPlayer.doCheckFallDamage -> Entity.checkFallDamage: touching water, a climbable block or a cobweb resets the fall; on the ground the
     /// block under the feet takes the fall (`land`: its fallOn and the damage); in the air a move down adds to it (as a float). Creative and spectator
@@ -396,6 +398,61 @@ mod tests {
         s.players[0].pos = [0.5, 64.0, 0.5]; s.players[0].ground = false;
         let v = s.collide(0, [1.0, 0.0, 0.0]);
         assert!((v[0] - 0.2).abs() < 1e-9 && v[1] == 0.0, "{:?}", v);
+    }
+    /// ScaffoldingBlock.getCollisionShape through the player's EntityCollisionContext (the TASK-090 report: a bot could never enter a column): a
+    /// player walking into a scaffolding column from the side is not stopped and the server accepts every move; inside it moves up freely.
+    #[test]
+    fn scaffolding_ctx_side_entry_and_climb_are_accepted() {
+        let mut s = world();
+        cmd(&mut s, "fill 0 64 0 0 76 0 minecraft:scaffolding[distance=0]");
+        put(&mut s, 0, -2.5, 64.0, 0.5);
+        s.players[0].ground = true;
+        tick(&mut s);
+        for i in 1..=15 {
+            let a = mv(&mut s, -2.5 + 0.2 * i as f64, 64.0, 0.5, true);
+            assert!(positions(&a).is_empty(), "refused at step {}: {:?}", i, s.players[0].pos);
+            tick(&mut s);
+        }
+        assert!((s.players[0].pos[0] - 0.5).abs() < 1e-9, "{:?}", s.players[0].pos);
+        assert_eq!(s.collide(0, [0.0, 0.2, 0.0]), [0.0, 0.2, 0.0], "nothing above inside the column");
+        for i in 1..=10 {
+            let a = mv(&mut s, 0.5, 64.0 + 0.2 * i as f64, 0.5, false);
+            assert!(positions(&a).is_empty(), "climb refused at step {}: {:?}", i, s.players[0].pos);
+            tick(&mut s);
+        }
+        assert!((s.players[0].pos[1] - 66.0).abs() < 1e-9, "{:?}", s.players[0].pos);
+    }
+    /// STABLE_SHAPE for a player above the column's top cell: it stands on it; sneaking (isDescending) it falls through.
+    #[test]
+    fn scaffolding_ctx_stands_on_top_and_sneaking_descends() {
+        let mut s = world();
+        cmd(&mut s, "fill 0 64 0 0 76 0 minecraft:scaffolding[distance=0]");
+        put(&mut s, 0, 0.5, 77.0, 0.5);
+        assert_eq!(s.collide(0, [0.0, -0.5, 0.0]), [0.0, 0.0, 0.0], "standing on top");
+        s.players[0].sneak = true;
+        assert_eq!(s.collide(0, [0.0, -0.5, 0.0]), [0.0, -0.5, 0.0], "sneaking descends");
+        s.players[0].sneak = false;
+        s.players[0].pos = [0.5, 70.5, 0.5];
+        assert_eq!(s.collide(0, [0.0, -0.5, 0.0]), [0.0, -0.5, 0.0], "inside the column nothing holds the player");
+        // the old static shape: the side of the column stopped a player walking into it
+        s.players[0].pos = [-1.0, 64.0, 0.5]; s.players[0].ground = true;
+        assert_eq!(s.collide(0, [0.5, 0.0, 0.0]), [0.5, 0.0, 0.0], "walks into the column's cell");
+    }
+    /// UNSTABLE_SHAPE_BOTTOM: a hanging bottom scaffolding (distance > 0, bottom) holds a player above the cell below it, sneaking too; a stable
+    /// one (distance 0) does not.
+    #[test]
+    fn scaffolding_ctx_unstable_bottom_floor() {
+        let mut s = world();
+        cmd(&mut s, "setblock 0 70 0 minecraft:scaffolding[distance=3,bottom=true]");
+        put(&mut s, 0, 0.5, 70.5, 0.5);
+        let v = s.collide(0, [0.0, -1.0, 0.0]);
+        assert!((v[1] + 0.375).abs() < 1e-9, "lands on the 2-pixel floor: {:?}", v);
+        s.players[0].sneak = true;
+        let v = s.collide(0, [0.0, -1.0, 0.0]);
+        assert!((v[1] + 0.375).abs() < 1e-9, "sneaking too: {:?}", v);
+        s.players[0].sneak = false;
+        cmd(&mut s, "setblock 0 70 0 minecraft:scaffolding[distance=0,bottom=true]");
+        assert_eq!(s.collide(0, [0.0, -1.0, 0.0]), [0.0, -1.0, 0.0]);
     }
     /// Player.maybeBackOffFromEdge: a sneaking player on the ground does not move further than the edge (0.05 steps); standing, or creative, it does.
     #[test]

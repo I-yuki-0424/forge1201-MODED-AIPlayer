@@ -245,18 +245,24 @@ pub fn atan2(mut d: f64, mut e: f64) -> f64 {
     if neg_d { o = -o; }
     o
 }
-/// The block collision boxes (world coordinates) of the cells around `q`, grouped by cell, those that meet `q`.
-fn colliders(s: &Sim, q: &[f64; 6]) -> Vec<Vec<[f64; 6]>> {
+/// The block collision boxes (world coordinates) of the cells around `q`, grouped by cell, those that meet `q` (CollisionContext.empty()).
+fn colliders(s: &Sim, q: &[f64; 6]) -> Vec<Vec<[f64; 6]>> { colliders_for(s, q, None) }
+/// `colliders` for an entity's collision context (scaffolding, powder snow: serve/ctx.rs); None = CollisionContext.empty(), the static shapes.
+fn colliders_for(s: &Sim, q: &[f64; 6], ctx: Option<&crate::serve::ctx::Ctx>) -> Vec<Vec<[f64; 6]>> {
     let mut out = vec![];
     for x in (q[0] - 1e-7).floor() as i32 - 1..=(q[3] + 1e-7).floor() as i32 + 1 { for z in (q[2] - 1e-7).floor() as i32 - 1..=(q[5] + 1e-7).floor() as i32 + 1 { for y in (q[1] - 1e-7).floor() as i32 - 1..=(q[4] + 1e-7).floor() as i32 + 1 {
         let id = s.blk(x, y, z).unwrap_or(s.d.unknown);
-        let v: Vec<[f64; 6]> = crate::fluid::coll(&s.d, id).iter().map(|b| [b[0] + x as f64, b[1] + y as f64, b[2] + z as f64, b[3] + x as f64, b[4] + y as f64, b[5] + z as f64]).filter(|b| meets(b, q)).collect();
+        let st = std::borrow::Cow::Borrowed(crate::fluid::coll(&s.d, id));
+        let sh = match ctx { Some(c) if crate::serve::ctx::Ctx::dynamic(&s.d, id) => c.shapes(&s.d, id, y, st), _ => st };
+        let v: Vec<[f64; 6]> = sh.iter().map(|b| [b[0] + x as f64, b[1] + y as f64, b[2] + z as f64, b[3] + x as f64, b[4] + y as f64, b[5] + z as f64]).filter(|b| meets(b, q)).collect();
         if !v.is_empty() { out.push(v); }
     } } }
     out
 }
 /// !Level.noCollision for the blocks.
 pub fn collides(s: &Sim, b: &[f64; 6]) -> bool { !colliders(s, b).is_empty() }
+/// !Level.noCollision(entity, b) for the blocks, with the entity's collision context.
+pub fn collides_for(s: &Sim, b: &[f64; 6], ctx: &crate::serve::ctx::Ctx) -> bool { !colliders_for(s, b, Some(ctx)).is_empty() }
 
 /// BlockGetter.clip with ClipContext.Block.COLLIDER and Fluid.NONE (traverseBlocks, VoxelShape.clip, AABB.clip): the hit point and cell.
 pub fn clip(s: &Sim, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
@@ -335,6 +341,11 @@ impl Mob {
     /// LivingEntity.getVoicePitch: two draws.
     pub fn voice(&mut self) { let _ = self.rng.next_float(); let _ = self.rng.next_float(); }
     pub fn holding_bow(&self) -> bool { self.equip[0].as_ref().map_or(false, |i| i.id == "bow") || self.equip[1].as_ref().map_or(false, |i| i.id == "bow") }
+    /// new EntityCollisionContext(mob): its y, never descending (a mob does not sneak), fallDistance, leather boots (no kind here is in
+    /// POWDER_SNOW_WALKABLE_MOBS: rabbit, endermite, silverfish, fox).
+    pub fn coll_ctx(&self) -> crate::serve::ctx::Ctx {
+        crate::serve::ctx::Ctx { bottom: self.pos[1], descending: false, fall: self.fall, walks_on_powder: self.equip[2].as_ref().map_or(false, |i| i.id == "leather_boots") }
+    }
     pub fn path_who(&self, difficulty: usize) -> path::Who {
         path::Who { pos: self.pos, w: self.w, h: self.h, ground: self.ground, in_water: self.in_water, step: self.a.step.value() as f32, max_fall: self.max_fall(difficulty),
             malus: self.malus, pass_doors: true, open_doors: self.own.break_doors || self.kind == Kind::Villager, float: self.nav_float() || self.kind == Kind::Villager, over_fences: false }
@@ -1012,7 +1023,7 @@ impl Server {
     fn is_free(&mut self, m: &Mob, d: [f64; 3]) -> bool {
         let b = m.bb();
         let q = [b[0] + d[0], b[1] + d[1], b[2] + d[2], b[3] + d[0], b[4] + d[1], b[5] + d[2]];
-        if collides(&self.s, &q) { return false; }
+        if collides_for(&self.s, &q, &m.coll_ctx()) { return false; }
         for x in q[0].floor() as i32..q[3].ceil() as i32 { for y in q[1].floor() as i32..q[4].ceil() as i32 { for z in q[2].floor() as i32..q[5].ceil() as i32 { if self.bf([x, y, z]).fluid != 0 { return false; } } } }
         true
     }
@@ -1020,7 +1031,8 @@ impl Server {
     fn mob_collide(&self, m: &Mob, v: [f64; 3]) -> [f64; 3] {
         let b = m.bb();
         let q = [b[0] + v[0].min(0.0), b[1] + v[1].min(0.0), b[2] + v[2].min(0.0), b[3] + v[0].max(0.0), b[4] + v[1].max(0.0), b[5] + v[2].max(0.0)];
-        let shapes: Vec<[f64; 6]> = colliders(&self.s, &q).into_iter().flatten().collect();
+        let ctx = m.coll_ctx();
+        let shapes: Vec<[f64; 6]> = colliders_for(&self.s, &q, Some(&ctx)).into_iter().flatten().collect();
         let v2 = if v[0] * v[0] + v[1] * v[1] + v[2] * v[2] == 0.0 { v } else { crate::physics::collide_with_shapes(v, b, &shapes) };
         let (bx, by, bz) = (v[0] != v2[0], v[1] != v2[1], v[2] != v2[2]);
         let bl4 = by && v[1] < 0.0;
@@ -1029,7 +1041,7 @@ impl Server {
             let b2 = if bl4 { [b[0], b[1] + v2[1], b[2], b[3], b[4] + v2[1], b[5]] } else { b };
             let mut b3 = [b2[0] + v[0].min(0.0), b2[1], b2[2] + v[2].min(0.0), b2[3] + v[0].max(0.0), b2[4] + step as f64, b2[5] + v[2].max(0.0)];
             if !bl4 { b3[1] -= 1.0E-5f32 as f64; }
-            let cells = colliders(&self.s, &b3);
+            let cells = colliders_for(&self.s, &b3, Some(&ctx));
             let flat: Vec<[f64; 6]> = cells.iter().flatten().copied().collect();
             let fy = v2[1] as f32;
             let mut hs: Vec<f32> = vec![];

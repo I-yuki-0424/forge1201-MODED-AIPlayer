@@ -175,18 +175,19 @@ fn step_of(d: &str) -> [i32; 3] { DIRS.iter().find(|x| x.0 == d).map(|x| x.1).un
 
 impl Server {
     /// Entity.mainSupportingBlockPos (Level.findSupportingBlock over the thin box just under the feet, set by checkSupportingBlock when the client
-    /// is on the ground): of the blocks whose collision shapes touch that box, the one whose centre is nearest the player's position, a tie going to
+    /// is on the ground): of the blocks whose collision shapes (for the player's collision context) touch that box, the one whose centre is nearest the player's position, a tie going to
     /// the larger position (y, then z, then x).
     pub fn supporting_block(&self, pi: usize) -> Option<[i32; 3]> {
         let p = &self.players[pi];
         let (x, y, z) = (p.pos[0], p.pos[1], p.pos[2]);
         let bx = [x - 0.3, y - 1.0e-6, z - 0.3, x + 0.3, y, z + 0.3];
+        let ctx = self.player_ctx(pi);
         let mut best: Option<([i32; 3], f64)> = None;
         for cy in (bx[1] - 1e-7).floor() as i32..=(bx[4] + 1e-7).floor() as i32 {
             for cz in (bx[2] - 1e-7).floor() as i32..=(bx[5] + 1e-7).floor() as i32 {
                 for cx in (bx[0] - 1e-7).floor() as i32..=(bx[3] + 1e-7).floor() as i32 {
                     let c = [cx, cy, cz];
-                    let hit = self.boxes_at(c).iter().any(|b| overlap(&[cx as f64 + b[0], cy as f64 + b[1], cz as f64 + b[2], cx as f64 + b[3], cy as f64 + b[4], cz as f64 + b[5]], &bx));
+                    let hit = self.boxes_for(c, &ctx).iter().any(|b| overlap(&[cx as f64 + b[0], cy as f64 + b[1], cz as f64 + b[2], cx as f64 + b[3], cy as f64 + b[4], cz as f64 + b[5]], &bx));
                     if !hit { continue; }
                     let d = (cx as f64 + 0.5 - x).powi(2) + (cy as f64 + 0.5 - y).powi(2) + (cz as f64 + 0.5 - z).powi(2);
                     let take = match &best { None => true, Some((o, od)) => d < *od || (d == *od && (o[1], o[2], o[0]) < (cy, cz, cx)) };

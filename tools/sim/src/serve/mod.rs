@@ -27,7 +27,7 @@
 //! falling.rs (the level's inputs for random ticks and fire, falling blocks' packets),
 //! food.rs (FoodData, exhaustion, eating, the player's doTick), tracking.rs (players seeing each other, with their attributes and equipment),
 //! moving.rs (handleMovePlayer: speed and collision checks, teleports and their confirmation, the connection tick, the floating kick).
-mod commands; mod containers; mod craft; mod dig; mod entities; mod falling; mod food; mod hopper; mod items; mod moving; mod tracking; mod place; mod players; mod world;
+mod commands; mod containers; mod craft; pub(crate) mod ctx; mod dig; mod entities; mod falling; mod food; mod hopper; mod items; mod moving; mod tracking; mod place; mod players; mod world;
 pub mod mob;
 pub use dig::break_progress;
 pub use place::placement;

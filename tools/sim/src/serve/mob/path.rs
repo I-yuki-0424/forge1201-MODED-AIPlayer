@@ -145,7 +145,8 @@ impl<'a> Search<'a> {
     fn collides(&mut self, b: [f64; 6]) -> bool {
         let key = b.map(|v| v.to_bits());
         if let Some(&c) = self.coll_cache.get(&key) { return c; }
-        let c = super::collides(self.s, &b);
+        // the mob's context (WalkNodeEvaluator: level.noCollision(mob, box)); its fall distance is not in Who
+        let c = super::collides_for(self.s, &b, &crate::serve::ctx::Ctx { bottom: self.who.pos[1], descending: false, fall: 0.0, walks_on_powder: false });
         self.coll_cache.insert(key, c);
         c
     }
