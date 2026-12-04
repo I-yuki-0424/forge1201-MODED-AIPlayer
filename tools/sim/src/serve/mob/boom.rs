@@ -186,6 +186,8 @@ impl Server {
                 let mut items = self.drop_be(p);
                 let be = if shulker { Some((items.drain(..).enumerate().filter_map(|(k, s)| s.map(|it| (k as u8, it))).collect(), None)) } else { None };
                 let this = source.and_then(|s| self.loot_ent(s));
+                // spawnAfterBreak before the drops: an infested block's silverfish (cave.rs)
+                self.cave_after_break(p, &name, &None);
                 let got = self.block_loot(p, id, Some(super::super::items::Item::new("air", 0)), this, if inter == Interaction::DestroyWithDecay { Some(radius) } else { None }, be);
                 if self.rule("doTileDrops") {
                     for it in got {

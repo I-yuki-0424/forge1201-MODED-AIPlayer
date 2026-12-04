@@ -125,12 +125,14 @@ pub struct Rs {
     pub day: i64, pub sky_darken: i32,
     /// level.rs: the chunk loop of the random-tick phase has begun; the entity phase has handed the server its mobs.
     pub chunks_started: Option<()>, pub mobs_done: bool,
+    /// The custom spawners' step of this tick's chunk phase ran (serve/mob/phantom.rs).
+    pub custom_done: bool,
 }
 impl Default for Rs {
     fn default() -> Rs {
         Rs { time: 0, ticks: LevelTicks::default(), sub: 0, events: VecDeque::new(), count_events: 0, movers: HashMap::new(), tickers: Tickers::default(), output: HashMap::new(), toggles: VecDeque::new(),
             stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0,
-            bodies: vec![], carts: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false }
+            bodies: vec![], carts: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false, custom_done: false }
     }
 }
 impl Rs {

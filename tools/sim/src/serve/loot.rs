@@ -139,9 +139,16 @@ fn ent_pred(p: &J, e: Option<&EntInfo>) -> bool {
     if p.get("flags").get("is_on_fire").b() && !e.on_fire { return false; }
     let mh = p.get("equipment").get("mainhand");
     if !mh.is_null() { let empty = Item::new("air", 0); let it = e.mainhand.as_ref().unwrap_or(&empty); if !item_pred(mh, it, it.n as i32) { return false; } }
-    if !p.get("type_specific").is_null() { return false; }
+    let ts = p.get("type_specific");
+    if !ts.is_null() {
+        // the slime predicate (SlimePredicate: the size) for the slime being looted (mob/loot.rs sets it); the others are false
+        if bare(ts.get("type").s()) != "slime" || !matches!(e.ty.as_str(), "slime" | "magma_cube") { return false; }
+        let Some(n) = SLIME_SIZE.with(|c| c.get()) else { return false };
+        return ts.get("size").is_null() || ints_match(ts.get("size"), n);
+    }
     true
 }
+thread_local!(/** The looted slime's size for ent_pred's slime predicate. */ pub static SLIME_SIZE: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) });
 /// StatePropertiesPredicate.matches: exact values, or a {min, max} range of int values.
 fn props_match(p: &J, d: &Data, s: u16) -> bool {
     let props = d.props_of_state(s);

@@ -149,6 +149,8 @@ impl Server {
                 drops.extend(loot);
                 // Block.spawnAfterBreak: the ores' experience (mob/xp.rs)
                 self.block_experience(c, &name, &held);
+                // InfestedBlock.spawnAfterBreak (mob/cave.rs)
+                self.cave_after_break(c, &name, &held);
             }
         }
         if !creative {
