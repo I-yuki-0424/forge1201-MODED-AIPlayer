@@ -826,7 +826,11 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     js::hypot2(f64::from(s.0) - p[0], f64::from(s.2) - p[2])
                         + (f64::from(s.1) - p[1]).abs() * 2.0
                 });
-                let best = {
+                // BUILD_POOL=0: no hand-overs between bots (TASK-090: tossed items fell from height and were lost: 20 composters, 14 chests)
+                let pool_on = std::env::var("BUILD_POOL").map_or(true, |v| v != "0");
+                let best = if !pool_on {
+                    None
+                } else {
                     let cj = CrewJob {
                         crew: dx.crew.clone(),
                     };

@@ -478,6 +478,14 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
                 .scaffold_cols
                 .iter()
                 .any(|c| c.x == x && c.z == z && (c.y0..=c.y1).contains(&y))
+            // (TASK-090) beside a cactus of the target: CactusBlock.canSurvive fails with any solid block beside it (the CI sample's
+            // cactus broke and dropped)
+            || [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+                self.job
+                    .t
+                    .at(x + dx, y, z + dz)
+                    .is_some_and(|w| S::bare(&w.name) == "cactus")
+            })
     }
     /// `columnBusy(x, z)`.
     pub fn column_busy(&self, x: i32, z: i32) -> bool {
