@@ -165,6 +165,8 @@ impl Server {
         }
         let d = self.d.clone();
         for it in drops { if let Some(left) = self.players[pi].add(it, &d) { self.pop(c, left); } }
+        // BeehiveBlock.playerDestroy (mob/pet/bee.rs)
+        if !creative { self.bee_hive_broken(pi, c, &name, &held); }
         true
     }
     /// ItemStack.hurtAndBreak on the held item: Unbreakable takes nothing, Unbreaking keeps each point with chance 1 / (level + 1); the item

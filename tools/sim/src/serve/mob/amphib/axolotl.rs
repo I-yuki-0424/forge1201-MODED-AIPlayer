@@ -99,10 +99,10 @@ pub fn apply_supporting_effects(srv: &mut Server, pi: usize) {
 }
 
 // ---- shared behaviours ----
-pub(super) fn countdown(mem: Mem) -> Ctl { Ctl::beh(vec![(mem, Present)], 60, 60, CountDown { mem }) }
+pub(crate) fn countdown(mem: Mem) -> Ctl { Ctl::beh(vec![(mem, Present)], 60, 60, CountDown { mem }) }
 /// CountDownCooldownTicks.
 #[derive(Clone, Debug)]
-pub(super) struct CountDown { pub mem: Mem }
+pub(crate) struct CountDown { pub mem: Mem }
 impl Task for CountDown {
     fn name(&self) -> &'static str { "CountDownCooldownTicks" }
     fn still(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) -> bool { matches!(br.get(self.mem), Some(MemVal::Int(i)) if *i > 0) }
@@ -191,7 +191,7 @@ impl Trigger for TryFindWater {
 /// AnimalPanic(speed): the panic damage or IS_PANICKING; a LandRandomPos (5, 4) walk target whenever the navigation is done (water first
 /// when burning).
 #[derive(Clone, Debug)]
-pub(super) struct Panic { pub speed: f32 }
+pub(crate) struct Panic { pub speed: f32 }
 impl Task for Panic {
     fn name(&self) -> &'static str { "AnimalPanic" }
     fn extra(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain) -> bool {
@@ -213,10 +213,10 @@ impl Task for Panic {
         if let Some(v) = p { br.put(Mem::WalkTarget, MemVal::Walk(WalkTarget::vec(v, self.speed, 0))); }
     }
 }
-pub(super) fn panic_ctl(speed: f32) -> Ctl { Ctl::beh(vec![(Mem::IsPanicking, Registered), (Mem::HurtBy, Registered)], 100, 120, Panic { speed }) }
+pub(crate) fn panic_ctl(speed: f32) -> Ctl { Ctl::beh(vec![(Mem::IsPanicking, Registered), (Mem::HurtBy, Registered)], 100, 120, Panic { speed }) }
 /// FollowTemptation(speed, closeEnough): walk to the tempting player, stop within closeEnough (2.5 for every kind here).
 #[derive(Clone, Debug)]
-pub(super) struct FollowTemptation { pub speed: Speed, pub close: f64 }
+pub(crate) struct FollowTemptation { pub speed: Speed, pub close: f64 }
 impl FollowTemptation {
     pub fn ctl(speed: Speed, close: f64) -> Ctl {
         Ctl::beh(vec![(Mem::LookTarget, Registered), (Mem::WalkTarget, Registered), (Mem::TemptationCooldownTicks, Absent), (Mem::IsTempted, Registered),
@@ -240,7 +240,7 @@ impl Task for FollowTemptation {
 }
 /// BabyFollowAdult.create(UniformInt(5, 16), speed).
 #[derive(Clone, Debug)]
-pub(super) struct BabyFollowAdult { pub speed: Speed }
+pub(crate) struct BabyFollowAdult { pub speed: Speed }
 impl Trigger for BabyFollowAdult {
     fn name(&self) -> &'static str { "BabyFollowAdult" }
     fn trigger(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) -> bool {
@@ -257,7 +257,7 @@ impl Trigger for BabyFollowAdult {
 }
 /// AnimalMakeLove(type, speed, closeEnough): a calf (or the egg / spawn) 60 + nextInt(50) ticks after the start.
 #[derive(Clone, Debug)]
-pub(super) struct MakeLove { pub kind: Kind, pub speed: f32, pub close: i32, pub at: i64 }
+pub(crate) struct MakeLove { pub kind: Kind, pub speed: f32, pub close: i32, pub at: i64 }
 impl MakeLove {
     pub fn ctl(kind: Kind, speed: f32, close: i32) -> Ctl {
         Ctl::beh(vec![(Mem::NearestVisibleLivingEntities, Present), (Mem::BreedTarget, Absent), (Mem::WalkTarget, Registered), (Mem::LookTarget, Registered), (Mem::IsPanicking, Registered)], 350, 350,
@@ -310,7 +310,7 @@ impl Task for MakeLove {
 }
 /// TemptingSensor(item): the nearest player within 10 (non-combat, sight ignored) holding the item in either hand, not riding the mob.
 #[derive(Clone, Debug)]
-pub(super) struct Tempting { pub item: &'static str, pub name: &'static str }
+pub(crate) struct Tempting { pub item: &'static str, pub name: &'static str }
 impl SensorImpl for Tempting {
     fn name(&self) -> &'static str { self.name }
     fn requires(&self) -> Vec<Mem> { vec![Mem::TemptingPlayer] }

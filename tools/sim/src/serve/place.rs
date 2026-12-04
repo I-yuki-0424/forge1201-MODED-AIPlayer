@@ -38,6 +38,9 @@ impl Server {
         if p.gm == 3 { if let Some((k, _)) = container_of(&self.name_at(c)) { self.open_menu(pi, k, vec![c]); return true; } if self.name_at(c) == "crafting_table" { self.open_menu(pi, Menu::Crafting, vec![c]); return true; } return false; }
         let slot = if hand == 1 { 45 } else { 36 + p.held };
         let holding = p.inv[36 + p.held].is_some() || p.inv[45].is_some();
+        // BeehiveBlock.useItemOn (mob/pet/bee.rs)
+        if !(p.sneak && holding) && self.bee_hive_use_item(pi, slot, c) { return true; }
+        let p = &self.players[pi];
         if !(p.sneak && holding) && hand == 0 && self.interact(pi, c, face, cur) { return true; }
         let Some(it) = self.players[pi].inv[slot].clone() else { return false };
         if self.item_use_on(pi, slot, c, face, cur, &it) { return true; }

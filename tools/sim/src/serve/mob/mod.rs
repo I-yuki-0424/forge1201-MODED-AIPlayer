@@ -304,6 +304,8 @@ impl Kind {
             Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
             // unit U11 (mob/boss/)
             Kind::Wither | Kind::Breeze => true,
+            // unit U10 (mob/pet/: bee.rs, fly.rs)
+            Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda | Kind::Sniffer => true,
             _ => false,
         }
     }
@@ -1030,6 +1032,8 @@ impl Server {
         if b && m.kind.animal() { breed::scale_baby(m); }
         // Hoglin.ageBoundaryReached (mob/hoglin.rs)
         if m.kind == Kind::Hoglin { hoglin::age_boundary(m); }
+        // Goat.ageBoundaryReached (mob/pet/goat.rs)
+        if m.kind == Kind::Goat { pet::goat::age_boundary(m); }
     }
     /// Zombie.handleAttributes.
     fn zombie_attributes(&mut self, m: &mut Mob, special: f32) {
@@ -1218,9 +1222,9 @@ impl Server {
     pub fn set_swell_dir(&mut self, m: &mut Mob, d: i32) { if m.own.swell_dir != d { m.own.swell_dir = d; m.dirty.own = true; } }
     /// BodyRotationControl.clientTick.
     fn body_rotation(&mut self, m: &mut Mob) {
-        if phantom::body_rotation(m) { return; }
+        if phantom::body_rotation(m) || pet::body_frozen(m) { return; }
         let (d, e) = (m.pos[0] - m.old[0], m.pos[2] - m.old[2]);
-        let max = 75.0f32;
+        let max = pet::max_head_y_rot(m);
         if d * d + e * e > 2.5000003E-7f32 as f64 {
             m.body = m.yaw;
             m.head = rotate_if_necessary(m.head, m.body, max);
@@ -1414,9 +1418,9 @@ impl Server {
         if m.own.in_love > 0 { m.own.in_love -= 1; if m.own.in_love % 10 == 0 { for _ in 0..3 { m.rng.next_gaussian(); } } }
     }
     /// Mob.jumpInLiquid: floating mobs +0.04, others +0.3.
-    fn jump_in_liquid(&mut self, m: &mut Mob) { m.vel[1] += if m.nav_float() { 0.04f32 as f64 } else { 0.3 }; }
+    fn jump_in_liquid(&mut self, m: &mut Mob) { m.vel[1] += if m.kind == Kind::Bee { 0.01 } else if m.nav_float() { 0.04f32 as f64 } else { 0.3 }; }
     /// LivingEntity.jumpFromGround: the jump power (JUMP_STRENGTH x the block jump factor).
-    fn jump_from_ground(&mut self, m: &mut Mob) {
+    pub(crate) fn jump_from_ground(&mut self, m: &mut Mob) {
         if m.kind == Kind::Rabbit { return self.rabbit_jump(m); }
         let f = m.a.jump.value() as f32 * self.jump_factor(m) + m.fx.jump_boost();
         if f <= 1.0E-5 { return; }
@@ -1540,8 +1544,8 @@ impl Server {
             let mut v = m.vel;
             if (m.hcoll || m.jumping) && self.on_climbable(m) { v[1] = 0.2; }
             let q = v[1] - d;
-            // LivingEntity.shouldDiscardFriction (the breeze's long jump: mob/boss/)
-            m.vel = if boss::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64] };
+            // LivingEntity.shouldDiscardFriction (the breeze's long jump: mob/boss/; pet::discard_friction)
+            m.vel = if boss::discard_friction(m) || pet::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64] };
         }
     }
     /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).
@@ -1704,7 +1708,7 @@ impl Server {
         let h = m.a.safe_fall.value() as f32;
         let i = (((f - h) * g) as f64 * m.a.fall_mult.value()).ceil() as i32;
         // Frog.calculateFallDamage: 5 less (mob/amphib/)
-        let i = if m.kind == Kind::Frog { i - 5 } else { i };
+        let i = (if m.kind == Kind::Frog { i - 5 } else { i }) - pet::fall_reduction(m.kind);
         if i > 0 { self.mob_hurt(m, i as f32, Src::env("fall")); }
         if m.kind == Kind::Creeper { m.own.swell += (f * 1.5) as i32; if m.own.swell > 25 { m.own.swell = 25; } }
     }
@@ -1779,7 +1783,7 @@ impl Server {
         if m.ill.is_some() { self.ill_hurt(m); }
         if let Some(r) = self.cave_hurt(m, f, src) { return r; }
         if water::mine(m.kind) { self.water_hurt_pre(m, &src); }
-        if pet::mine(m.kind) { self.pet_hurt_pre(m, &src); }
+        if pet::mine(m.kind) { self.pet_hurt_pre(m, &src); f = pet::hurt_amount(m, f); }
         if m.kind == Kind::Axolotl { self.axolotl_hurt_pre(m, f, &src); }
         if let Some(r) = self.neth_hurt(m, f, src) { return r; }
         if let Some(r) = self.shulker_hurt(m, f, src) { return r; }
@@ -1888,6 +1892,8 @@ impl Server {
         let ma = m.a.max_absorption.value() as f32;
         f = m.fx.absorb(f, ma);
         if f != 0.0 { let h = m.hp - f; m.set_hp(h); }
+        // Armadillo.actuallyHurt after LivingEntity's (pet/armadillo.rs)
+        if m.kind == Kind::Armadillo { self.armadillo_actually_hurt(m, src); }
     }
     /// LivingEntity.die: loot (when the last hit was a player's within 100 ticks: lastHurtByPlayerTime), equipment, experience; the death event.
     pub fn mob_die(&mut self, m: &mut Mob, src: Src) {

@@ -793,6 +793,7 @@ pub fn walk_target(srv: &mut Server, m: &Mob, p: [i32; 3]) -> f32 {
     if let Some(v) = super::water::walk_target(srv, m, p) { return v; }
     if let Some(v) = super::nether::walk_target(srv, m, p) { return v; }
     if let Some(v) = super::amphib::walk_target(srv, m, p) { return v; }
+    if let Some(v) = super::pet::walk_target(srv, m, p) { return v; }
     if m.kind == Kind::IronGolem || m.kind == Kind::Villager { return 0.0; }   // PathfinderMob's default
     if m.kind.monster() { return -(super::light_magic_at(srv, p) - 0.5); }
     if srv.s.name(p[0], p[1] - 1, p[2]) == "grass_block" { 10.0 } else { super::light_magic_at(srv, p) - 0.5 }
@@ -836,7 +837,7 @@ pub(super) fn move_up_out_of_solid(srv: &Server, m: &Mob, mut p: [i32; 3]) -> Op
 pub fn set_look_at(m: &mut Mob, w: [f64; 3], y: f32, x: f32) { m.look = Look { y_max: y, x_max: x, cooldown: 2, wanted: w }; }
 fn set_look_at_entity(m: &mut Mob, t: &Liv, y: f32, x: f32) { set_look_at(m, [t.pos[0], t.eye_y(), t.pos[2]], y, x); }
 /// Mob.lookAt(entity, yMax, xMax): the body's yaw and pitch turn directly.
-fn mob_look_at(m: &mut Mob, t: &Liv, f: f32, g: f32) {
+pub(crate) fn mob_look_at(m: &mut Mob, t: &Liv, f: f32, g: f32) {
     let d = t.pos[0] - m.pos[0]; let e = t.pos[2] - m.pos[2];
     let h = t.eye_y() - m.eye_y();
     let i = (d * d + e * e).sqrt();
@@ -850,7 +851,9 @@ pub fn look_control(_srv: &mut Server, m: &mut Mob) {
     // PhantomLookControl.tick does nothing
     if m.kind == Kind::Phantom { return; }
     if _srv.amph_look_control(m) || _srv.water_look_control(m) { return; }
-    m.pitch = 0.0;
+    // BeeLookControl (pet/bee.rs)
+    if super::pet::bee::look_skip(m) { return; }
+    if !super::pet::bee::keeps_pitch(m) { m.pitch = 0.0; }
     if m.look.cooldown > 0 {
         m.look.cooldown -= 1;
         let (d, f) = (m.look.wanted[0] - m.pos[0], m.look.wanted[2] - m.pos[2]);
@@ -865,7 +868,7 @@ pub fn look_control(_srv: &mut Server, m: &mut Mob) {
             m.pitch = rot_towards(m.pitch, x, m.look.x_max);
         }
     } else { m.head = rot_towards(m.head, m.body, 10.0); }
-    if !m.nav.is_done() { m.head = rotate_if_necessary(m.head, m.body, 75.0); }
+    if !m.nav.is_done() { m.head = rotate_if_necessary(m.head, m.body, super::pet::max_head_y_rot(m)); }
 }
 fn rot_towards(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f); f + i.clamp(-h, h) }
 /// MoveControl.tick.
@@ -924,6 +927,7 @@ impl Server {
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) { m.nav_spider = Some(p); }
         if let Some(r) = self.amph_create_path(m, p, reach) { return r; }
         if let Some(r) = self.water_create_path(m, p, reach) { return r; }
+        if let Some(r) = self.fly_create_path(m, p, reach) { return r; }
         if self.s.blk(p[0], p[1], p[2]).is_none() { return None; }
         let air = |srv: &Server, q: [i32; 3]| srv.bf(q).air;
         let miny = crate::tile::MINY; let maxy = miny + crate::tile::HEIGHT;
@@ -985,7 +989,7 @@ impl Server {
         p.is_some() && self.move_to_path(m, p, speed)
     }
     /// GroundPathNavigation.getTempMobPos: the feet + 0.5 floored.
-    fn temp_pos(&self, m: &Mob) -> [f64; 3] { [m.pos[0], (m.pos[1] + 0.5).floor(), m.pos[2]] }
+    fn temp_pos(&self, m: &Mob) -> [f64; 3] { if super::pet::fly::flies(m.kind) { return m.pos; } [m.pos[0], (m.pos[1] + 0.5).floor(), m.pos[2]] }
     /// PathNavigation.trimPath (cauldrons lift the node) and GroundPathNavigation's avoidSun truncation.
     fn trim_path(&mut self, m: &mut Mob) {
         let Some(path) = m.nav.path.as_mut() else { return };
@@ -1006,7 +1010,7 @@ impl Server {
     }
     /// PathNavigation.tick (WallClimberNavigation's for spiders).
     pub fn nav_tick(&mut self, m: &mut Mob) {
-        if self.amph_nav_tick(m) || self.water_nav_tick(m) || self.boss_nav_tick(m) { return; }
+        if self.amph_nav_tick(m) || self.water_nav_tick(m) || self.boss_nav_tick(m) || self.fly_nav_tick(m) { return; }
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.nav.is_done() {
             if let Some(p) = m.nav_spider {
                 let w = m.w as f64;
@@ -1097,6 +1101,9 @@ impl Server {
         if m.kind == Kind::Creeper { return true; }
         if m.kind == Kind::IronGolem { return self.golem_hurt_target(m, t); }
         if m.kind == Kind::Rabbit { return self.rabbit_hurt_target(m, t); }
+        if m.kind == Kind::Bee { return self.bee_hurt_target(m, t); }
+        // Panda.doHurtTarget (pet/panda.rs)
+        super::pet::panda::did_bite(m);
         if let Some(r) = self.neth_hurt_target(m, t) { return r; }
         // Ravager.doHurtTarget: attackTick, event 4 (mob/illager/)
         if m.kind == Kind::Ravager { self.ill_hurt_target(m); }
