@@ -29,6 +29,7 @@
 //! moving.rs (handleMovePlayer: speed and collision checks, teleports and their confirmation, the connection tick, the floating kick).
 mod commands; mod containers; mod craft; mod dig; mod entities; mod falling; mod food; mod hopper; mod items; mod moving; mod tracking; mod place; mod players; mod world;
 pub mod mob;
+pub mod loot; pub mod saved; pub mod structs;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -62,7 +63,10 @@ pub fn load_regions_biomes(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Res
 /// `load_regions` with the saved light of the chunks that have it (light.rs: ChunkSerializer.read's SkyLight / BlockLight when isLightOn).
 pub fn load_regions_lit(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<(Tile, crate::light::Disk), String> { load_regions_all(dir, d, cx, cz, r).map(|x| (x.0, x.2)) }
 /// The tile, its chunks' biomes and their saved light, read in one pass.
-pub fn load_regions_all(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<(Tile, mob::spawn::Biomes, crate::light::Disk), String> {
+pub fn load_regions_all(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<(Tile, mob::spawn::Biomes, crate::light::Disk), String> { load_regions_full(dir, d, cx, cz, r).map(|x| (x.0, x.1, x.2)) }
+/// `load_regions_all` with the chunks' structure starts and references (structs.rs).
+pub fn load_regions_full(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result<(Tile, mob::spawn::Biomes, crate::light::Disk, structs::Structs), String> {
+    let mut structs = structs::Structs::default();
     let mut biomes = mob::spawn::Biomes::default();
     let mut lights = crate::light::Disk::new();
     let (w, h) = (2 * r + 1, 2 * r + 1);
@@ -79,11 +83,12 @@ pub fn load_regions_all(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Result
             if let Ok(Some(root)) = reg.chunk_nbt(lx, lz) {
                 chunks[(z * w + x) as usize] = chunk_sections(&root, d, &mut unknown);
                 if let Some(b) = crate::anvil::chunk_biomes(&root, &mut biomes.names) { biomes.map.insert((ccx, ccz), b); }
+                structs.read(&root, ccx, ccz);
                 if chunks[(z * w + x) as usize].is_some() { if let Some(l) = crate::light::chunk_light(&root, false) { lights.insert((ccx, ccz), l); } }
             }
         }
     } }
-    Ok((Tile { name: dir.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks }, biomes, lights))
+    Ok((Tile { name: dir.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks }, biomes, lights, structs))
 }
 
 pub const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
@@ -120,6 +125,8 @@ pub struct Server {
     pub allow_flight: bool,
     /// The mobs, arrows and primed TNT (mob/: Entity, LivingEntity, Mob, the goals, pathfinding, NaturalSpawner, Explosion).
     pub ents: mob::Ents,
+    /// The saved world's random sequences and structures (saved.rs).
+    pub saved: saved::Saved,
     /// Each player's entity section and entry stamp (EntitySectionStorage order of getEntities); the last position and motion sent of
     /// each arrow and primed TNT.
     pub player_sections: HashMap<i32, ((i32, i32, i32), u64)>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
@@ -143,7 +150,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), player_sections: HashMap::new(), obj_sent: HashMap::new() }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -336,7 +343,7 @@ impl Server {
                 let read = |j: &J| j.obj().iter().map(|(k, v)| (items::bare(k).to_string(), v.arr().iter().map(|x| items::bare(x.s()).to_string()).collect())).collect();
                 self.item_tags = read(q.get("items")); self.block_tags = read(q.get("blocks"));
             }
-            "spawn" => { self.spawn = [q.get("x").f(), if q.get("y").is_null() { f64::NAN } else { q.get("y").f() }, q.get("z").f()]; if !q.get("seed").is_null() { self.seed = q.get("seed").s().to_string(); } }
+            "spawn" => { self.spawn = [q.get("x").f(), if q.get("y").is_null() { f64::NAN } else { q.get("y").f() }, q.get("z").f()]; if !q.get("seed").is_null() { self.seed = q.get("seed").s().to_string(); if let Ok(v) = self.seed.trim().parse::<i64>() { self.set_world_seed(v); } } }
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
             "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
             "join" => { let p = self.join(q.get("p").s()); extra.push(("eid", J::n(self.players[p].eid))); }
@@ -446,6 +453,7 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
     // the world: region files around a centre, or the first snapshot of every chunk of a recorded run (`--trace DIR`)
     let mut biomes = mob::spawn::Biomes::default();
     let mut disk = crate::light::Disk::new();
+    let mut structs = structs::Structs::default();
     let (tile, vine) = if !trace.is_empty() {
         let mut files: Vec<String> = std::fs::read_dir(&trace).map_err(|e| format!("{}: {}", trace, e))?.filter_map(|e| e.ok()).map(|e| e.path().display().to_string()).filter(|p| p.ends_with(".jsonl")).collect();
         files.sort();
@@ -457,7 +465,7 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
         let t = all.ok_or("no traces")?;
         let w = crate::replay::world(&t, &d);
         (w.tile, w.vine)
-    } else { let (t, b, l) = load_regions_all(regions, &d, cx, cz, r)?; biomes = b; disk = l; (Rc::new(t), HashMap::new()) };
+    } else { let (t, b, l, st) = load_regions_full(regions, &d, cx, cz, r)?; biomes = b; disk = l; structs = st; (Rc::new(t), HashMap::new()) };
     let mut s = Sim::new(d.clone(), tile, 1);
     s.rt.light.disk = disk;
     s.vine = vine;
@@ -465,6 +473,8 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
     let mut srv = Server::new(d, s);
     srv.spawn = [cx as f64 * 16.0 + 8.0, f64::NAN, cz as f64 * 16.0 + 8.0];
     srv.ents.biomes = biomes;
+    srv.saved.structs = structs;
+    if trace.is_empty() { srv.open_saved(regions, cx, cz, r); }
     Ok(srv)
 }
 

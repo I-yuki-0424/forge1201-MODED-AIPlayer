@@ -9,8 +9,8 @@
 //! box; isValidPositionForMob: the walk target value and the spawn obstruction; finalizeSpawn; the cluster size 4).
 //! Biomes come from the region files (anvil.rs chunk_biomes); the spawner lists and costs from the game (data/mobs-1.21.1.json).
 //!
-//! Not modelled: BiomeManager's zoom (the biome is the stored 4 x 4 x 4 cell, not the seed-fuzzed one), structures' spawn lists (fortresses,
-//! monuments, swamp huts, outposts), the spawn potential of the biomes with spawn costs, the chunks' inhabited time; types the server does
+//! The biome is BiomeManager's zoomed one once the world seed is known; structures' spawn lists through mobsAt (structs.rs).
+//! Not modelled: the spawn potential of the biomes with spawn costs, the chunks' inhabited time; types the server does
 //! not model (bats, slimes, endermen, witches, squids, fish, axolotls, horses ...) are drawn as vanilla draws them and then refused.
 use super::{bb_of, collides, meets, Cat, Kind, Mob, Server};
 use crate::json::{self, J};
@@ -39,10 +39,11 @@ impl Tables {
 }
 /// The biomes of the loaded chunks: per chunk, per section the 64 quarter cells (indexes into `names`).
 #[derive(Default, Clone)]
-pub struct Biomes { pub names: Vec<String>, pub map: HashMap<(i32, i32), Vec<[u16; 64]>> }
+pub struct Biomes { pub names: Vec<String>, pub map: HashMap<(i32, i32), Vec<[u16; 64]>>, /** BiomeManager's zoom seed (obfuscateSeed of the world seed) once known: structs.rs */ pub zoom: Option<i64> }
 impl Biomes {
     /// ChunkAccess.getNoiseBiome at the quarter cell of a block (plains where the region files gave none).
     pub fn at(&self, p: [i32; 3]) -> &str {
+        if let Some(z) = self.zoom { return self.zoomed(p, z); }   // Level.getBiome: BiomeManager.getBiome
         let (cx, cz) = (p[0] >> 4, p[2] >> 4);
         let Some(c) = self.map.get(&(cx, cz)) else { return "plains" };
         let si = ((p[1] - crate::tile::MINY) >> 4).clamp(0, crate::tile::SECS as i32 - 1) as usize;
@@ -150,8 +151,7 @@ impl Server {
                 if !((l >> 4, m >> 4) == (cx, cz) || self.s.blk(l, 0, m).is_some()) { continue; }
                 if data.is_none() {
                     // getRandomSpawnMobAt: the biome's list for the category, by weight
-                    let biome = self.ents.biomes.at([l, y, m]).to_string();
-                    let list = self.ents.data.spawners.get(&biome).and_then(|b| b.get(cat.name())).cloned().unwrap_or_default();
+                    let list = self.mobs_at(cat, [l, y, m]);
                     let total: i32 = list.iter().map(|e| e.1).sum();
                     if total == 0 { break; }
                     let mut w = self.s.rt.random.next_int_b(total);
@@ -162,6 +162,8 @@ impl Server {
                     data = Some(e);
                 }
                 let Some((ty, ..)) = data.clone() else { break };
+                // canSpawnMobAt: the entry is in the list at this position (no draw: checked ahead of the despawn distance)
+                if let Some(e) = &data { if !self.mobs_at(cat, [l, y, m]).contains(e) { continue; } }
                 let Some(kind) = Kind::of(&ty) else { continue };   // a type the server does not model
                 if !self.valid_spawn_position(kind, [l, y, m], f) { continue; }
                 // getMobForSpawn, moveTo(x + 0.5, y, z + 0.5, nextFloat * 360, 0)
@@ -179,6 +181,13 @@ impl Server {
                 if j >= 4 { return; }
             }
         }
+    }
+    /// NaturalSpawner.mobsAt: a structure's spawn override (structs.rs) or the biome's list at the position (Level.getBiome, zoomed).
+    pub fn mobs_at(&self, cat: Cat, p: [i32; 3]) -> Vec<(String, i32, i32, i32)> {
+        let bricks = self.s.name(p[0], p[1] - 1, p[2]) == "nether_bricks";
+        if let Some(l) = self.saved.structs.mobs_at(cat.name(), p, bricks) { return l; }
+        let biome = self.ents.biomes.at(p).to_string();
+        self.ents.data.spawners.get(&biome).and_then(|b| b.get(cat.name())).cloned().unwrap_or_default()
     }
     /// NaturalSpawner.isValidSpawnPostitionForType.
     fn valid_spawn_position(&mut self, kind: Kind, p: [i32; 3], f: f64) -> bool {
