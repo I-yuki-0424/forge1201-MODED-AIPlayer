@@ -354,3 +354,31 @@ fn u5fam_strider_ride_and_boost() {
     assert!(m.own.boosting && (140..=980).contains(&m.own.boost_total));
     assert_eq!(s.players[0].inv[36].as_ref().map(|i| i.c.damage), Some(1));
 }
+
+/// Mob.aiStep's pickup: a piglin takes a gold ingot from the ground into its off hand and admires it (ADMIRING_ITEM 119); breaking a gold
+/// block next to it (GUARDED_BY_PIGLINS, Block.playerWillDestroy) makes it angry at the player.
+#[test]
+fn u5fam_piglin_pickup_and_guarded_blocks() {
+    let mut s = world();
+    at_player(&mut s, [8.5, 64.0, 4.5]);
+    let mut m = s.new_mob(Kind::Piglin, [4.5, 64.0, 4.5], 0.0);
+    let mut f = None;
+    s.finalize_spawn(&mut m, "structure", &mut f);
+    let id = s.add_mob(m);
+    crate::fluid::spawn(&mut s.s, "gold_ingot", 1, [4.5, 64.0, 5.0], [0.0; 3], 0);
+    for _ in 0..3 { tick(&mut s); }
+    let m = s.ents.get(id).unwrap();
+    assert_eq!(m.equip[1].as_ref().map(|i| i.id.as_str()), Some("gold_ingot"));
+    assert!(m.brain.as_ref().unwrap().has(Mem::AdmiringItem) && m.persistent == false);
+    // an admiring piglin is not idle: only the idle one turns on the player
+    let mut m2 = s.new_mob(Kind::Piglin, [8.5, 64.0, 7.5], 0.0);
+    let mut f = None;
+    s.finalize_spawn(&mut m2, "structure", &mut f);
+    let id2 = s.add_mob(m2);
+    cmd(&mut s, "setblock 7 64 4 minecraft:gold_block");
+    s.players[0].inv[36] = Some(Item::new("iron_pickaxe", 1));
+    assert!(s.destroy(0, [7, 64, 4]));
+    let e = s.players[0].eid;
+    assert!(s.ents.get(id2).unwrap().brain.as_ref().unwrap().is_entity(Mem::AngryAt, e));
+    assert!(!s.ents.get(id).unwrap().brain.as_ref().unwrap().has(Mem::AngryAt));
+}

@@ -477,7 +477,7 @@ impl Server {
             let Some(&i) = self.ents.ix.get(&l.id) else { continue };
             let Some(mut m) = self.ents.mobs[i].take() else { continue };
             if let Some(mut br) = m.brain.take() {
-                if br.is_active(Act::Idle) && (!only_seen || (dist2(pl.pos, m.pos) < 256.0 && self.sees(&mut m, &pl))) {
+                if br.is_active(Act::Idle) && (!only_seen || (br.has(Mem::NearestVisibleLivingEntities) && sensor::visible_contains(self, &mut m, &mut br, pl.id))) {
                     let t = if self.rule_on("universalAnger") { br.get_entity(Mem::NearestVisibleAttackablePlayer).and_then(|p| self.liv(p)).unwrap_or(pl) } else { pl };
                     set_anger_target(self, &mut m, &mut br, &t);
                 }

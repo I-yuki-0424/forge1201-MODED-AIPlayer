@@ -119,6 +119,8 @@ impl Server {
         let held = self.players[pi].held_item().clone();
         let tool = held.as_ref().map_or(String::new(), |i| i.id.clone());
         if !can_attack_block(&tool, creative) { return false; }
+        // Block.playerWillDestroy: GUARDED_BY_PIGLINS angers the piglins around (mob/piglin.rs)
+        if super::mob::piglin::guarded(&name) { self.anger_nearby_piglins(pi, false); }
         let harvest = break_progress(&self.d, bid, &tool, 0).map_or(false, |v| v.1);
         let hard = self.d.block(bid).hard;
         let contents = if container_of(&name).is_some() { self.drop_be(c) } else { vec![] };

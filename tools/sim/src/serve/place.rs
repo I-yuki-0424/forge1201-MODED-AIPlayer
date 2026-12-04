@@ -130,6 +130,8 @@ impl Server {
                 let blocked = self.conductor([c[0], c[1] + 1, c[2]]) || partner.map_or(false, |o| self.conductor([o[0], o[1] + 1, o[2]]));
                 if !blocked {
                     match partner { Some(o) => { let cells = if self.prop(c, "type") == "right" { vec![c, o] } else { vec![o, c] }; self.open_menu(pi, Menu::Chest(6), cells); } None => self.open_menu(pi, kind, vec![c]) }
+                    // PiglinAi.angerNearbyPiglins(player, true) (mob/piglin.rs)
+                    self.anger_nearby_piglins(pi, true);
                 }
             } else if is_shulker(&name) {
                 // ShulkerBoxBlock.canOpen: the lid's path (half a block beyond the facing side) free of collision boxes
@@ -138,8 +140,8 @@ impl Server {
                 let mut lid = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
                 for k in 0..3 { if f[k] > 0 { lid[k + 3] = 0.5; } else if f[k] < 0 { lid[k] = 0.5; } }
                 let shut = self.s.blk(n[0], n[1], n[2]).map_or(true, |b| { let bl = self.d.block(b); bl.coll != crate::data::NO_SHAPE && self.d.shapes[bl.coll as usize].iter().any(|x| (0..3).all(|k| x[k] < lid[k + 3] - 1e-6 && x[k + 3] > lid[k] + 1e-6)) });
-                if !shut { self.open_menu(pi, kind, vec![c]); }
-            } else { self.open_menu(pi, kind, vec![c]); }
+                if !shut { self.open_menu(pi, kind, vec![c]); self.anger_nearby_piglins(pi, true); }
+            } else { self.open_menu(pi, kind, vec![c]); if name == "barrel" { self.anger_nearby_piglins(pi, true); } }
             return true;
         }
         match name.as_str() {
