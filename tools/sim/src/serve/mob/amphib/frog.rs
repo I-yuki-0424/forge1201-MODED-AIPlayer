@@ -11,7 +11,8 @@
 //!   cubes of size 1), spawnChildFromBreeding (IS_PREGNANT instead of a child), the WATER malus 4 and TRAPDOOR -1, the save data.
 //!   Tadpole: AbstractFish (mob/water/) with its brain (AnimalPanic, FollowTemptation 1.25 with slime balls, swim 0.5), the age (24000
 //!   ticks to a frog: Frog with CONVERSION, persistent), feeding with slime balls (AgeableMob.getSpeedUpSecondsWhenFeeding), the bucket.
-//! Not here: LongJumpMidJump / LongJumpToPreferredBlock (the LONG_JUMP activity), FrogspawnBlock's hatching, the -5 fall damage.
+//!   Frog.calculateFallDamage (5 less: mob/mod.rs).
+//! Not here: LongJumpMidJump / LongJumpToPreferredBlock (the LONG_JUMP activity), FrogspawnBlock's hatching.
 use super::axolotl::{countdown, panic_ctl, wet, Attackables, FollowTemptation, If, MakeLove, Swim, Tempting};
 use super::super::brain::behavior::{Ctl, Order, Running, Task, Trigger};
 use super::super::brain::behaviors::{LookAtTargetSink, MoveToTargetSink, RandomStroll, SetEntityLookTargetSometimes, Speed, StartAttacking, StopAttackingIfTargetInvalid, WalkFromLook};

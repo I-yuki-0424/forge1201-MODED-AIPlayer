@@ -1614,6 +1614,8 @@ impl Server {
         if m.hb.is_some() { return self.horse_fall_damage(m, f, g); }
         let h = m.a.safe_fall.value() as f32;
         let i = (((f - h) * g) as f64 * m.a.fall_mult.value()).ceil() as i32;
+        // Frog.calculateFallDamage: 5 less (mob/amphib/)
+        let i = if m.kind == Kind::Frog { i - 5 } else { i };
         if i > 0 { self.mob_hurt(m, i as f32, Src::env("fall")); }
         if m.kind == Kind::Creeper { m.own.swell += (f * 1.5) as i32; if m.own.swell > 25 { m.own.swell = 25; } }
     }
