@@ -288,7 +288,7 @@ impl BuildJob {
                     if tk.kind != Kind::Place {
                         continue;
                     }
-                    if !self.relaxed && tk.y as f64 > self.top_at(x, z) {
+                    if !self.relaxed && tk.y as f64 > self.top_at(x, y, z) {
                         continue;
                     }
                     if in_b.contains(&k)
@@ -517,7 +517,7 @@ impl BuildJob {
                     }
                 }
                 scanned += 1;
-                if tk.kind.placing() && !self.relaxed && tk.y as f64 > self.top_at(tk.x, tk.z) {
+                if tk.kind.placing() && !self.relaxed && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z) {
                     continue;
                 }
                 if let Some(after) = tk.after {
@@ -1408,7 +1408,7 @@ impl BuildJob {
                 }
                 if tk.kind.placing()
                     && self.stage == Stage::Place
-                    && tk.y as f64 > self.top_at(tk.x, tk.z)
+                    && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z)
                 {
                     bump(&mut why, "above the window", 1.0);
                     continue;

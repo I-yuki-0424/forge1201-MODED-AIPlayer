@@ -151,7 +151,7 @@ impl BuildJob {
                     }
                 }
             }
-            if tk.y as f64 > self.top_at(tk.x, tk.z) {
+            if tk.y as f64 > self.top_at(tk.x, tk.y, tk.z) {
                 return false;
             }
             let r = self.recipe(&tk);
@@ -206,9 +206,19 @@ impl BuildJob {
     }
 
     /// `topAt(x, z)`: the highest layer that may be placed now at column (x, z).
-    pub fn top_at(&mut self, x: i32, z: i32) -> f64 {
+    pub fn top_at(&mut self, x: i32, y: i32, z: i32) -> f64 {
         if self.front_dirty && self.ms() - self.front_at > 1500.0 {
             self.frontier_now();
+        }
+        if let (Some(b), Some((nx, nz, _))) = (self.band_of(y), &self.local) {
+            let tx = (x - self.t.bx[0]).div_euclid(TILE);
+            let tz = (z - self.t.bx[2]).div_euclid(TILE);
+            if tx < 0 || tz < 0 || tx >= *nx || tz >= *nz {
+                return f64::INFINITY;
+            }
+            if let Some(low) = self.band_low.get(b) {
+                return low[(tx + tz * nx) as usize] + self.win();
+            }
         }
         let Some((nx, nz, low)) = &self.local else {
             return self.frontier + self.win();
@@ -640,8 +650,8 @@ impl BuildJob {
                 format!("stage {}", tk.kind.stage().name())
             };
         }
-        if tk.kind.placing() && tk.y as f64 > self.top_at(tk.x, tk.z) {
-            let t = self.top_at(tk.x, tk.z);
+        if tk.kind.placing() && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z) {
+            let t = self.top_at(tk.x, tk.y, tk.z);
             return format!("above the window (local top {})", js::num_str(t));
         }
         let r = if tk.i >= 0 { self.recipe(&tk) } else { None };

@@ -684,6 +684,9 @@ pub struct BuildJob {
     pub parts: Option<(Vec<Part>, bool)>,
     tile_sec: Option<(i32, i32, Vec<i32>)>,
     local: Option<(i32, i32, Vec<f64>)>,
+    /// Height bands of the blueprint (absolute y ranges split at vertical gaps) and each band's tile window (`frontier_now`).
+    bands: Vec<(i32, i32)>,
+    band_low: Vec<Vec<f64>>,
     pub frontier_max: f64,
     front_dirty: bool,
     front_at: f64,
@@ -814,6 +817,8 @@ impl BuildJob {
             parts: None,
             tile_sec: None,
             local: None,
+            bands: Vec::new(),
+            band_low: Vec::new(),
             frontier_max: f64::INFINITY,
             front_dirty: false,
             front_at: 0.0,
