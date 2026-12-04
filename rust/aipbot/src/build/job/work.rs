@@ -116,6 +116,9 @@ impl BuildJob {
         {
             return false;
         }
+        if tk.kind == Kind::Place && self.raised_column(tk.x, tk.y, tk.z) {
+            return false;
+        }
         if self.relaxed {
             return !(tk.kind == Kind::Clear
                 && N5W.iter().any(|[dx, dy, dz]| {
@@ -203,6 +206,20 @@ impl BuildJob {
         } else {
             self.o.window as f64
         }
+    }
+
+    /// A cell of a scaffolding column above its foot (raised by clicking the foot, `drive::column`).
+    pub fn raised_column(&mut self, x: i32, y: i32, z: i32) -> bool {
+        if self.col_cells.is_none() {
+            let mut s = HashSet::new();
+            for c in crate::build::drive::column::columns(&self.t) {
+                for y in c.y0 + 1..=c.y1 {
+                    s.insert((c.x, y, c.z));
+                }
+            }
+            self.col_cells = Some(s);
+        }
+        self.col_cells.as_ref().is_some_and(|s| s.contains(&(x, y, z)))
     }
 
     /// `topAt(x, z)`: the highest layer that may be placed now at column (x, z).

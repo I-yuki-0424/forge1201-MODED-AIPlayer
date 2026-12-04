@@ -686,6 +686,8 @@ pub struct BuildJob {
     local: Option<(i32, i32, Vec<f64>)>,
     /// Height bands of the blueprint (absolute y ranges split at vertical gaps) and each band's tile window (`frontier_now`).
     bands: Vec<(i32, i32)>,
+    /// The cells of the target's scaffolding columns above their foot: raised from the foot (`drive::column`), never claimed.
+    col_cells: Option<HashSet<Cell>>,
     band_low: Vec<Vec<f64>>,
     pub frontier_max: f64,
     front_dirty: bool,
@@ -818,6 +820,7 @@ impl BuildJob {
             tile_sec: None,
             local: None,
             bands: Vec::new(),
+            col_cells: None,
             band_low: Vec::new(),
             frontier_max: f64::INFINITY,
             front_dirty: false,
