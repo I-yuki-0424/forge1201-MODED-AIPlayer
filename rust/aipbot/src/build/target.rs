@@ -67,6 +67,7 @@ pub struct Target {
     pub pistons: Vec<Piston>,
     cycles: OnceLock<CyclesAndSupports>,
     pub(crate) machines: OnceLock<super::machine::Machines>,
+    rails: OnceLock<Vec<super::rails::Group>>,
 }
 
 impl Target {
@@ -92,6 +93,7 @@ impl Target {
             pistons: Vec::new(),
             cycles: OnceLock::new(),
             machines: OnceLock::new(),
+            rails: OnceLock::new(),
         };
         let mut pk: HashMap<String, usize> = HashMap::new();
         pk.insert(S::str_of("air", &[]), 0);
@@ -351,6 +353,46 @@ impl Target {
         self.cycles_and_supports().1.get(&i).map(|v| v.as_slice())
     }
 
+    /// The plan for the blueprint's rails (rails.rs), computed once: groups of touching rails, each built in its steps' order with
+    /// temporary rails where the shapes need them.
+    pub fn rail_groups(&self) -> &[super::rails::Group] {
+        self.rails.get_or_init(|| {
+            let mut list = Vec::new();
+            for i in 0..self.n {
+                let w = self.state_of(i);
+                let n = S::bare(&w.name);
+                if super::rails::is_rail(n) {
+                    let sh = w.prop("shape").unwrap_or("north_south").to_string();
+                    list.push((self.cell(i), n.to_string(), sh));
+                }
+            }
+            if list.is_empty() {
+                return Vec::new();
+            }
+            let bare_at = |p: [i32; 3]| -> Option<String> {
+                self.at(p[0], p[1], p[2]).map(|w| S::bare(&w.name).to_string())
+            };
+            let free = |p: [i32; 3]| -> bool {
+                let (Some(here), Some(below)) = (bare_at(p), bare_at([p[0], p[1] - 1, p[2]])) else {
+                    return false;
+                };
+                let light = S::is_air(&here)
+                    || here.ends_with("_sign")
+                    || here.ends_with("_banner")
+                    || here.ends_with("_button")
+                    || here.ends_with("_carpet");
+                let above_air = bare_at([p[0], p[1] + 1, p[2]]).is_none_or(|a| S::is_air(&a));
+                light
+                    && (S::is_air(&here) || above_air)
+                    && !S::is_air(&below)
+                    && !super::rails::is_rail(&below)
+                    && !rules::floor_re(&below)
+                    && !rules::gravity(&below)
+            };
+            super::rails::plan(&list, &free)
+        })
+    }
+
     fn cycles_and_supports(&self) -> &CyclesAndSupports {
         self.cycles.get_or_init(|| self.compute_cycles())
     }
@@ -403,6 +445,12 @@ impl Target {
             };
             let solid = |dx: i32, dy: i32, dz: i32| want(c[0] + dx, c[1] + dy, c[2] + dz).is_some();
             let mut faces = Vec::new();
+            if super::rails::is_rail(S::bare(&w.name)) {
+                // a rail's shape comes from the rails around it (rails.rs plans it); it is clicked onto the block below
+                order.push(i);
+                sup.insert(i, vec![[c[0], c[1] - 1, c[2]]]);
+                continue;
+            }
             for f in vanilla::DIRS {
                 let Some(v) = rules::vec_of(f) else { continue };
                 let hys: &[f64] = match f {
@@ -412,12 +460,13 @@ impl Target {
                 };
                 let mut ok = false;
                 'looks: for lk in &looks {
-                    for &hy in hys {
+                    for (hy, hx) in hys.iter().flat_map(|&hy| [(hy, 0.25), (hy, 0.75)]) {
                         let got = vanilla::predict(
                             &item,
                             &Click {
                                 face: f,
                                 hit_y: hy,
+                                hit_xz: [hx, hx],
                                 look: *lk,
                                 sneak: false,
                                 at: &at,
