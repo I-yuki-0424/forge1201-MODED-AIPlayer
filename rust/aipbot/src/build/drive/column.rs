@@ -123,7 +123,7 @@ pub async fn raise(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok)
     let n = raise_in(dx, mv, c, cancel).await;
     dx.crew.ds().column_by = None;
     if n == 0 {
-        let until = dx.now() + 60000.0;
+        let until = dx.now() + 600000.0;
         dx.crew.ds().column_fail.set(key(c.x, c.y0, c.z), until);
     }
     n
