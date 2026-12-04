@@ -276,10 +276,10 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
         Some(v) => (c.solid)(v[0], v[1], v[2]),
         None => false,
     };
-    let n = if item == "redstone" {
-        "redstone_wire"
-    } else {
-        item
+    let n = match item {
+        "redstone" => "redstone_wire",
+        "string" => "tripwire",
+        _ => item,
     };
     if torch_wall(n).is_some() || n.ends_with("_sign") || n.ends_with("_banner") {
         for d in &ld {
