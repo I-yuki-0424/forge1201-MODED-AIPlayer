@@ -50,6 +50,7 @@ pub mod loot; pub mod saved; pub mod structs;
 pub mod dims; pub mod portal;
 pub mod save; pub mod save_ents; pub mod save_more;
 #[cfg(test)] mod save_tests;
+#[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
 pub use dig::break_progress;
 pub use place::placement;
