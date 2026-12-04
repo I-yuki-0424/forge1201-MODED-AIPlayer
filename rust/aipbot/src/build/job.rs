@@ -756,7 +756,11 @@ impl BuildJob {
             time.set(k.to_string(), 0.0);
         }
         BuildJob {
-            f: JobFacts::new(t.clone(), TempLedger::new(now.clone())),
+            f: {
+                let mut f = JobFacts::new(t.clone(), TempLedger::new(now.clone()));
+                f.scaffold_cols = crate::build::drive::column::columns(&t);
+                f
+            },
             t,
             o: Opts {
                 reach: REACH,
