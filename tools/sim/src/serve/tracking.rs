@@ -147,7 +147,7 @@ impl Server {
                 sent_pos = true; sent_look = true;
             }
             // sendDirtyEntityData: the crouching flag and pose
-            if dirty { p.meta_dirty = false; pk.push(("player_meta", J::o(vec![("entityId", J::n(eid)), ("sneak", J::Bool(p.sneak))]))); }
+            if dirty { p.meta_dirty = false; pk.push(("player_meta", J::o(vec![("entityId", J::n(eid)), ("sneak", J::Bool(p.sneak)), ("onFire", J::Bool(p.fire_flag))]))); }
             if sent_pos { base = pos; }
             if sent_look { y0 = i; x0 = j; }
             // the head rotation (yHeadRot = the yaw here), after the move packet

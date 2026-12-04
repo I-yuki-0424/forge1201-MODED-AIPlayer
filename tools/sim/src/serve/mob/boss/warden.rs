@@ -162,7 +162,7 @@ fn after_tick(srv: &mut Server, m: &mut Mob, br: &mut Brain) {
     if m.tick_count % 20 == 0 {
         let level = |u: u128| -> Option<Suspect> {
             if let Some(o) = srv.ents.live().find(|o| o.uuid == u) { return Some(Suspect { id: o.id, uuid: u, player: false }); }
-            srv.players.iter().find(|p| p.eid as u128 == u).map(|p| Suspect { id: p.eid, uuid: u, player: true })
+            srv.players.iter().find(|p| crate::serve::players::offline_uuid(&p.name) == u).map(|p| Suspect { id: p.eid, uuid: u, player: true })
         };
         let keep = |s: &Suspect| srv.liv(s.id).map_or(false, |l| can_target(&l));
         let gone = |s: &Suspect| if srv.liv(s.id).is_some() { None } else { Some(false) };

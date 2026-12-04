@@ -197,7 +197,7 @@ pub fn tame(m: &mut Mob, player: i32) { set_tame(m, true, true); st(m).owner = S
 
 impl Server {
     /// TamableAnimal.getOwner: the owner player when it is in the level.
-    pub fn pet_owner(&self, m: &Mob) -> Option<Liv> { owner(m).and_then(|o| self.liv(o)).filter(|l| l.player.is_some()) }
+    pub fn pet_owner(&self, m: &Mob) -> Option<Liv> { owner(m).or_else(|| m.pet.as_ref().and_then(|p| p.owner_uuid).and_then(|u| self.entity_by_uuid(u))).and_then(|o| self.liv(o)).filter(|l| l.player.is_some()) }
     /// TamableAnimal.unableToMoveToOwner (isPassenger, mayBeLeashed: mob/leash.rs).
     pub fn unable_to_move_to_owner(&self, m: &Mob) -> bool { ordered_to_sit(m) || self.vehicle_id(m.id).is_some() || super::leash::may_be_leashed(m) || self.pet_owner(m).map_or(false, |o| o.spectator) }
     /// TamableAnimal.shouldTryTeleportToOwner.
@@ -448,7 +448,7 @@ impl Server {
         if tamable(m.kind) {
             if let Some(u) = t.get("Owner").and_then(saved_uuid) {
                 st(m).owner_uuid = Some(u);
-                // the players carry no UUID here: the owner is known again only by taming (// UNIT player uuid)
+                // the owner is found by its UUID (pet_owner: the players' offline UUIDs, serve/players.rs)
                 set_tame(m, true, false);
                 // Wolf: the max health of a tame wolf is the saved attribute's; applyTamingSideEffects is not called here
                 if m.kind == Kind::Wolf { m.a.max_health.base = 40.0; }

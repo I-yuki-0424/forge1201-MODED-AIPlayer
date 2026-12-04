@@ -18,7 +18,7 @@
 //!   SkeletonHorse's trap: the SkeletonTrapGoal (a player alive within 10; tick: the trap off, tamed, age 0, a visual bolt, a skeleton
 //!     rider and three more skeleton horsemen with finalizeSpawn TRIGGERED, iron helmets, invulnerableTime 60, persistent, the weapon and
 //!     helmet enchanted by MOB_SPAWN_EQUIPMENT (enchant.rs), pushed by triangle(0, 1.1485)).
-//! Not modelled: the players' fire ticks (players do not burn here), MushroomCow's colour swap (no mooshrooms yet: // UNIT pets), the
+//! Not modelled: MushroomCow's colour swap (no mooshrooms yet: // UNIT pets), the
 //! criteria triggers, the level event of the copper scrape (particles), the bolt's game event, other non-living entities in the box
 //! (arrows, experience orbs: their hurt), the order between items and mobs in one strike (items after the living entities).
 use super::horse::{self, HG};
@@ -226,7 +226,7 @@ impl Server {
     /// Entity.thunderHit and the kinds' own.
     fn thunder_hit(&mut self, l: &Liv, _bolt: i32) {
         let src = Src::env("lightning_bolt");
-        if let Some(pi) = l.player { self.hurt(pi, 5.0, "lightning_bolt"); return; }   // the player's fire ticks: not modelled
+        if let Some(pi) = l.player { self.player_thunder_hit(pi); return; }   // serve/burn.rs
         let Some(&i) = self.ents.ix.get(&l.id) else { return };
         let Some(mut m) = self.ents.mobs[i].take() else { return };
         match m.kind {

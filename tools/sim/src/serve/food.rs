@@ -80,7 +80,9 @@ impl Server {
         // world in every game mode (out_of_world bypasses the creative player's invulnerability)
         if !self.players[pi].dead {
             self.update_swimming(pi);
-            if self.players[pi].pos[1] < (MINY - 64) as f64 { self.hurt(pi, 4.0, "outOfWorld"); }
+            // the fire ticks and lavaHurt (burn.rs)
+            self.player_fire_tick(pi);
+            if !self.players[pi].dead && self.players[pi].pos[1] < (MINY - 64) as f64 { self.hurt(pi, 4.0, "outOfWorld"); }
         }
         // LivingEntity.baseTick's end: tickEffects (effect.rs)
         if !self.players[pi].dead { self.player_tick_effects(pi); }

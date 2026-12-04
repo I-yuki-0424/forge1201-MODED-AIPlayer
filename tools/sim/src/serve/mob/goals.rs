@@ -1122,16 +1122,16 @@ impl Server {
                 match t.player { Some(pi) => self.player_knockback(pi, (g * 0.5) as f64, s, c), None => if let Some(o) = self.ents.get_mut(t.id) { super::knockback(o, (g * 0.5) as f64, s, c); } }
                 m.vel = [m.vel[0] * 0.6, m.vel[1], m.vel[2] * 0.6];
             }
-            // EnchantmentHelper.doPostAttackEffects: fire aspect (the players' fire: not modelled)
+            // EnchantmentHelper.doPostAttackEffects: fire aspect (a player: serve/burn.rs)
             let ft = super::enchant::fire_aspect_ticks(m.equip[0].as_ref());
-            if ft > 0 { if let Some(o) = self.ents.get_mut(t.id) { if o.fire < ft { o.fire = ft; o.dirty.flags = true; } } }
+            if ft > 0 { if let Some(pi) = t.player { self.ignite_player(pi, ft); } else if let Some(o) = self.ents.get_mut(t.id) { if o.fire < ft { o.fire = ft; o.dirty.flags = true; } } }
             m.last_hurt_mob = Some(t.id);
             self.u1_killed(m, t);
             if super::undead::zombie_like(m.kind) {
                 let (eff, _) = self.local_difficulty();
                 if m.equip[0].is_none() && m.on_fire() && m.rng.next_float() < eff * 0.3 {
                     let secs = 2 * eff as i32;
-                    if let Some(pi) = t.player { let _ = (pi, secs); } else if let Some(o) = self.ents.get_mut(t.id) { if o.fire < secs * 20 { o.fire = secs * 20; o.dirty.flags = true; } }
+                    if let Some(pi) = t.player { self.ignite_player(pi, secs * 20); } else if let Some(o) = self.ents.get_mut(t.id) { if o.fire < secs * 20 { o.fire = secs * 20; o.dirty.flags = true; } }
                 }
             }
             self.u1_hurt_target(m, t);
