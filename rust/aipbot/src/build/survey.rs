@@ -139,18 +139,9 @@ enum Over {
 
 const MOVING_NAME: &str = "moving_piston";
 
-/// The rail plan (rails.rs) as this survey's wanted states: per group, the first step whose rail is not right yet; its temporary rails
-/// are wanted (a rail of any shape), the later steps' rails not yet (air, unless a temporary one stands there), and the step's own rail
-/// only once its temporary rails stand and no other rail is near (otherwise its shape would come out wrong).
+/// The rail plan (rails.rs) as this survey's wanted states: per group, the temporary rails of the first step whose rail is not right yet
+/// are wanted (a plain rail, any shape). The order of the steps is kept by the job between surveys (job/rails.rs: `rail_sync`).
 fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) {
-    let rail_at = |p: [i32; 3]| -> Option<bool> {
-        if !t.inside(p[0], p[1], p[2]) {
-            return Some(false);
-        }
-        have[t.idx(p[0], p[1], p[2])]
-            .as_ref()
-            .map(|h| super::rails::is_rail(S::bare(&h.name)))
-    };
     for g in t.rail_groups() {
         let right = |p: [i32; 3]| -> bool {
             match &have[t.idx(p[0], p[1], p[2])] {
@@ -161,54 +152,13 @@ fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) 
         let Some(j) = g.steps.iter().position(|s| !right(s.c)) else {
             continue;
         };
-        let st = &g.steps[j];
-        let temp = St::new(super::rails::TEMP, Vec::new());
-        for p in &st.temps {
+        for p in &g.steps[j].temps {
             if t.inside(p[0], p[1], p[2]) {
-                over.insert(t.idx(p[0], p[1], p[2]), Over::State(temp.clone()));
-            }
-        }
-        for later in &g.steps[j + 1..] {
-            if !st.temps.contains(&later.c) {
                 over.insert(
-                    t.idx(later.c[0], later.c[1], later.c[2]),
-                    Over::State(St::new("air", Vec::new())),
+                    t.idx(p[0], p[1], p[2]),
+                    Over::State(super::job::rails::temp_state()),
                 );
             }
-        }
-        let done: Vec<[i32; 3]> = g.steps[..j].iter().map(|s| s.c).collect();
-        let near = |p: [i32; 3]| {
-            let [x, y, z] = p;
-            [[x, y, z - 1], [x, y, z + 1], [x - 1, y, z], [x + 1, y, z]]
-        };
-        let mut ready = st.temps.iter().all(|p| rail_at(*p) == Some(true));
-        let mut cells: Vec<[i32; 3]> = vec![st.c];
-        for s in &g.steps {
-            cells.push(s.c);
-            cells.extend(s.temps.iter().copied());
-        }
-        let mut region: Vec<[i32; 3]> = Vec::new();
-        for c in &cells {
-            region.push(*c);
-            region.extend(near(*c));
-        }
-        for p in region {
-            if p == st.c || done.contains(&p) || st.temps.contains(&p) {
-                continue;
-            }
-            for dy in -1..=1 {
-                if rail_at([p[0], p[1] + dy, p[2]]) != Some(false)
-                    && !done.contains(&[p[0], p[1] + dy, p[2]])
-                {
-                    ready = false;
-                }
-            }
-        }
-        if !ready {
-            over.insert(
-                t.idx(st.c[0], st.c[1], st.c[2]),
-                Over::State(St::new("air", Vec::new())),
-            );
         }
     }
 }

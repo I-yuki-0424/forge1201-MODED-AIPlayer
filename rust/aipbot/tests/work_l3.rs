@@ -416,6 +416,7 @@ fn states_recipes_orient_predict_equal_js() {
                                 &vanilla::Click {
                                     face,
                                     hit_y,
+                                    hit_xz: [0.5, 0.5],
                                     look: *look,
                                     sneak,
                                     at: *at,
