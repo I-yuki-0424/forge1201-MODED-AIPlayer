@@ -61,6 +61,8 @@ pub enum G {
     OfferFlower { villager: Option<i32>, at: [f64; 3], tick: i32 },
     /// DefendVillageTargetGoal: potentialTarget (never cleared); `gone`: that player object died or left (vanilla keeps the dead object).
     DefendVillage { t: Tgt, potential: Option<i32>, gone: bool },
+    /// The zombie / skeleton / witch family's goals (undead.rs).
+    U1(super::undead::G1),
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -78,10 +80,11 @@ fn flags_of(g: &G) -> u8 {
         G::OfferFlower { .. } => MOVE | LOOK, G::DefendVillage { .. } => TARGET,
         G::TurtleEgg { .. } => MOVE | JUMP, G::EatBlock { .. } => MOVE | LOOK | JUMP, G::Leap { .. } => JUMP | MOVE,
         G::HurtBy { .. } | G::Nearest { .. } => TARGET, G::RestrictSun | G::None | G::ResetAnger { .. } => 0,
+        G::U1(x) => x.flags(),
     }
 }
 /// Goal.requiresUpdateEveryTick.
-fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) }
+fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) }
 /// Goal.reducedTickDelay.
 pub fn reduced(i: i32) -> i32 { (i + 1).div_euclid(2) }
 
@@ -152,6 +155,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         // Villager: no goals (registerGoals is empty); the brain is made here (LivingEntity's constructor -> Villager.makeBrain)
         Kind::Villager => srv.villager_init(m),
         Kind::Sheep => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.1, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, G::EatBlock { tick: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
+        k if super::undead::mine(k) => super::undead::register(srv, m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -172,7 +176,7 @@ pub fn reassess_weapon(srv: &mut Server, m: &mut Mob) {
         } else { i += 1; }
     }
     if m.holding_bow() {
-        let interval = if srv.difficulty == 3 { 20 } else { 40 };
+        let interval = super::undead::bow_interval(m.kind, srv.difficulty);
         let mut w = bow.unwrap_or(W { prio: 4, g: G::Bow { speed: 1.0, interval: 20, radius_sqr: 15.0 * 15.0, attack: -1, see: 0, cw: false, back: false, strafe: -1 }, running: false, flags: MOVE | LOOK });
         if let G::Bow { interval: iv, .. } = &mut w.g { *iv = interval; }
         w.running = false;
@@ -271,6 +275,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             let Some(a) = m.hurt_by else { return false };
             if m.hurt_by_ts == *ts { return false; }
             let Some(l) = srv.liv(a) else { return false };
+            if super::undead::ignores_damage_from(m.kind, l.kind) { return false; }
             let c = Cond { los: false, test_invisible: false, ..Cond::combat(-1.0) };
             can_attack(srv, m, t, &l, &c)
         }
@@ -375,6 +380,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
                 Some(p) => *gone || srv.liv(p).map_or(true, |l| !l.spectator && !l.creative),
             }
         }
+        G::U1(x) => super::undead::can_use(srv, m, x),
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
             let c = m.cell();
@@ -415,6 +421,7 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         }
         G::Leap { .. } => !m.ground,
         G::Bow { .. } => (goal_can_use(srv, m, g) || !m.nav.is_done()) && m.holding_bow(),
+        G::U1(x) => super::undead::can_continue(srv, m, x),
         _ => goal_can_use(srv, m, g),
     }
 }
@@ -435,11 +442,11 @@ pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         // DefendVillageTargetGoal.start (a dead player object as the target is no target here)
         G::DefendVillage { t, potential, gone } => { m.target = if *gone { None } else { *potential }; t.reach_cache = 0; t.reach_cache_time = 0; t.unseen = 0; }
         G::HurtBy { t, ts, alert } => {
-            m.target = m.hurt_by; t.target_mob = m.target; *ts = m.hurt_by_ts; t.unseen_memory = 300;
+            let old = m.target; m.target = m.hurt_by; super::undead::on_set_target(srv, m, old); t.target_mob = m.target; *ts = m.hurt_by_ts; t.unseen_memory = 300;
             if *alert { alert_others(srv, m); }
             t.reach_cache = 0; t.reach_cache_time = 0; t.unseen = 0;
         }
-        G::Nearest { t, target, .. } => { m.target = *target; t.reach_cache = 0; t.reach_cache_time = 0; t.unseen = 0; }
+        G::Nearest { t, target, .. } => { let old = m.target; m.target = *target; super::undead::on_set_target(srv, m, old); t.reach_cache = 0; t.reach_cache_time = 0; t.unseen = 0; }
         G::Swell { target } => { m.nav.stop(); *target = m.target; }
         G::RestrictSun => m.nav.avoid_sun = true,
         G::FleeSun { want } => { let w = *want; srv.move_to_pos(m, w, 1.0); }
@@ -459,6 +466,7 @@ pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::EatBlock { tick } => { *tick = reduced(40); srv.ents.ev.push(super::track::Ev::Status(m.id, 10)); m.nav.stop(); }
         G::MoveTowards { speed, want, .. } => { let (w, sp) = (*want, *speed); srv.move_to_pos(m, w, sp); }
         G::ResetAnger { ts } => { *ts = m.hurt_by_ts; m.forget_and_refresh_anger(); }
+        G::U1(x) => super::undead::start(srv, m, x),
         _ => {}
     }
 }
@@ -480,6 +488,7 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Tempt { player, calm, .. } => { *player = None; m.nav.stop(); *calm = reduced(100); }
         G::EatBlock { tick } => *tick = 0,
         G::MoveTowards { target, .. } => *target = None,
+        G::U1(x) => super::undead::stop(srv, m, x),
         _ => {}
     }
 }
@@ -492,6 +501,7 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
             *tick -= 1;
         }
         G::Float => { if m.rng.next_float() < 0.8 { m.jump_ctl = true; } }
+        G::U1(x) => super::undead::tick(srv, m, x),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
             set_look_at_entity(m, &t, 30.0, 30.0);
@@ -600,7 +610,7 @@ pub fn swing(srv: &mut Server, m: &mut Mob) {
     if !m.swinging || m.swing_time >= 3 || m.swing_time < 0 { m.swing_time = -1; m.swinging = true; srv.ents.ev.push(super::track::Ev::Swing(m.id)); }
 }
 /// TargetGoal.canContinueToUse.
-fn target_continue(srv: &mut Server, m: &mut Mob, t: &mut Tgt) -> bool {
+pub(super) fn target_continue(srv: &mut Server, m: &mut Mob, t: &mut Tgt) -> bool {
     let Some(id) = m.target.or(t.target_mob) else { return false };
     let Some(l) = srv.liv(id) else { return false };
     if !l.enemy_ok() || (l.player.is_some() && srv.difficulty == 0) { return false; }
@@ -634,7 +644,7 @@ fn alert_others(srv: &mut Server, m: &mut Mob) {
     let b = [c[0] - d, c[1] - 10.0, c[2] - d, c[0] + 1.0 + d, c[1] + 1.0 + 10.0, c[2] + 1.0 + d];
     let who = m.hurt_by;
     for l in srv.entities_in(b, Some(m.id)) {
-        if l.kind != Some(m.kind) { continue; }
+        if !super::undead::alert_class(m.kind, l.kind) { continue; }
         if let Some(o) = srv.ents.get_mut(l.id) { if o.target.is_none() { o.target = who; } }
     }
 }
@@ -739,6 +749,7 @@ pub fn look_control(_srv: &mut Server, m: &mut Mob) {
 fn rot_towards(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f); f + i.clamp(-h, h) }
 /// MoveControl.tick.
 pub fn move_control(srv: &mut Server, m: &mut Mob) {
+    if super::undead::drowned_move_control(srv, m) { return; }
     match m.mv.op {
         2 => {
             let f = m.a.speed.value() as f32;
@@ -968,13 +979,15 @@ impl Server {
                 m.vel = [m.vel[0] * 0.6, m.vel[1], m.vel[2] * 0.6];
             }
             m.last_hurt_mob = Some(t.id);
-            if m.kind == Kind::Zombie {
+            self.u1_killed(m, t);
+            if super::undead::zombie_like(m.kind) {
                 let (eff, _) = self.local_difficulty();
                 if m.equip[0].is_none() && m.on_fire() && m.rng.next_float() < eff * 0.3 {
                     let secs = 2 * eff as i32;
                     if let Some(pi) = t.player { let _ = (pi, secs); } else if let Some(o) = self.ents.get_mut(t.id) { if o.fire < secs * 20 { o.fire = secs * 20; o.dirty.flags = true; } }
                 }
             }
+            self.u1_hurt_target(m, t);
         }
         bl
     }

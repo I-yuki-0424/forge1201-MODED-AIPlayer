@@ -248,6 +248,8 @@ impl Server {
             // The rest of the player's tick (eating, regeneration, FoodData, the void, the health packet) is the connection's: `conn_tick`.
             self.players[pi].tick_damage_timers();
             self.players[pi].attack_ticker += 1;
+            // Player.tick's takeXpDelay, the orbs touched, set_experience (mob/xp.rs)
+            self.xp_player_tick(pi);
             if self.players[pi].dead { continue; }
             self.delayed_destroy(pi);
             self.check_menu(pi);

@@ -61,7 +61,8 @@ impl Server {
                 Kind::Spider => { if !all || m.own.climbing { out.push(e(16, "byte", J::n(m.own.climbing as i64 as f64))); } }
                 Kind::Sheep => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } let w = m.own.color as i64 | if m.own.sheared { 16 } else { 0 }; if !all || w != 0 { out.push(e(17, "byte", J::n(w as f64))); } }
                 Kind::Cow | Kind::Pig | Kind::Chicken => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } }
-                Kind::Skeleton => {}
+                Kind::Skeleton => out.extend(self.u1_meta(m, all)),
+                k if super::undead::mine(k) => out.extend(self.u1_meta(m, all)),
                 // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
                 Kind::IronGolem => { if !all || m.own.player_created { out.push(e(16, "byte", J::n(m.own.player_created as i64 as f64))); } }
                 // AgeableMob.DATA_BABY_ID 16, AbstractVillager.DATA_UNHAPPY_COUNTER 17, Villager.DATA_VILLAGER_DATA 18; Entity.DATA_POSE 6 and
@@ -143,7 +144,7 @@ impl Server {
             }
             for &(id, pos, vel, yaw, pitch, owner) in &arrows {
                 let w = self.watches(v, pos, 4); let has = self.players[v].tracking.contains(&id);
-                if w && !has { self.spawn_object_to(v, id, "arrow", pos, vel, yaw, pitch, owner.map_or(0, |o| o as i64 + 1)); } else if !w && has { self.destroy_for(v, id); }
+                if w && !has { let ty = if self.ents.arrows.iter().any(|a| a.id == id && a.trident) { "trident" } else { "arrow" }; self.spawn_object_to(v, id, ty, pos, vel, yaw, pitch, owner.map_or(0, |o| o as i64 + 1)); } else if !w && has { self.destroy_for(v, id); }
             }
             for &(id, pos, vel, fuse) in &tnt {
                 let w = self.watches(v, pos, 10); let has = self.players[v].tracking.contains(&id);
@@ -159,6 +160,8 @@ impl Server {
         for (id, pos, vel, _, _, _) in arrows { self.send_object_changes(id, pos, vel, 20, true); }
         for (id, pos, vel, _) in tnt { self.send_object_changes(id, pos, vel, 10, false); }
         self.track_vehicles();
+        // thrown potions, clouds and experience orbs (thrown.rs)
+        self.track_thrown();
     }
     fn send_mob_changes(&mut self, id: i32) {
         // a passenger sends only its look (ServerEntity.sendChanges' isPassenger branch); the first move after riding is a teleport
@@ -225,7 +228,7 @@ impl Server {
         if let Some(j) = hurt_pk { self.to_watchers(id, "entity_velocity", j); }
     }
     /// sendChanges for an arrow or primed TNT: a teleport when it moved (arrows: always position and look together), the motion.
-    fn send_object_changes(&mut self, id: i32, pos: [f64; 3], vel: [f64; 3], interval: i64, _arrow: bool) {
+    pub(super) fn send_object_changes(&mut self, id: i32, pos: [f64; 3], vel: [f64; 3], interval: i64, _arrow: bool) {
         let key = id;
         let st = self.obj_sent.entry(key).or_insert((pos, vel, 0));
         let tick = st.2;

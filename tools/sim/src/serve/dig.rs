@@ -147,6 +147,8 @@ impl Server {
                 let be = if shulker { Some((filled, None)) } else { None };
                 let loot = self.block_loot(c, bid, Some(held.clone().unwrap_or_else(|| Item::new("air", 0))), this, None, be);
                 drops.extend(loot);
+                // Block.spawnAfterBreak: the ores' experience (mob/xp.rs)
+                self.block_experience(c, &name, &held);
             }
         }
         if !creative {

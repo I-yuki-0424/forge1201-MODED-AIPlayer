@@ -12,6 +12,8 @@ pub struct Arrow {
     pub id: i32, pub pos: [f64; 3], pub vel: [f64; 3], pub yaw: f32, pub pitch: f32, pub yaw_o: f32, pub pitch_o: f32, pub owner: Option<i32>, pub left_owner: bool,
     pub damage: f64, pub in_ground: bool, pub last_state: Option<u16>, pub life: i32, pub shake: i32, pub removed: bool, pub rng: JRandom, pub in_water: bool,
     pub first: bool, pub fire: i32, pub hit_ground_sent: bool,
+    /// Arrow's custom effects (a stray's slowness, a bogged's poison: undead.rs), ThrownTrident (damage 8, water inertia 0.99) and its dealtDamage.
+    pub fx: Vec<crate::serve::effect::Inst>, pub trident: bool, pub dealt: bool,
 }
 
 /// AABB.clip: where the segment enters the box (None when it starts inside or misses).
@@ -30,6 +32,8 @@ fn aabb_clip(b: &[f64; 6], from: [f64; 3], to: [f64; 3]) -> Option<f64> {
     }
     best
 }
+/// AABB.clip's entry fraction for the other projectiles (thrown.rs).
+pub fn segment_enters(b: &[f64; 6], from: [f64; 3], to: [f64; 3]) -> Option<f64> { aabb_clip(b, from, to) }
 fn lerp_rot(mut f: f32, g: f32) -> f32 { while g - f < -180.0 { f -= 360.0; } while g - f >= 180.0 { f += 360.0; } f + 0.2 * (g - f) }
 fn rot_of(v: [f64; 3]) -> (f32, f32) {
     let h = (v[0] * v[0] + v[2] * v[2]).sqrt();
@@ -57,7 +61,8 @@ impl Server {
         let v = [v[0] * 1.6f32 as f64, v[1] * 1.6f32 as f64, v[2] * 1.6f32 as f64];
         let (yaw, pitch) = rot_of(v);
         let _ = m.rng.next_float();
-        let a = Arrow { id, pos, vel: v, yaw, pitch, yaw_o: yaw, pitch_o: pitch, owner: Some(m.id), left_owner: false, damage, in_ground: false, last_state: None, life: 0, shake: 0, removed: false, rng, in_water: false, first: true, fire: 0, hit_ground_sent: false };
+        let mut a = Arrow { id, pos, vel: v, yaw, pitch, yaw_o: yaw, pitch_o: pitch, owner: Some(m.id), left_owner: false, damage, in_ground: false, last_state: None, life: 0, shake: 0, removed: false, rng, in_water: false, first: true, fire: 0, hit_ground_sent: false, fx: vec![], trident: false, dealt: false };
+        self.u1_arrow(m, &mut a);
         // the owner's position as the arrow's start (x and z of the skeleton): pos already
         let _ = (m.pos[0] - pos[0], bb_of);
         self.ents.arrows.push(a);
@@ -87,6 +92,8 @@ impl Server {
             }
         }
         if a.shake > 0 { a.shake -= 1; }
+        // ThrownTrident.tick: inGroundTime over 4 counts as dealt
+        if a.trident && a.in_ground && a.life > 4 { a.dealt = true; }
         if a.in_ground {
             let free = !super::collides(&self.s, &[a.pos[0] - 0.06, a.pos[1] - 0.06, a.pos[2] - 0.06, a.pos[0] + 0.06, a.pos[1] + 0.06, a.pos[2] + 0.06]);
             if a.last_state != Some(st) && free {
@@ -108,6 +115,7 @@ impl Server {
         for l in self.entities_in(sweep, None) {
             if !l.alive || l.spectator { continue; }
             if Some(l.id) == a.owner && !a.left_owner { continue; }
+            if a.dealt { continue; }
             let bb = l.bb(); let bb = [bb[0] - 0.3, bb[1] - 0.3, bb[2] - 0.3, bb[3] + 0.3, bb[4] + 0.3, bb[5] + 0.3];
             if let Some(t) = aabb_clip(&bb, from, to) {
                 let p = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t];
@@ -133,7 +141,7 @@ impl Server {
         let (y, p) = rot_of(v);
         a.pitch = lerp_rot(a.pitch_o, p); a.yaw = lerp_rot(a.yaw_o, y);
         a.yaw_o = a.yaw; a.pitch_o = a.pitch;
-        let m = if a.in_water { 0.6f32 } else { 0.99 };
+        let m = if a.in_water { if a.trident { 0.99f32 } else { 0.6f32 } } else { 0.99 };
         a.vel = [v[0] * m as f64, v[1] * m as f64, v[2] * m as f64];
         a.vel[1] -= 0.05;
         a.pos = np;
@@ -148,19 +156,39 @@ impl Server {
     }
     /// AbstractArrow.onHitEntity.
     fn arrow_hit_entity(&mut self, a: &mut Arrow, l: &Liv) {
+        if a.trident { self.trident_hit_entity(a, l); return; }
+        // a burning arrow sets the target on fire for 5 s (the fire stays if the hit does not count: setRemainingFireTicks back)
+        let fire0 = self.ents.get(l.id).map(|o| o.fire);
+        if a.fire > 0 { if let Some(o) = self.ents.get_mut(l.id) { if o.fire < 100 { o.fire = 100; o.dirty.flags = true; } } }
         let f = (a.vel[0] * a.vel[0] + a.vel[1] * a.vel[1] + a.vel[2] * a.vel[2]).sqrt() as f32;
         let i = ((f as f64) * a.damage).clamp(0.0, 2.147483647E9).ceil() as i32;
         if let Some(o) = a.owner { if let Some(m) = self.ents.get_mut(o) { m.last_hurt_mob = Some(l.id); } }
         let src = Src { ty: "arrow", attacker: a.owner.or(Some(a.id)), direct: Some(a.id), pos: Some(a.pos), direct_vel: Some(a.vel) };
         let ok = match l.player { Some(pi) => self.player_hurt(pi, i as f32, src), None => self.hurt_mob_id(l.id, i as f32, src) };
         if ok {
+            // Arrow.doPostHurtEffects: the custom effects in full
+            for e in a.fx.clone() { self.liv_effect(l.id, e); }
             let _ = a.rng.next_float();
             a.removed = true;
         } else {
+            if let (Some(f0), true) = (fire0, a.fire > 0) { if let Some(o) = self.ents.get_mut(l.id) { o.fire = f0; } }
             // ProjectileDeflection.REVERSE then x 0.2: the arrow bounces back
             a.vel = [a.vel[0] * -0.5 * 0.2, a.vel[1] * -0.5 * 0.2, a.vel[2] * -0.5 * 0.2];
             a.yaw += 180.0; a.yaw_o += 180.0;
             if a.vel[0] * a.vel[0] + a.vel[1] * a.vel[1] + a.vel[2] * a.vel[2] < 1.0E-7 { a.removed = true; }
         }
+    }
+    /// ThrownTrident.onHitEntity: 8 damage of type trident (the owner as the cause), dealtDamage, Zombie.killedEntity for its owner, and
+    /// the bounce back (x -0.01, -0.1, -0.01).
+    fn trident_hit_entity(&mut self, a: &mut Arrow, l: &Liv) {
+        let src = Src { ty: "trident", attacker: a.owner.or(Some(a.id)), direct: Some(a.id), pos: Some(a.pos), direct_vel: Some(a.vel) };
+        a.dealt = true;
+        let ok = match l.player { Some(pi) => self.player_hurt(pi, 8.0, src), None => self.hurt_mob_id(l.id, 8.0, src) };
+        if ok {
+            if let Some(o) = a.owner.and_then(|o| self.ents.ix.get(&o).copied()) {
+                if let Some(mut m) = self.ents.mobs[o].take() { self.u1_killed(&mut m, l); self.ents.mobs[o] = Some(m); }
+            }
+        }
+        a.vel = [a.vel[0] * -0.01, a.vel[1] * -0.1, a.vel[2] * -0.01];
     }
 }

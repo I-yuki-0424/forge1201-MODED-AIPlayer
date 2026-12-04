@@ -24,8 +24,15 @@ pub mod brain;
 pub mod golem;
 pub mod villager;
 pub mod ride;
+pub mod potion;
+pub mod thrown;
+pub mod undead;
+pub mod witch;
+pub mod xp;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod u1_tests;
 
 use super::items::{Item, Slot};
 use super::Server;
@@ -253,6 +260,7 @@ impl Kind {
     pub fn implemented(self) -> bool {
         match self {
             Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider | Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken | Kind::IronGolem | Kind::Villager => true,
+            Kind::Husk | Kind::Drowned | Kind::ZombieVillager | Kind::ZombifiedPiglin | Kind::Stray | Kind::WitherSkeleton | Kind::Bogged | Kind::Witch => true,
             _ => false,
         }
     }
@@ -477,6 +485,8 @@ pub struct Mob {
     pub vil: Option<Box<villager::Vil>>,
     /// LivingEntity.activeEffects and the absorption amount (serve/effect.rs).
     pub fx: crate::serve::effect::Effects,
+    /// The zombie / skeleton / witch family's own state (undead.rs).
+    pub und: Option<Box<undead::Und>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -499,7 +509,7 @@ impl Src {
 
 /// One entity in the phase list (EntityTickList, in spawn order).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Ent { Mob(i32), Arrow(i32), Tnt(i32), Vehicle(i32) }
+pub enum Ent { Mob(i32), Arrow(i32), Tnt(i32), Vehicle(i32), Thrown(i32) }
 
 /// The level's entity world for mobs: the mobs, arrows and primed TNT, the block table, the section index, the spawner's tables.
 pub struct Ents {
@@ -514,11 +524,13 @@ pub struct Ents {
     pub sensor_rng: JRandom,
     /// Vehicles and who rides what (ride/).
     pub ride: ride::Rides,
+    /// Thrown potions, clouds, experience orbs and the players' experience (thrown.rs, xp.rs).
+    pub thrown: thrown::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -791,7 +803,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(),
+            fx: Default::default(), und: None,
         };
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
@@ -893,6 +905,7 @@ impl Server {
                     if self.difficulty == 3 && self.s.rt.random.next_float() < 0.1 * special { let _ = self.s.rt.random.next_int_b(5); }
                 }
             }
+            k if undead::mine(k) => self.u1_finalize(m, reason, group, special),
             _ => {}
         }
         let _ = reason;
@@ -908,9 +921,9 @@ impl Server {
     pub fn set_baby(&mut self, m: &mut Mob, b: bool) {
         m.baby = b; m.dirty.own = true;
         m.a.speed.remove("baby");
-        if b && m.kind == Kind::Zombie { m.a.speed.set("baby", Op::MulBase, 0.5); }
+        if b && undead::zombie_like(m.kind) { m.a.speed.set("baby", Op::MulBase, 0.5); }
         let (w, h, eye) = m.kind.dims();
-        if b && m.kind == Kind::Zombie { m.w = w * 0.5; m.h = h * 0.5; m.eye = 0.93; } else if b && m.kind == Kind::Villager { m.w = w * 0.5; m.h = h * 0.5; m.eye = eye * 0.5; } else { m.w = w; m.h = h; m.eye = eye; }
+        if b && undead::zombie_like(m.kind) { m.w = w * 0.5; m.h = h * 0.5; m.eye = if m.kind == Kind::ZombifiedPiglin { 0.97 } else { 0.93 }; } else if b && m.kind == Kind::Villager { m.w = w * 0.5; m.h = h * 0.5; m.eye = eye * 0.5; } else { m.w = w; m.h = h; m.eye = eye; }
     }
     /// Zombie.handleAttributes.
     fn zombie_attributes(&mut self, m: &mut Mob, special: f32) {
@@ -986,6 +999,7 @@ impl Server {
                 Ent::Arrow(id) => self.arrow_tick(id),
                 Ent::Tnt(id) => self.tnt_tick(id),
                 Ent::Vehicle(id) => self.vehicle_tick_root(id),
+                Ent::Thrown(id) => self.thrown_tick(id),
             }
         }
         self.sweep_ents();
@@ -995,7 +1009,8 @@ impl Server {
     pub fn sweep_ents(&mut self) {
         self.ride_sweep();
         let gone: Vec<i32> = self.ents.mobs.iter().flatten().filter(|m| m.removed).map(|m| m.id).collect();
-        if gone.is_empty() && !self.ents.arrows.iter().any(|a| a.removed) && !self.ents.tnt.iter().any(|t| t.removed) { return; }
+        let thrown = self.thrown_sweep();
+        if gone.is_empty() && !thrown && !self.ents.arrows.iter().any(|a| a.removed) && !self.ents.tnt.iter().any(|t| t.removed) { return; }
         for id in &gone { if let Some(m) = self.ents.get(*id) { let s = m.section; self.ents.unfile(*id, s); } self.ents.ev.push(track::Ev::Gone(*id)); }
         for a in self.ents.arrows.iter().filter(|a| a.removed) { self.ents.ev.push(track::Ev::Gone(a.id)); }
         for t in self.ents.tnt.iter().filter(|t| t.removed) { self.ents.ev.push(track::Ev::Gone(t.id)); }
@@ -1003,8 +1018,8 @@ impl Server {
         self.ents.arrows.retain(|a| !a.removed);
         self.ents.tnt.retain(|t| !t.removed);
         self.ents.ix = self.ents.mobs.iter().enumerate().filter_map(|(i, m)| m.as_ref().map(|m| (m.id, i))).collect();
-        let (ix, arrows, tnt) = (&self.ents.ix, &self.ents.arrows, &self.ents.tnt);
-        self.ents.order.retain(|e| match e { Ent::Mob(id) => ix.contains_key(id), Ent::Arrow(id) => arrows.iter().any(|a| a.id == *id), Ent::Tnt(id) => tnt.iter().any(|t| t.id == *id), Ent::Vehicle(_) => true });
+        let (ix, arrows, tnt, th) = (&self.ents.ix, &self.ents.arrows, &self.ents.tnt, &self.ents.thrown);
+        self.ents.order.retain(|e| match e { Ent::Mob(id) => ix.contains_key(id), Ent::Arrow(id) => arrows.iter().any(|a| a.id == *id), Ent::Tnt(id) => tnt.iter().any(|t| t.id == *id), Ent::Vehicle(_) => true, Ent::Thrown(id) => th.alive(*id) });
     }
     /// Mob.checkDespawn.
     fn check_despawn(&mut self, m: &mut Mob) {
@@ -1023,16 +1038,12 @@ impl Server {
         else if d < l { m.no_action = 0; }
     }
     /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey), AbstractGolem never.
-    fn remove_when_far(&self, m: &Mob) -> bool { (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Villager }
+    fn remove_when_far(&self, m: &Mob) -> bool { (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Villager && undead::remove_when_far(m) }
 
     /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
     fn mob_tick(&mut self, m: &mut Mob) {
-        // Zombie.tick: the drowned conversion clock
-        if m.kind == Kind::Zombie && m.alive() {
-            if m.own.converting { m.own.conversion -= 1; if m.own.conversion < 0 { /* convertToZombieType(DROWNED): drowned are not modelled */ m.own.converting = false; } }
-            else if m.eye_water { m.own.in_water_time += 1; if m.own.in_water_time >= 600 { m.own.conversion = 300; m.own.converting = true; m.dirty.own = true; } }
-            else { m.own.in_water_time = -1; }
-        }
+        // Zombie.tick's conversion clock, ZombieVillager.tick, Skeleton.tick (undead.rs): a converted mob is gone
+        if matches!(m.kind, Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Skeleton) && self.u1_tick(m) { return; }
         // Creeper.tick
         if m.kind == Kind::Creeper && m.alive() {
             m.own.old_swell = m.own.swell;
@@ -1194,12 +1205,13 @@ impl Server {
             if m.swinging { m.swing_time += 1; if m.swing_time >= 6 { m.swing_time = 0; m.swinging = false; } } else { m.swing_time = 0; }
             if self.light_magic(m) > 0.5 { m.no_action += 2; }
         }
-        if m.kind.undead() && m.alive() && self.sun_burn_tick(m) {
+        if m.kind.undead() && undead::sun_sensitive(m.kind) && m.alive() && self.sun_burn_tick(m) {
             if let Some(h) = m.equip[5].as_mut() {
                 let max = self.d.max_damage(&h.id);
                 if max > 0 { let add = m.rng.next_int_b(2); h.c.damage += add as u32; if h.c.damage >= max { m.equip[5] = None; m.dirty.equip = true; } }
             } else if m.fire < 160 { m.fire = 160; m.dirty.flags = true; }
         }
+        if undead::mine(m.kind) { self.u1_ai_step(m); }
         if m.no_jump_delay > 0 { m.no_jump_delay -= 1; }
         for k in 0..3 { if m.vel[k].abs() < 0.003 { m.vel[k] = 0.0; } }
         if m.hp <= 0.0 { m.jumping = false; m.xxa = 0.0; m.zza = 0.0; }
@@ -1290,6 +1302,7 @@ impl Server {
         self.nav_tick(m);
         // customServerAiStep: the brain mobs' Brain.tick (brain/mod.rs)
         if m.brain.is_some() { brain::custom_server_ai_step(self, m); }
+        if m.kind == Kind::ZombifiedPiglin { self.u1_custom_step(m); }
         goals::move_control(self, m);
         goals::look_control(self, m);
         m.jumping = m.jump_ctl; m.jump_ctl = false;
@@ -1297,6 +1310,7 @@ impl Server {
 
     /// LivingEntity.travel for a mob (no elytra, no riding, no effects).
     fn travel(&mut self, m: &mut Mob, input: [f64; 3]) {
+        if self.u1_travel(m, input) { return; }
         let d = m.a.gravity.value();
         let bl = m.vel[1] <= 0.0;
         if m.in_water {
@@ -1592,7 +1606,7 @@ impl Server {
         m.last_damage = Some(src.ty); m.last_damage_by = src.attacker; m.last_damage_stamp = self.game_time();
         self.mob_effects_on_hurt(m);
         // Zombie.hurt: reinforcements on hard
-        if m.kind == Kind::Zombie && self.difficulty == 3 {
+        if undead::zombie_like(m.kind) && self.difficulty == 3 {
             let t = m.target.or(src.attacker);
             if t.is_some() && (m.rng.next_float() as f64) < m.a.reinforce.value() && self.rule("doMobSpawning") { self.zombie_reinforcements(m, t); }
         }
@@ -1640,6 +1654,7 @@ impl Server {
         }
         // getDamageAfterMagicAbsorb (resistance), then the absorption amount (effect.rs)
         f = m.fx.after_resistance(src.ty, f);
+        if m.kind == Kind::Witch { f = witch::magic_absorb(m, src, f); }
         let ma = m.a.max_absorption.value() as f32;
         f = m.fx.absorb(f, ma);
         if f != 0.0 { let h = m.hp - f; m.set_hp(h); }
@@ -1652,6 +1667,7 @@ impl Server {
         m.dead = true;
         // dropAllDeathLoot: the table, then Mob.dropCustomDeathLoot (the equipment), when loot is on (Monster: always; Animal: not a baby)
         if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); }
+        self.drop_experience(m, &src);
         self.ents.ev.push(track::Ev::Status(m.id, 3));
     }
     /// Mob.dropCustomDeathLoot: each equipment slot with its drop chance (0.085 by default, Looting's equipment_drops: loot.rs).

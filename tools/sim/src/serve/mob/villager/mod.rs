@@ -112,12 +112,14 @@ pub struct Vil {
     /// refreshBrain asked from inside the brain's tick: the memories copied then (Brain.copyWithoutBehaviors), applied after the tick.
     pub refresh: Option<Vec<Option<Option<brain::Exp>>>>,
     pub chasing: bool,
+    /// Villager.rewardTradeXp's orbs not yet in the level (the merchant menu has no level: mob/xp.rs adds them).
+    pub orbs: Vec<i32>,
 }
 impl Vil {
     pub fn new(ty: VType) -> Vil {
         Vil { ty, prof: Prof::None, level: 1, xp: 0, food: 0, inv: Default::default(), gossips: Gossips::default(), last_gossip: 0, last_gossip_decay: 0,
             unhappy: 0, sleeping: None, assign_when_spawned: false, trading: None, offers: None, merchant_timer: 0, level_up: false, last_traded: None,
-            last_restock: 0, restocks_today: 0, last_restock_check_day: 0, refresh: None, chasing: false }
+            last_restock: 0, restocks_today: 0, last_restock_check_day: 0, refresh: None, chasing: false, orbs: vec![] }
     }
     /// Villager.setVillagerData's profession part: a new profession drops the offers.
     pub fn set_prof(&mut self, p: Prof) { if p != self.prof { self.offers = None; } self.prof = p; }

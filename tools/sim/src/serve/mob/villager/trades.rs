@@ -912,7 +912,7 @@ pub fn increase_merchant_career(m: &mut Mob) {
     update_trades(m);
 }
 /// AbstractVillager.notifyTrade + Villager.rewardTradeXp: the offer's uses, ambientSoundTime = -80, the orb's 3 + nextInt(4) (+ 5 on a
-/// level-up; ExperienceOrb is not modelled), the villager's xp, lastTradedPlayer, and the 40-tick increaseMerchantCareer timer when the xp
+/// level-up; the orb itself: mob/xp.rs), the villager's xp, lastTradedPlayer, and the 40-tick increaseMerchantCareer timer when the xp
 /// reached the level's threshold.
 pub fn notify_trade(m: &mut Mob, k: usize) {
     let Some(o) = get_offers(m).and_then(|o| o.get_mut(k)) else { return };
@@ -924,6 +924,8 @@ pub fn notify_trade(m: &mut Mob, k: usize) {
     v.xp += xp;
     v.last_traded = v.trading;
     if should_increase_level(v) { v.merchant_timer = 40; v.level_up = true; _orb += 5; }
+    // Villager.rewardTradeXp: the orb when the offer rewards experience (added to the level by mob/xp.rs)
+    if get_offers(m).and_then(|o| o.get(k)).map_or(false, |o| o.reward_exp) { if let Some(v) = m.vil.as_mut() { v.orbs.push(_orb); } }
 }
 /// AbstractVillager.notifyTradeUpdated: the VILLAGER_YES / VILLAGER_NO sound (its pitch's two draws) when ambientSoundTime > -80 + 20.
 pub fn notify_trade_updated(m: &mut Mob) { if m.ambient > -80 + 20 { m.ambient = -80; m.voice(); } }

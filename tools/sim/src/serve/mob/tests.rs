@@ -290,8 +290,9 @@ fn perf_probe_cached_world() {
 fn kinds_registry_covers_every_mob() {
     assert_eq!((Kind::ALL.len(), super::INFO.len()), (81, 81));
     for (i, &k) in Kind::ALL.iter().enumerate() { assert_eq!(k as usize, i); assert_eq!(Kind::by_name(k.name()), Some(k)); }
-    assert_eq!(Kind::ALL.iter().filter(|k| k.implemented()).count(), 10);
-    assert_eq!((Kind::of("minecraft:witch"), Kind::by_name("minecraft:witch"), Kind::of("zombie")), (None, Some(Kind::Witch), Some(Kind::Zombie)));
+    // the ten first kinds and unit U1's eight (zombie and skeleton variants, witch)
+    assert_eq!(Kind::ALL.iter().filter(|k| k.implemented()).count(), 18);
+    assert_eq!((Kind::of("minecraft:pillager"), Kind::by_name("minecraft:pillager"), Kind::of("zombie")), (None, Some(Kind::Pillager), Some(Kind::Zombie)));
     assert_eq!((Kind::WitherSkeleton.dims(), Kind::WitherSkeleton.fire_immune(), Kind::Warden.tracking(), Kind::Dolphin.tracking()), ((0.7, 2.4, 2.1), true, 16, 5));
     assert_eq!((Kind::Ravager.attrs().max_health.base, Kind::Camel.attrs().step.base, Kind::Donkey.attrs().jump.base), (100.0, 1.5, 0.5));
     assert!(Kind::Phantom.undead() && Kind::Phantom.fall_immune() && !Kind::Hoglin.undead() && Kind::Hoglin.animal() && Kind::Cod.breathes_water());
