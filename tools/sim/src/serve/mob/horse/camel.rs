@@ -42,7 +42,7 @@ pub fn set_dash(m: &mut Mob, v: bool) {
     m.dirty.own = true;
 }
 /// Entity.wouldNotSuffocateAtTargetPose: no suffocating block in the pose's box (deflated by 1e-7).
-fn can_change_pose(srv: &Server, m: &Mob) -> bool {
+pub fn can_change_pose(srv: &Server, m: &Mob) -> bool {
     let f = if m.baby { 0.45 } else { 1.0 };
     let h = if sitting(m) { Kind::Camel.dims().1 } else { 2.375 - 1.43 } * f;
     let b = super::super::bb_of(m.pos, 1.7 * f, h);
@@ -183,7 +183,7 @@ struct RandomSitting { ticks: i64 }
 impl Task for RandomSitting {
     fn name(&self) -> &'static str { "RandomSitting" }
     fn extra(&mut self, srv: &mut Server, m: &mut Mob, _: &mut Brain) -> bool {
-        !m.in_water && pose_time(m) >= self.ticks && m.ground && srv.controller_of(m).is_none() && can_change_pose(srv, m)
+        !m.in_water && pose_time(m) >= self.ticks && !super::super::leash::leashed(m) && m.ground && srv.controller_of(m).is_none() && can_change_pose(srv, m)
     }
     fn start(&mut self, srv: &mut Server, m: &mut Mob, _: &mut Brain, _: i64) {
         if sitting(m) { srv.camel_stand_up(m); } else if !srv.is_panicking(m) { srv.camel_sit_down(m); }
@@ -309,10 +309,10 @@ impl Server {
         if n > 1 { if !first { g = -0.7; } if self.ents.get(rider).map_or(false, |r| r.kind.animal()) { g += 0.2; } }
         super::super::ride::y_rot([0.0, h, (g * f) as f64], -m.yaw * super::super::DEG)
     }
-    /// CamelMoveControl.tick's stand-up before MoveControl.tick (no leads: never leashed).
+    /// CamelMoveControl.tick's stand-up before MoveControl.tick (not while leashed).
     pub fn camel_move_control_pre(&mut self, m: &mut Mob) {
         set_now(m, self.game_time());
-        if m.mv.op == 1 && sitting(m) && !in_transition(m) && can_change_pose(self, m) { self.camel_stand_up(m); }
+        if m.mv.op == 1 && !super::super::leash::leashed(m) && sitting(m) && !in_transition(m) && can_change_pose(self, m) { self.camel_stand_up(m); }
     }
 }
 /// Camel.getBodyAnchorAnimationYOffset(first, 0, dimensions of the pose, scale).

@@ -71,7 +71,9 @@ pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Gole
     /// SculkShriekerBlockEntity.tryRespond after the shrieker's tick (serve/mob/boss/shrieker.rs).
     Shriek(P),
     /// NoteBlock.playNote's GameEvent.NOTE_BLOCK_PLAY (serve/mob/boss/vibration.rs).
-    Note(P) }
+    Note(P),
+    /// A mob out of a hatching block (serve/mob/hatch.rs): its kind code, position, yaw and the block's cell.
+    Hatch { kind: u8, pos: [f64; 3], yaw: f32, home: P } }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]

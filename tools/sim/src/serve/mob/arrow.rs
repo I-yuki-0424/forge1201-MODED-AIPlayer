@@ -64,7 +64,7 @@ impl Server {
         let mut a = Arrow { id, pos, vel: v, yaw, pitch, yaw_o: yaw, pitch_o: pitch, owner: Some(m.id), left_owner: false, damage, in_ground: false, last_state: None, life: 0, shake: 0, removed: false, rng, in_water: false, first: true, fire: 0, hit_ground_sent: false, fx: vec![], trident: false, dealt: false };
         self.u1_arrow(m, &mut a);
         // the bow's enchantments (mob/enchant.rs): power's damage effect (target-independent: added to the base damage the hit reads),
-        // flame's projectile_spawned ignite (100 ticks); punch needs the weapon at the hit (// UNIT later)
+        // flame's projectile_spawned ignite (100 ticks); punch at the hit (enchant_more.rs)
         let bow = if m.equip[0].as_ref().map_or(false, |i| i.id == "bow") { m.equip[0].as_ref() } else { m.equip[1].as_ref() };
         a.damage += super::enchant::damage_bonus(bow, None, true) as f64;
         if bow.map_or(0, |b| b.level("flame")) > 0 && a.fire < 100 { a.fire = 100; }
@@ -168,10 +168,10 @@ impl Server {
     fn arrow_hit_entity(&mut self, a: &mut Arrow, l: &Liv) {
         if a.trident { self.trident_hit_entity(a, l); return; }
         // a burning arrow sets the target on fire for 5 s (the fire stays if the hit does not count: setRemainingFireTicks back)
-        let fire0 = self.ents.get(l.id).map(|o| o.fire);
+        let fire0 = match l.player { Some(pi) => Some(self.players[pi].fire), None => self.ents.get(l.id).map(|o| o.fire) };
         // an enderman is not set on fire, and a hit that counted (it teleported away) lets the arrow fly on (mob/cave.rs)
         let ender = l.kind == Some(super::Kind::Enderman);
-        if a.fire > 0 && !ender { if let Some(o) = self.ents.get_mut(l.id) { if o.fire < 100 { o.fire = 100; o.dirty.flags = true; } } }
+        if a.fire > 0 && !ender { if let Some(pi) = l.player { self.ignite_player(pi, 100); } else if let Some(o) = self.ents.get_mut(l.id) { if o.fire < 100 { o.fire = 100; o.dirty.flags = true; } } }
         let f = (a.vel[0] * a.vel[0] + a.vel[1] * a.vel[1] + a.vel[2] * a.vel[2]).sqrt() as f32;
         let i = ((f as f64) * a.damage).clamp(0.0, 2.147483647E9).ceil() as i32;
         if let Some(o) = a.owner { if let Some(m) = self.ents.get_mut(o) { m.last_hurt_mob = Some(l.id); } }
@@ -179,12 +179,14 @@ impl Server {
         let ok = match l.player { Some(pi) => self.player_hurt(pi, i as f32, src), None => self.hurt_mob_id(l.id, i as f32, src) };
         if ok && ender { return; }
         if ok {
+            // doKnockback: punch (enchant_more.rs)
+            if l.player.is_none() { self.arrow_punch(a.owner, a.vel, l.id); }
             // Arrow.doPostHurtEffects: the custom effects in full
             for e in a.fx.clone() { self.liv_effect(l.id, e); }
             let _ = a.rng.next_float();
             a.removed = true;
         } else {
-            if let (Some(f0), true) = (fire0, a.fire > 0) { if let Some(o) = self.ents.get_mut(l.id) { o.fire = f0; } }
+            if let (Some(f0), true) = (fire0, a.fire > 0) { if let Some(pi) = l.player { self.set_player_fire(pi, f0); } else if let Some(o) = self.ents.get_mut(l.id) { o.fire = f0; } }
             // ProjectileDeflection.REVERSE then x 0.2: the arrow bounces back
             a.vel = [a.vel[0] * -0.5 * 0.2, a.vel[1] * -0.5 * 0.2, a.vel[2] * -0.5 * 0.2];
             a.yaw += 180.0; a.yaw_o += 180.0;

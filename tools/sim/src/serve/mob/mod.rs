@@ -49,6 +49,9 @@ pub mod enchant_data;
 pub mod trader;
 pub mod bell;
 pub mod boss;
+pub mod leash;
+pub mod enchant_more;
+pub mod hatch;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -59,6 +62,8 @@ mod cave_tests;
 mod nether_tests;
 #[cfg(test)]
 mod u9_tests;
+#[cfg(test)]
+mod u14_tests;
 
 use super::items::{Item, Slot};
 use super::Server;
@@ -555,6 +560,8 @@ pub struct Mob {
     pub end: Option<Box<shulker::Shul>>,
     /// The bosses' own state (boss/).
     pub boss: Option<Box<boss::Boss>>,
+    /// Leashable.LeashData (leash.rs).
+    pub leash: Option<Box<leash::Data>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -613,11 +620,13 @@ pub struct Ents {
     pub bells: bell::Store,
     /// The wither skulls (boss/).
     pub boss: boss::Store,
+    /// The leash knots (leash.rs).
+    pub leash: leash::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -892,7 +901,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, ill: None, pet: None, amph: None, end: None, boss: None,
+            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, ill: None, pet: None, amph: None, end: None, boss: None, leash: None,
         };
         illager::init(&mut m);
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
@@ -1137,6 +1146,8 @@ impl Server {
         if !self.ents.bells.is_empty() { self.tick_bells(); }
         if !self.ents.boss.shots.is_empty() { self.tick_shots(); }
         if !self.ents.boss.dragon.crystals.is_empty() { self.tick_crystals(); }
+        // BlockAttachedEntity.tick of the leash knots (leash.rs)
+        if !self.ents.leash.knots.is_empty() { self.tick_knots(); self.sweep_knots(); }
         self.sweep_ents();
         // the sculk sensors' VibrationSystem.Ticker (block entities tick after the entities: mob/boss/vibration.rs)
         self.tick_vibrations();
@@ -1225,6 +1236,8 @@ impl Server {
         if pet::mine(m.kind) && !m.removed { self.pet_tick_post(m); }
         if boss::mine(m.kind) && !m.removed { self.boss_tick_post(m); }
         if m.kind == Kind::Shulker { self.shulker_tick_post(m); }
+        // Mob.tick's updateControlFlags (leash.rs: the MOVE flag a lead switched off)
+        if m.goals.off != 0 { self.leash_control_flags(m); }
         self.refile(m);
     }
     /// Creeper.setSwellDir (DATA_SWELL_DIR).
@@ -1270,6 +1283,8 @@ impl Server {
         let lit = m.fire > 0;
         if lit != m.dirty_fire_flag() { m.own.fire_flag = lit; m.dirty.flags = true; }
         m.first_tick = false;
+        // Leashable.tickLeash (leash.rs)
+        if m.leash.is_some() { self.tick_leash(m); }
         // LivingEntity.baseTick
         if m.alive() {
             // Entity.isInWall: never for noPhysics (the dragon)
@@ -1277,7 +1292,8 @@ impl Server {
             let eye_cell = [m.pos[0].floor() as i32, m.eye_y().floor() as i32, m.pos[2].floor() as i32];
             if m.eye_water && !self.bf(eye_cell).bubble {
                 if !m.kind.breathes_water() && !m.kind.keeps_air() {
-                    m.air -= 1;
+                    // decreaseAirSupply with respiration's oxygen bonus (enchant_more.rs)
+                    m.air = enchant_more::decrease_air(m.air, enchant_more::oxygen_bonus(m.equip[5].as_ref()), &mut m.rng);
                     if m.air == -20 {
                         m.air = 0;
                         for _ in 0..8 { for _ in 0..6 { m.rng.next_double(); } }
@@ -1353,6 +1369,8 @@ impl Server {
         let n = (1.0 + m.w * 20.0) as i32;
         for _ in 0..n { for _ in 0..3 { m.rng.next_double(); } }
         for _ in 0..n { for _ in 0..2 { m.rng.next_double(); } }
+        // doWaterSplashEffect's GameEvent.SPLASH (boss/vibration.rs)
+        let l = m.liv(); self.game_event(boss::vibration::Ge::Splash, m.pos, Some(&l), None);
     }
     /// Entity.updateFluidOnEyes (water only matters to mobs here).
     fn fluid_on_eyes(&mut self, m: &mut Mob) {
@@ -1529,6 +1547,8 @@ impl Server {
             // PolarBear.getWaterSlowDown 0.98 (pet/bear.rs)
             let f = if m.kind == Kind::PolarBear { 0.98f32 } else { 0.8f32 };
             let g = 0.02f32;
+            // depth strider's water_movement_efficiency (enchant_more.rs)
+            let (f, g) = enchant_more::water_travel(f, g, enchant_more::water_efficiency(m.equip[2].as_ref()), m.ground, m.speed);
             self.move_relative(m, g, input);
             let v = m.vel; self.do_move(m, v);
             let mut v = m.vel;
@@ -1650,7 +1670,8 @@ impl Server {
             if w { if !m.in_water && !m.first_tick { self.splash(m); } m.fall = 0.0; m.in_water = true; m.fh_water = hw; if m.fire > 0 { m.fire = 0; m.dirty.flags = true; } } else { m.in_water = false; }
         }
         if m.ground {
-            if m.fall > 0.0 { self.fall_on(m, st, bp); }
+            // Entity.checkFallDamage: fallOn, then GameEvent.HIT_GROUND with the supporting block (boss/vibration.rs)
+            if m.fall > 0.0 { self.fall_on(m, st, bp); let l = m.liv(); self.game_event(boss::vibration::Ge::HitGround, m.pos, Some(&l), Some(st)); }
             m.fall = 0.0;
         } else if v2[1] < 0.0 { m.fall -= v2[1] as f32; }
         if m.removed { return; }
@@ -1674,7 +1695,7 @@ impl Server {
                 if !self.s.name(op[0], op[1], op[2]).ends_with("_wool") { let l = m.liv(); self.game_event(boss::vibration::Ge::Step, m.pos, Some(&l), None); }
             }
             // MovementEmission.EVENTS (silverfish, endermites, bats: cave.rs) makes no swim sound
-            else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) && !water::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } }
+            else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) && !water::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } let l = m.liv(); self.game_event(boss::vibration::Ge::Swim, m.pos, Some(&l), None); }
         }
         self.inside_blocks(m);
         // the speed factor (soul sand, honey)
@@ -2141,6 +2162,8 @@ impl Server {
                     if it.c.damage >= max { self.players[pi].inv[slot] = None; }
                 }
             }
+            // EnchantmentHelper.doPostAttackEffects: the victim's thorns (enchant_more.rs)
+            self.thorns_vs_player(target, pi);
             self.exhaust(pi, 0.1);
         }
     }

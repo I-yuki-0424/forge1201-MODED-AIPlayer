@@ -15,9 +15,9 @@
 //!     feather falling 3 per level; none against bypasses_invulnerability) with CombatRules.getDamageAfterMagicAbsorb (clamp to 20, / 25),
 //!     post_attack (fire aspect: ignite 4 s per level when the attack is direct; bane's slowness IV for 1.5 .. 1.5 + 0.5 x (level - 1) s
 //!     on arthropods: // UNIT later), flame (100 fire ticks on the arrow), sweeping edge's ratio (level / (level + 1)).
-//! Not modelled: the enchanting table's menu (EnchantmentMenu), anvils, grindstones; thorns (post_attack on the victim's armour);
-//! respiration's air roll (`keeps_air` is ready, the mobs' air code does not call it); the attribute-based effects the movement does not read
-//! (depth strider's water efficiency, soul speed, swift sneak), mending and unbreaking's durability rolls, infinity (no player bows), the
+//! Thorns, respiration, depth strider and punch: enchant_more.rs (unit U14).
+//! Not modelled: the enchanting table's menu (EnchantmentMenu), anvils, grindstones; the attribute-based effects the movement does not read
+//! (soul speed, swift sneak), mending and unbreaking's durability rolls, infinity (no player bows), the
 //! tooltip order.
 use super::enchant_data::{Def, ALL, ITEM_TAGS, TAGS};
 use crate::rsupport::Rand;

@@ -46,7 +46,7 @@ fn reset_sniffing(srv: &mut Server, m: &mut Mob, br: &mut Brain) { br.erase(Mem:
 fn tempted(br: &Brain) -> bool { matches!(br.get(Mem::IsTempted), Some(MemVal::Bool(true))) }
 fn passenger(srv: &Server, m: &Mob) -> bool { srv.ents.ride.vehicle_of.contains_key(&m.id) }
 /// Sniffer.canSniff.
-fn can_sniff(srv: &Server, m: &Mob, br: &Brain) -> bool { !tempted(br) && !br.has(Mem::IsPanicking) && !m.in_water && m.own.in_love <= 0 && m.ground && !passenger(srv, m) }
+fn can_sniff(srv: &Server, m: &Mob, br: &Brain) -> bool { !tempted(br) && !br.has(Mem::IsPanicking) && !m.in_water && m.own.in_love <= 0 && m.ground && !passenger(srv, m) && !super::super::leash::leashed(m) }
 /// Sniffer.getHeadBlock: 2.25 along getForward, 0.2 up.
 fn head_block(m: &Mob) -> [i32; 3] {
     let f = super::fly::view_vector(m.pitch, m.yaw);

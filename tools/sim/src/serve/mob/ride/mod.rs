@@ -281,6 +281,8 @@ impl Server {
         let first_player = self.passengers_of(v).first().map_or(false, |f| self.pidx_of(*f).is_some());
         let list = self.ents.ride.passengers.entry(v).or_default();
         if !list.is_empty() && self.players.iter().any(|p| p.eid == rider) && !first_player { list.insert(0, rider); } else { list.push(rider); }
+        // Mob.startRiding: the lead is dropped (leash.rs)
+        self.leash_on_mount(rider);
         true
     }
     /// Entity.removeVehicle -> removePassenger (boardingCooldown 60).

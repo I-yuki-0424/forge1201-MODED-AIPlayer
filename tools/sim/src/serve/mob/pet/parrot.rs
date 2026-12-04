@@ -81,7 +81,7 @@ pub fn shoulder_can_use(srv: &mut Server, m: &mut Mob) -> bool {
     let Some(pi) = o.player else { return false };
     let p = &srv.players[pi];
     let ok = !o.spectator && /* abilities.flying: not modelled */ srv.bf([p.pos[0].floor() as i32, p.pos[1].floor() as i32, p.pos[2].floor() as i32]).fluid != 1;
-    !super::ordered_to_sit(m) && ok && pv(m).ride_cooldown > 100
+    !super::ordered_to_sit(m) && !super::super::leash::leashed(m) && ok && pv(m).ride_cooldown > 100
 }
 /// LandOnOwnersShoulderGoal.tick: touching the owner's box, Parrot.setEntityOnShoulder.
 pub fn shoulder_tick(srv: &mut Server, m: &mut Mob, riding: &mut bool) {

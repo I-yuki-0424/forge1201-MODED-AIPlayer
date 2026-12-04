@@ -14,18 +14,21 @@ use crate::sim::Sim;
 
 /// The menu types the bots meet (MenuType), with the number of slots their container part has.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Inventory, Chest(u8), Shulker, Hopper, Dispenser, Furnace(u8), Crafting, Merchant }
+pub enum Kind { Inventory, Chest(u8), Shulker, Hopper, Dispenser, Furnace(u8), Crafting, Merchant,
+    /// HorseInventoryMenu (mob/horse/menu.rs): the saddle slot (isSaddleable when opened), the body slot (the mob kind's isBodyArmorItem), 3 x
+    /// cols chest slots.
+    Horse { cols: u8, saddle: bool, mob: super::mob::Kind } }
 impl Kind {
     /// Slots before the player's 36 (the inventory menu: result, grid, armour).
-    pub fn size(self) -> usize { match self { Kind::Inventory => 9, Kind::Chest(r) => r as usize * 9, Kind::Shulker => 27, Kind::Hopper => 5, Kind::Dispenser => 9, Kind::Furnace(_) => 3, Kind::Crafting => 10, Kind::Merchant => 3 } }
+    pub fn size(self) -> usize { match self { Kind::Inventory => 9, Kind::Chest(r) => r as usize * 9, Kind::Shulker => 27, Kind::Hopper => 5, Kind::Dispenser => 9, Kind::Furnace(_) => 3, Kind::Crafting => 10, Kind::Merchant => 3, Kind::Horse { cols, .. } => 2 + 3 * cols as usize } }
     /// The menu type's registry name (BuiltInRegistries.MENU): the front end turns it into the protocol id.
     pub fn menu(self) -> &'static str {
         match self { Kind::Chest(6) => "generic_9x6", Kind::Chest(_) => "generic_9x3", Kind::Shulker => "shulker_box", Kind::Hopper => "hopper", Kind::Dispenser => "generic_3x3",
-            Kind::Furnace(1) => "blast_furnace", Kind::Furnace(2) => "smoker", Kind::Furnace(_) => "furnace", Kind::Crafting => "crafting", Kind::Inventory => "inventory", Kind::Merchant => "merchant" }
+            Kind::Furnace(1) => "blast_furnace", Kind::Furnace(2) => "smoker", Kind::Furnace(_) => "furnace", Kind::Crafting => "crafting", Kind::Inventory => "inventory", Kind::Merchant => "merchant", Kind::Horse { .. } => "horse" }
     }
     pub fn title(self) -> &'static str {
         match self { Kind::Chest(6) => "Large Chest", Kind::Chest(_) => "Chest", Kind::Shulker => "Shulker Box", Kind::Hopper => "Item Hopper", Kind::Dispenser => "Dispenser",
-            Kind::Furnace(1) => "Blast Furnace", Kind::Furnace(2) => "Smoker", Kind::Furnace(_) => "Furnace", Kind::Crafting => "Crafting", Kind::Inventory | Kind::Merchant => "" }
+            Kind::Furnace(1) => "Blast Furnace", Kind::Furnace(2) => "Smoker", Kind::Furnace(_) => "Furnace", Kind::Crafting => "Crafting", Kind::Inventory | Kind::Merchant | Kind::Horse { .. } => "" }
     }
     /// The default name of the block entity's container (getDefaultName): a barrel is "Barrel" and a dropper "Dropper", though they show the chest
     /// and the 3x3 menus; a trapped chest is "Chest" (container.chest).
@@ -82,6 +85,8 @@ impl<'a> Menu<'a> {
             Kind::Furnace(_) => match i { 2 => false, 1 => Sim::fuel_value(&it.id) > 0.0 || it.id == "bucket", _ => true },
             Kind::Crafting => i != 0,
             Kind::Merchant => i != 2,                                                   // MerchantResultSlot.mayPlace
+            // HorseInventoryMenu: a saddle into an empty saddle slot of a saddleable horse; the kind's body armour into the ArmorSlot
+            Kind::Horse { saddle, mob, .. } => match i { 0 => saddle && it.id == "saddle" && self.items[0].is_none(), 1 => super::mob::horse::body_item_ok(mob, &it.id), _ => true },
             _ => true,
         }
     }
@@ -92,7 +97,7 @@ impl<'a> Menu<'a> {
     /// Slot.getMaxStackSize(stack): the armour slots hold one, so does the furnace fuel slot for a bucket (FurnaceFuelSlot), the rest the stack's own
     /// size (Container max 99 is above every item's).
     fn max_of(&self, i: usize, it: &Item) -> u32 {
-        if (self.kind == Kind::Inventory && (5..=8).contains(&i)) || (matches!(self.kind, Kind::Furnace(_)) && i == 1 && it.id == "bucket") { 1 } else { it.max(self.d) }
+        if (self.kind == Kind::Inventory && (5..=8).contains(&i)) || (matches!(self.kind, Kind::Furnace(_)) && i == 1 && it.id == "bucket") || (matches!(self.kind, Kind::Horse { .. }) && i == 1) { 1 } else { it.max(self.d) }
     }
     fn set(&mut self, i: usize, s: Slot) { self.items[i] = s.filter(|x| x.n > 0); }
     /// Inventory index (0-8 hotbar, 9-35 main) -> index in this menu.
@@ -174,6 +179,20 @@ impl<'a> Menu<'a> {
             }
             // MerchantMenu.quickMoveStack (the result slot is merchant_quick_move_result): payment -> the player's slots, main <-> hotbar
             Kind::Merchant => if i < 3 { self.move_to(&mut st, 3, 39, false) } else if i < 30 { self.move_to(&mut st, 30, 39, false) } else { self.move_to(&mut st, 3, 30, false) },
+            // HorseInventoryMenu.quickMoveStack: j = the horse container's size + 1; the fallback between main and hotbar returns EMPTY
+            Kind::Horse { .. } => {
+                let j = n;
+                if i < j { self.move_to(&mut st, j, all, true) }
+                else if self.may_place(1, &st) && self.items[1].is_none() { self.move_to(&mut st, 1, 2, false) }
+                else if self.may_place(0, &st) { self.move_to(&mut st, 0, 1, false) }
+                else if self.move_to(&mut st, 2, j, false) { true }
+                else {
+                    let (l, e) = (j + 27, j + 36);
+                    let ok = if i >= l && i < e { self.move_to(&mut st, j, l, false) } else if i >= j && i < l { self.move_to(&mut st, l, e, false) } else { self.move_to(&mut st, l, l, false) };
+                    if ok { let left = st.n; self.set(i, if left == 0 { None } else { Some(st) }); }
+                    return None;
+                }
+            }
             Kind::Crafting => {
                 if i == 0 { self.move_to(&mut st, 10, 46, true) }
                 else if i >= 10 { self.move_to(&mut st, 1, 10, false) || if i < 37 { self.move_to(&mut st, 37, 46, false) } else { self.move_to(&mut st, 10, 37, false) } }
@@ -544,7 +563,7 @@ impl Server {
         match &p.open {
             None => (p.inv.clone(), p.carried.clone()),
             Some(o) => {
-                let mut v: Vec<Slot> = if matches!(o.kind, Kind::Crafting | Kind::Merchant) { o.grid.clone() } else { o.cells.iter().flat_map(|c| self.bes.get(c).cloned().unwrap_or_else(|| vec![None; o.kind.size() / o.cells.len().max(1)])).collect() };
+                let mut v: Vec<Slot> = if matches!(o.kind, Kind::Crafting | Kind::Merchant) { o.grid.clone() } else if let (Kind::Horse { .. }, Some(c)) = (o.kind, o.cells.first()) { self.horse_menu_slots(*c, o.kind.size()) } else { o.cells.iter().flat_map(|c| self.bes.get(c).cloned().unwrap_or_else(|| vec![None; o.kind.size() / o.cells.len().max(1)])).collect() };
                 v.extend(p.inv[9..45].iter().cloned());
                 (v, o.carried.clone())
             }
@@ -559,6 +578,7 @@ impl Server {
                 p.inv[9..45].clone_from_slice(&items[n..n + 36]);
                 o.carried = carried;
                 if matches!(o.kind, Kind::Crafting | Kind::Merchant) { o.grid = items[..n].to_vec(); return; }
+                if let (Kind::Horse { .. }, Some(c)) = (o.kind, o.cells.first().copied()) { return self.horse_menu_put(c, items[..n].to_vec()); }
                 let per = n / o.cells.len().max(1);
                 let cells = o.cells.clone();
                 for (k, c) in cells.iter().enumerate() { if let Some(v) = self.be(*c) { if v.len() == per { v.clone_from_slice(&items[k * per..(k + 1) * per]); } } }
@@ -604,9 +624,16 @@ impl Server {
         p.open = Some(Open { id, kind, cells: cells.clone(), grid: vec![None; grid], state: 0, remote: vec![], rcarried: None, carried: None, qc: (0, 0, vec![]),
             merchant: merchant.map(|v| MState { villager: v, ..MState::default() }) });
         // ChestMenu / BarrelBlockEntity.startOpen: the openers counter of each chest half or barrel (not for spectators)
-        if self.players[pi].gm != 3 { for c in &cells { crate::redstone::openers(&mut self.s, *c, true); } }
+        // ContainerOpenersCounter.incrementOpeners: GameEvent.CONTAINER_OPEN by the player when the count leaves 0 (mob/boss/vibration.rs)
+        if self.players[pi].gm != 3 { for c in &cells {
+            let was = self.s.rs.openers.get(c).copied().unwrap_or(0);
+            crate::redstone::openers(&mut self.s, *c, true);
+            if was == 0 && self.s.rs.openers.get(c).copied().unwrap_or(0) == 1 { let eid = self.players[pi].eid; self.game_event_by(super::mob::boss::vibration::Ge::ContainerOpen, super::mob::boss::vibration::center(*c), Some(eid)); }
+        } }
         let title = title.unwrap_or_else(|| cells.first().map_or(kind.title(), |c| kind.title_of(&self.name_at(*c))).to_string());
-        self.send(pi, "open_window", J::o(vec![("windowId", J::n(id)), ("inventoryType", J::st(kind.menu())), ("windowTitle", J::st(&title))]));
+        // ServerPlayer.openHorseInventory: ClientboundHorseScreenOpenPacket (the columns and the horse's entity id) instead of open_window
+        if let (Kind::Horse { cols, .. }, Some(c)) = (kind, cells.first()) { self.send(pi, "open_horse_window", J::o(vec![("windowId", J::n(id)), ("nbSlots", J::n(cols)), ("entityId", J::n(c[0]))])); }
+        else { self.send(pi, "open_window", J::o(vec![("windowId", J::n(id)), ("inventoryType", J::st(kind.menu())), ("windowTitle", J::st(&title))])); }
         self.full_state(pi);
         if let (Kind::Furnace(_), Some(c)) = (kind, self.players[pi].open.as_ref().and_then(|o| o.cells.first().copied())) { self.furnace_data(pi, c, id); }
     }
@@ -638,7 +665,12 @@ impl Server {
         // the grid without its result slot goes back (CraftingMenu.removed -> clearContainer)
         for it in o.carried.into_iter().chain(o.grid.into_iter().skip(1).flatten()) { if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); } }
         // ChestMenu.removed -> stopOpen: the openers counter (a container already broken is not counted)
-        if self.players[pi].gm != 3 { for c in &o.cells { crate::redstone::openers(&mut self.s, *c, false); } }
+        // decrementOpeners: GameEvent.CONTAINER_CLOSE when the count reaches 0 (mob/boss/vibration.rs)
+        if self.players[pi].gm != 3 { for c in &o.cells {
+            let was = self.s.rs.openers.get(c).copied().unwrap_or(0);
+            crate::redstone::openers(&mut self.s, *c, false);
+            if was == 1 && self.s.rs.openers.get(c).copied().unwrap_or(0) == 0 { let eid = self.players[pi].eid; self.game_event_by(super::mob::boss::vibration::Ge::ContainerClose, super::mob::boss::vibration::center(*c), Some(eid)); }
+        } }
     }
     /// handleContainerClose -> ServerPlayer.doCloseContainer: closes whatever menu is current, without a window id check. With only the inventory
     /// menu open, InventoryMenu.removed returns the carried stack and the 2x2 grid to the pack (the result slot is cleared).
@@ -658,6 +690,7 @@ impl Server {
         if let Some(ms) = o.merchant { return self.ents.get(ms.villager).and_then(|m| m.vil.as_ref()).map_or(false, |v| v.trading == Some(self.players[pi].eid)); }
         if o.cells.is_empty() { return true; }
         if let Some(v) = self.vehicle_menu_valid(pi, &o.cells) { return v; }
+        if let Kind::Horse { cols, .. } = o.kind { return self.horse_menu_valid(pi, o.cells[0], cols); }
         let p = &self.players[pi];
         if o.kind == Kind::Crafting { return o.cells.iter().all(|c| self.name_at(*c) == "crafting_table" && p.can_reach(*c, 4.0)); }
         o.cells.iter().all(|c| container_of(&self.name_at(*c)).is_some() && p.can_reach(*c, 4.0))

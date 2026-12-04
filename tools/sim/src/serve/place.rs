@@ -133,6 +133,8 @@ impl Server {
     /// BlockBehaviour.useWithoutItem of the blocks the bots click. True when the click was used (no placement follows).
     fn interact(&mut self, pi: usize, c: [i32; 3], _face: usize, _cur: [f64; 3]) -> bool {
         let name = self.name_at(c);
+        // FenceBlock.useWithoutItem: LeadItem.bindPlayerMobs (mob/leash.rs)
+        if name.ends_with("_fence") && self.bind_player_mobs(pi, c) { return true; }
         if let Some((kind, _)) = container_of(&name) {
             if name == "chest" || name == "trapped_chest" {
                 // ChestBlock: no menu while a conductor is above either half (isChestBlockedAt); the click is used either way. The double chest's

@@ -215,6 +215,7 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16) {
     let n = s.d.block(st).name.clone();
     match n.as_str() {
         "lava" => crate::fire::lava_random_tick(s, p),                             // LiquidBlock.randomTick -> LavaFluid.randomTick
+        "turtle_egg" => crate::serve::mob::hatch::turtle_egg_random_tick(s, p, st),   // TurtleEggBlock (serve/mob/hatch.rs)
         _ => crate::plants::random_tick(s, p, st, &n),
     }
 }
@@ -222,6 +223,9 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16) {
 pub fn tick(s: &mut Sim, p: P, st: u16) -> bool {
     let n = s.d.block(st).name.clone();
     if n == "fire" { crate::fire::tick(s, p, st); return true; }
+    // FrogspawnBlock.tick, SnifferEggBlock.tick (serve/mob/hatch.rs)
+    if n == "frogspawn" { crate::serve::mob::hatch::frogspawn_tick(s, p, st); return true; }
+    if n == "sniffer_egg" { crate::serve::mob::hatch::sniffer_egg_tick(s, p, st); return true; }
     if crate::gravity::is_fallable(&n) { crate::gravity::tick(s, p, st, &n); return true; }
     crate::plants::tick(s, p, st, &n)
 }
@@ -230,6 +234,7 @@ pub fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16) -> Option<
     let n = s.d.block(st).name.clone();
     match n.as_str() {
         "fire" | "soul_fire" => Some(crate::fire::update_shape(s, p, st, &n)),
+        "frogspawn" => Some(if crate::serve::mob::hatch::frogspawn_survives(s, p) { st } else { s.d.air }),
         _ if crate::gravity::is_fallable(&n) => Some(crate::gravity::update_shape(s, p, st, &n)),
         _ => crate::plants::update_shape(s, p, st, &n, dir, nst),
     }
@@ -243,6 +248,8 @@ pub fn on_place(s: &mut Sim, p: P, st: u16, old: u16) {
     // CarvedPumpkinBlock.onPlace (jack o'lanterns too): a new block of its kind tries to make a golem (serve/mob/golem.rs)
     if n == "carved_pumpkin" || n == "jack_o_lantern" { if s.d.block(old).name != n { crate::serve::mob::golem::try_spawn_golem(s, p); } return; }
     if crate::gravity::is_fallable(&n) { crate::gravity::on_place(s, p, &n); return; }
+    // the hatching blocks' onPlace (serve/mob/hatch.rs)
+    match n.as_str() { "turtle_egg" => return crate::serve::mob::hatch::turtle_egg_on_place(s, p, st), "frogspawn" => return crate::serve::mob::hatch::frogspawn_on_place(s, p, st), "sniffer_egg" => return crate::serve::mob::hatch::sniffer_egg_on_place(s, p, st), _ => {} }
     crate::plants::on_place(s, p, st, &n);
 }
 

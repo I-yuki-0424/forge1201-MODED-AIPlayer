@@ -59,9 +59,17 @@ pub struct Player {
     pub attack_ticker: i32,
     /// LivingEntity.activeEffects with the absorption amount (effect.rs), and the attributes the effects modify (Player.createAttributes).
     pub fx: super::effect::Effects, pub attrs: super::mob::attr::Attrs,
+    /// Entity.remainingFireTicks and the shared on-fire flag last set (burn.rs).
+    pub fire: i32, pub fire_flag: bool,
 }
 
 pub const EYE: f64 = 1.62; pub const EYE_SNEAK: f64 = 1.27;
+/// UUIDUtil.createOfflinePlayerUUID: UUID.nameUUIDFromBytes("OfflinePlayer:" + name) (MD5, version 3, IETF variant) as a big-endian u128.
+pub fn offline_uuid(name: &str) -> u128 {
+    let mut h = crate::rsupport::md5(format!("OfflinePlayer:{name}").as_bytes());
+    h[6] = (h[6] & 0x0f) | 0x30; h[8] = (h[8] & 0x3f) | 0x80;
+    u128::from_be_bytes(h)
+}
 
 impl Player {
     pub fn new(name: &str, eid: i32) -> Player {
@@ -69,7 +77,7 @@ impl Player {
             inv: vec![None; 46], carried: None, held: 0, inv_state: 0, inv_remote: vec![None; 46], inv_rcarried: None, inv_qc: (0, 0, vec![]), open: None, counter: 0, spawn: None, gm: 0,
             tp_wait: None, next_tp: 1, dig: None, delayed: None, dig_last: ([0; 3], 0), invulnerable_time: 0, last_hurt: 0.0, spawn_invulnerable: 60, drop_spam: (0, 0), tick_count: 0,
             track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false, attack_ticker: 0,
-            fx: Default::default(), attrs: super::mob::attr::Attrs::player() }
+            fx: Default::default(), attrs: super::mob::attr::Attrs::player(), fire: -super::burn::FIRE_IMMUNE, fire_flag: false }
     }
     /// LivingEntity.getMaxHealth (20 and health boost).
     pub fn max_hp(&self) -> f64 { self.attrs.max_health.value() as f32 as f64 }
@@ -125,7 +133,7 @@ impl Player {
         if self.spawn_invulnerable > 0 { self.spawn_invulnerable -= 1; }
     }
     /// DamageType.exhaustion of the types the server deals itself (Player.actuallyHurt -> causeFoodExhaustion): 0 for falls, starvation and the void.
-    pub fn damage_exhaustion(cause: &str) -> f64 { if matches!(cause, "fall" | "stalagmite" | "starve" | "out_of_world" | "outOfWorld" | "generic_kill") { 0.0 } else { 0.1 } }
+    pub fn damage_exhaustion(cause: &str) -> f64 { if matches!(cause, "fall" | "stalagmite" | "starve" | "out_of_world" | "outOfWorld" | "generic_kill" | "on_fire" | "onFire") { 0.0 } else { 0.1 } }
     /// The player's box (0.6 x 1.8, 1.5 when sneaking) overlaps the box `b` of cell `c` (AABB.intersects: strict).
     pub fn overlaps(&self, c: [i32; 3], b: &[f64; 6]) -> bool {
         let h = if self.sneak { 1.5 } else { 1.8 };
@@ -334,6 +342,8 @@ impl Server {
     /// (health follows on the connection's tick). The new player has 60 ticks of spawn protection and no hurt cooldown.
     pub fn respawn_player(&mut self, pi: usize) {
         if !self.players[pi].dead { return; }
+        // the new ServerPlayer's remainingFireTicks (burn.rs)
+        self.players[pi].fire = -super::burn::FIRE_IMMUNE; self.players[pi].fire_flag = false;
         let had = self.players[pi].spawn.is_some();
         let plan = self.respawn_point(pi);
         let missing = had && plan.is_none();

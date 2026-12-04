@@ -7,7 +7,7 @@
 //!   HandItems, ArmorItems, their drop chances, LeftHanded), AgeableMob (Age), and the types' own (Sheep Color / Sheared, Zombie IsBaby /
 //!   CanBreakDoors / InWaterTime, Creeper powered / ignited, Chicken EggLayTime, IronGolem PlayerCreated / AngerTime, Villager VillagerData /
 //!   Xp / FoodLevel / Gossips / Offers / Inventory / LastRestock / RestocksToday / AssignProfessionWhenSpawned).
-//! Not modelled: passengers (UNIT 9k: riding), attributes and effects saved with the mob, brains' saved memories, leashes, other types.
+//! Not modelled: passengers (UNIT 9k: riding), attributes and effects saved with the mob, brains' saved memories, other types.
 use super::items::{Item, Nbt};
 use super::mob::{Kind, Mob};
 use super::{loot::Seqs, structs::Structs, Server};
@@ -129,6 +129,8 @@ impl Server {
         for (k, e) in t.get("HandDropChances").map_or(&[][..], |l| l.list()).iter().enumerate().take(2) { if let Some(v) = f(Some(e)) { m.drop_chance[k] = v as f32; } }
         for (k, e) in t.get("ArmorDropChances").map_or(&[][..], |l| l.list()).iter().enumerate().take(4) { if let Some(v) = f(Some(e)) { m.drop_chance[2 + k] = v as f32; } }
         m.left_handed = t.get("LeftHanded").map_or(false, |v| v.int() != 0);
+        // Mob.readLeashData (mob/leash.rs)
+        m.leash = super::mob::leash::read(t).map(Box::new);
         // AgeableMob.readAdditionalSaveData: setAge (a baby below 0)
         if let Some(a) = t.get("Age") { m.own.age = a.int() as i32; let baby = m.own.age < 0; if baby != m.baby { self.set_baby(m, baby); } }
         match kind_name(m) {

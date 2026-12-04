@@ -28,6 +28,7 @@
 //! falling.rs (the level's inputs for random ticks and fire, falling blocks' packets),
 //! food.rs (FoodData, exhaustion, eating, the player's doTick), tracking.rs (players seeing each other, with their attributes and equipment),
 //! moving.rs (handleMovePlayer: speed and collision checks, teleports and their confirmation, the connection tick, the floating kick).
+mod burn;
 mod commands;
 mod containers;
 mod craft;

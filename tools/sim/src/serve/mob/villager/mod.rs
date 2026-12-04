@@ -187,7 +187,7 @@ pub fn wants_to_pick_up(srv: &Server, m: &Mob, item: &str) -> bool {
     (WANTED.contains(&item) || v.prof.requested().contains(&item)) && v.can_add(&Item::new(item, 1), srv.d.stack_size(item))
 }
 /// The UUID of an entity id (players and mobs alike: the server's id-derived UUIDs).
-pub fn uuid_of(srv: &Server, id: i32) -> u128 { srv.ents.get(id).map_or(((id as u128) << 64) | 0x4000_8000_0000_0000_0000u128, |m| m.uuid) }
+pub fn uuid_of(srv: &Server, id: i32) -> u128 { if let Some(u) = srv.players.iter().find(|p| p.eid == id).map(|p| crate::serve::players::offline_uuid(&p.name)) { return u; } srv.ents.get(id).map_or(((id as u128) << 64) | 0x4000_8000_0000_0000_0000u128, |m| m.uuid) }
 fn dist2(a: [f64; 3], b: [f64; 3]) -> f64 { (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2) }
 /// Vec3i.closerToCenterThan: the cell's centre within `d` of the point.
 pub fn closer_to_center(p: [i32; 3], v: [f64; 3], d: f64) -> bool { dist2([p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5], v) < d * d }

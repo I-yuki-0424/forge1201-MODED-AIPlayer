@@ -236,6 +236,14 @@ impl Server {
             for x in (b[0] + 1e-7).floor() as i32..=(b[3] - 1e-7).floor() as i32 { for y in (b[1] + 1e-7).floor() as i32..=(b[4] - 1e-7).floor() as i32 { for z in (b[2] + 1e-7).floor() as i32..=(b[5] - 1e-7).floor() as i32 {
                 if crate::redstone::triggers(&self.name_at([x, y, z])) { crate::redstone::inside_cell(&mut self.s, [x, y, z]); }
             } } }
+            // fire and campfires inside, the fire count's reset and extinguishing (burn.rs)
+            self.player_move_fire(pi);
+            // Block.stepOn on the ground: SculkShriekerBlock.stepOn -> tryShriek for the player (getOnPosLegacy: 0.2 below the feet)
+            if self.players[pi].ground {
+                let p = self.players[pi].pos;
+                let c = [p[0].floor() as i32, (p[1] - 0.2).floor() as i32, p[2].floor() as i32];
+                if self.name_at(c) == "sculk_shrieker" { self.try_shriek(c, Some(pi)); }
+            }
         }
         // `m` is zeroed by the game's test `m > -0.5 || m < 0.5` (always true): only the horizontal error counts
         let pos = self.players[pi].pos;

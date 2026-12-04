@@ -85,7 +85,7 @@ impl Server {
             if b.small {
                 // SmallFireball.onHitEntity: igniteForSeconds(5), the hit; a refused hit restores the fire ticks
                 match self.players.iter().position(|p| p.eid == id) {
-                    Some(pi) => { self.player_hurt(pi, 5.0, src); }
+                    Some(pi) => { let old = self.players[pi].fire; self.ignite_player(pi, 100); if !self.player_hurt(pi, 5.0, src) { self.set_player_fire(pi, old); } }
                     None => {
                         let old = self.ents.get(id).map_or(0, |o| o.fire);
                         if let Some(o) = self.ents.get_mut(id) { if !o.kind.fire_immune() && o.fire < 100 { o.fire = 100; o.dirty.flags = true; } }
