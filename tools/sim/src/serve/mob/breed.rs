@@ -41,7 +41,7 @@ pub fn is_food(k: Kind, id: &str) -> bool {
 pub fn speed_up_seconds(i: i32) -> i32 { ((i / 20) as f32 * 0.1f32) as i32 }
 /// LivingEntity.getAgeScale of a baby (Camel 0.45) applied to the type's dimensions (EntityDimensions.scale: width, height and eyes).
 pub fn scale_baby(m: &mut Mob) {
-    let f = if m.kind == Kind::Camel { 0.45 } else if m.kind == Kind::Turtle { 0.3 } else { 0.5 };
+    let f = if m.kind == Kind::Camel { 0.45 } else if m.kind == Kind::Turtle { 0.3 } else if m.kind == Kind::Armadillo { 0.6 } else { 0.5 };
     let (w, h, eye) = m.kind.dims();
     m.w = w * f; m.h = h * f; m.eye = eye * f;
 }
@@ -167,7 +167,7 @@ impl Server {
     pub(super) fn animal_mob_interact(&mut self, pi: usize, m: &mut Mob, slot: usize, held: &str) -> bool {
         if !is_food(m.kind, held) { return false; }
         let i = m.own.age;
-        if i == 0 && m.own.in_love <= 0 && super::amphib::can_fall_in_love(m) {
+        if i == 0 && m.own.in_love <= 0 && super::amphib::can_fall_in_love(m) && super::pet::can_fall_in_love(m) {
             self.amph_use_item(pi, m.kind, slot);
             let eid = self.players[pi].eid;
             self.set_in_love(m, Some(eid));

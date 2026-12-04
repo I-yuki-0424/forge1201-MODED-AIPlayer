@@ -302,7 +302,7 @@ impl Kind {
             // unit U8 (mob/amphib/, mob/shulker.rs)
             Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
             // unit U10 (mob/pet/: bee.rs, fly.rs)
-            Kind::Bee | Kind::Goat => true,
+            Kind::Bee | Kind::Goat | Kind::Armadillo => true,
             _ => false,
         }
     }
@@ -1209,7 +1209,7 @@ impl Server {
     pub fn set_swell_dir(&mut self, m: &mut Mob, d: i32) { if m.own.swell_dir != d { m.own.swell_dir = d; m.dirty.own = true; } }
     /// BodyRotationControl.clientTick.
     fn body_rotation(&mut self, m: &mut Mob) {
-        if phantom::body_rotation(m) { return; }
+        if phantom::body_rotation(m) || pet::body_frozen(m) { return; }
         let (d, e) = (m.pos[0] - m.old[0], m.pos[2] - m.old[2]);
         let max = pet::max_head_y_rot(m);
         if d * d + e * e > 2.5000003E-7f32 as f64 {
@@ -1763,7 +1763,7 @@ impl Server {
         if m.ill.is_some() { self.ill_hurt(m); }
         if let Some(r) = self.cave_hurt(m, f, src) { return r; }
         if water::mine(m.kind) { self.water_hurt_pre(m, &src); }
-        if pet::mine(m.kind) { self.pet_hurt_pre(m, &src); }
+        if pet::mine(m.kind) { self.pet_hurt_pre(m, &src); f = pet::hurt_amount(m, f); }
         if m.kind == Kind::Axolotl { self.axolotl_hurt_pre(m, f, &src); }
         if let Some(r) = self.neth_hurt(m, f, src) { return r; }
         if let Some(r) = self.shulker_hurt(m, f, src) { return r; }
@@ -1871,6 +1871,8 @@ impl Server {
         let ma = m.a.max_absorption.value() as f32;
         f = m.fx.absorb(f, ma);
         if f != 0.0 { let h = m.hp - f; m.set_hp(h); }
+        // Armadillo.actuallyHurt after LivingEntity's (pet/armadillo.rs)
+        if m.kind == Kind::Armadillo { self.armadillo_actually_hurt(m, src); }
     }
     /// LivingEntity.die: loot (when the last hit was a player's within 100 ticks: lastHurtByPlayerTime), equipment, experience; the death event.
     pub fn mob_die(&mut self, m: &mut Mob, src: Src) {

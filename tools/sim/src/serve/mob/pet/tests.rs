@@ -17,7 +17,7 @@ fn tame_now(s: &mut Server, id: i32) { let e = s.players[0].eid; let mut m = get
 #[test]
 fn u7fam_kinds_and_tags() {
     for k in [Kind::Wolf, Kind::Cat, Kind::Ocelot, Kind::Parrot, Kind::Rabbit, Kind::Fox, Kind::PolarBear, Kind::Mooshroom] { assert!(k.implemented() && super::mine(k) && k.family() == Fam::Pet, "{:?}", k); }
-    for k in [Kind::Panda, Kind::Allay, Kind::Sniffer, Kind::Armadillo, Kind::WanderingTrader, Kind::SnowGolem] { assert!(!k.implemented() || !super::mine(k), "{:?}", k); }
+    for k in [Kind::Panda, Kind::Allay, Kind::Sniffer, Kind::WanderingTrader, Kind::SnowGolem] { assert!(!k.implemented() || !super::mine(k), "{:?}", k); }
     assert!(super::tamable(Kind::Wolf) && super::tamable(Kind::Cat) && super::tamable(Kind::Parrot) && !super::tamable(Kind::Ocelot));
     assert!(super::is_food(Kind::Wolf, "rotten_flesh") && super::is_food(Kind::Wolf, "rabbit_stew") && !super::is_food(Kind::Wolf, "bone"));
     assert!(super::is_food(Kind::Cat, "cod") && !super::is_food(Kind::Cat, "cooked_cod") && super::is_food(Kind::Rabbit, "dandelion") && super::is_food(Kind::Fox, "glow_berries"));
