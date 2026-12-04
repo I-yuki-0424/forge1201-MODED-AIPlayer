@@ -24,6 +24,8 @@ pub mod brain;
 pub mod golem;
 pub mod villager;
 pub mod ride;
+pub mod breed;
+pub mod horse;
 #[cfg(test)]
 mod tests;
 
@@ -253,6 +255,8 @@ impl Kind {
     pub fn implemented(self) -> bool {
         match self {
             Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider | Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken | Kind::IronGolem | Kind::Villager => true,
+            // unit U2 (mob/horse/)
+            Kind::Horse | Kind::Donkey | Kind::Mule | Kind::SkeletonHorse | Kind::ZombieHorse | Kind::Llama | Kind::TraderLlama | Kind::Camel => true,
             _ => false,
         }
     }
@@ -440,6 +444,8 @@ pub struct Own {
     // IronGolem: DATA_FLAGS_ID bit 0 (isPlayerCreated), attackAnimationTick, offerFlowerTick; NeutralMob: remainingPersistentAngerTime and
     // persistentAngerTarget (the entity id stands for the UUID)
     pub player_created: bool, pub attack_anim: i32, pub offer_flower: i32, pub anger_time: i32, pub anger_target: Option<i32>,
+    // AgeableMob.forcedAge, Animal.loveCause (a player's entity id); Pig's ItemBasedSteering: DATA_SADDLE_ID, boosting, boostTime, DATA_BOOST_TIME (mob/breed.rs)
+    pub forced_age: i32, pub love_cause: Option<i32>, pub saddle: bool, pub boosting: bool, pub boost_time: i32, pub boost_total: i32,
 }
 
 #[derive(Clone, Debug)]
@@ -477,6 +483,8 @@ pub struct Mob {
     pub vil: Option<Box<villager::Vil>>,
     /// LivingEntity.activeEffects and the absorption amount (serve/effect.rs).
     pub fx: crate::serve::effect::Effects,
+    /// AbstractHorse's own state (mob/horse/): horses, donkeys, mules, skeleton and zombie horses, llamas, camels.
+    pub hb: Option<Box<horse::Hb>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -514,11 +522,13 @@ pub struct Ents {
     pub sensor_rng: JRandom,
     /// Vehicles and who rides what (ride/).
     pub ride: ride::Rides,
+    /// The llamas' spit in flight (mob/horse/llama.rs).
+    pub spits: Vec<horse::llama::Spit>,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), spits: vec![] }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -666,7 +676,7 @@ impl Mob {
     }
     pub fn path_who(&self, difficulty: usize) -> path::Who {
         path::Who { pos: self.pos, w: self.w, h: self.h, ground: self.ground, in_water: self.in_water, step: self.a.step.value() as f32, max_fall: self.max_fall(difficulty),
-            malus: self.malus, pass_doors: true, open_doors: self.own.break_doors || self.kind == Kind::Villager, float: self.nav_float() || self.kind == Kind::Villager, over_fences: false }
+            malus: self.malus, pass_doors: true, open_doors: self.own.break_doors || self.kind == Kind::Villager, float: self.nav_float() || self.kind == Kind::Villager || self.kind == Kind::Camel, over_fences: self.kind == Kind::Camel }
     }
     pub fn nav_float(&self) -> bool { self.goals.list.iter().any(|g| matches!(g.g, goals::G::Float)) }
     /// Mob.isWithinMeleeAttackRange: the attack box (the box inflated by sqrt(2.04) - 0.6 sideways) meets the target's hitbox.
@@ -791,7 +801,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(),
+            fx: Default::default(), hb: None,
         };
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
@@ -845,6 +855,8 @@ impl Server {
                 self.ageable_spawn(m, group);
             }
             Kind::Cow | Kind::Pig | Kind::Chicken => self.ageable_spawn(m, group),
+            // AbstractHorse and its kinds (mob/horse/)
+            k if k.family() == Fam::Horse => self.horse_finalize(m, reason, group),
             // Villager.finalizeSpawn, then AbstractVillager's group data (AgeableMobGroupData(false): no baby roll), then AgeableMob's
             Kind::Villager => {
                 self.villager_finalize(m, reason);
@@ -911,6 +923,8 @@ impl Server {
         if b && m.kind == Kind::Zombie { m.a.speed.set("baby", Op::MulBase, 0.5); }
         let (w, h, eye) = m.kind.dims();
         if b && m.kind == Kind::Zombie { m.w = w * 0.5; m.h = h * 0.5; m.eye = 0.93; } else if b && m.kind == Kind::Villager { m.w = w * 0.5; m.h = h * 0.5; m.eye = eye * 0.5; } else { m.w = w; m.h = h; m.eye = eye; }
+        // LivingEntity.getDimensions: an animal baby's dimensions scaled by getAgeScale (mob/breed.rs)
+        if b && m.kind.animal() { breed::scale_baby(m); }
     }
     /// Zombie.handleAttributes.
     fn zombie_attributes(&mut self, m: &mut Mob, special: f32) {
@@ -988,6 +1002,8 @@ impl Server {
                 Ent::Vehicle(id) => self.vehicle_tick_root(id),
             }
         }
+        // LlamaSpit.tick (mob/horse/llama.rs)
+        if !self.ents.spits.is_empty() { self.tick_spits(); }
         self.sweep_ents();
     }
     fn chunk_loaded(&self, p: [f64; 3]) -> bool { self.s.blk(p[0].floor() as i32, 0, p[2].floor() as i32).is_some() }
@@ -1050,12 +1066,15 @@ impl Server {
         let (d, e) = (m.pos[0] - m.old[0], m.pos[2] - m.old[2]);
         let _f = (d * d + e * e) as f32;
         // tickHeadTurn: Mob's is BodyRotationControl.clientTick
-        self.body_rotation(m);
+        // Camel.CamelBodyRotationControl: none while it refuses to move
+        if !(m.kind == Kind::Camel && horse::camel::refuse_to_move(m)) { self.body_rotation(m); }
         m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
         // Mob.tick: updateControlFlags every 5 ticks (nobody rides: every flag stays on); Spider.tick: climbing while blocked sideways
         if m.kind == Kind::Spider && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
         // Villager.tick after super.tick
         if m.kind == Kind::Villager { self.villager_tick_end(m); }
+        // AbstractHorse.tick and Camel.tick after super.tick (mob/horse/)
+        if m.hb.is_some() { self.horse_tick_end(m); }
         self.refile(m);
     }
     /// Creeper.setSwellDir (DATA_SWELL_DIR).
@@ -1137,7 +1156,7 @@ impl Server {
         }
     }
     /// Mob.getAmbientSoundInterval (Animal and AbstractGolem 120).
-    fn ambient_interval(&self, m: &Mob) -> i32 { if m.kind.animal() || m.kind == Kind::IronGolem { 120 } else { 80 } }
+    fn ambient_interval(&self, m: &Mob) -> i32 { if m.hb.is_some() { return horse::ambient_interval(m.kind); } if m.kind.animal() || m.kind == Kind::IronGolem { 120 } else { 80 } }
     fn extinguish(&mut self, m: &mut Mob) { if m.fire > 0 { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } m.fire = 0; m.dirty.flags = true; }
     /// Entity.lavaHurt.
     fn lava_hurt(&mut self, m: &mut Mob) {
@@ -1189,6 +1208,8 @@ impl Server {
 
     /// LivingEntity.aiStep (with Monster.aiStep's swing and no-action updates, Zombie and AbstractSkeleton's sun burning, Mob.aiStep).
     fn ai_step(&mut self, m: &mut Mob) {
+        // AbstractHorse.aiStep's tail draw comes before super.aiStep
+        if m.hb.is_some() { self.horse_ai_step_pre(m); }
         if m.kind.monster() {
             // Monster.aiStep: updateSwingTime, updateNoActionTime
             if m.swinging { m.swing_time += 1; if m.swing_time >= 6 { m.swing_time = 0; m.swinging = false; } } else { m.swing_time = 0; }
@@ -1202,7 +1223,7 @@ impl Server {
         }
         if m.no_jump_delay > 0 { m.no_jump_delay -= 1; }
         for k in 0..3 { if m.vel[k].abs() < 0.003 { m.vel[k] = 0.0; } }
-        if m.hp <= 0.0 { m.jumping = false; m.xxa = 0.0; m.zza = 0.0; }
+        if m.hp <= 0.0 || horse::immobile(m) { m.jumping = false; m.xxa = 0.0; m.zza = 0.0; }
         else { self.server_ai_step(m); }
         if m.jumping {
             let g = if m.in_lava() { m.fh_lava } else { m.fh_water };
@@ -1216,10 +1237,12 @@ impl Server {
         } else { m.no_jump_delay = 0; }
         m.xxa *= 0.98; m.zza *= 0.98;
         let input = [m.xxa as f64, m.yya as f64, m.zza as f64];
-        self.travel(m, input);
+        // LivingEntity.aiStep: travelRidden when a player controls it (mob/breed.rs)
+        if !self.travel_ridden(m, input) { if !horse::refuse_travel(m) { self.travel(m, input); } else { m.vel = [0.0, m.vel[1], 0.0]; self.travel(m, [0.0, input[1], 0.0]); } }
         self.push_entities(m);
         // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
         if m.kind.animal() { self.animal_step(m); }
+        if m.hb.is_some() { self.horse_ai_step_post(m); }
         if m.kind == Kind::Chicken { self.chicken_step(m); }
         if m.kind == Kind::IronGolem { self.golem_ai_step(m); }
         // Mob.aiStep's pickup (the villager picks up what it wants), then AgeableMob.aiStep's age
@@ -1290,8 +1313,10 @@ impl Server {
         self.nav_tick(m);
         // customServerAiStep: the brain mobs' Brain.tick (brain/mod.rs)
         if m.brain.is_some() { brain::custom_server_ai_step(self, m); }
+        // CamelMoveControl stands up to walk; CamelLookControl does nothing while a rider controls it (mob/horse/camel.rs)
+        if m.kind == Kind::Camel { self.camel_move_control_pre(m); }
         goals::move_control(self, m);
-        goals::look_control(self, m);
+        if !(m.kind == Kind::Camel && self.controller_of(m).is_some()) { goals::look_control(self, m); }
         m.jumping = m.jump_ctl; m.jump_ctl = false;
     }
 
@@ -1484,6 +1509,7 @@ impl Server {
     /// LivingEntity.causeFallDamage (Creeper adds to its swell).
     fn cause_fall_damage(&mut self, m: &mut Mob, f: f32, g: f32) {
         if m.kind.fall_immune() { return; }
+        if m.hb.is_some() { return self.horse_fall_damage(m, f, g); }
         let h = m.a.safe_fall.value() as f32;
         let i = (((f - h) * g) as f64 * m.a.fall_mult.value()).ceil() as i32;
         if i > 0 { self.mob_hurt(m, i as f32, Src::env("fall")); }
@@ -1596,6 +1622,8 @@ impl Server {
             let t = m.target.or(src.attacker);
             if t.is_some() && (m.rng.next_float() as f64) < m.a.reinforce.value() && self.rule("doMobSpawning") { self.zombie_reinforcements(m, t); }
         }
+        // AbstractHorse.hurt: 1 in 3 it rears
+        if m.hb.is_some() { self.horse_hurt(m); }
         true
     }
     /// Zombie.hurt's reinforcement search: 50 tries at 7..40 blocks along each axis.
@@ -1632,6 +1660,8 @@ impl Server {
     }
     /// LivingEntity.actuallyHurt: armour (CombatRules.getDamageAfterAbsorb; the armour items take damage), then the health.
     fn actually_hurt(&mut self, m: &mut Mob, src: &Src, mut f: f32) {
+        // Animal.actuallyHurt (resetLove), Camel's standUpInstantly (mob/breed.rs)
+        if m.kind.animal() { self.animal_actually_hurt(m); }
         if !src.bypasses_armor() {
             for s in 2..6 { if let Some(it) = m.equip[s].as_mut() { if armor_of(&it.id).0 > 0.0 { it.c.damage += (f / 4.0).max(1.0) as u32; } } }
             let armor = m.armor_value() as f32;
@@ -1652,6 +1682,8 @@ impl Server {
         m.dead = true;
         // dropAllDeathLoot: the table, then Mob.dropCustomDeathLoot (the equipment), when loot is on (Monster: always; Animal: not a baby)
         if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); }
+        // LivingEntity.dropEquipment: Pig's saddle, AbstractHorse's inventory and chest (mob/breed.rs)
+        self.fam_drop_equipment(m);
         self.ents.ev.push(track::Ev::Status(m.id, 3));
     }
     /// Mob.dropCustomDeathLoot: each equipment slot with its drop chance (0.085 by default, Looting's equipment_drops: loot.rs).

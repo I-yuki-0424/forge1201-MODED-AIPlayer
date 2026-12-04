@@ -383,7 +383,7 @@ impl Server {
                     "interact" => self.interact_entity(p, i("target"), q.get("hand").i() as usize),
                     "swing" => {}
                     // ServerboundPlayerCommandPacket: 0 press shift, 1 release, 3 start sprinting, 4 stop
-                    "action" => match i("a") { 0 => { self.players[p].sneak = true; self.sneak_meta(p); } 1 => { self.players[p].sneak = false; self.sneak_meta(p); } 3 => self.players[p].sprint = true, 4 => self.players[p].sprint = false, _ => {} },
+                    "action" => match i("a") { 0 => { self.players[p].sneak = true; self.sneak_meta(p); } 1 => { self.players[p].sneak = false; self.sneak_meta(p); } 3 => self.players[p].sprint = true, 4 => self.players[p].sprint = false, a => self.ride_command(p, a, i("data")) },
                     "dig" => self.dig_action(p, q),
                     "use_on" => self.use_on(p, q),
                     // ServerboundUseItemPacket carries the look (handleUseItem: absRotateTo when it differs)

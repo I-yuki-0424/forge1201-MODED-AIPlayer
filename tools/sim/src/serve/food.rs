@@ -123,6 +123,8 @@ impl Server {
         if left > 1 { self.players[pi].using = Some((slot, left - 1)); return; }
         self.players[pi].using = None;
         let eid = self.players[pi].eid;
+        // MilkBucketItem.finishUsingItem (mob/breed.rs)
+        if it.id == "milk_bucket" { return self.milk_done(pi, slot, it); }
         self.send(pi, "entity_status", J::o(vec![("entityId", J::n(eid)), ("entityStatus", J::n(9))]));
         let (n, sat) = self.d.foods.get(it.id.as_str()).copied().unwrap_or((0.0, 0.0));
         let p = &mut self.players[pi];

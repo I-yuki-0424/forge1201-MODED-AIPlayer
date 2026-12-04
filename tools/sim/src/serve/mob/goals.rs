@@ -49,7 +49,10 @@ pub enum G {
     Leap { target: Option<i32>, yd: f32 },
     Panic { speed: f64, pos: [f64; 3] },
     Tempt { speed: f64, items: &'static [&'static str], player: Option<i32>, calm: i32, p: [f64; 3], rot: [f64; 2] },
-    Breed, FollowParent { speed: f64, parent: Option<i32>, recalc: i32 },
+    /// BreedGoal (mob/breed.rs): speed, the partner, loveTime.
+    Breed { speed: f64, partner: Option<i32>, love: i32 }, FollowParent { speed: f64, parent: Option<i32>, recalc: i32 },
+    /// The goals of unit U2's kinds (mob/horse/): flags, every-tick and the calls are theirs.
+    Horse(super::horse::HG),
     EatBlock { tick: i32 },
     /// MoveTowardsTargetGoal (speed, within, its own target, the wanted position).
     MoveTowards { speed: f64, within: f32, target: Option<i32>, want: [f64; 3] },
@@ -73,15 +76,15 @@ impl Sel {
 }
 fn flags_of(g: &G) -> u8 {
     match g {
-        G::Float => JUMP, G::Melee { .. } | G::Bow { .. } | G::Tempt { .. } => MOVE | LOOK, G::LookAt { .. } => LOOK, G::RandomLook { .. } => MOVE | LOOK,
-        G::Stroll { .. } | G::Swell { .. } | G::FleeSun { .. } | G::Panic { .. } | G::Village | G::Breed | G::FollowParent { .. } | G::MoveTowards { .. } | G::MoveBack { .. } | G::VillageStroll { .. } => MOVE,
+        G::Float => JUMP, G::Melee { .. } | G::Bow { .. } | G::Tempt { .. } | G::Breed { .. } => MOVE | LOOK, G::Horse(h) => h.flags(), G::LookAt { .. } => LOOK, G::RandomLook { .. } => MOVE | LOOK,
+        G::Stroll { .. } | G::Swell { .. } | G::FleeSun { .. } | G::Panic { .. } | G::Village | G::FollowParent { .. } | G::MoveTowards { .. } | G::MoveBack { .. } | G::VillageStroll { .. } => MOVE,
         G::OfferFlower { .. } => MOVE | LOOK, G::DefendVillage { .. } => TARGET,
         G::TurtleEgg { .. } => MOVE | JUMP, G::EatBlock { .. } => MOVE | LOOK | JUMP, G::Leap { .. } => JUMP | MOVE,
         G::HurtBy { .. } | G::Nearest { .. } => TARGET, G::RestrictSun | G::None | G::ResetAnger { .. } => 0,
     }
 }
 /// Goal.requiresUpdateEveryTick.
-fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) }
+fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::Horse(h) if h.every_tick()) }
 /// Goal.reducedTickDelay.
 pub fn reduced(i: i32) -> i32 { (i + 1).div_euclid(2) }
 
@@ -131,9 +134,9 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
             g.add(1, G::Float); g.add(3, G::Leap { target: None, yd: 0.4 }); g.add(4, melee(1.0, true, false, true, false)); g.add(5, stroll(0.8)); g.add(6, look(8.0)); g.add(6, rl());
             t.add(1, hurt(false)); t.add(2, near(Want::Player, true, fol, true)); t.add(3, near(Want::Golem, true, fol, true));
         }
-        Kind::Cow => { g.add(0, G::Float); g.add(1, G::Panic { speed: 2.0, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.25, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.25, parent: None, recalc: 0 }); g.add(5, stroll(1.0)); g.add(6, look(6.0)); g.add(7, rl()); }
-        Kind::Pig => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(3, G::Breed); g.add(4, tempt(1.2, STICK)); g.add(4, tempt(1.2, PIG_FOOD)); g.add(5, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
-        Kind::Chicken => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.4, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.0, CHICKEN_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, stroll(1.0)); g.add(6, look(6.0)); g.add(7, rl()); m.malus[Pt::Water as usize] = Some(0.0); }
+        Kind::Cow => { g.add(0, G::Float); g.add(1, G::Panic { speed: 2.0, pos: [0.0; 3] }); g.add(2, G::Breed { speed: 1.0, partner: None, love: 0 }); g.add(3, tempt(1.25, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.25, parent: None, recalc: 0 }); g.add(5, stroll(1.0)); g.add(6, look(6.0)); g.add(7, rl()); }
+        Kind::Pig => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(3, G::Breed { speed: 1.0, partner: None, love: 0 }); g.add(4, tempt(1.2, STICK)); g.add(4, tempt(1.2, PIG_FOOD)); g.add(5, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
+        Kind::Chicken => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.4, pos: [0.0; 3] }); g.add(2, G::Breed { speed: 1.0, partner: None, love: 0 }); g.add(3, tempt(1.0, CHICKEN_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, stroll(1.0)); g.add(6, look(6.0)); g.add(7, rl()); m.malus[Pt::Water as usize] = Some(0.0); }
         // IronGolem.registerGoals
         Kind::IronGolem => {
             g.add(1, melee(1.0, true, false, false, false));
@@ -151,7 +154,9 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         }
         // Villager: no goals (registerGoals is empty); the brain is made here (LivingEntity's constructor -> Villager.makeBrain)
         Kind::Villager => srv.villager_init(m),
-        Kind::Sheep => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.1, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, G::EatBlock { tick: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
+        Kind::Sheep => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(2, G::Breed { speed: 1.0, partner: None, love: 0 }); g.add(3, tempt(1.1, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, G::EatBlock { tick: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
+        // AbstractHorse.registerGoals and its kinds', Camel's brain (mob/horse/)
+        k if k.family() == super::Fam::Horse => super::horse::register(srv, m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -330,7 +335,8 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             *player = tempt_player(srv, m, items);
             player.is_some()
         }
-        G::Breed => false,
+        G::Breed { partner, .. } => super::breed::breed_can_use(srv, m, partner),
+        G::Horse(h) => h.can_use(srv, m),
         G::FollowParent { parent, .. } => {
             if m.own.age >= 0 { return false; }
             let b = m.bb();
@@ -397,6 +403,8 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             !(dist2(m.pos, l.pos) > (*dist * *dist) as f64) && *time > 0
         }
         G::RandomLook { time, .. } => *time >= 0,
+        G::Breed { partner, love, .. } => super::breed::breed_continue(srv, m, *partner, *love),
+        G::Horse(h) => h.can_continue(srv, m),
         G::Stroll { .. } | G::FleeSun { .. } | G::Panic { .. } | G::MoveBack { .. } | G::VillageStroll { .. } => !m.nav.is_done(),
         G::OfferFlower { tick, .. } => *tick > 0,
         G::DefendVillage { t, potential, gone } => { note_gone(srv, *potential, gone); target_continue(srv, m, t) }
@@ -456,6 +464,7 @@ pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         }
         G::Tempt { player, p, .. } => { if let Some(l) = player.and_then(|q| srv.liv(q)) { *p = l.pos; } }
         G::FollowParent { recalc, .. } => *recalc = 0,
+        G::Horse(h) => h.start(srv, m),
         G::EatBlock { tick } => { *tick = reduced(40); srv.ents.ev.push(super::track::Ev::Status(m.id, 10)); m.nav.stop(); }
         G::MoveTowards { speed, want, .. } => { let (w, sp) = (*want, *speed); srv.move_to_pos(m, w, sp); }
         G::ResetAnger { ts } => { *ts = m.hurt_by_ts; m.forget_and_refresh_anger(); }
@@ -480,6 +489,8 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Tempt { player, calm, .. } => { *player = None; m.nav.stop(); *calm = reduced(100); }
         G::EatBlock { tick } => *tick = 0,
         G::MoveTowards { target, .. } => *target = None,
+        G::Breed { partner, love, .. } => { *partner = None; *love = 0; }
+        G::Horse(h) => h.stop(srv, m),
         _ => {}
     }
 }
@@ -492,6 +503,8 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
             *tick -= 1;
         }
         G::Float => { if m.rng.next_float() < 0.8 { m.jump_ctl = true; } }
+        G::Breed { speed, partner, love } => super::breed::breed_tick(srv, m, *speed, partner, love),
+        G::Horse(h) => h.tick(srv, m),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
             set_look_at_entity(m, &t, 30.0, 30.0);
@@ -592,7 +605,7 @@ fn note_gone(srv: &Server, potential: Option<i32>, gone: &mut bool) {
     if potential.map_or(false, |p| !srv.liv(p).map_or(false, |l| l.alive)) { *gone = true; }
 }
 /// Sheep.ate: the wool grows back; a lamb grows (ageUp 60).
-fn sheep_ate(_srv: &mut Server, m: &mut Mob) { if m.own.sheared { m.own.sheared = false; m.dirty.own = true; } if m.baby { m.own.age += 60 * 20; if m.own.age >= 0 { m.own.age = 0; m.baby = false; m.dirty.own = true; } } }
+fn sheep_ate(srv: &mut Server, m: &mut Mob) { if m.own.sheared { m.own.sheared = false; m.dirty.own = true; } if m.baby { srv.age_up(m, 60, false); } }
 /// Mob.setAggressive (DATA_MOB_FLAGS_ID bit 2).
 fn set_aggressive(m: &mut Mob, b: bool) { if m.aggressive != b { m.aggressive = b; m.dirty.mob_flags = true; } }
 /// LivingEntity.swing(MAIN_HAND): the animation to everyone around.

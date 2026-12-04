@@ -234,6 +234,8 @@ impl Server {
         let first = *self.ents.ride.passengers.get(&v)?.first()?;
         let living = self.pidx_of(first).is_some() || self.ents.get(first).is_some();
         if let Some(x) = self.vehicle(v) { return (x.kind.boat() && living).then_some(first); }
+        // Pig and AbstractHorse: a player in the saddle (mob/breed.rs)
+        if let Some(p) = self.fam_controller(v, first) { return Some(p); }
         if self.ents.get(v).is_some() { return self.ents.get(first).is_some().then_some(first); }
         None
     }
@@ -244,6 +246,8 @@ impl Server {
             if x.kind.boat() { let (k, eye) = (x.kind, [x.pos[0], x.pos[1] + 0.5625, x.pos[2]]); return n < k.max_passengers() && !self.vehicle_eye_in_water(eye); }
             return n == 0;
         }
+        // Camel.canAddPassenger (mob/horse/)
+        if let Some(b) = self.fam_can_add_passenger(v, n) { return b; }
         n == 0
     }
     /// Entity.isEyeInFluid(WATER) of an entity whose eyes are at `eye` (updateFluidOnEyes: the water's surface above the eye, less 0.11111111).
@@ -319,6 +323,8 @@ impl Server {
             if self.ents.get(rider).map_or(false, |m| m.kind == Kind::Villager) { return [0.0; 3]; }
             return y_rot([0.0, 0.1875f32 as f64, 0.0], -x.yaw * super::DEG);
         }
+        // the passengerAttachments of unit U2's kinds and Pig, Cow, Sheep (mob/horse/)
+        if let Some(p) = self.fam_passenger_point(v, rider, ix) { return p; }
         if let Some(m) = self.ents.get(v) {
             let s = if m.baby { 0.5 } else { 1.0 };
             let p = match m.kind { Kind::Chicken => [0.0, 0.7, -0.1], Kind::Spider => [0.0, 0.765f32 as f64, 0.0], Kind::Zombie => [0.0, 2.0125f32 as f64, 0.0], k => [0.0, k.dims().1 as f64, 0.0] };
@@ -380,6 +386,8 @@ impl Server {
         let vb = self.ent_box(v)?;
         let vp = self.ent_pos(v)?;
         let fallback = [vp[0], vb[4], vp[2]];
+        // Pig's and AbstractHorse's getDismountLocationForPassenger (mob/breed.rs, mob/horse/)
+        if self.ents.get(v).is_some() { if let Some(p) = self.fam_dismount(v, rider) { return Some(p); } }
         let Some(x) = self.vehicle(v).cloned() else { return Some(fallback) };
         let rw = self.ent_dims(rider).map_or(0.6, |d| d.0);
         let poses = self.dismount_poses(rider);
@@ -595,6 +603,8 @@ impl Server {
         let root = self.root_vehicle(eid);
         let Some(&(last, first, lastg)) = self.ents.ride.vgood.get(&eid) else { return };
         if root == eid || self.controlling_passenger(root) != Some(eid) || root != last { return; }
+        // a living vehicle (pig, horse, camel: mob/horse/)
+        if self.ents.get(root).is_some() { return self.move_mob_vehicle(pi, root, [g, h, i], [yr, xr], first, lastg); }
         let Some(mut v) = self.vehicle(root).cloned() else { return };
         let (d, e, f) = (v.pos[0], v.pos[1], v.pos[2]);
         let (g, h, i) = (g.clamp(-3.0e7, 3.0e7), h.clamp(-2.0e7, 2.0e7), i.clamp(-3.0e7, 3.0e7));

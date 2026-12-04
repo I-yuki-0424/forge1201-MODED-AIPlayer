@@ -60,7 +60,10 @@ impl Server {
                 Kind::Creeper => { if !all || m.own.swell_dir != -1 { out.push(e(16, "int", J::n(m.own.swell_dir as f64))); } if m.own.powered { out.push(e(17, "boolean", J::Bool(true))); } if m.own.ignited { out.push(e(18, "boolean", J::Bool(true))); } }
                 Kind::Spider => { if !all || m.own.climbing { out.push(e(16, "byte", J::n(m.own.climbing as i64 as f64))); } }
                 Kind::Sheep => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } let w = m.own.color as i64 | if m.own.sheared { 16 } else { 0 }; if !all || w != 0 { out.push(e(17, "byte", J::n(w as f64))); } }
-                Kind::Cow | Kind::Pig | Kind::Chicken => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } }
+                Kind::Cow | Kind::Chicken => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } }
+                // Pig.DATA_SADDLE_ID 17, DATA_BOOST_TIME 18; AbstractHorse and its kinds (mob/horse/)
+                Kind::Pig => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } if !all || m.own.saddle { out.push(e(17, "boolean", J::Bool(m.own.saddle))); } if !all || m.own.boost_total != 0 { out.push(e(18, "int", J::n(m.own.boost_total as f64))); } }
+                k if k.family() == super::Fam::Horse => out.extend(super::horse::meta(m, all)),
                 Kind::Skeleton => {}
                 // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
                 Kind::IronGolem => { if !all || m.own.player_created { out.push(e(16, "byte", J::n(m.own.player_created as i64 as f64))); } }
