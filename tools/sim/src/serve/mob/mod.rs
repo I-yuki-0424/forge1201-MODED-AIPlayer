@@ -302,7 +302,7 @@ impl Kind {
             // unit U8 (mob/amphib/, mob/shulker.rs)
             Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
             // unit U10 (mob/pet/: bee.rs, fly.rs)
-            Kind::Bee | Kind::Goat | Kind::Armadillo => true,
+            Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda => true,
             _ => false,
         }
     }
@@ -1405,7 +1405,7 @@ impl Server {
     /// Mob.jumpInLiquid: floating mobs +0.04, others +0.3.
     fn jump_in_liquid(&mut self, m: &mut Mob) { m.vel[1] += if m.kind == Kind::Bee { 0.01 } else if m.nav_float() { 0.04f32 as f64 } else { 0.3 }; }
     /// LivingEntity.jumpFromGround: the jump power (JUMP_STRENGTH x the block jump factor).
-    fn jump_from_ground(&mut self, m: &mut Mob) {
+    pub(crate) fn jump_from_ground(&mut self, m: &mut Mob) {
         if m.kind == Kind::Rabbit { return self.rabbit_jump(m); }
         let f = m.a.jump.value() as f32 * self.jump_factor(m) + m.fx.jump_boost();
         if f <= 1.0E-5 { return; }

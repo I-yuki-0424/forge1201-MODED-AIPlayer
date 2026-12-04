@@ -828,7 +828,7 @@ pub(super) fn move_up_out_of_solid(srv: &Server, m: &Mob, mut p: [i32; 3]) -> Op
 pub fn set_look_at(m: &mut Mob, w: [f64; 3], y: f32, x: f32) { m.look = Look { y_max: y, x_max: x, cooldown: 2, wanted: w }; }
 fn set_look_at_entity(m: &mut Mob, t: &Liv, y: f32, x: f32) { set_look_at(m, [t.pos[0], t.eye_y(), t.pos[2]], y, x); }
 /// Mob.lookAt(entity, yMax, xMax): the body's yaw and pitch turn directly.
-fn mob_look_at(m: &mut Mob, t: &Liv, f: f32, g: f32) {
+pub(crate) fn mob_look_at(m: &mut Mob, t: &Liv, f: f32, g: f32) {
     let d = t.pos[0] - m.pos[0]; let e = t.pos[2] - m.pos[2];
     let h = t.eye_y() - m.eye_y();
     let i = (d * d + e * e).sqrt();
@@ -1092,6 +1092,8 @@ impl Server {
         if m.kind == Kind::IronGolem { return self.golem_hurt_target(m, t); }
         if m.kind == Kind::Rabbit { return self.rabbit_hurt_target(m, t); }
         if m.kind == Kind::Bee { return self.bee_hurt_target(m, t); }
+        // Panda.doHurtTarget (pet/panda.rs)
+        super::pet::panda::did_bite(m);
         if let Some(r) = self.neth_hurt_target(m, t) { return r; }
         // Ravager.doHurtTarget: attackTick, event 4 (mob/illager/)
         if m.kind == Kind::Ravager { self.ill_hurt_target(m); }

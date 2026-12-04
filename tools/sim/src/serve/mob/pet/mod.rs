@@ -10,8 +10,8 @@
 //!     block below in the type's tag and isBrightEnoughToSpawn) and their SpawnGroupData.
 //!   PolarBear and MushroomCow (bear.rs).
 //! Unit U10 adds Bee and its hives (bee.rs), FlyingPathNavigation for the flying kinds (fly.rs), Goat and GoatAi (goat.rs).
-//! and Armadillo with ArmadilloAi (armadillo.rs).
-//! Not here (unit U10, open): Panda, Sniffer, Allay (declared, not implemented).
+//! Armadillo with ArmadilloAi (armadillo.rs) and Panda (panda.rs).
+//! Not here (unit U10, open): Sniffer, Allay (declared, not implemented).
 pub mod armadillo;
 pub mod bear;
 pub mod bee;
@@ -19,6 +19,7 @@ pub mod fly;
 pub mod cat;
 pub mod fox;
 pub mod goat;
+pub mod panda;
 pub mod parrot;
 pub mod rabbit;
 pub mod wolf;
@@ -30,6 +31,8 @@ mod u10_tests;
 mod goat_tests;
 #[cfg(test)]
 mod armadillo_tests;
+#[cfg(test)]
+mod panda_tests;
 
 use super::super::items::Slot;
 use super::blocks::Pt;
@@ -62,6 +65,8 @@ pub struct Pet {
     pub goat: goat::GoatSt,
     /// Armadillo's own state (armadillo.rs, unit U10).
     pub arm: armadillo::ArmSt,
+    /// Panda's own state (panda.rs, unit U10).
+    pub panda: panda::PandaSt,
 }
 
 /// The players' combat memory the owner goals read (LivingEntity.lastHurtByMob, lastHurtByMobTimestamp, lastHurtMob, lastHurtMobTimestamp).
@@ -113,6 +118,8 @@ pub enum GP {
     BearMelee(Box<G>), BearHurtBy(Box<G>), BearPlayers { t: Tgt, target: Option<i32> },
     /// The bee's goals (bee.rs, unit U10).
     Bee(bee::GB),
+    /// The panda's goals (panda.rs, unit U10).
+    Panda(panda::GPa),
 }
 /// MoveToBlockGoal's state: speedModifier, nextStartTick, tryTicks, maxStayTicks, blockPos, reachedTarget, searchRange, verticalSearchRange.
 #[derive(Clone, Copy, Debug, Default)]
@@ -128,14 +135,15 @@ impl GP {
             GP::OnBlock { .. } => MOVE | JUMP, GP::RaidGarden { .. } => MOVE | JUMP,
             GP::Fox(f) => f.flags(),
             GP::Bee(b) => b.flags(),
+            GP::Panda(x) => x.flags(),
             GP::BearMelee(_) => MOVE | LOOK, GP::BearHurtBy(_) | GP::BearPlayers { .. } => TARGET,
         }
     }
-    pub fn every_tick(&self) -> bool { matches!(self, GP::OcelotAttack { .. } | GP::OnBlock { .. } | GP::RaidGarden { .. }) || matches!(self, GP::Fox(f) if f.every_tick()) || matches!(self, GP::Bee(b) if b.every_tick()) || matches!(self, GP::Tempt { .. } | GP::BearMelee(_)) }
+    pub fn every_tick(&self) -> bool { matches!(self, GP::OcelotAttack { .. } | GP::OnBlock { .. } | GP::RaidGarden { .. }) || matches!(self, GP::Fox(f) if f.every_tick()) || matches!(self, GP::Bee(b) if b.every_tick()) || matches!(self, GP::Panda(x) if x.every_tick()) || matches!(self, GP::Tempt { .. } | GP::BearMelee(_)) }
 }
 
 /// The kinds this unit runs.
-pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom | Kind::Bee | Kind::Goat | Kind::Armadillo) }
+pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom | Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda) }
 /// The type's class extends TamableAnimal.
 pub fn tamable(k: Kind) -> bool { matches!(k, Kind::Wolf | Kind::Cat | Kind::Parrot) }
 /// ItemTags.*_FOOD of the family (Animal.isFood); Parrot's isFood is false.
@@ -149,6 +157,7 @@ pub fn is_food(k: Kind, id: &str) -> bool {
         Kind::Bee => bee::BEE_FOOD.contains(&id),
         Kind::Goat => id == "wheat",
         Kind::Armadillo => id == "spider_eye",
+        Kind::Panda => id == "bamboo",
         _ => false,
     }
 }
@@ -258,6 +267,7 @@ impl Server {
             }
             Kind::Fox => { self.fox_finalize(m, reason, group); return; }
             Kind::Goat => self.goat_finalize(m),
+            Kind::Panda => self.panda_finalize(m, group),
             Kind::Parrot => {
                 // Util.getRandom(Variant.values(), level random), AgeableMobGroupData(false)
                 let v = self.s.rt.random.next_int_b(5);
@@ -283,7 +293,7 @@ impl Server {
     pub fn pet_finalize_post(&mut self, m: &mut Mob) { if m.kind == Kind::Cat { self.cat_finalize_post(m); } }
     /// Mob.tick's end for the family (Wolf.tick's wetness and shake, Cat.tick, Fox.tick).
     pub fn pet_tick_post(&mut self, m: &mut Mob) {
-        match m.kind { Kind::Wolf => self.wolf_tick(m), Kind::Fox => self.fox_tick(m), Kind::PolarBear => self.bear_tick(m), Kind::Bee => self.bee_tick(m), Kind::Armadillo => self.armadillo_tick(m), _ => {} }
+        match m.kind { Kind::Wolf => self.wolf_tick(m), Kind::Fox => self.fox_tick(m), Kind::PolarBear => self.bear_tick(m), Kind::Bee => self.bee_tick(m), Kind::Armadillo => self.armadillo_tick(m), Kind::Panda => self.panda_tick(m), _ => {} }
     }
     /// The family's aiStep before LivingEntity.aiStep (Parrot: the jukebox and the imitation draw).
     pub fn pet_ai_step_pre(&mut self, m: &mut Mob) { if m.kind == Kind::Parrot { self.parrot_ai_step_pre(m); } if m.kind == Kind::Fox { self.fox_ai_step_pre(m); } if m.kind == Kind::Goat { self.goat_ai_step_pre(m); } }
@@ -295,6 +305,7 @@ impl Server {
             Kind::Rabbit => rabbit::ai_step(m),
             Kind::Fox => self.fox_ai_step_post(m),
             Kind::Bee => self.bee_ai_step(m),
+            Kind::Panda => self.panda_pickup(m),
             _ => {}
         }
     }
@@ -309,6 +320,7 @@ impl Server {
         if m.kind == Kind::Fox { fox::hurt_pre(m); }
         // Bee.hurt: beePollinateGoal.stopPollinating
         if m.kind == Kind::Bee { st(m).bee.pollinating = false; }
+        if m.kind == Kind::Panda { panda::hurt_pre(m); }
     }
     /// LivingEntity.actuallyHurt's replacement: Wolf.actuallyHurt with armour absorbing the damage (true: the health is untouched).
     pub fn pet_actually_hurt(&mut self, m: &mut Mob, src: &Src, f: f32) -> bool { m.kind == Kind::Wolf && self.wolf_armor_absorb(m, src, f) }
@@ -335,6 +347,7 @@ impl Server {
                 Kind::Mooshroom => self.mooshroom_interact(pi, &mut m, slot, &held),
                 Kind::Goat => self.goat_interact(pi, &mut m, slot, &held),
                 Kind::Armadillo => self.armadillo_interact(pi, &mut m, slot, &held),
+                Kind::Panda => self.panda_interact(pi, &mut m, slot, &held),
                 _ => self.animal_mob_interact(pi, &mut m, slot, &held),
             }
         };
@@ -372,6 +385,7 @@ impl Server {
             Kind::Ocelot | Kind::PolarBear | Kind::Bee | Kind::Armadillo => {}
             Kind::Mooshroom => { let v = self.mooshroom_offspring(m, o); st(&mut c).variant = v; }
             Kind::Goat => self.goat_offspring(m, o, &mut c),
+            Kind::Panda => self.panda_offspring(m, o, &mut c),
             _ => return None,
         }
         Some(c)
@@ -407,6 +421,7 @@ impl Server {
             Kind::Bee => bee::meta(m, all, &mut out),
             Kind::Goat => goat::meta(m, all, &mut out),
             Kind::Armadillo => armadillo::meta(m, all, &mut out),
+            Kind::Panda => panda::meta(m, all, &mut out),
             Kind::Fox => {
                 if p.variant != 0 || !all { out.push(e(17, "int", J::n(p.variant as f64))); }
                 if p.fox_flags != 0 || !all { out.push(e(18, "byte", J::n(p.fox_flags as f64))); }
@@ -448,6 +463,7 @@ impl Server {
             Kind::Bee => bee::read(m, t),
             Kind::Goat => goat::read(m, t),
             Kind::Armadillo => armadillo::read(m, t),
+            Kind::Panda => panda::read(m, t),
             _ => {}
         }
         m.dirty.own = true;
@@ -477,7 +493,7 @@ pub fn fall_reduction(k: Kind) -> i32 { if k == Kind::Goat { 10 } else { 0 } }
 pub fn no_gravity(m: &Mob) -> bool { m.pet.as_ref().map_or(false, |p| p.no_gravity) }
 /// The family's move controls before MoveControl.tick: RabbitMoveControl's speed (then the base runs), FlyingMoveControl (instead of it).
 pub fn move_control(srv: &mut Server, m: &mut Mob) -> bool {
-    match m.kind { Kind::Rabbit => { srv.rabbit_move_control_pre(m); false } Kind::Parrot => { fly::fly_move_control(m, 10.0, false); true } Kind::Bee => { fly::fly_move_control(m, 20.0, true); true } _ => false }
+    match m.kind { Kind::Rabbit => { srv.rabbit_move_control_pre(m); false } Kind::Parrot => { fly::fly_move_control(m, 10.0, false); true } Kind::Bee => { fly::fly_move_control(m, 20.0, true); true } Kind::Panda => panda::move_blocked(srv, m), _ => false }
 }
 /// SpawnPlacementTypes.ON_GROUND for ocelots and parrots: leaves (isValidSpawn OCELOT_OR_PARROT) hold them.
 pub fn placement(srv: &Server, kind: Kind, p: [i32; 3]) -> Option<bool> {
@@ -533,6 +549,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         Kind::Bee => bee::register(srv, m),
         Kind::Goat => goat::init(srv, m),
         Kind::Armadillo => armadillo::init(srv, m),
+        Kind::Panda => panda::register(srv, m),
         _ => {}
     }
 }
@@ -689,6 +706,7 @@ pub fn can_use(srv: &mut Server, m: &mut Mob, g: &mut GP) -> bool {
         GP::BearMelee(g) | GP::BearHurtBy(g) => goals::goal_can_use(srv, m, g),
         GP::BearPlayers { target, .. } => bear::players_can_use(srv, m, target),
         GP::Bee(b) => bee::can_use(srv, m, b),
+        GP::Panda(x) => panda::can_use(srv, m, x),
     }
 }
 pub fn can_continue(srv: &mut Server, m: &mut Mob, g: &mut GP) -> bool {
@@ -726,6 +744,7 @@ pub fn can_continue(srv: &mut Server, m: &mut Mob, g: &mut GP) -> bool {
         GP::BearMelee(g) | GP::BearHurtBy(g) => goals::goal_continue(srv, m, g),
         GP::BearPlayers { t, .. } => goals::target_continue(srv, m, t),
         GP::Bee(b) => bee::can_continue(srv, m, b),
+        GP::Panda(x) => panda::can_continue(srv, m, x),
     }
 }
 pub fn start(srv: &mut Server, m: &mut Mob, g: &mut GP) {
@@ -765,6 +784,7 @@ pub fn start(srv: &mut Server, m: &mut Mob, g: &mut GP) {
         GP::BearHurtBy(g) => { goals::goal_start(srv, m, g); bear::cub_alert(srv, m); }
         GP::BearPlayers { t, target } => { m.target = *target; t.unseen = 0; }
         GP::Bee(b) => bee::start(srv, m, b),
+        GP::Panda(x) => panda::start(srv, m, x),
     }
 }
 pub fn stop(srv: &mut Server, m: &mut Mob, g: &mut GP) {
@@ -786,6 +806,7 @@ pub fn stop(srv: &mut Server, m: &mut Mob, g: &mut GP) {
         GP::BearHurtBy(g) => goals::goal_stop(srv, m, g),
         GP::BearPlayers { t, .. } => { m.target = None; t.target_mob = None; }
         GP::Bee(b) => bee::stop(srv, m, b),
+        GP::Panda(x) => panda::stop(srv, m, x),
         _ => {}
     }
 }
@@ -842,6 +863,7 @@ pub fn tick(srv: &mut Server, m: &mut Mob, g: &mut GP) {
         GP::RaidGarden { mtb, can, .. } => rabbit::raid_tick(srv, m, mtb, can),
         GP::Fox(f) => fox::tick(srv, m, f),
         GP::Bee(b) => bee::tick(srv, m, b),
+        GP::Panda(x) => panda::tick(srv, m, x),
         GP::BearMelee(g) => {
             let before = if let G::Melee { attack, .. } = **g { attack } else { 0 };
             goals::goal_tick(srv, m, g);
