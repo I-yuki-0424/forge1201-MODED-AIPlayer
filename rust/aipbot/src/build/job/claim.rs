@@ -321,7 +321,9 @@ impl BuildJob {
             )
         });
         let mut added = 0;
-        for _pass in 0..2 {
+        // (each pass may open faces for the next: a floating run grows from its one support cell)
+        for _pass in 0..8 {
+            let before = added;
             for tr in &cand {
                 if batch.len() >= BATCH {
                     break;
@@ -345,6 +347,9 @@ impl BuildJob {
                 cube(self, over, &tk);
                 batch.push(Claimed { tk, way: w });
                 added += 1;
+            }
+            if added == before {
+                break;
             }
         }
         added

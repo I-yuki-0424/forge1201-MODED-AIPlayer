@@ -102,7 +102,7 @@ pub fn due(dx: &Dx) -> Option<Column> {
             .crew
             .ds()
             .column_fail
-            .get(&key(c.x, c.y0, c.z))
+            .get(&format!("{} {}", key(c.x, c.y0, c.z), dx.name))
             .copied()
             .unwrap_or(0.0)
             > now
@@ -123,8 +123,12 @@ pub async fn raise(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok)
     let n = raise_in(dx, mv, c, cancel).await;
     dx.crew.ds().column_by = None;
     if n == 0 {
-        let until = dx.now() + 600000.0;
-        dx.crew.ds().column_fail.set(key(c.x, c.y0, c.z), until);
+        // (per bot: another one may carry the scaffolding this one could not get)
+        let until = dx.now() + 120000.0;
+        dx.crew
+            .ds()
+            .column_fail
+            .set(format!("{} {}", key(c.x, c.y0, c.z), dx.name), until);
     }
     n
 }
