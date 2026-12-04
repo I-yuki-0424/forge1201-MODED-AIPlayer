@@ -930,6 +930,10 @@ impl<W: World, R: Rules> Search<W, R> {
         for (hi, &(dx, dz)) in H.iter().enumerate() {
             let (x, z) = (cx + dx, cz + dz);
             let diag = dx != 0 && dz != 0;
+            // (TASK-090) never diagonally out of a scaffolding column: Bd0d cut the corner at 31 blocks of air and fell to its death (c10L60)
+            if diag && self.p.climb && (self.view.scaf(cx, cy, cz) || self.view.scaf(cx, cy - 1, cz)) {
+                continue;
+            }
             if diag && !(self.view.fits(cx + dx, cy, cz) && self.view.fits(cx, cy, cz + dz)) {
                 continue;
             }
