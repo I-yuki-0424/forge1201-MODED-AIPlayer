@@ -1214,7 +1214,24 @@ impl BuildJob {
                     continue;
                 }
                 self.cool.set(seed.k.clone(), now + 6000.0);
-                if lonely && seed.kind == Kind::Place && self.scaffold_for_task(&seed_r) {
+                // no face that gives the wanted state holds a block yet (a log along z between two logs along y, a block whose only
+                // support is still to come): a temporary block there, as for a lonely cell
+                let unsupported = seed.kind == Kind::Place
+                    && seed.i >= 0
+                    && self
+                        .t
+                        .supports_of(seed.i as usize)
+                        .is_some_and(|sup| {
+                            !sup.is_empty()
+                                && sup.iter().all(|c| {
+                                    bot.seen(c[0], c[1], c[2])
+                                        .is_none_or(|h| S::is_air(&h.name))
+                                })
+                        });
+                if (lonely || unsupported)
+                    && seed.kind == Kind::Place
+                    && self.scaffold_for_task(&seed_r)
+                {
                     self.no_stance.delete(&seed.k);
                     continue;
                 }
