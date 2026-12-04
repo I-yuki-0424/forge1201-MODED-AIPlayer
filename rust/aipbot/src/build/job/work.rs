@@ -156,6 +156,11 @@ impl BuildJob {
             }
             let r = self.recipe(&tk);
             if tk.kind == Kind::Place {
+                // TASK-090: a gravity block over a parked support falls (sand under the CI sample's tripwire was lost three times)
+                let grav = self
+                    .t
+                    .at(tk.x, tk.y, tk.z)
+                    .is_some_and(|w| crate::build::rules::gravity(S::bare(&w.name)));
                 if let Some(r) = r {
                     for d in &r.deps {
                         let (x, y, z) = (tk.x + d[0], tk.y + d[1], tk.z + d[2]);
@@ -163,7 +168,7 @@ impl BuildJob {
                         if pending.is_some_and(|p| p.contains(&k)) {
                             continue;
                         }
-                        if self.parked.has(&k) {
+                        if self.parked.has(&k) && !(grav && *d == [0, -1, 0]) {
                             continue;
                         }
                         let want = self.t.at(x, y, z).cloned();
