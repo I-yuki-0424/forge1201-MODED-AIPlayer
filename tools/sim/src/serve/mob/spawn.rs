@@ -183,7 +183,7 @@ impl Server {
                 *st.counts.entry(cat).or_insert(0) += 1;
                 let (mx, mz) = ((mpos[0].floor() as i32) >> 4, (mpos[2].floor() as i32) >> 4);
                 for pid in self.players_near(st, mx, mz) { *st.per_player.entry(pid).or_default().entry(cat).or_insert(0) += 1; }
-                if j >= super::water::max_spawn_cluster(kind) { return; }
+                if j >= super::nether::max_cluster(kind).unwrap_or_else(|| super::water::max_spawn_cluster(kind)) { return; }
                 if lone { break; }
             }
         }
@@ -212,7 +212,7 @@ impl Server {
         if super::goals::walk_target(self, m, m.cell()) < 0.0 { return false; }
         let b = m.bb();
         // Drowned.checkSpawnObstruction: liquid allowed
-        if self.box_liquid(&b) && m.kind != Kind::Drowned && !super::water::mine(m.kind) { return false; }
+        if self.box_liquid(&b) && m.kind != Kind::Drowned && m.kind != Kind::Strider && !super::water::mine(m.kind) { return false; }
         !self.entities_in(b, None).iter().any(|l| l.alive && meets(&l.bb(), &b))
     }
 }
@@ -221,6 +221,7 @@ impl Server {
 pub fn placement_ok(srv: &Server, kind: Kind, p: [i32; 3]) -> bool {
     if let Some(r) = super::undead::placement(srv, kind, p) { return r; }
     if let Some(r) = super::water::placement(srv, kind, p) { return r; }
+    if let Some(r) = super::nether::placement(srv, kind, p) { return r; }
     use super::blocks::SpawnRule::*;
     let below = srv.bf([p[0], p[1] - 1, p[2]]);
     let ok = match below.spawn { Never | OcelotParrot | PolarBear => false, Always => true, FireImmune => kind.fire_immune(), Default => below.sturdy_up && below.light < 14 };
@@ -233,6 +234,7 @@ pub fn spawn_rules(srv: &mut Server, kind: Kind, p: [i32; 3], reason: &str) -> b
     if let Some(r) = super::undead::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::cave::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::water::spawn_rules(srv, kind, p, reason) { return r; }
+    if let Some(r) = super::nether::spawn_rules(srv, kind, p, reason) { return r; }
     if kind.monster() {
         if srv.difficulty == 0 { return false; }
         if !(reason == "spawner" || reason == "trial_spawner") && !dark_enough(srv, p) { return false; }

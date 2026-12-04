@@ -68,6 +68,7 @@ impl Server {
                 k if super::undead::mine(k) => out.extend(self.u1_meta(m, all)),
                 k if super::cave::mine(k) => out.extend(self.cave_meta(m, all)),
                 k if super::water::mine(k) => out.extend(self.water_meta(m, all)),
+                k if super::nether::mine(k) => out.extend(self.neth_meta(m, all)),
                 // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
                 Kind::IronGolem => { if !all || m.own.player_created { out.push(e(16, "byte", J::n(m.own.player_created as i64 as f64))); } }
                 // AgeableMob.DATA_BABY_ID 16, AbstractVillager.DATA_UNHAPPY_COUNTER 17, Villager.DATA_VILLAGER_DATA 18; Entity.DATA_POSE 6 and
@@ -167,6 +168,7 @@ impl Server {
         self.track_vehicles();
         // thrown potions, clouds and experience orbs (thrown.rs)
         self.track_thrown();
+        self.track_balls();
     }
     fn send_mob_changes(&mut self, id: i32) {
         // a passenger sends only its look (ServerEntity.sendChanges' isPassenger branch); the first move after riding is a teleport

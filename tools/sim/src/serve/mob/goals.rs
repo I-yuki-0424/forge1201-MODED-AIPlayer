@@ -30,7 +30,9 @@ pub struct Tgt { pub must_see: bool, pub must_reach: bool, pub reach_cache: i32,
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Want { Player, Golem, Villager, Turtle,
     /// IronGolem's NearestAttackableTargetGoal<Player> with the selector isAngryAt, and its <Mob> one with `instanceof Enemy && !Creeper`.
-    AngryPlayer, Enemy }
+    AngryPlayer, Enemy,
+    /// Ghast's NearestAttackableTargetGoal<Player> with |y - ghast y| <= 4 (nether.rs).
+    GhastPlayer }
 
 #[derive(Clone, Debug)]
 pub enum G {
@@ -70,6 +72,8 @@ pub enum G {
     Cave(super::cave::GC),
     /// The water family's goals (water/).
     Water(super::water::GW),
+    /// The nether family's goals (nether.rs).
+    Neth(super::nether::GN),
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -90,10 +94,11 @@ fn flags_of(g: &G) -> u8 {
         G::U1(x) => x.flags(),
         G::Cave(x) => x.flags(),
         G::Water(x) => x.flags(),
+        G::Neth(x) => x.flags(),
     }
 }
 /// Goal.requiresUpdateEveryTick.
-fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) || matches!(g, G::Cave(x) if x.every_tick()) || matches!(g, G::Water(x) if x.every_tick()) }
+fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) || matches!(g, G::Cave(x) if x.every_tick()) || matches!(g, G::Water(x) if x.every_tick()) || matches!(g, G::Neth(x) if x.every_tick()) }
 /// Goal.reducedTickDelay.
 pub fn reduced(i: i32) -> i32 { (i + 1).div_euclid(2) }
 
@@ -169,6 +174,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         k if k.family() == super::Fam::Horse => super::horse::register(srv, m),
         k if super::cave::mine(k) => super::cave::register(srv, m),
         k if super::water::mine(k) => super::water::register(srv, m),
+        k if super::nether::mine(k) => super::nether::register(srv, m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -299,6 +305,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             *target = match want {
                 Want::Player => srv.nearest_player(m, cond, eye),
                 Want::AngryPlayer => srv.nearest_player_where(m, cond, eye, &super::golem::is_angry_at),
+                Want::GhastPlayer => srv.nearest_player_where(m, cond, eye, &|_, me, l| (l.pos[1] - me.pos[1]).abs() <= 4.0),
                 Want::Golem => srv.nearest_mob(m, cond, eye, &|k| k == Kind::IronGolem),
                 Want::Enemy => srv.nearest_mob(m, cond, eye, &|k| k.monster() && k != Kind::Creeper),
                 Want::Villager => srv.nearest_mob(m, cond, eye, &|k| k == Kind::Villager),
@@ -397,6 +404,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::U1(x) => super::undead::can_use(srv, m, x),
         G::Cave(x) => super::cave::can_use(srv, m, x),
         G::Water(x) => super::water::can_use(srv, m, x),
+        G::Neth(x) => super::nether::can_use(srv, m, x),
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
             let c = m.cell();
@@ -442,6 +450,7 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::U1(x) => super::undead::can_continue(srv, m, x),
         G::Cave(x) => super::cave::can_continue(srv, m, x),
         G::Water(x) => super::water::can_continue(srv, m, x),
+        G::Neth(x) => super::nether::can_continue(srv, m, x),
         _ => goal_can_use(srv, m, g),
     }
 }
@@ -490,6 +499,7 @@ pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::U1(x) => super::undead::start(srv, m, x),
         G::Cave(x) => super::cave::start(srv, m, x),
         G::Water(x) => super::water::start(srv, m, x),
+        G::Neth(x) => super::nether::start(srv, m, x),
         _ => {}
     }
 }
@@ -516,6 +526,7 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Horse(h) => h.stop(srv, m),
         G::Cave(x) => super::cave::stop(srv, m, x),
         G::Water(x) => super::water::stop(srv, m, x),
+        G::Neth(x) => super::nether::stop(srv, m, x),
         _ => {}
     }
 }
@@ -533,6 +544,7 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Horse(h) => h.tick(srv, m),
         G::Cave(x) => super::cave::tick(srv, m, x),
         G::Water(x) => super::water::tick(srv, m, x),
+        G::Neth(x) => super::nether::tick(srv, m, x),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
             set_look_at_entity(m, &t, 30.0, 30.0);
@@ -710,6 +722,7 @@ fn look_for_water(srv: &Server, m: &Mob) -> Option<[i32; 3]> {
 pub fn walk_target(srv: &mut Server, m: &Mob, p: [i32; 3]) -> f32 {
     if let Some(v) = super::cave::walk_target(srv, m, p) { return v; }
     if let Some(v) = super::water::walk_target(srv, m, p) { return v; }
+    if let Some(v) = super::nether::walk_target(srv, m, p) { return v; }
     if m.kind == Kind::IronGolem || m.kind == Kind::Villager { return 0.0; }   // PathfinderMob's default
     if m.kind.monster() { return -(super::light_magic_at(srv, p) - 0.5); }
     if srv.s.name(p[0], p[1] - 1, p[2]) == "grass_block" { 10.0 } else { super::light_magic_at(srv, p) - 0.5 }
@@ -788,6 +801,7 @@ pub fn move_control(srv: &mut Server, m: &mut Mob) {
     if super::undead::drowned_move_control(srv, m) { return; }
     if super::slime::move_control(m) || super::phantom::move_control(m) { return; }
     if srv.water_move_control(m) { return; }
+    if super::nether::move_control(srv, m) { return; }
     match m.mv.op {
         2 => {
             let f = m.a.speed.value() as f32;
@@ -1007,6 +1021,7 @@ impl Server {
     pub fn do_hurt_target(&mut self, m: &mut Mob, t: &Liv) -> bool {
         if m.kind == Kind::Creeper { return true; }
         if m.kind == Kind::IronGolem { return self.golem_hurt_target(m, t); }
+        if let Some(r) = self.neth_hurt_target(m, t) { return r; }
         let weapon = m.equip[0].as_ref().map(|i| weapon_damage(&i.id)).unwrap_or(0.0);
         let f = (m.a.damage.value() + weapon) as f32;
         let src = super::Src { ty: "mob_attack", attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), direct_vel: None };

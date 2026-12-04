@@ -27,7 +27,7 @@ pub fn tracker_visible(srv: &Server, m: &mut Mob, br: &mut Brain, t: &Tracker) -
 fn look_at(m: &mut Mob, p: [f64; 3]) { goals::set_look_at(m, p, 10.0, 40.0); }
 /// Mob.isHolding(projectile weapon the mob can fire): vanilla Mob.canFireProjectileWeapon is false; families that shoot set
 /// a ranged brain family replaces this (none yet).
-fn holding_usable_projectile(m: &Mob) -> bool { let _ = m; false }
+fn holding_usable_projectile(m: &Mob) -> bool { m.kind == crate::serve::mob::Kind::Piglin && (m.equip[0].as_ref().map_or(false, |i| i.id == "crossbow") || m.equip[1].as_ref().map_or(false, |i| i.id == "crossbow")) }
 /// BehaviorUtils.isWithinAttackRange (without a usable projectile weapon: Mob.isWithinMeleeAttackRange).
 pub fn within_attack_range(m: &Mob, t: &Liv, i: i32) -> bool { if holding_usable_projectile(m) { let j = (15 - i) as f64; return dist2(m.pos, t.pos) < j * j; } m.in_melee_range(t) }
 

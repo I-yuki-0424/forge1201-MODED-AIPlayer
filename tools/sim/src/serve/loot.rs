@@ -26,11 +26,14 @@ use std::sync::OnceLock;
 /// The game's loot data (data/loot-1.21.1.json).
 pub struct Loot { pub tables: HashMap<String, J>, pub tags: HashMap<String, Vec<String>>, pub structures: J, pub drops_like: HashMap<String, String> }
 const RAW: &str = include_str!("../../data/loot-1.21.1.json");
+const BARTER: &str = include_str!("../../data/piglin_bartering-1.21.1.json");
 static LOOT: OnceLock<Loot> = OnceLock::new();
 pub fn loot() -> &'static Loot {
     LOOT.get_or_init(|| {
         let j = json::parse(RAW).unwrap_or(J::Null);
-        let tables = j.get("tables").obj().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut tables: HashMap<String, J> = j.get("tables").obj().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        // gameplay/piglin_bartering (data/piglin_bartering-1.21.1.json, from the server jar; unit U5)
+        tables.insert("gameplay/piglin_bartering".into(), json::parse(BARTER).unwrap_or(J::Null));
         let tags = j.get("tags").obj().iter().map(|(k, v)| (k.clone(), v.arr().iter().map(|x| x.s().to_string()).collect())).collect();
         let drops_like = j.get("drops_like").obj().iter().map(|(k, v)| (k.clone(), v.s().to_string())).collect();
         Loot { tables, tags, structures: j.get("structures").clone(), drops_like }
