@@ -394,7 +394,11 @@ mod tests {
         assert_eq!(land_at(&mut s, 3.5, "powder_snow", 10.0), (0.0, "fall"));
         assert_eq!(land_at(&mut s, 3.5, "pointed_dripstone[vertical_direction=up,thickness=tip]", 10.0), (18.0, "stalagmite"));
         assert_eq!(land_at(&mut s, 3.5, "pointed_dripstone[vertical_direction=down,thickness=tip]", 10.0), (7.0, "fall"));
+        // a frustum needs a dripstone on its tip side (BlockInput.place runs updateFromNeighbourShapes: alone it would be a tip again)
+        cmd(&mut s, "setblock 3 64 0 minecraft:pointed_dripstone[vertical_direction=up,thickness=tip]");
         assert_eq!(land_at(&mut s, 3.5, "pointed_dripstone[vertical_direction=up,thickness=frustum]", 10.0), (7.0, "fall"));
+        assert_eq!(s.prop([3, 63, 0], "thickness"), "frustum");
+        cmd(&mut s, "setblock 3 64 0 minecraft:air");
         assert_eq!(land_at(&mut s, 3.5, "stone", 3.0), (0.0, "fall"));
     }
     /// Entity.mainSupportingBlockPos: standing half over a ledge, the block the player stands on is the one whose centre is nearest, not the cell

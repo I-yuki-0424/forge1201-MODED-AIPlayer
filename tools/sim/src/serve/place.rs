@@ -238,6 +238,21 @@ impl Server {
             props.push(("facing".into(), opp(dir_of_yrot(yaw)).into())); props.push(("half".into(), if clicked == "up" { "bottom" } else { "top" }.into()));
         }
         for (k, v) in &props { if let Some(e) = kv.iter_mut().find(|e| &e.0 == k) { e.1 = v.clone(); } }
+        // CrafterBlock.getStateForPlacement: TRIGGERED = level.hasNeighborSignal(clickedPos)
+        if name == "crafter" && !grow { let on = crate::redstone::neighbor_signal(&self.s, t); if let Some(e) = kv.iter_mut().find(|e| e.0 == "triggered") { e.1 = on.to_string(); } }
+        // PointedDripstoneBlock.getStateForPlacement: the tip points opposite to the nearest looking vertical direction (Direction.getFacingAxis Y:
+        // xRot < 0 is UP), flipped by calculateTipDirection when that side cannot hold it (none: not placed); calculateDripstoneThickness with
+        // `merge` = !isSecondaryUseActive
+        if name == "pointed_dripstone" && !grow {
+            let is_pd = |q: [i32; 3], d: &str| self.name_at(q) == "pointed_dripstone" && self.prop(q, "vertical_direction") == d;
+            let at = |d: &str| { let v = DIRS.iter().find(|x| x.0 == d).map(|x| x.1).unwrap_or([0, 0, 0]); [t[0] + v[0], t[1] + v[1], t[2] + v[2]] };
+            // isValidPointedDripstonePlacement: the block behind the tip (pos.relative(d.opposite)) has a sturdy face d, or is a dripstone pointing d
+            let valid = |d: &str| sturdy(opp(d), false) || is_pd(at(opp(d)), d);
+            let want = opp(if pitch < 0.0 { "up" } else { "down" });
+            let tip = if valid(want) { want } else if valid(opp(want)) { opp(want) } else { return false };
+            let th = crate::redstone::dripstone_thickness(&self.s, t, tip, !sneak);
+            set0(&mut kv, "vertical_direction", tip); set0(&mut kv, "thickness", th);
+        }
         // fluidState.getType() == Fluids.WATER: a water source waterlogs, flowing water does not
         let source = tn == "water" && self.d.prop_any(tb, "level").as_deref().map_or(true, |l| l == "0");
         if source && !merge && !grow { if let Some(e) = kv.iter_mut().find(|e| e.0 == "waterlogged") { e.1 = "true".into(); } }
@@ -378,6 +393,7 @@ impl Server {
         if self.prop(o, "type") == "single" && self.prop(o, "facing") == fc { self.set_props(o, &[("type", if ty == "left" { "right" } else { "left" }.into())]); }
     }
 }
+fn set0(kv: &mut [(String, String)], k: &str, v: &str) { if let Some(e) = kv.iter_mut().find(|e| e.0 == k) { e.1 = v.to_string(); } }
 pub(super) fn cw(d: &str) -> &'static str { match d { "north" => "east", "east" => "south", "south" => "west", _ => "north" } }
 pub(super) fn ccw(d: &str) -> &'static str { match d { "north" => "west", "west" => "south", "south" => "east", _ => "north" } }
 pub(super) fn axis(d: &str) -> char { if d == "east" || d == "west" { 'x' } else if d == "up" || d == "down" { 'y' } else { 'z' } }
@@ -459,6 +475,7 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         else if matches!(name, "piston" | "sticky_piston" | "dispenser" | "dropper" | "barrel") { "nearest" } else if name == "observer" { "observer" }
         else if matches!(name, "furnace" | "blast_furnace" | "smoker" | "loom" | "stonecutter" | "lectern" | "anvil" | "chipped_anvil" | "damaged_anvil" | "carved_pumpkin" | "jack_o_lantern" | "ender_chest") { "facing_opposite" }
         else if name.ends_with("_fence_gate") { "gate" } else if name.ends_with("_bed") { "bed" } else if name.ends_with("_door") { "door" }
+        else if name == "crafter" { "crafter" } else if matches!(name, "rail" | "powered_rail" | "detector_rail" | "activator_rail") { "rail" }
         else if matches!(name, "torch" | "soul_torch" | "redstone_torch") { "torch" } else if (name.ends_with("_sign") && !name.ends_with("hanging_sign")) || name.ends_with("_banner") { "sign" } else if name == "shulker_box" || name.ends_with("_shulker_box") { "shulker" } else if name == "redstone_wire" { "wire" } else if name == "ladder" { "ladder" }
         else if name.ends_with("_log") || name.ends_with("_wood") || name.ends_with("_stem") || name.ends_with("_hyphae") || matches!(name, "basalt" | "polished_basalt" | "bone_block" | "hay_block" | "chain" | "purpur_pillar" | "quartz_pillar") { "pillar" }
         else { "plain" };
@@ -474,6 +491,12 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         "chest" | "facing_opposite" => (n, p(&[("facing", opp(facing))])),
         "nearest" => (n, p(&[("facing", opp(look))])),
         "observer" => (n, p(&[("facing", look)])),
+        // CrafterBlock.getStateForPlacement: front = the nearest looking direction, opposite; top = the horizontal direction's opposite for a front
+        // DOWN, the horizontal direction for UP, else UP (FrontAndTop names `front_top`); TRIGGERED is set by the caller (hasNeighborSignal)
+        "crafter" => { let front = opp(look); let top = match front { "down" => opp(facing), "up" => facing, _ => "up" }; (n, vec![("orientation".to_string(), format!("{}_{}", front, top))]) }
+        // BaseRailBlock.getStateForPlacement: EAST_WEST when the player's horizontal direction is east or west, else NORTH_SOUTH (onPlace's
+        // RailState.place starts from it)
+        "rail" => (n, p(&[("shape", if axis(facing) == 'x' { "east_west" } else { "north_south" })])),
         // ShulkerBoxBlock.getStateForPlacement: facing = the clicked face (the lid opens away from what it was put against)
         "shulker" => (n, p(&[("facing", clicked)])),
         "gate" => (n, p(&[("facing", facing)])),
@@ -556,6 +579,69 @@ mod tests {
         cmd(s, &format!("give A minecraft:{} 8", item));
         q(s, &format!(r#"{{"op":"use_on","p":"A","hand":0,{},"seq":1}}"#, TOP));
         s.name_at([1, 64, 0])
+    }
+    /// A click on the top of (x, y, z) by A looking with (yaw, pitch), sneaking or not; the state placed above it.
+    fn place_looking(s: &mut Server, item: &str, c: [i32; 3], yaw: f64, pitch: f64, sneak: bool) -> String {
+        cmd(s, "clear A");
+        cmd(s, &format!("give A minecraft:{} 8", item));
+        s.players[0].yaw = yaw; s.players[0].pitch = pitch; s.players[0].sneak = sneak;
+        q(s, &format!(r#"{{"op":"use_on","p":"A","hand":0,"x":{},"y":{},"z":{},"face":1,"cx":0.5,"cy":1,"cz":0.5,"seq":1}}"#, c[0], c[1], c[2]));
+        let t = [c[0], c[1] + 1, c[2]];
+        let b = s.s.blk(t[0], t[1], t[2]).unwrap_or(0);
+        let mut v = s.d.props_of_state(b); v.sort();
+        format!("{}{:?}", s.name_at(t), v.iter().map(|(k, x)| format!("{}={}", k, x)).collect::<Vec<_>>())
+    }
+    /// CrafterBlock.getStateForPlacement (reported by TASK-090: the sim gave north_up for every click): front = the nearest looking direction's
+    /// opposite, top from the horizontal direction for UP / DOWN fronts, TRIGGERED from the neighbour signal.
+    #[test]
+    fn crafter_placement_follows_the_look_and_the_signal() {
+        let mut s = world();
+        assert!(place_looking(&mut s, "crafter", [1, 63, 0], 270.0, 0.0, false).contains("orientation=west_up"), "looking east");
+        cmd(&mut s, "setblock 1 64 0 minecraft:air");
+        assert!(place_looking(&mut s, "crafter", [1, 63, 0], 270.0, 80.0, false).contains("orientation=up_east"), "looking down while facing east");
+        cmd(&mut s, "setblock 1 64 0 minecraft:air");
+        assert!(place_looking(&mut s, "crafter", [1, 63, 0], 90.0, -80.0, false).contains("orientation=down_east"), "looking up while facing west");
+        cmd(&mut s, "setblock 1 64 0 minecraft:air");
+        let st = place_looking(&mut s, "crafter", [1, 63, 0], 0.0, 0.0, false);
+        assert!(st.contains("orientation=north_up") && st.contains("triggered=false"), "{}", st);
+        cmd(&mut s, "setblock 1 64 0 minecraft:air");
+        cmd(&mut s, "setblock 2 64 0 minecraft:redstone_block");
+        assert!(place_looking(&mut s, "crafter", [1, 63, 0], 0.0, 0.0, false).contains("triggered=true"));
+    }
+    /// BaseRailBlock.getStateForPlacement: EAST_WEST when the player faces east or west, else NORTH_SOUTH, for every rail.
+    #[test]
+    fn rail_placement_starts_from_the_player_direction() {
+        let mut s = world();
+        for (rail, yaw, shape) in [("rail", 270.0, "east_west"), ("rail", 0.0, "north_south"), ("powered_rail", 90.0, "east_west"), ("activator_rail", 180.0, "north_south"), ("detector_rail", 270.0, "east_west")] {
+            cmd(&mut s, "setblock 1 64 0 minecraft:air");
+            let st = place_looking(&mut s, rail, [1, 63, 0], yaw, 30.0, false);
+            assert!(st.starts_with(rail) && st.contains(&format!("shape={}", shape)), "{} at yaw {}: {}", rail, yaw, st);
+        }
+    }
+    /// PointedDripstoneBlock.getStateForPlacement: the tip opposite to the vertical look, flipped when that side cannot hold it; a tip meeting
+    /// an opposite tip merges unless the player sneaks (calculateDripstoneThickness).
+    #[test]
+    fn pointed_dripstone_placement_tips_and_merges() {
+        let mut s = world();
+        assert!(place_looking(&mut s, "pointed_dripstone", [1, 63, 0], 0.0, 80.0, false).contains("vertical_direction=up"), "on the floor, looking down");
+        cmd(&mut s, "setblock 1 64 0 minecraft:air");
+        // looking up: the tip would point down, but nothing above holds it, so it flips up onto the stone
+        let st = place_looking(&mut s, "pointed_dripstone", [1, 63, 0], 0.0, -60.0, false);
+        assert!(st.contains("vertical_direction=up") && st.contains("thickness=tip"), "{}", st);
+        // a stalactite hanging at y 66 from stone at y 67; a stalagmite placed at y 65 on the one at y 64 meets its tip
+        cmd(&mut s, "setblock 1 67 0 minecraft:stone");
+        cmd(&mut s, "setblock 1 66 0 minecraft:pointed_dripstone[vertical_direction=down,thickness=tip]");
+        assert!(place_looking(&mut s, "pointed_dripstone", [1, 64, 0], 0.0, 80.0, false).contains("thickness=tip_merge"));
+        // updateShape: the stalactite it met merges too, and the one under the new tip becomes a frustum
+        assert_eq!(s.prop([1, 66, 0], "thickness"), "tip_merge");
+        assert_eq!(s.prop([1, 64, 0], "thickness"), "frustum");
+        cmd(&mut s, "setblock 1 65 0 minecraft:air");
+        let st = place_looking(&mut s, "pointed_dripstone", [1, 64, 0], 0.0, 80.0, true);
+        assert!(st.contains("vertical_direction=up") && st.contains("thickness=tip\""), "sneaking keeps an unmerged tip: {}", st);
+        // nothing holds it on either side (the top of a bottom slab is no sturdy face, nothing above): not placed
+        cmd(&mut s, "fill 1 64 0 1 67 0 minecraft:air");
+        cmd(&mut s, "setblock 1 63 0 minecraft:oak_slab[type=bottom]");
+        assert!(place_looking(&mut s, "pointed_dripstone", [1, 63, 0], 0.0, 80.0, false).starts_with("air"));
     }
     /// BlockItem.canPlace -> canSurvive: a rail needs a sturdy top below, a flower soil, a carpet something below, a door a sturdy top, a crop farmland.
     #[test]

@@ -150,6 +150,17 @@ fn cw(d: usize) -> usize { match d { NORTH => EAST, EAST => SOUTH, SOUTH => WEST
 fn ccw(d: usize) -> usize { match d { NORTH => WEST, WEST => SOUTH, SOUTH => EAST, EAST => NORTH, x => x } }
 fn dir_of(s: &str) -> usize { DIR.iter().position(|x| *x == s).unwrap_or(NORTH) }
 fn tf(b: bool) -> &'static str { if b { "true" } else { "false" } }
+/// PointedDripstoneBlock.calculateDripstoneThickness for a dripstone at p whose tip points `tip` (a direction name, "up" or "down");
+/// `merge`: placement passes !isSecondaryUseActive, updateShape whether the state is TIP_MERGE now.
+pub(crate) fn dripstone_thickness(s: &Sim, p: P, tip: &str, merge: bool) -> &'static str {
+    let d = &s.d;
+    let (t, o) = if tip == "up" { (UP, DOWN) } else { (DOWN, UP) };
+    let is_pd = |q: P, dir: usize| { let b = get(s, q); nm(d, b) == "pointed_dripstone" && pr(d, b, "vertical_direction") == DIR[dir] };
+    let f = off(p, t);
+    if is_pd(f, o) { if !merge && pr(d, get(s, f), "thickness") != "tip_merge" { "tip" } else { "tip_merge" } }
+    else if !is_pd(f, t) { "tip" }
+    else { let th = pr(d, get(s, f), "thickness"); if th != "tip" && th != "tip_merge" { if !is_pd(off(p, o), t) { "base" } else { "middle" } } else { "frustum" } }
+}
 pub(crate) fn get(s: &Sim, p: P) -> u16 { s.blk(p[0], p[1], p[2]).unwrap_or(s.d.air) }
 fn nm(d: &Data, id: u16) -> &str { &d.block(id).name }
 /// Property k of state id, decoded from the state id (Block.props holds only what the movement reads).

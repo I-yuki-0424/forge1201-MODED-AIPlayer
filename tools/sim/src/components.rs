@@ -151,6 +151,19 @@ pub(super) fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, np:
         "tripwire_hook" => if dir == opp(facing(&d, st)) && !sturdy(&d, nst, facing(&d, st), false) { d.air } else { st },
         // NoteBlock.updateShape: the instrument again from above and below
         "note_block" => if dir >> 1 == 0 { with(&d, st, "instrument", instrument_at(s, p)) } else { st },
+        // PointedDripstoneBlock.updateShape for a neighbour above or below: the thickness again (calculateDripstoneThickness with merge = the
+        // state is TIP_MERGE). Not modelled: the branch where it no longer survives (the 1- or 2-tick scheduled tick that drops a stalactite or
+        // breaks a stalagmite) and the early return while a stalactite's tick is waiting; the state is kept then.
+        "pointed_dripstone" => {
+            if dir >> 1 != 0 { return st; }
+            let tip = pr(&d, st, "vertical_direction").to_string();
+            let tipd = if tip == "up" { UP } else { DOWN };
+            let behind = get(s, off(p, opp(tipd)));
+            let survives = sturdy(&d, behind, tipd, false) || (nm(&d, behind) == "pointed_dripstone" && pr(&d, behind, "vertical_direction") == tip);
+            if dir == opp(tipd) && !survives { return st; }
+            let merge = pr(&d, st, "thickness") == "tip_merge";
+            with(&d, st, "thickness", dripstone_thickness(s, p, &tip, merge))
+        }
         _ => { let _ = np; st }
     }
 }
