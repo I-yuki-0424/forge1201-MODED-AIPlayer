@@ -62,6 +62,12 @@ pub struct Player {
 }
 
 pub const EYE: f64 = 1.62; pub const EYE_SNEAK: f64 = 1.27;
+/// UUIDUtil.createOfflinePlayerUUID: UUID.nameUUIDFromBytes("OfflinePlayer:" + name) (MD5, version 3, IETF variant) as a big-endian u128.
+pub fn offline_uuid(name: &str) -> u128 {
+    let mut h = crate::rsupport::md5(format!("OfflinePlayer:{name}").as_bytes());
+    h[6] = (h[6] & 0x0f) | 0x30; h[8] = (h[8] & 0x3f) | 0x80;
+    u128::from_be_bytes(h)
+}
 
 impl Player {
     pub fn new(name: &str, eid: i32) -> Player {

@@ -24,7 +24,7 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ge { Step, Swim, Flap, ProjectileLand, HitGround, Splash, ItemInteractFinish, ProjectileShoot, InstrumentPlay, EntityAction, Unequip, Equip, EntityDismount,
     EntityInteract, Shear, EntityMount, EntityDamage, Drink, Eat, ContainerClose, BlockClose, BlockDeactivate, ContainerOpen, BlockOpen, BlockActivate, PrimeFuse,
-    NoteBlockPlay, BlockChange, BlockDestroy, FluidPickup, BlockPlace, FluidPlace, EntityPlace, LightningStrike, Teleport, EntityDie, Explode,
+    NoteBlockPlay, BlockChange, BlockDestroy, FluidPickup, BlockPlace, FluidPlace, EntityPlace, LightningStrike, Teleport, EntityDie, Explode, BlockAttach, BlockDetach,
     /// RESONATE_1 .. RESONATE_15.
     Resonate(u8), Shriek, TendrilsClicking, JukeboxPlay, JukeboxStopPlay }
 impl Ge {
@@ -32,8 +32,8 @@ impl Ge {
         use Ge::*;
         match self {
             Step | Swim | Flap => 1, ProjectileLand | HitGround | Splash => 2, ItemInteractFinish | ProjectileShoot | InstrumentPlay => 3, EntityAction | Unequip => 4,
-            EntityDismount | Equip => 5, EntityInteract | Shear | EntityMount => 6, EntityDamage => 7, Drink | Eat => 8, ContainerClose | BlockClose | BlockDeactivate => 9,
-            ContainerOpen | BlockOpen | BlockActivate | PrimeFuse | NoteBlockPlay => 10, BlockChange => 11, BlockDestroy | FluidPickup => 12, BlockPlace | FluidPlace => 13,
+            EntityDismount | Equip => 5, EntityInteract | Shear | EntityMount => 6, EntityDamage => 7, Drink | Eat => 8, ContainerClose | BlockClose | BlockDeactivate | BlockDetach => 9,
+            ContainerOpen | BlockOpen | BlockActivate | PrimeFuse | NoteBlockPlay | BlockAttach => 10, BlockChange => 11, BlockDestroy | FluidPickup => 12, BlockPlace | FluidPlace => 13,
             EntityPlace | LightningStrike | Teleport => 14, EntityDie | Explode => 15, Resonate(i) => i as i32, Shriek | TendrilsClicking | JukeboxPlay | JukeboxStopPlay => 0,
         }
     }

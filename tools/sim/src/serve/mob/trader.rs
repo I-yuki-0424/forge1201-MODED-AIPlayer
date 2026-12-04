@@ -12,7 +12,7 @@
 //!     addOffersFromItemListings, then 1 of level 2), made when first asked for (getOffers).
 //! Not modelled: the trading screen for the trader (TradeWithPlayerGoal, LookAtTradingPlayerGoal, mobInteract: villager/trades.rs serves
 //! villagers only: // UNIT trader-trading), UseItemGoal (the invisibility potion at night, milk by day), the seven AvoidEntityGoals (no
-//! AvoidEntityGoal in goals.rs yet), MoveTowardsRestrictionGoal, the leads of the trader llamas (// UNIT leads: they spawn unleashed), the
+//! AvoidEntityGoal in goals.rs yet), MoveTowardsRestrictionGoal, the trader llamas spawn on leads (mob/leash.rs), the
 //! trade rebalance experiment, LookAtPlayerGoal's other mobs (it looks at players only), the saved trader's own fields.
 use super::goals::{self, G};
 use super::villager::trades::{self, Offer, L};
@@ -158,8 +158,8 @@ impl Server {
         let id = self.trader_entity_spawn(Kind::WanderingTrader, p3);
         let tpos = self.ents.get(id).map_or(p3, |m| m.cell());
         for _ in 0..2 {
-            // tryToSpawnLlamaFor(trader, 4): unleashed (// UNIT leads)
-            if let Some(q) = self.trader_spawn_pos(tpos, 4) { self.trader_entity_spawn(Kind::TraderLlama, q); }
+            // tryToSpawnLlamaFor(trader, 4): setLeashedTo(trader, true) (mob/leash.rs)
+            if let Some(q) = self.trader_spawn_pos(tpos, 4) { let l = self.trader_entity_spawn(Kind::TraderLlama, q); self.set_leashed_to_id(l, id, true); }
         }
         self.ents.traders.spawner.last = Some(id);
         let t = self.ents.traders.traders.entry(id).or_default();

@@ -198,8 +198,8 @@ pub fn tame(m: &mut Mob, player: i32) { set_tame(m, true, true); st(m).owner = S
 impl Server {
     /// TamableAnimal.getOwner: the owner player when it is in the level.
     pub fn pet_owner(&self, m: &Mob) -> Option<Liv> { owner(m).and_then(|o| self.liv(o)).filter(|l| l.player.is_some()) }
-    /// TamableAnimal.unableToMoveToOwner (passengers and leads: not for pets here).
-    pub fn unable_to_move_to_owner(&self, m: &Mob) -> bool { ordered_to_sit(m) || self.pet_owner(m).map_or(false, |o| o.spectator) }
+    /// TamableAnimal.unableToMoveToOwner (isPassenger, mayBeLeashed: mob/leash.rs).
+    pub fn unable_to_move_to_owner(&self, m: &Mob) -> bool { ordered_to_sit(m) || self.vehicle_id(m.id).is_some() || super::leash::may_be_leashed(m) || self.pet_owner(m).map_or(false, |o| o.spectator) }
     /// TamableAnimal.shouldTryTeleportToOwner.
     pub fn should_teleport_to_owner(&self, m: &Mob) -> bool { self.pet_owner(m).map_or(false, |o| super::dist2(m.pos, o.pos) >= 144.0) }
     /// TamableAnimal.tryToTeleportToOwner: 10 tries around the owner's cell.

@@ -96,7 +96,7 @@ pub enum G {
 pub struct W { pub prio: i32, pub g: G, pub running: bool, pub flags: u8 }
 /// GoalSelector: the goals in insertion order, the goal holding each flag.
 #[derive(Clone, Debug, Default)]
-pub struct Sel { pub list: Vec<W>, pub locked: [Option<usize>; 4] }
+pub struct Sel { pub list: Vec<W>, pub locked: [Option<usize>; 4], /** GoalSelector.disabledFlags (leash.rs) */ pub off: u8 }
 impl Sel {
     pub fn add(&mut self, prio: i32, g: G) { let flags = flags_of(&g); self.list.push(W { prio, g, running: false, flags }); }
 }
@@ -250,14 +250,14 @@ pub fn select(srv: &mut Server, m: &mut Mob, tg: bool) {
     let n = sel(m, tg).list.len();
     for i in 0..n {
         if i >= sel(m, tg).list.len() { break; }
-        if sel(m, tg).list[i].running && !can_continue(srv, m, tg, i) { stop(srv, m, tg, i); }
+        if sel(m, tg).list[i].running && (sel(m, tg).list[i].flags & sel(m, tg).off != 0 || !can_continue(srv, m, tg, i)) { stop(srv, m, tg, i); }
     }
     { let s = sel(m, tg); for k in 0..4 { if let Some(i) = s.locked[k] { if !s.list.get(i).map_or(false, |w| w.running) { s.locked[k] = None; } } } }
     let n = sel(m, tg).list.len();
     for i in 0..n {
         if i >= sel(m, tg).list.len() { break; }
         let (running, flags, prio) = { let w = &sel(m, tg).list[i]; (w.running, w.flags, w.prio) };
-        if running { continue; }
+        if running || flags & sel(m, tg).off != 0 { continue; }
         let replaceable = (0..4).all(|k| { let f = 1u8 << k; if flags & f == 0 { return true; } match sel(m, tg).locked[flag_ix(f)] { Some(j) => prio < sel(m, tg).list[j].prio, None => prio < i32::MAX } });
         if !replaceable || !can_use(srv, m, tg, i) { continue; }
         for k in 0..4 {
@@ -735,7 +735,7 @@ pub(super) fn target_continue(srv: &mut Server, m: &mut Mob, t: &mut Tgt) -> boo
     true
 }
 /// TargetGoal.canAttack.
-fn can_attack(srv: &mut Server, m: &mut Mob, t: &mut Tgt, l: &Liv, c: &Cond) -> bool {
+pub(super) fn can_attack(srv: &mut Server, m: &mut Mob, t: &mut Tgt, l: &Liv, c: &Cond) -> bool {
     if !srv.cond_test(m, c, l) { return false; }
     if t.must_reach {
         t.reach_cache_time -= 1;

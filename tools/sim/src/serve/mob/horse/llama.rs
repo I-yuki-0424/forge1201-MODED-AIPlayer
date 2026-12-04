@@ -1,5 +1,4 @@
-//! Llama and TraderLlama (unit U2): LlamaFollowCaravanGoal (with no leads no caravan forms: its scan runs and finds no head, // UNIT
-//! leads), RangedAttackGoal (40 / 40 ticks, radius 20) with Llama.spit and LlamaSpit (the spit's place beside the head, Projectile.shoot
+//! Llama and TraderLlama (unit U2): LlamaFollowCaravanGoal (leads: mob/leash.rs, unit U14), RangedAttackGoal (40 / 40 ticks, radius 20) with Llama.spit and LlamaSpit (the spit's place beside the head, Projectile.shoot
 //! 1.5 with inaccuracy 10, the move clip, the entity hit (boxes inflated by 0.3, the owner left out), 1 spit damage, discarded in water,
 //! in a block or on a block hit, drag 0.99 and gravity 0.06), LlamaHurtByTargetGoal's stop after a spit, TraderLlama.maybeDespawn.
 //! The spits are not sent to the clients (no spawn packet for them yet).
@@ -17,8 +16,8 @@ pub fn leave_caravan(srv: &mut Server, m: &mut Mob) {
     let head = m.hb.as_mut().and_then(|h| h.caravan_head.take());
     if let Some(o) = head.and_then(|h| srv.ents.get_mut(h)).and_then(|o| o.hb.as_mut()) { o.caravan_tail = None; }
 }
-/// Mob.isLeashed: leads are not modelled.
-fn leashed(_m: &Mob) -> bool { false }
+/// Mob.isLeashed (mob/leash.rs).
+fn leashed(m: &Mob) -> bool { super::super::leash::leashed(m) }
 /// LlamaFollowCaravanGoal.canUse: the nearest caravan end (a llama in a caravan with no tail), else the nearest leashed llama without a
 /// tail, within 9 / 4 / 9; joined when 2 or more away and its caravan is led by a leashed llama.
 pub fn caravan_can_use(srv: &mut Server, m: &mut Mob) -> bool {
@@ -64,6 +63,8 @@ pub fn caravan_continue(srv: &mut Server, m: &mut Mob, speed: &mut f64, dist_che
 }
 /// LlamaFollowCaravanGoal.tick: to 2 blocks short of the head.
 pub fn caravan_tick(srv: &mut Server, m: &mut Mob, speed: f64) {
+    // not while tied to a fence (LeashFenceKnotEntity)
+    if super::super::leash::holder(m).map_or(false, |h| srv.is_knot(h)) { return; }
     let Some(p) = hb(m).caravan_head.and_then(|h| srv.ents.get(h)).map(|h| h.pos) else { return };
     let v = [p[0] - m.pos[0], p[1] - m.pos[1], p[2] - m.pos[2]];
     let d = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -161,8 +162,11 @@ impl Server {
     pub fn trader_llama_despawn(&mut self, m: &mut Mob) {
         let ps = self.passengers_of(m.id);
         let one_player = ps.len() == 1 && self.players.iter().any(|p| p.eid == ps[0]);
-        if super::tamed(m) || leashed(m) || one_player { return; }
-        if let Some(h) = m.hb.as_mut() { h.despawn_delay -= 1; if h.despawn_delay <= 0 { m.removed = true; } }
+        let to_trader = self.leashed_to_trader(m);
+        if super::tamed(m) || (leashed(m) && to_trader.is_none()) || one_player { return; }
+        let d = match to_trader { Some(t) => self.ents.traders.traders.get(&t).map_or(0, |x| x.despawn) - 1, None => hb(m).despawn_delay - 1 };
+        if let Some(h) = m.hb.as_mut() { h.despawn_delay = d; }
+        if d <= 0 { self.drop_leash(m, true, false); m.removed = true; }
     }
 }
 /// AABB.clip: the fraction where the segment enters the box.

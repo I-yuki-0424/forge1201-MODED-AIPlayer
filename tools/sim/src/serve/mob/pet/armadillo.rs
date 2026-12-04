@@ -11,7 +11,7 @@
 //!     1.0 / 1, RunOne of FollowTemptation (close 1 for a baby, 2) and BabyFollowAdult, RandomLookAround(150-250, 30, 0, 0), RunOne of the
 //!     stroll, SetWalkTargetFromLookTarget and DoNothing), PANIC (ArmadilloBallUp: the peek timer from the mob's random, SCARED / UNROLLING
 //!     by the danger memory's time to live), the ARMADILLO_SCARE_DETECTED sensor (MobSensor, scan rate 5).
-//! Differences: leashes do not exist here (canStayRolledUp's isLeashed is false); the client animations (event 64's peek) only as the event.
+//! Differences: the client animations (event 64's peek) only as the event.
 use super::super::amphib::axolotl::{countdown, BabyFollowAdult, FollowTemptation, MakeLove, Panic, Tempting};
 use super::super::brain::behavior::{Ctl, Task, Trigger};
 use super::super::brain::behaviors::{LookAtTargetSink, MoveToTargetSink, RandomStroll, SetEntityLookTargetSometimes, Speed, Swim, WalkFromLook};
@@ -74,7 +74,7 @@ pub fn init(srv: &mut Server, m: &mut Mob) {
 /// Armadillo.canStayRolledUp (the brain passed while it ticks: isPanicking reads IS_PANICKING).
 fn can_stay_rolled_up(srv: &Server, m: &Mob, br: Option<&Brain>) -> bool {
     let panicking = br.or(m.brain.as_deref()).map_or(false, |b| b.has(Mem::IsPanicking));
-    !panicking && !m.in_water && !m.in_lava() && !srv.ents.ride.vehicle_of.contains_key(&m.id) && srv.passengers_of(m.id).is_empty()
+    !panicking && !m.in_water && !m.in_lava() && !super::super::leash::leashed(m) && !srv.ents.ride.vehicle_of.contains_key(&m.id) && srv.passengers_of(m.id).is_empty()
 }
 /// Armadillo.rollUp: stopInPlace, resetLove, ROLLING.
 fn roll_up(m: &mut Mob) {

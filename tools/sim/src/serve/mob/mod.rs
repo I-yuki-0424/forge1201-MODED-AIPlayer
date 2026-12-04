@@ -49,6 +49,7 @@ pub mod enchant_data;
 pub mod trader;
 pub mod bell;
 pub mod boss;
+pub mod leash;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -59,6 +60,8 @@ mod cave_tests;
 mod nether_tests;
 #[cfg(test)]
 mod u9_tests;
+#[cfg(test)]
+mod u14_tests;
 
 use super::items::{Item, Slot};
 use super::Server;
@@ -554,6 +557,8 @@ pub struct Mob {
     pub end: Option<Box<shulker::Shul>>,
     /// The bosses' own state (boss/).
     pub boss: Option<Box<boss::Boss>>,
+    /// Leashable.LeashData (leash.rs).
+    pub leash: Option<Box<leash::Data>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -612,11 +617,13 @@ pub struct Ents {
     pub bells: bell::Store,
     /// The wither skulls (boss/).
     pub boss: boss::Store,
+    /// The leash knots (leash.rs).
+    pub leash: leash::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -891,7 +898,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, ill: None, pet: None, amph: None, end: None, boss: None,
+            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, ill: None, pet: None, amph: None, end: None, boss: None, leash: None,
         };
         illager::init(&mut m);
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
@@ -1133,6 +1140,8 @@ impl Server {
         // BellBlockEntity.serverTick (mob/bell.rs)
         if !self.ents.bells.is_empty() { self.tick_bells(); }
         if !self.ents.boss.shots.is_empty() { self.tick_shots(); }
+        // BlockAttachedEntity.tick of the leash knots (leash.rs)
+        if !self.ents.leash.knots.is_empty() { self.tick_knots(); self.sweep_knots(); }
         self.sweep_ents();
         // the sculk sensors' VibrationSystem.Ticker (block entities tick after the entities: mob/boss/vibration.rs)
         self.tick_vibrations();
@@ -1221,6 +1230,8 @@ impl Server {
         if pet::mine(m.kind) && !m.removed { self.pet_tick_post(m); }
         if boss::mine(m.kind) && !m.removed { self.boss_tick_post(m); }
         if m.kind == Kind::Shulker { self.shulker_tick_post(m); }
+        // Mob.tick's updateControlFlags (leash.rs: the MOVE flag a lead switched off)
+        if m.goals.off != 0 { self.leash_control_flags(m); }
         self.refile(m);
     }
     /// Creeper.setSwellDir (DATA_SWELL_DIR).
@@ -1266,6 +1277,8 @@ impl Server {
         let lit = m.fire > 0;
         if lit != m.dirty_fire_flag() { m.own.fire_flag = lit; m.dirty.flags = true; }
         m.first_tick = false;
+        // Leashable.tickLeash (leash.rs)
+        if m.leash.is_some() { self.tick_leash(m); }
         // LivingEntity.baseTick
         if m.alive() {
             if self.in_wall(m) { self.mob_hurt(m, 1.0, Src::env("in_wall")); }

@@ -127,6 +127,7 @@ impl Server {
         let p = &self.players[pi];
         if p.dead || p.gm == 3 { return; }
         if self.vehicle(target).is_some() { return self.interact_vehicle(pi, target, hand); }
+        if self.is_knot(target) { self.leash_interact(pi, target, 0); return; }
         let Some(mb) = self.ents.get(target) else { return };
         let (b, e) = (mb.bb(), p.eye());
         let r = if p.creative() { 5.0 } else { 3.0 } + 1.0;
@@ -134,6 +135,8 @@ impl Server {
         if !(dd < r * r) { return; }
         let slot = if hand == 1 { 45 } else { 36 + p.held.min(8) };
         let (mb_kind, mb_alive) = (mb.kind, mb.alive());
+        // Entity.interact's leads and LeashFenceKnotEntity.interact (leash.rs)
+        if self.leash_interact(pi, target, slot) { self.sync(pi); return; }
         // ZombieVillager's golden apple, Bogged's shears (undead.rs)
         if self.u1_interact(pi, target, slot) { return; }
         // Bucketable.bucketMobPickup, Dolphin.mobInteract (mob/water/)

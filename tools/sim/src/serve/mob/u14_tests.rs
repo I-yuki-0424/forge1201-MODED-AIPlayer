@@ -1,0 +1,219 @@
+//! Unit U14's checks against vanilla 1.21.1: leads (Leashable, LeadItem, LeashFenceKnotEntity), offline player UUIDs, and the rest of the
+//! unit's leftovers (see docs/proposed/fabric-engine/unit-U14.md).
+use super::super::items::Item;
+use super::super::tests::q;
+use super::leash::{self, Delayed};
+use super::tests::flat;
+use super::*;
+
+fn add(s: &mut Server, k: Kind, x: f64, z: f64) -> i32 { let mut m = s.new_mob(k, [x, 64.0, z], 0.0); m.ground = true; s.add_mob(m) }
+fn interact(s: &mut Server, id: i32) { q(s, &format!(r#"{{"op":"interact","p":"A","target":{},"hand":0}}"#, id)); }
+fn hold(s: &mut Server, id: &str, n: u32) { s.players[0].held = 0; s.players[0].inv[36] = Some(Item::new(id, n)); }
+fn leads_on_ground(s: &Server) -> u32 { s.ent_items.values().filter(|i| i.id == "lead").map(|i| i.n).sum() }
+/// Runs tickLeash on a copy of the mob (the holder stays where it is) and puts the copy back.
+fn tick_leash(s: &mut Server, id: i32) { let mut m = s.ents.get(id).unwrap().clone(); s.tick_leash(&mut m); *s.ents.get_mut(id).unwrap() = m; }
+
+/// Entity.interact: a lead in hand leashes a leashable mob (consumed outside creative); the holder's next click takes it off and drops a lead.
+#[test]
+fn a_lead_ties_and_unties_a_cow_u14fam() {
+    let mut s = flat(3);
+    let id = add(&mut s, Kind::Cow, 1.5, 0.5);
+    hold(&mut s, "lead", 2);
+    interact(&mut s, id);
+    let eid = s.players[0].eid;
+    assert_eq!(leash::holder(s.ents.get(id).unwrap()), Some(eid));
+    assert_eq!(s.players[0].inv[36].as_ref().map(|i| i.n), Some(1));
+    interact(&mut s, id);
+    assert!(!leash::leashed(s.ents.get(id).unwrap()));
+    assert_eq!(leads_on_ground(&s), 1, "dropLeash(true, !creative) spawns the lead");
+    assert_eq!(s.players[0].inv[36].as_ref().map(|i| i.n), Some(1), "untying uses no lead");
+}
+/// Mob.canBeLeashed: Enemy kinds refuse, with the kinds' overrides (TamableAnimal, Hoglin, Zoglin, Squid, Dolphin, Axolotl yes;
+/// AbstractVillager, Panda, WaterAnimal, Turtle, AmbientCreature no; an angry wolf no).
+#[test]
+fn which_kinds_take_a_lead_u14fam() {
+    let mut s = flat(3);
+    let yes = [Kind::Cow, Kind::Hoglin, Kind::Zoglin, Kind::Squid, Kind::Dolphin, Kind::Axolotl, Kind::IronGolem, Kind::Llama, Kind::Wolf, Kind::Frog];
+    let no = [Kind::Zombie, Kind::Creeper, Kind::Villager, Kind::WanderingTrader, Kind::Panda, Kind::Cod, Kind::Turtle, Kind::Bat, Kind::Tadpole, Kind::Ghast];
+    for k in yes { let m = s.new_mob(k, [0.5, 64.0, 0.5], 0.0); assert!(leash::can_be_leashed(&m), "{:?}", k); }
+    for k in no { let m = s.new_mob(k, [0.5, 64.0, 0.5], 0.0); assert!(!leash::can_be_leashed(&m), "{:?}", k); }
+    let mut w = s.new_mob(Kind::Wolf, [0.5, 64.0, 0.5], 0.0); w.own.anger_time = 20;
+    assert!(!leash::can_be_leashed(&w), "Wolf.canBeLeashed: not while angry");
+    let z = add(&mut s, Kind::Zombie, 1.5, 0.5);
+    hold(&mut s, "lead", 1);
+    interact(&mut s, z);
+    assert!(!leash::leashed(s.ents.get(z).unwrap()));
+    assert_eq!(s.players[0].inv[36].as_ref().map(|i| i.n), Some(1));
+}
+/// Leashable.tickLeash: past 10 blocks the lead breaks (a lead drops, MOVE is switched off until updateControlFlags at tickCount % 5).
+#[test]
+fn the_lead_breaks_past_ten_blocks_u14fam() {
+    let mut s = flat(3);
+    let id = add(&mut s, Kind::Cow, 11.5, 0.5);
+    let eid = s.players[0].eid;
+    s.set_leashed_to_id(id, eid, true);
+    s.ents.get_mut(id).unwrap().tick_count = 1;
+    tick_leash(&mut s, id);
+    let m = s.ents.get(id).unwrap();
+    assert!(!leash::leashed(m));
+    assert_eq!(m.goals.off, goals::MOVE);
+    assert_eq!(leads_on_ground(&s), 1);
+    let mut m = m.clone();
+    m.tick_count = 5; s.leash_control_flags(&mut m);
+    assert_eq!(m.goals.off, 0);
+}
+/// legacyElasticRangeLeashBehaviour between 6 and 10: each axis gains copySign(d * d * 0.4, d) of the unit vector to the holder;
+/// checkSlowFallDistance caps the fall distance at 1.
+#[test]
+fn the_elastic_pull_between_six_and_ten_u14fam() {
+    let mut s = flat(3);
+    let id = add(&mut s, Kind::Cow, 8.5, 0.5);
+    let eid = s.players[0].eid;
+    s.set_leashed_to_id(id, eid, true);
+    s.ents.get_mut(id).unwrap().fall = 3.0;
+    tick_leash(&mut s, id);
+    let m = s.ents.get(id).unwrap();
+    let f = leash::distance_to(m.pos, s.players[0].pos) as f64;
+    assert!((f - 8.0).abs() < 1e-6);
+    let d = (0.5 - 8.5) / f;
+    assert!((m.vel[0] - (-(d * d * 0.4))).abs() < 1e-12, "{:?}", m.vel);
+    assert_eq!(m.vel[1], 0.0);
+    assert_eq!(m.fall, 1.0);
+    assert!(leash::leashed(m));
+}
+/// PathfinderMob: handleLeashAtDistance restricts to the holder's cell (radius 5) for water mobs that read it; the close range
+/// behaviour paths to 2 short of the holder; dropLeash clears the restriction.
+#[test]
+fn close_range_paths_toward_the_holder_u14fam() {
+    let mut s = flat(3);
+    let id = add(&mut s, Kind::Cow, 5.5, 0.5);
+    let eid = s.players[0].eid;
+    s.set_leashed_to_id(id, eid, true);
+    tick_leash(&mut s, id);
+    let m = s.ents.get(id).unwrap();
+    assert!(!m.nav.is_done(), "closeRangeLeashBehaviour moves the mob");
+    let mut sq = s.new_mob(Kind::Squid, [2.5, 64.0, 0.5], 0.0);
+    leash::restrict_to(&mut sq, [0, 64, 0], 5);
+    assert_eq!(sq.wat.as_ref().and_then(|w| w.restrict), Some(([0, 64, 0], 5)));
+    sq.leash = Some(Box::new(leash::Data { holder: Some(eid), delayed: None }));
+    s.drop_leash(&mut sq, false, false);
+    assert_eq!(sq.wat.as_ref().and_then(|w| w.restrict), None);
+}
+/// LeadItem.bindPlayerMobs: the player's leashed mobs within 7 move to one knot on the fence; LeashFenceKnotEntity.interact with no mob
+/// of the player's discards the knot, and its mobs drop their leads on their next tick.
+#[test]
+fn mobs_tied_to_a_fence_knot_u14fam() {
+    let mut s = flat(3);
+    let fence = s.d.bid("oak_fence");
+    s.s.set(3, 64, 3, fence);
+    let a = add(&mut s, Kind::Cow, 1.5, 1.5);
+    let b = add(&mut s, Kind::Sheep, 2.5, 0.5);
+    let eid = s.players[0].eid;
+    s.set_leashed_to_id(a, eid, true); s.set_leashed_to_id(b, eid, true);
+    assert!(s.bind_player_mobs(0, [3, 64, 3]));
+    let k = leash::holder(s.ents.get(a).unwrap()).unwrap();
+    assert!(s.is_knot(k));
+    assert_eq!(leash::holder(s.ents.get(b).unwrap()), Some(k), "one knot per fence");
+    assert_eq!(s.knot_at([3, 64, 3]), k, "getOrCreateKnot finds it again");
+    assert!(!s.bind_player_mobs(0, [3, 64, 3]), "nothing left to tie");
+    interact(&mut s, k);
+    assert!(s.ents.leash.knots.iter().any(|x| x.id == k && x.removed));
+    tick_leash(&mut s, a);
+    assert!(!leash::leashed(s.ents.get(a).unwrap()));
+    assert_eq!(leads_on_ground(&s), 1);
+}
+/// BlockAttachedEntity.tick: survives() is asked when checkInterval++ reaches 100 (the 101st tick); without a fence the knot goes.
+#[test]
+fn a_knot_without_its_fence_goes_on_the_hundred_and_first_tick_u14fam() {
+    let mut s = flat(3);
+    let k = s.knot_at([2, 64, 2]);
+    for _ in 0..100 { s.tick_knots(); }
+    assert!(!s.ents.leash.knots[0].removed);
+    s.tick_knots();
+    assert!(s.ents.leash.knots[0].removed);
+    s.sweep_knots();
+    assert!(!s.is_knot(k));
+}
+/// Leashable.readLeashData / writeLeashData and restoreLeashFromSave: a saved UUID finds the player, a saved position makes a knot, an
+/// unresolved UUID gives up after 100 ticks with a lead dropped.
+#[test]
+fn saved_leash_data_round_trips_u14fam() {
+    use crate::nbt::N;
+    let mut s = flat(3);
+    let u = crate::serve::players::offline_uuid("A");
+    let ints: Vec<i32> = (0..4).map(|i| (u >> (96 - 32 * i)) as u32 as i32).collect();
+    let t = N::Comp(vec![("leash".into(), N::Comp(vec![("UUID".into(), N::Ints(ints.clone()))]))]);
+    assert_eq!(leash::read(&t), Some(leash::Data { holder: None, delayed: Some(Delayed::Uuid(u)) }));
+    let t2 = N::Comp(vec![("leash".into(), N::Ints(vec![4, 64, -2]))]);
+    assert_eq!(leash::read(&t2).unwrap().delayed, Some(Delayed::Pos([4, 64, -2])));
+    let id = add(&mut s, Kind::Cow, 1.5, 0.5);
+    s.ents.get_mut(id).unwrap().leash = leash::read(&t).map(Box::new);
+    tick_leash(&mut s, id);
+    assert_eq!(leash::holder(s.ents.get(id).unwrap()), Some(s.players[0].eid));
+    match leash::write(&s, s.ents.get(id).unwrap()) { Some(N::Comp(v)) => assert!(matches!(&v[0].1, N::Ints(x) if *x == ints)), o => panic!("{:?}", o) }
+    let b = add(&mut s, Kind::Pig, 2.5, 0.5);
+    s.ents.get_mut(b).unwrap().leash = leash::read(&t2).map(Box::new);
+    tick_leash(&mut s, b);
+    let k = leash::holder(s.ents.get(b).unwrap()).unwrap();
+    assert!(s.is_knot(k));
+    assert!(matches!(leash::write(&s, s.ents.get(b).unwrap()), Some(N::Ints(v)) if v == vec![4, 64, -2]));
+    let c = add(&mut s, Kind::Pig, 3.5, 0.5);
+    s.ents.get_mut(c).unwrap().leash = Some(Box::new(leash::Data { holder: None, delayed: Some(Delayed::Uuid(7)) }));
+    tick_leash(&mut s, c);
+    assert!(s.ents.get(c).unwrap().leash.is_some(), "kept while tickCount <= 100");
+    s.ents.get_mut(c).unwrap().tick_count = 101;
+    tick_leash(&mut s, c);
+    assert!(s.ents.get(c).unwrap().leash.is_none());
+    assert_eq!(leads_on_ground(&s), 1);
+}
+/// UUIDUtil.createOfflinePlayerUUID: UUID.nameUUIDFromBytes("OfflinePlayer:" + name), version 3.
+#[test]
+fn offline_player_uuids_u14fam() {
+    let u = crate::serve::players::offline_uuid("Notch");
+    assert_eq!(format!("{:032x}", u), "b50ad385829d3141a2167e7d7539ba7f");
+    assert_eq!((u >> 76) & 0xF, 3);
+    assert_ne!(crate::serve::players::offline_uuid("A"), crate::serve::players::offline_uuid("B"));
+    let s = flat(3);
+    assert_eq!(s.uuid_of(s.players[0].eid), Some(crate::serve::players::offline_uuid("A")));
+    assert_eq!(s.entity_by_uuid(crate::serve::players::offline_uuid("A")), Some(s.players[0].eid));
+}
+/// LlamaFollowCaravanGoal.canUse with leads: a llama joins the nearest leashed llama 2 or more blocks away; Mob.startRiding drops a lead.
+#[test]
+fn llamas_form_a_caravan_behind_a_leashed_one_u14fam() {
+    let mut s = flat(3);
+    let head = add(&mut s, Kind::Llama, 1.5, 0.5);
+    let tail = add(&mut s, Kind::Llama, 5.5, 0.5);
+    let mut m = s.ents.get(tail).unwrap().clone();
+    assert!(!horse::llama::caravan_can_use(&mut s, &mut m), "no leashed head");
+    let eid = s.players[0].eid;
+    s.set_leashed_to_id(head, eid, true);
+    assert!(horse::llama::caravan_can_use(&mut s, &mut m));
+    assert_eq!(m.hb.as_ref().unwrap().caravan_head, Some(head));
+    assert_eq!(s.ents.get(head).unwrap().hb.as_ref().unwrap().caravan_tail, Some(tail));
+    assert!(s.start_riding(head, tail, true));
+    assert!(!leash::leashed(s.ents.get(head).unwrap()), "Mob.startRiding drops the lead");
+    assert_eq!(leads_on_ground(&s), 1);
+}
+/// TraderLlama.maybeDespawn: led by its wandering trader it takes the trader's despawn delay - 1; at 0 it drops the lead (no item) and goes.
+#[test]
+fn a_trader_llama_follows_its_traders_clock_u14fam() {
+    let mut s = flat(3);
+    let t = add(&mut s, Kind::WanderingTrader, 1.5, 0.5);
+    let l = add(&mut s, Kind::TraderLlama, 3.5, 0.5);
+    s.set_leashed_to_id(l, t, true);
+    s.ents.traders.traders.entry(t).or_default().despawn = 100;
+    let mut m = s.ents.get(l).unwrap().clone();
+    assert_eq!(s.leashed_to_trader(&m), Some(t));
+    s.trader_llama_despawn(&mut m);
+    assert_eq!(m.hb.as_ref().unwrap().despawn_delay, 99);
+    s.ents.traders.traders.entry(t).or_default().despawn = 1;
+    s.trader_llama_despawn(&mut m);
+    assert!(m.removed && !leash::leashed(&m));
+    assert_eq!(leads_on_ground(&s), 0);
+}
+/// GameEvent.BLOCK_ATTACH (10) and BLOCK_DETACH (9): their vibration frequencies.
+#[test]
+fn block_attach_and_detach_frequencies_u14fam() {
+    assert_eq!(boss::vibration::Ge::BlockAttach.frequency(), 10);
+    assert_eq!(boss::vibration::Ge::BlockDetach.frequency(), 9);
+}

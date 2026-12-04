@@ -15,8 +15,8 @@
 //!   SkeletonHorse, ZombieHorse: untamed ones refuse every interaction; the trap's lightning (SkeletonTrapGoal) needs lightning: // UNIT
 //!                   lightning; the trap's 18000-tick timeout is kept.
 //!   llama.rs:       Llama and TraderLlama. camel.rs: Camel and CamelAi.
-//! Not modelled: the HorseInventoryMenu (containers.rs has no menu for an entity's container: // UNIT containers), leads (so no caravan
-//! ever forms and no trader llama is leashed: // UNIT leads), the body armour's equipment packet.
+//! Leads: mob/leash.rs (unit U14). Not modelled: the HorseInventoryMenu (containers.rs has no menu for an entity's container: // UNIT
+//! containers), the body armour's equipment packet.
 pub mod camel;
 pub mod llama;
 #[cfg(test)]
@@ -142,13 +142,13 @@ pub enum HG {
     /// Llama.LlamaAttackWolfGoal: NearestAttackableTargetGoal<Wolf> (interval 16); the llama registers the pet family's goal now (pet/mod.rs
     /// llama_attack_wolf), this one is kept for its draw only.
     AttackWolf,
-    /// TraderLlama.TraderLlamaDefendWanderingTraderGoal: needs a lead to a wandering trader (// UNIT leads).
-    DefendTrader,
+    /// TraderLlama.TraderLlamaDefendWanderingTraderGoal (TargetGoal, mustSee false): the trader's last attacker, once per hurt timestamp.
+    DefendTrader { t: goals::Tgt, ts: i32, who: Option<i32> },
     /// SkeletonHorse's SkeletonTrapGoal (mob/lightning.rs).
     SkeletonTrap,
 }
 impl HG {
-    pub fn flags(&self) -> u8 { match self { HG::RunAround { .. } | HG::Caravan { .. } => MOVE, HG::Ranged { .. } => MOVE | LOOK, HG::Stand { .. } | HG::SkeletonTrap => 0, HG::LlamaHurtBy(_) | HG::AttackWolf | HG::DefendTrader => TARGET } }
+    pub fn flags(&self) -> u8 { match self { HG::RunAround { .. } | HG::Caravan { .. } => MOVE, HG::Ranged { .. } => MOVE | LOOK, HG::Stand { .. } | HG::SkeletonTrap => 0, HG::LlamaHurtBy(_) | HG::AttackWolf | HG::DefendTrader { .. } => TARGET } }
     pub fn every_tick(&self) -> bool { matches!(self, HG::Ranged { .. }) }
     pub fn can_use(&mut self, srv: &mut Server, m: &mut Mob) -> bool {
         match self {
@@ -165,7 +165,13 @@ impl HG {
             HG::Ranged { target, .. } => { *target = m.target.filter(|t| srv.liv(*t).map_or(false, |l| l.alive)); target.is_some() }
             HG::LlamaHurtBy(g) => goals::goal_can_use(srv, m, g),
             HG::AttackWolf => { let _ = m.rng.next_int_b(reduced(16)) != 0; false }
-            HG::DefendTrader => false,
+            HG::DefendTrader { t, ts, who } => {
+                let Some(tr) = srv.leashed_to_trader(m) else { return false };
+                let Some((by, i)) = srv.ents.get(tr).map(|x| (x.hurt_by, x.hurt_by_ts)) else { return false };
+                *who = by;
+                let Some(l) = by.and_then(|b| srv.liv(b)) else { return false };
+                i != *ts && goals::can_attack(srv, m, t, &l, &Cond::combat(-1.0))
+            }
             HG::SkeletonTrap => srv.skeleton_trap_can_use(m),
         }
     }
@@ -184,7 +190,8 @@ impl HG {
                 if let Some(h) = m.hb.as_mut() { if h.did_spit { h.did_spit = false; return false; } }
                 goals::goal_continue(srv, m, g)
             }
-            HG::AttackWolf | HG::DefendTrader => false,
+            HG::AttackWolf => false,
+            HG::DefendTrader { t, .. } => goals::target_continue(srv, m, t),
             HG::SkeletonTrap => srv.skeleton_trap_can_use(m),
         }
     }
@@ -193,6 +200,11 @@ impl HG {
             HG::RunAround { speed, pos } => { let (p, s) = (*pos, *speed); srv.move_to_pos(m, p, s); }
             HG::Stand { .. } => { srv.stand_if_possible(m); /* playStandSound: Entity.playSound, no draw */ }
             HG::LlamaHurtBy(g) => goals::goal_start(srv, m, g),
+            HG::DefendTrader { t, ts, who } => {
+                m.target = *who; t.target_mob = *who;
+                if let Some(tr) = srv.leashed_to_trader(m) { *ts = srv.ents.get(tr).map_or(0, |x| x.hurt_by_ts); }
+                t.reach_cache = 0; t.reach_cache_time = 0; t.unseen = 0;
+            }
             _ => {}
         }
     }
@@ -240,7 +252,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
             g.add(4, breed()); g.add(5, tempt(1.25, &["hay_block"])); g.add(6, parent(1.0)); g.add(7, stroll(0.7)); g.add(8, look()); g.add(9, rl());
             let hurt = G::HurtBy { t: goals::Tgt { must_see: true, unseen_memory: 60, ..goals::Tgt::default() }, ts: 0, alert: false };
             m.targets.add(1, G::Horse(HG::LlamaHurtBy(Box::new(hurt)))); m.targets.add(2, G::Pet(super::pet::llama_attack_wolf()));
-            if m.kind == Kind::TraderLlama { m.goals.add(1, G::Panic { speed: 2.0, pos: [0.0; 3] }); m.targets.add(1, G::Horse(HG::DefendTrader)); if let Some(h) = m.hb.as_mut() { h.despawn_delay = 47999; } }
+            if m.kind == Kind::TraderLlama { m.goals.add(1, G::Panic { speed: 2.0, pos: [0.0; 3] }); m.targets.add(1, G::Horse(HG::DefendTrader { t: goals::Tgt::default(), ts: 0, who: None })); if let Some(h) = m.hb.as_mut() { h.despawn_delay = 47999; } }
         }
         k => {
             let g = &mut m.goals;
@@ -508,8 +520,9 @@ impl Server {
         self.do_player_ride(pi, m);
         true
     }
-    /// AbstractHorse.doPlayerRide (TraderLlama: not while leashed to its trader, never here).
+    /// AbstractHorse.doPlayerRide (TraderLlama: not while leashed to its trader).
     pub fn do_player_ride(&mut self, pi: usize, m: &mut Mob) {
+        if m.kind == Kind::TraderLlama && self.leashed_to_trader(m).is_some() { return; }
         set_flag(m, EATING, false); set_flag(m, STANDING, false);
         self.players[pi].yaw = m.yaw as f64; self.players[pi].pitch = m.pitch as f64;
         let eid = self.players[pi].eid;
