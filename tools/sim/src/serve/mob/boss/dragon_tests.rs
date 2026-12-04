@@ -439,9 +439,10 @@ fn u13fam_scanning_attacking_and_charge() {
     assert_eq!(phase(&m), SITTING_SCANNING);
     s.dragon_phase_tick(&mut m, SITTING_SCANNING);
     assert_eq!((phase(&m), dv(&m).ph.cp_target), (dragon::CHARGING_PLAYER, Some(s.players[0].pos)));
-    // ChargingPlayer: within 10 of the target the first tick starts the recovery, ten more end it in HOLDING_PATTERN
+    // ChargingPlayer: within 10 of the target the first tick starts the recovery; then timeSinceCharge counts twice a tick (the failed
+    // `timeSinceCharge++ >= 10` and the distance branch), so the seventh tick ends it in HOLDING_PATTERN
     dg(&mut m).ph.cp_target = Some(m.pos);
-    for _ in 0..10 { s.dragon_phase_tick(&mut m, dragon::CHARGING_PLAYER); }
+    for _ in 0..6 { s.dragon_phase_tick(&mut m, dragon::CHARGING_PLAYER); }
     assert_eq!(phase(&m), dragon::CHARGING_PLAYER);
     s.dragon_phase_tick(&mut m, dragon::CHARGING_PLAYER);
     assert_eq!(phase(&m), HOLDING_PATTERN);
