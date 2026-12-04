@@ -388,3 +388,74 @@ fn u3fam_saved_entities() {
     let id = s.load_entity(&comp(vec![("id", N::Str("minecraft:endermite".into())), ("Pos", pos()), ("Lifetime", N::Int(77))])).unwrap();
     assert_eq!(c(s.ents.get(id).unwrap()).life, 77);
 }
+
+/// EndermanLookForPlayerGoal: a player staring at it becomes the pending target, after the aggro delay (5 -> 3 ticks) the target;
+/// setTarget makes it creepy and faster; EndermanFreezeWhenLookedAt then holds it.
+#[test]
+fn u3fam_enderman_aggro_on_stare() {
+    let mut s = world();
+    let mut m = s.new_mob(Kind::Enderman, [0.5, 64.0, 5.5], 0.0);
+    s.players[0].pos = [0.5, 64.0, 0.5]; s.players[0].sneak = false;
+    let dy = m.eye_y() - 65.62;
+    s.players[0].yaw = 0.0; s.players[0].pitch = -(dy.atan2(5.0).to_degrees());
+    let eid = s.players[0].eid;
+    let mut g = GC::LookForPlayer { t: goals::Tgt::default(), pending: None, target: None, aggro: 0, teleport: 0 };
+    assert!(cave::can_use(&mut s, &mut m, &mut g));
+    cave::start(&mut s, &mut m, &mut g);
+    assert!(c(&m).stared);
+    for _ in 0..3 { assert!(cave::can_continue(&mut s, &mut m, &mut g)); cave::tick(&mut s, &mut m, &mut g); }
+    assert_eq!(m.target, Some(eid));
+    assert!(c(&m).creepy && m.a.speed.has("attacking"));
+    assert_eq!(c(&m).target_change, m.tick_count);
+    let mut f = GC::Freeze { target: None };
+    assert!(cave::can_use(&mut s, &mut m, &mut f));
+    s.players[0].yaw = 180.0;
+    assert!(!cave::can_use(&mut s, &mut m, &mut f));
+}
+
+/// PhantomSweepAttackGoal: touching the target bites it (Mob.doHurtTarget) and ends the swoop.
+#[test]
+fn u3fam_phantom_bite() {
+    let mut s = world();
+    let eid = s.players[0].eid;
+    let hp = s.players[0].hp;
+    let mut m = s.new_mob(Kind::Phantom, [0.5, 64.5, 0.5], 0.0);
+    m.target = Some(eid);
+    m.cave.as_mut().unwrap().swoop = true;
+    let mut g = GC::PhantomSweep { scared: false, cat_tick: 0 };
+    assert!(cave::can_continue(&mut s, &mut m, &mut g));
+    cave::tick(&mut s, &mut m, &mut g);
+    assert!(s.players[0].hp < hp);
+    assert!(!c(&m).swoop);
+    let t = c(&m).move_target;
+    assert!(t[0] == 0.5 && t[2] == 0.5 && (t[1] - 64.9).abs() < 1e-6, "{:?}", t);
+}
+
+/// Slime.checkSlimeSpawnRules: in a slime chunk below y 40 one time in ten, never outside one or at 40 and above; a spawner only asks
+/// for the block below.
+#[test]
+fn u3fam_slime_spawn_rules() {
+    let mut s = world();
+    s.set_world_seed(-4172144997902289642);
+    let ok = |s: &mut Server, p: [i32; 3]| (0..200).filter(|_| cave::spawn_rules(s, Kind::Slime, p, "natural") == Some(true)).count();
+    let n = ok(&mut s, [20, 30, 5]);
+    assert!(n > 5 && n < 60, "{}", n);
+    assert_eq!(ok(&mut s, [5, 30, 5]), 0);
+    assert_eq!(ok(&mut s, [20, 45, 5]), 0);
+    assert_eq!(cave::spawn_rules(&mut s, Kind::Slime, [5, 30, 5], "spawner"), Some(true));
+    s.difficulty = 0;
+    assert_eq!(ok(&mut s, [20, 30, 5]), 0);
+    assert_eq!(cave::spawn_rules(&mut s, Kind::MagmaCube, [5, 64, 5], "natural"), Some(false));
+}
+
+/// checkSilverfishSpawnRules / checkEndermiteSpawnRules: refused with a survival player within 5 of the cell, allowed in the dark of any
+/// light level otherwise.
+#[test]
+fn u3fam_silverfish_spawn_rules() {
+    let mut s = world();
+    s.players[0].pos = [10.5, 64.0, 10.5];
+    assert_eq!(cave::spawn_rules(&mut s, Kind::Silverfish, [10, 64, 12], "natural"), Some(false));
+    assert_eq!(cave::spawn_rules(&mut s, Kind::Endermite, [2, 64, 2], "natural"), Some(true));
+    s.players[0].gm = 1;
+    assert_eq!(cave::spawn_rules(&mut s, Kind::Silverfish, [10, 64, 12], "natural"), Some(true));
+}

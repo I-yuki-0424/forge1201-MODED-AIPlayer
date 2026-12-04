@@ -159,12 +159,15 @@ impl Server {
         if a.trident { self.trident_hit_entity(a, l); return; }
         // a burning arrow sets the target on fire for 5 s (the fire stays if the hit does not count: setRemainingFireTicks back)
         let fire0 = self.ents.get(l.id).map(|o| o.fire);
-        if a.fire > 0 { if let Some(o) = self.ents.get_mut(l.id) { if o.fire < 100 { o.fire = 100; o.dirty.flags = true; } } }
+        // an enderman is not set on fire, and a hit that counted (it teleported away) lets the arrow fly on (mob/cave.rs)
+        let ender = l.kind == Some(super::Kind::Enderman);
+        if a.fire > 0 && !ender { if let Some(o) = self.ents.get_mut(l.id) { if o.fire < 100 { o.fire = 100; o.dirty.flags = true; } } }
         let f = (a.vel[0] * a.vel[0] + a.vel[1] * a.vel[1] + a.vel[2] * a.vel[2]).sqrt() as f32;
         let i = ((f as f64) * a.damage).clamp(0.0, 2.147483647E9).ceil() as i32;
         if let Some(o) = a.owner { if let Some(m) = self.ents.get_mut(o) { m.last_hurt_mob = Some(l.id); } }
         let src = Src { ty: "arrow", attacker: a.owner.or(Some(a.id)), direct: Some(a.id), pos: Some(a.pos), direct_vel: Some(a.vel) };
         let ok = match l.player { Some(pi) => self.player_hurt(pi, i as f32, src), None => self.hurt_mob_id(l.id, i as f32, src) };
+        if ok && ender { return; }
         if ok {
             // Arrow.doPostHurtEffects: the custom effects in full
             for e in a.fx.clone() { self.liv_effect(l.id, e); }

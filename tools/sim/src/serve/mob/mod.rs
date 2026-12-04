@@ -1471,7 +1471,8 @@ impl Server {
             let legacy = self.bf(bp);
             let stepped = (!legacy.air && (m.ground || legacy.climbable)) || (op != bp && !ost.air && (m.ground || climb));
             if stepped { m.next_step = (m.move_dist as i32 + 1) as f32; }
-            else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; let _ = m.rng.next_float(); let _ = m.rng.next_float(); }
+            // MovementEmission.EVENTS (silverfish, endermites, bats: cave.rs) makes no swim sound
+            else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } }
         }
         self.inside_blocks(m);
         // the speed factor (soul sand, honey)

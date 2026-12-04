@@ -902,5 +902,7 @@ pub fn custom_persistence(m: &Mob) -> bool { m.kind == Kind::Enderman && m.cave.
 pub fn xp_reward(m: &Mob) -> Option<i32> {
     match m.kind { Kind::Endermite => Some(3), Kind::Slime | Kind::MagmaCube => Some(m.cave.as_ref().map_or(1, |c| c.size)), Kind::Bat => Some(0), _ => None }
 }
+/// Entity.getMovementEmission is EVENTS (no step or swim sounds): Silverfish, Endermite, Bat.
+pub fn events_only(k: Kind) -> bool { matches!(k, Kind::Silverfish | Kind::Endermite | Kind::Bat) }
 /// The slime size the loot tables' type_specific predicate reads.
 pub fn slime_size(m: &Mob) -> Option<i32> { if slime_like(m.kind) { m.cave.as_ref().map(|c| c.size) } else { None } }
