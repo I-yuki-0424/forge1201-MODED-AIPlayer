@@ -283,6 +283,8 @@ impl Kind {
             Kind::Guardian | Kind::ElderGuardian | Kind::Squid | Kind::GlowSquid | Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish | Kind::Dolphin => true,
             // unit U5 (mob/nether.rs)
             Kind::Blaze | Kind::Ghast | Kind::Piglin | Kind::PiglinBrute | Kind::Hoglin | Kind::Zoglin | Kind::Strider => true,
+            // unit U8 (mob/amphib/)
+            Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole => true,
             _ => false,
         }
     }
