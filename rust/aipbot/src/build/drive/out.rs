@@ -192,6 +192,16 @@ impl Rules for OutRules<'_> {
         if pure::holds_fluid(&mut l, x, y, z) {
             return 0.0;
         }
+        // (TASK-090) never out through the target's scaffolding column: everything over the dug cell pops
+        if self
+            .job
+            .f
+            .scaffold_cols
+            .iter()
+            .any(|c| c.x == x && c.z == z && (c.y0..=c.y1).contains(&y))
+        {
+            return 0.0;
+        }
         if !self.strict || !built(self.job, (x, y, z), &h) {
             return 1.0;
         }

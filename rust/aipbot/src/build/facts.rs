@@ -346,6 +346,16 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         v
     }
     fn can_dig_now(&mut self, x: i32, y: i32, z: i32) -> bool {
+        // (TASK-090) never a cell of the target's scaffolding column: a bot dug its way out of the column at 40,22,6 and the 237 cells
+        // over it popped (c11)
+        if self
+            .job
+            .scaffold_cols
+            .iter()
+            .any(|c| c.x == x && c.z == z && (c.y0..=c.y1).contains(&y))
+        {
+            return false;
+        }
         let Some(s) = self.world.state(x, y, z) else {
             return false;
         };
