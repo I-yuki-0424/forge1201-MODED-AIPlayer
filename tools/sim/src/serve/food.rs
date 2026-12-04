@@ -52,13 +52,14 @@ impl Server {
             p.exh -= 4.0;
             if p.sat > 0.0 { p.sat = (p.sat - 1.0).max(0.0); } else if diff != 0 { p.food = (p.food - 1).max(0); }
         }
-        let hurt = p.hp > 0.0 && p.hp < 20.0;
+        let max = p.max_hp();
+        let hurt = p.hp > 0.0 && p.hp < max;
         if regen && p.sat > 0.0 && hurt && p.food >= 20 {
             p.food_timer += 1;
-            if p.food_timer >= 10 { let f = p.sat.min(6.0); p.hp = (p.hp + f / 6.0).min(20.0); p.food_timer = 0; self.exhaust(pi, f); }
+            if p.food_timer >= 10 { let f = p.sat.min(6.0); p.hp = (p.hp + f / 6.0).min(max); p.food_timer = 0; self.exhaust(pi, f); }
         } else if regen && p.food >= 18 && hurt {
             p.food_timer += 1;
-            if p.food_timer >= 80 { p.hp = (p.hp + 1.0).min(20.0); p.food_timer = 0; self.exhaust(pi, EXH_HEAL); }
+            if p.food_timer >= 80 { p.hp = (p.hp + 1.0).min(max); p.food_timer = 0; self.exhaust(pi, EXH_HEAL); }
         } else if p.food <= 0 {
             p.food_timer += 1;
             if p.food_timer >= 80 {
@@ -79,13 +80,16 @@ impl Server {
             self.update_swimming(pi);
             if self.players[pi].pos[1] < (MINY - 64) as f64 { self.hurt(pi, 4.0, "outOfWorld"); }
         }
+        // LivingEntity.baseTick's end: tickEffects (effect.rs)
+        if !self.players[pi].dead { self.player_tick_effects(pi); }
         // a dead player's connection still ticks: the health packet with 0 health is what tells the client
         if self.players[pi].dead { self.send_health(pi); return; }
         self.eat_tick(pi);
         let regen = self.difficulty == 0 && self.rules.get("naturalRegeneration").map_or(true, |v| v == "true");
         let p = &mut self.players[pi];
         if regen && !p.dead {
-            if p.hp < 20.0 && p.tick_count % 20 == 0 { p.hp = (p.hp + 1.0).min(20.0); }
+            let max = p.max_hp();
+            if p.hp < max && p.tick_count % 20 == 0 { p.hp = (p.hp + 1.0).min(max); }
             if p.sat < 20.0 && p.tick_count % 20 == 0 { p.sat += 1.0; }
             if p.food < 20 && p.tick_count % 10 == 0 { p.food += 1; }
         }

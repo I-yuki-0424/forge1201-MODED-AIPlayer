@@ -57,6 +57,8 @@ pub struct Player {
     pub conn: Conn, pub swim: bool,
     /// Player.attackStrengthTicker (reset by an attack and a new item in the main hand).
     pub attack_ticker: i32,
+    /// LivingEntity.activeEffects with the absorption amount (effect.rs), and the attributes the effects modify (Player.createAttributes).
+    pub fx: super::effect::Effects, pub attrs: super::mob::attr::Attrs,
 }
 
 pub const EYE: f64 = 1.62; pub const EYE_SNEAK: f64 = 1.27;
@@ -66,7 +68,17 @@ impl Player {
         Player { name: name.into(), eid, pos: [0.5, 100.0, 0.5], yaw: 0.0, pitch: 0.0, ground: false, sneak: false, fall: 0.0, hp: 20.0, food: 20, sat: 5.0, dead: false, sent_health: (-1.0, -1, -1.0), exh: 0.0, food_timer: 0, sprint: false, using: None, tracking: Default::default(), sent: None, track_ticks: 0,
             inv: vec![None; 46], carried: None, held: 0, inv_state: 0, inv_remote: vec![None; 46], inv_rcarried: None, inv_qc: (0, 0, vec![]), open: None, counter: 0, spawn: None, gm: 0,
             tp_wait: None, next_tp: 1, dig: None, delayed: None, dig_last: ([0; 3], 0), invulnerable_time: 0, last_hurt: 0.0, spawn_invulnerable: 60, drop_spam: (0, 0), tick_count: 0,
-            track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false, attack_ticker: 0 }
+            track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false, attack_ticker: 0,
+            fx: Default::default(), attrs: super::mob::attr::Attrs::player() }
+    }
+    /// LivingEntity.getMaxHealth (20 and health boost).
+    pub fn max_hp(&self) -> f64 { self.attrs.max_health.value() as f32 as f64 }
+    /// LivingEntity.heal: setHealth(health + f) clamped to the max, only while alive.
+    pub fn heal(&mut self, f: f32) { if self.hp > 0.0 { self.hp = ((self.hp as f32 + f) as f64).clamp(0.0, self.max_hp()); } }
+    /// refreshDirtyAttributes -> onAttributeUpdated: the health and the absorption down to their new maxima.
+    pub fn refresh_attrs(&mut self) {
+        let m = self.max_hp(); if self.hp > m { self.hp = m; }
+        let ma = self.attrs.max_absorption.value() as f32; if self.fx.absorption > ma { self.fx.absorption = ma.max(0.0); }
     }
     /// Player.getDimensions by pose: standing 1.8, crouching 1.5, swimming 0.6 (the width is 0.6).
     pub fn height(&self) -> f64 { if self.swim { 0.6 } else if self.sneak { 1.5 } else { 1.8 } }
@@ -331,6 +343,7 @@ impl Server {
         p.dead = false; p.hp = 20.0; p.food = 20; p.sat = 5.0; p.exh = 0.0; p.food_timer = 0; p.sprint = false; p.fall = 0.0; p.sneak = false; p.sent_health = (-1.0, -1, -1.0);
         p.inv_state = 0; p.inv_remote = vec![None; 46]; p.inv_rcarried = None; p.counter = 0;
         p.invulnerable_time = 0; p.last_hurt = 0.0; p.spawn_invulnerable = 60; p.sent = None; p.meta_dirty = false; p.tick_count = 0;
+        p.fx = Default::default(); p.attrs = super::mob::attr::Attrs::player();
         let gm = p.gm;
         if missing { self.send(pi, "game_state_change", J::o(vec![("reason", J::st("no_respawn_block_available")), ("gameMode", J::n(0))])); }
         self.send(pi, "respawn", J::o(vec![("gamemode", J::n(gm))]));

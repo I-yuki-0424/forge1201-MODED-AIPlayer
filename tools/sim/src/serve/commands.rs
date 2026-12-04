@@ -154,11 +154,15 @@ impl Server {
                 }
                 said.join("\n")
             }
-            "effect" => match a(1) {
-                "clear" => { let ts = self.targets(a(2), ctx); if ts.is_empty() { none(a(2)) } else { format!("Removed every effect from {}", self.players[ts[0]].name) } }
-                "give" => { let ts = self.targets(a(2), ctx); if ts.is_empty() { none(a(2)) } else { format!("Applied effect {} to {}", a(3), self.players[ts[0]].name) } }
-                _ => UNKNOWN.into(),
-            },
+            // EffectCommands (effect.rs): the players of the selector and, for @e, the mobs of its type
+            "effect" => {
+                let sel = if a(2).is_empty() { "@s" } else { a(2) };
+                let ts: Vec<usize> = if a(2).is_empty() { ctx.who.into_iter().collect() } else { self.targets(sel, ctx) };
+                let mob_type = sel.split("type=").nth(1).map(|r| r.split(|c| c == ',' || c == ']').next().unwrap_or("").trim_start_matches("minecraft:").to_string());
+                let mobs: Vec<i32> = if sel.starts_with("@e") { self.ents.live().filter(|m| mob_type.as_deref().map_or(true, |t| t == m.kind.name())).map(|m| m.id).collect() } else { vec![] };
+                if ts.is_empty() && mobs.is_empty() { return if sel.starts_with("@e") { "No entity was found".into() } else { none(sel) }; }
+                self.effect_cmd(a(1), &ts, &mobs, w.get(3..).unwrap_or(&[]))
+            }
             "tag" => {
                 let ts = self.targets(a(1), ctx);
                 if ts.is_empty() { return "No entity was found".into(); }

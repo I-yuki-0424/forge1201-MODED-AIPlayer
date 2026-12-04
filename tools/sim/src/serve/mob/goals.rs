@@ -152,6 +152,8 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         // Villager: no goals (registerGoals is empty); the brain is made here (LivingEntity's constructor -> Villager.makeBrain)
         Kind::Villager => srv.villager_init(m),
         Kind::Sheep => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.1, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, G::EatBlock { tick: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
+        // the kinds of the family units (Kind::implemented false: never made yet)
+        _ => {}
     }
     if m.kind == Kind::Chicken { m.own.egg_time = m.rng.next_int_b(6000) + 6000; }
     let _ = srv;

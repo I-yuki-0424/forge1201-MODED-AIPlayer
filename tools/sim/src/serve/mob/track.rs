@@ -47,7 +47,8 @@ impl Server {
         let e = |k: i64, t: &str, v: J| J::Arr(vec![J::n(k as f64), J::st(t), v]);
         let mut out = vec![];
         let d = m.dirty;
-        let flags = if m.fire > 0 { 1 } else { 0 };
+        // DATA_SHARED_FLAGS_ID: on fire (bit 0), invisible (5) and glowing (6) from the effects (effect.rs)
+        let flags = if m.fire > 0 { 1 } else { 0 } | m.fx.shared_flags();
         if (all && flags != 0) || (!all && d.flags) { out.push(e(0, "byte", J::n(flags as f64))); }
         if !all && d.living_flags || all && m.using.is_some() { out.push(e(8, "byte", J::n(if m.using.is_some() { 1.0 } else { 0.0 }))); }
         if all || d.health { out.push(e(9, "float", J::n(m.hp as f64))); }
@@ -75,6 +76,7 @@ impl Server {
                         None => if !all { out.push(e(14, "optional_block_pos", J::Null)); },
                     }
                 },
+                _ => {}
             }
         }
         out

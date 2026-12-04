@@ -39,9 +39,186 @@ use std::rc::Rc;
 
 pub const DEG: f32 = 0.017453292f32;
 
-/// The mob types the server models.
+/// The mob types (every 1.21.1 mob's EntityType). Only the `implemented` ones are ever created (natural spawning, /summon, reinforcements, any
+/// other path goes through `Kind::of`, which knows only those); the rest are registered so each family's unit can flip its kinds on
+/// (`family` is the ownership map). One kind per line: a unit adds its arms on its own lines.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
+pub enum Kind {
+    Zombie,
+    Skeleton,
+    Creeper,
+    Spider,
+    Cow,
+    Pig,
+    Sheep,
+    Chicken,
+    IronGolem,
+    Villager,
+    Husk,
+    Drowned,
+    ZombieVillager,
+    ZombifiedPiglin,
+    Stray,
+    WitherSkeleton,
+    Bogged,
+    Enderman,
+    Endermite,
+    Silverfish,
+    CaveSpider,
+    Slime,
+    MagmaCube,
+    Witch,
+    Phantom,
+    Blaze,
+    Ghast,
+    Piglin,
+    PiglinBrute,
+    Hoglin,
+    Zoglin,
+    Strider,
+    Shulker,
+    EnderDragon,
+    Wither,
+    Guardian,
+    ElderGuardian,
+    Pillager,
+    Vindicator,
+    Evoker,
+    Illusioner,
+    Ravager,
+    Vex,
+    Breeze,
+    Warden,
+    Horse,
+    Donkey,
+    Mule,
+    SkeletonHorse,
+    ZombieHorse,
+    Llama,
+    TraderLlama,
+    Wolf,
+    Cat,
+    Ocelot,
+    Fox,
+    Rabbit,
+    Goat,
+    Bee,
+    Frog,
+    Tadpole,
+    Armadillo,
+    Parrot,
+    Turtle,
+    Panda,
+    PolarBear,
+    Mooshroom,
+    Sniffer,
+    Camel,
+    Axolotl,
+    Squid,
+    GlowSquid,
+    Cod,
+    Salmon,
+    Pufferfish,
+    TropicalFish,
+    Dolphin,
+    Allay,
+    Bat,
+    WanderingTrader,
+    SnowGolem,
+}
+/// Which unit owns a kind's behaviour (docs/proposed/FABRIC-ENGINE-v1.md section 9): Base = the first mobs (done), Golem and Villager (done, 8a-8f),
+/// the rest one unit each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Kind { Zombie, Skeleton, Creeper, Spider, Cow, Pig, Sheep, Chicken, IronGolem, Villager }
+pub enum Fam { Base, Golem, Villager, Illager, Witch, Zombie, Skeleton, Cave, Nether, End, Water, Horse, Pet }
+/// EntityType.Builder of a kind: name, MobCategory, sized (width, height), eyeHeight (default height x 0.85F), clientTrackingRange (default 5),
+/// fireImmune.
+pub struct Info { pub name: &'static str, pub cat: Cat, pub w: f32, pub h: f32, pub eye: f32, pub track: i32, pub fire: bool }
+const fn inf(name: &'static str, cat: Cat, w: f32, h: f32, eye: f32, track: i32, fire: bool) -> Info { Info { name, cat, w, h, eye, track, fire } }
+/// In `Kind` order (`Kind as usize`).
+pub const INFO: &[Info] = &[
+    inf("zombie", Cat::Monster, 0.6, 1.95, 1.74, 8, false),
+    inf("skeleton", Cat::Monster, 0.6, 1.99, 1.74, 8, false),
+    inf("creeper", Cat::Monster, 0.6, 1.7, 1.7 * 0.85, 8, false),
+    inf("spider", Cat::Monster, 1.4, 0.9, 0.65, 8, false),
+    inf("cow", Cat::Creature, 0.9, 1.4, 1.3, 10, false),
+    inf("pig", Cat::Creature, 0.9, 0.9, 0.9 * 0.85, 10, false),
+    inf("sheep", Cat::Creature, 0.9, 1.3, 1.235, 10, false),
+    inf("chicken", Cat::Creature, 0.4, 0.7, 0.644, 10, false),
+    inf("iron_golem", Cat::Misc, 1.4, 2.7, 2.7 * 0.85, 10, false),
+    // vanilla's category is MISC; the server has always used CREATURE here (the villager tests pin it)
+    inf("villager", Cat::Creature, 0.6, 1.95, 1.62, 10, false),
+    inf("husk", Cat::Monster, 0.6, 1.95, 1.74, 8, false),
+    inf("drowned", Cat::Monster, 0.6, 1.95, 1.74, 8, false),
+    inf("zombie_villager", Cat::Monster, 0.6, 1.95, 1.74, 8, false),
+    inf("zombified_piglin", Cat::Monster, 0.6, 1.95, 1.79, 8, true),
+    inf("stray", Cat::Monster, 0.6, 1.99, 1.74, 8, false),
+    inf("wither_skeleton", Cat::Monster, 0.7, 2.4, 2.1, 8, true),
+    inf("bogged", Cat::Monster, 0.6, 1.99, 1.74, 8, false),
+    inf("enderman", Cat::Monster, 0.6, 2.9, 2.55, 8, false),
+    inf("endermite", Cat::Monster, 0.4, 0.3, 0.13, 8, false),
+    inf("silverfish", Cat::Monster, 0.4, 0.3, 0.13, 8, false),
+    inf("cave_spider", Cat::Monster, 0.7, 0.5, 0.45, 8, false),
+    inf("slime", Cat::Monster, 0.52, 0.52, 0.325, 10, false),
+    inf("magma_cube", Cat::Monster, 0.52, 0.52, 0.325, 8, true),
+    inf("witch", Cat::Monster, 0.6, 1.95, 1.62, 8, false),
+    inf("phantom", Cat::Monster, 0.9, 0.5, 0.175, 8, false),
+    inf("blaze", Cat::Monster, 0.6, 1.8, 1.8 * 0.85, 8, true),
+    inf("ghast", Cat::Monster, 4.0, 4.0, 2.6, 10, true),
+    inf("piglin", Cat::Monster, 0.6, 1.95, 1.79, 8, false),
+    inf("piglin_brute", Cat::Monster, 0.6, 1.95, 1.79, 8, false),
+    inf("hoglin", Cat::Monster, 1.3964844, 1.4, 1.4 * 0.85, 8, false),
+    inf("zoglin", Cat::Monster, 1.3964844, 1.4, 1.4 * 0.85, 8, true),
+    inf("strider", Cat::Creature, 0.9, 1.7, 1.7 * 0.85, 10, true),
+    inf("shulker", Cat::Monster, 1.0, 1.0, 0.5, 10, true),
+    inf("ender_dragon", Cat::Monster, 16.0, 8.0, 8.0 * 0.85, 10, true),
+    inf("wither", Cat::Monster, 0.9, 3.5, 3.5 * 0.85, 10, true),
+    inf("guardian", Cat::Monster, 0.85, 0.85, 0.425, 8, false),
+    inf("elder_guardian", Cat::Monster, 1.9975, 1.9975, 0.99875, 10, false),
+    inf("pillager", Cat::Monster, 0.6, 1.95, 1.95 * 0.85, 8, false),
+    inf("vindicator", Cat::Monster, 0.6, 1.95, 1.95 * 0.85, 8, false),
+    inf("evoker", Cat::Monster, 0.6, 1.95, 1.95 * 0.85, 8, false),
+    inf("illusioner", Cat::Monster, 0.6, 1.95, 1.95 * 0.85, 8, false),
+    inf("ravager", Cat::Monster, 1.95, 2.2, 2.2 * 0.85, 10, false),
+    inf("vex", Cat::Monster, 0.4, 0.8, 0.51875, 8, true),
+    inf("breeze", Cat::Monster, 0.6, 1.77, 1.3452, 10, false),
+    inf("warden", Cat::Monster, 0.9, 2.9, 2.9 * 0.85, 16, true),
+    inf("horse", Cat::Creature, 1.3964844, 1.6, 1.52, 10, false),
+    inf("donkey", Cat::Creature, 1.3964844, 1.5, 1.425, 10, false),
+    inf("mule", Cat::Creature, 1.3964844, 1.6, 1.52, 8, false),
+    inf("skeleton_horse", Cat::Creature, 1.3964844, 1.6, 1.52, 10, false),
+    inf("zombie_horse", Cat::Creature, 1.3964844, 1.6, 1.52, 10, false),
+    inf("llama", Cat::Creature, 0.9, 1.87, 1.7765, 10, false),
+    inf("trader_llama", Cat::Creature, 0.9, 1.87, 1.7765, 10, false),
+    inf("wolf", Cat::Creature, 0.6, 0.85, 0.68, 10, false),
+    inf("cat", Cat::Creature, 0.6, 0.7, 0.35, 8, false),
+    inf("ocelot", Cat::Creature, 0.6, 0.7, 0.7 * 0.85, 10, false),
+    inf("fox", Cat::Creature, 0.6, 0.7, 0.4, 8, false),
+    inf("rabbit", Cat::Creature, 0.4, 0.5, 0.5 * 0.85, 8, false),
+    inf("goat", Cat::Creature, 0.9, 1.3, 1.3 * 0.85, 10, false),
+    inf("bee", Cat::Creature, 0.7, 0.6, 0.3, 8, false),
+    inf("frog", Cat::Creature, 0.5, 0.5, 0.5 * 0.85, 10, false),
+    inf("tadpole", Cat::Creature, 0.4, 0.3, 0.19500001, 10, false),
+    inf("armadillo", Cat::Creature, 0.7, 0.65, 0.26, 10, false),
+    inf("parrot", Cat::Creature, 0.5, 0.9, 0.54, 8, false),
+    inf("turtle", Cat::Creature, 1.2, 0.4, 0.4 * 0.85, 10, false),
+    inf("panda", Cat::Creature, 1.3, 1.25, 1.25 * 0.85, 10, false),
+    inf("polar_bear", Cat::Creature, 1.4, 1.4, 1.4 * 0.85, 10, false),
+    inf("mooshroom", Cat::Creature, 0.9, 1.4, 1.3, 10, false),
+    inf("sniffer", Cat::Creature, 1.9, 1.75, 1.05, 10, false),
+    inf("camel", Cat::Creature, 1.7, 2.375, 2.275, 10, false),
+    inf("axolotl", Cat::Axolotls, 0.75, 0.42, 0.2751, 10, false),
+    inf("squid", Cat::WaterCreature, 0.8, 0.8, 0.4, 8, false),
+    inf("glow_squid", Cat::UndergroundWater, 0.8, 0.8, 0.4, 10, false),
+    inf("cod", Cat::WaterAmbient, 0.5, 0.3, 0.195, 4, false),
+    inf("salmon", Cat::WaterAmbient, 0.7, 0.4, 0.26, 4, false),
+    inf("pufferfish", Cat::WaterAmbient, 0.7, 0.7, 0.455, 4, false),
+    inf("tropical_fish", Cat::WaterAmbient, 0.5, 0.4, 0.26, 4, false),
+    inf("dolphin", Cat::WaterCreature, 0.9, 0.6, 0.3, 5, false),
+    inf("allay", Cat::Creature, 0.35, 0.6, 0.36, 8, false),
+    inf("bat", Cat::Ambient, 0.5, 0.9, 0.45, 5, false),
+    inf("wandering_trader", Cat::Creature, 0.6, 1.95, 1.62, 10, false),
+    inf("snow_golem", Cat::Misc, 0.7, 1.9, 1.7, 8, false),
+];
 /// MobCategory with its max instances per chunk, friendly and persistent flags, despawn distances.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Cat { Monster, Creature, Ambient, Axolotls, UndergroundWater, WaterCreature, WaterAmbient, Misc }
@@ -55,27 +232,85 @@ impl Cat {
     pub fn name(self) -> &'static str { match self { Cat::Monster => "monster", Cat::Creature => "creature", Cat::Ambient => "ambient", Cat::Axolotls => "axolotls", Cat::UndergroundWater => "underground_water_creature", Cat::WaterCreature => "water_creature", Cat::WaterAmbient => "water_ambient", Cat::Misc => "misc" } }
 }
 impl Kind {
-    pub const ALL: [Kind; 10] = [Kind::Zombie, Kind::Skeleton, Kind::Creeper, Kind::Spider, Kind::Cow, Kind::Pig, Kind::Sheep, Kind::Chicken, Kind::IronGolem, Kind::Villager];
-    pub fn name(self) -> &'static str { match self { Kind::Zombie => "zombie", Kind::Skeleton => "skeleton", Kind::Creeper => "creeper", Kind::Spider => "spider", Kind::Cow => "cow", Kind::Pig => "pig", Kind::Sheep => "sheep", Kind::Chicken => "chicken", Kind::IronGolem => "iron_golem", Kind::Villager => "villager" } }
-    pub fn of(n: &str) -> Option<Kind> { Kind::ALL.iter().copied().find(|k| k.name() == n.trim_start_matches("minecraft:")) }
-    pub fn cat(self) -> Cat { match self { Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider => Cat::Monster, Kind::IronGolem => Cat::Misc, _ => Cat::Creature } }
-    /// EntityType.Builder.sized and eyeHeight (default height x 0.85).
-    pub fn dims(self) -> (f32, f32, f32) {
-        match self { Kind::Zombie => (0.6, 1.95, 1.74), Kind::Skeleton => (0.6, 1.99, 1.74), Kind::Creeper => (0.6, 1.7, 1.7 * 0.85), Kind::Spider => (1.4, 0.9, 0.65),
-            Kind::Cow => (0.9, 1.4, 1.3), Kind::Pig => (0.9, 0.9, 0.9 * 0.85), Kind::Sheep => (0.9, 1.3, 1.235), Kind::Chicken => (0.4, 0.7, 0.644),
-            Kind::IronGolem => (1.4, 2.7, 2.7 * 0.85), Kind::Villager => (0.6, 1.95, 1.62) }
+    /// Every kind, in `Kind` order.
+    pub const ALL: &'static [Kind] = &[
+        Kind::Zombie, Kind::Skeleton, Kind::Creeper, Kind::Spider, Kind::Cow, Kind::Pig, Kind::Sheep, Kind::Chicken, Kind::IronGolem, Kind::Villager,
+        Kind::Husk, Kind::Drowned, Kind::ZombieVillager, Kind::ZombifiedPiglin, Kind::Stray, Kind::WitherSkeleton, Kind::Bogged,
+        Kind::Enderman, Kind::Endermite, Kind::Silverfish, Kind::CaveSpider, Kind::Slime, Kind::MagmaCube, Kind::Witch, Kind::Phantom,
+        Kind::Blaze, Kind::Ghast, Kind::Piglin, Kind::PiglinBrute, Kind::Hoglin, Kind::Zoglin, Kind::Strider,
+        Kind::Shulker, Kind::EnderDragon, Kind::Wither, Kind::Guardian, Kind::ElderGuardian,
+        Kind::Pillager, Kind::Vindicator, Kind::Evoker, Kind::Illusioner, Kind::Ravager, Kind::Vex, Kind::Breeze, Kind::Warden,
+        Kind::Horse, Kind::Donkey, Kind::Mule, Kind::SkeletonHorse, Kind::ZombieHorse, Kind::Llama, Kind::TraderLlama,
+        Kind::Wolf, Kind::Cat, Kind::Ocelot, Kind::Fox, Kind::Rabbit, Kind::Goat, Kind::Bee, Kind::Frog, Kind::Tadpole, Kind::Armadillo, Kind::Parrot,
+        Kind::Turtle, Kind::Panda, Kind::PolarBear, Kind::Mooshroom, Kind::Sniffer, Kind::Camel, Kind::Axolotl,
+        Kind::Squid, Kind::GlowSquid, Kind::Cod, Kind::Salmon, Kind::Pufferfish, Kind::TropicalFish, Kind::Dolphin,
+        Kind::Allay, Kind::Bat, Kind::WanderingTrader, Kind::SnowGolem,
+    ];
+    pub fn info(self) -> &'static Info { &INFO[self as usize] }
+    pub fn name(self) -> &'static str { self.info().name }
+    /// The kinds whose behaviour the server runs: only these are ever made. A family's unit adds its kinds here when it lands.
+    pub fn implemented(self) -> bool {
+        match self {
+            Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider | Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken | Kind::IronGolem | Kind::Villager => true,
+            _ => false,
+        }
     }
+    /// An implemented kind by its id (with or without the namespace): what spawning, /summon and every other maker of mobs asks.
+    pub fn of(n: &str) -> Option<Kind> { Kind::by_name(n).filter(|k| k.implemented()) }
+    /// Any registered kind by its id.
+    pub fn by_name(n: &str) -> Option<Kind> { let n = n.trim_start_matches("minecraft:"); Kind::ALL.iter().copied().find(|k| k.name() == n) }
+    pub fn cat(self) -> Cat { self.info().cat }
+    /// The unit that owns the kind.
+    pub fn family(self) -> Fam {
+        match self {
+            Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider | Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken => Fam::Base,
+            Kind::IronGolem => Fam::Golem,
+            Kind::Villager => Fam::Villager,
+            Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner | Kind::Ravager | Kind::Vex => Fam::Illager,
+            Kind::Witch => Fam::Witch,
+            Kind::Husk | Kind::Drowned | Kind::ZombieVillager | Kind::ZombifiedPiglin => Fam::Zombie,
+            Kind::Stray | Kind::WitherSkeleton | Kind::Bogged => Fam::Skeleton,
+            Kind::Enderman | Kind::Endermite | Kind::Silverfish | Kind::CaveSpider | Kind::Slime | Kind::MagmaCube | Kind::Phantom | Kind::Bat => Fam::Cave,
+            Kind::Blaze | Kind::Ghast | Kind::Piglin | Kind::PiglinBrute | Kind::Hoglin | Kind::Zoglin | Kind::Strider => Fam::Nether,
+            Kind::Shulker | Kind::EnderDragon | Kind::Wither | Kind::Warden | Kind::Breeze => Fam::End,
+            Kind::Guardian | Kind::ElderGuardian | Kind::Squid | Kind::GlowSquid | Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish
+                | Kind::Dolphin | Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole => Fam::Water,
+            Kind::Horse | Kind::Donkey | Kind::Mule | Kind::SkeletonHorse | Kind::ZombieHorse | Kind::Llama | Kind::TraderLlama | Kind::Camel => Fam::Horse,
+            Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Fox | Kind::Rabbit | Kind::Goat | Kind::Bee | Kind::Armadillo | Kind::Panda | Kind::PolarBear
+                | Kind::Mooshroom | Kind::Sniffer | Kind::Allay | Kind::SnowGolem | Kind::WanderingTrader => Fam::Pet,
+        }
+    }
+    /// EntityType.Builder.sized and eyeHeight (default height x 0.85).
+    pub fn dims(self) -> (f32, f32, f32) { let i = self.info(); (i.w, i.h, i.eye) }
     /// EntityType.clientTrackingRange (chunks).
-    pub fn tracking(self) -> i32 { if self.cat() == Cat::Monster { 8 } else { 10 } }
+    pub fn tracking(self) -> i32 { self.info().track }
     pub fn monster(self) -> bool { self.cat() == Cat::Monster }
-    pub fn undead(self) -> bool { matches!(self, Kind::Zombie | Kind::Skeleton) }
-    pub fn animal(self) -> bool { matches!(self, Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken) }
-    /// The type's createAttributes.
+    /// EntityTypeTags.UNDEAD (#skeletons, #zombies, wither, phantom); also IGNORES_POISON_AND_REGEN and INVERTED_HEALING_AND_HARM.
+    pub fn undead(self) -> bool {
+        matches!(self, Kind::Zombie | Kind::Skeleton | Kind::Husk | Kind::Drowned | Kind::ZombieVillager | Kind::ZombifiedPiglin | Kind::Stray | Kind::WitherSkeleton
+            | Kind::Bogged | Kind::SkeletonHorse | Kind::ZombieHorse | Kind::Zoglin | Kind::Phantom | Kind::Wither)
+    }
+    /// EntityTypeTags.ARTHROPOD.
+    pub fn arthropod(self) -> bool { matches!(self, Kind::Bee | Kind::Endermite | Kind::Silverfish | Kind::Spider | Kind::CaveSpider) }
+    /// EntityTypeTags.ILLAGER.
+    pub fn illager(self) -> bool { matches!(self, Kind::Evoker | Kind::Illusioner | Kind::Pillager | Kind::Vindicator) }
+    /// The type's class extends Animal.
+    pub fn animal(self) -> bool {
+        matches!(self, Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken | Kind::Horse | Kind::Donkey | Kind::Mule | Kind::SkeletonHorse | Kind::ZombieHorse | Kind::Llama
+            | Kind::TraderLlama | Kind::Camel | Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Fox | Kind::Rabbit | Kind::Goat | Kind::Bee | Kind::Frog | Kind::Armadillo
+            | Kind::Parrot | Kind::Turtle | Kind::Panda | Kind::PolarBear | Kind::Mooshroom | Kind::Sniffer | Kind::Axolotl | Kind::Hoglin | Kind::Strider)
+    }
+    /// The type's createAttributes (DefaultAttributes).
     fn attrs(self) -> Attrs {
         let mut a = Attrs::living();
         a.follow.base = 16.0;
+        let f = |x: f32| x as f64;
+        // AbstractHorse.createBaseHorseAttributes, AbstractChestedHorse.createBaseChestedHorseAttributes
+        let horse = |a: &mut Attrs| { a.jump.base = 0.7; a.max_health.base = 53.0; a.speed.base = f(0.225); a.step.base = 1.0; a.safe_fall.base = 6.0; a.fall_mult.base = 0.5; };
+        let chested = |a: &mut Attrs| { horse(a); a.speed.base = f(0.175); a.jump.base = 0.5; };
+        let zombie = |a: &mut Attrs| { a.follow.base = 35.0; a.speed.base = f(0.23); a.damage.base = 3.0; a.armor.base = 2.0; };
         match self {
-            Kind::Zombie => { a.follow.base = 35.0; a.speed.base = 0.23f32 as f64; a.damage.base = 3.0; a.armor.base = 2.0; }
+            Kind::Zombie => { zombie(&mut a); }
             Kind::Skeleton | Kind::Creeper => { a.speed.base = 0.25; }
             Kind::Spider => { a.max_health.base = 16.0; a.speed.base = 0.3f32 as f64; }
             Kind::Cow => { a.max_health.base = 10.0; a.speed.base = 0.2f32 as f64; }
@@ -86,20 +321,98 @@ impl Kind {
             Kind::IronGolem => { a.max_health.base = 100.0; a.speed.base = 0.25; a.kb_res.base = 1.0; a.damage.base = 15.0; a.step.base = 1.0; }
             // Villager.createAttributes
             Kind::Villager => { a.speed.base = 0.5; a.follow.base = 48.0; }
+            Kind::Husk => { zombie(&mut a); }
+            Kind::Drowned => { zombie(&mut a); a.step.base = 1.0; }
+            Kind::ZombieVillager => { zombie(&mut a); }
+            Kind::ZombifiedPiglin => { zombie(&mut a); a.reinforce.base = 0.0; a.speed.base = f(0.23); a.damage.base = 5.0; }
+            Kind::Stray => { a.speed.base = 0.25; }
+            Kind::WitherSkeleton => { a.speed.base = 0.25; }
+            Kind::Bogged => { a.speed.base = 0.25; a.max_health.base = 16.0; }
+            Kind::Enderman => { a.max_health.base = 40.0; a.speed.base = f(0.3); a.damage.base = 7.0; a.follow.base = 64.0; a.step.base = 1.0; }
+            Kind::Endermite => { a.max_health.base = 8.0; a.speed.base = 0.25; a.damage.base = 2.0; }
+            Kind::Silverfish => { a.max_health.base = 8.0; a.speed.base = 0.25; a.damage.base = 1.0; }
+            Kind::CaveSpider => { a.max_health.base = 12.0; a.speed.base = f(0.3); }
+            Kind::Slime => {}
+            Kind::MagmaCube => { a.speed.base = f(0.2); }
+            Kind::Witch => { a.max_health.base = 26.0; a.speed.base = 0.25; }
+            Kind::Phantom => {}
+            Kind::Blaze => { a.damage.base = 6.0; a.speed.base = f(0.23); a.follow.base = 48.0; }
+            Kind::Ghast => { a.max_health.base = 10.0; a.follow.base = 100.0; }
+            Kind::Piglin => { a.max_health.base = 16.0; a.speed.base = f(0.35); a.damage.base = 5.0; }
+            Kind::PiglinBrute => { a.max_health.base = 50.0; a.speed.base = f(0.35); a.damage.base = 7.0; }
+            Kind::Hoglin => { a.max_health.base = 40.0; a.speed.base = f(0.3); a.kb_res.base = f(0.6); a.attack_kb.base = 1.0; a.damage.base = 6.0; }
+            Kind::Zoglin => { a.max_health.base = 40.0; a.speed.base = f(0.3); a.kb_res.base = f(0.6); a.attack_kb.base = 1.0; a.damage.base = 6.0; }
+            Kind::Strider => { a.speed.base = f(0.175); a.follow.base = 16.0; }
+            Kind::Shulker => { a.max_health.base = 30.0; }
+            Kind::EnderDragon => { a.max_health.base = 200.0; }
+            Kind::Wither => { a.max_health.base = 300.0; a.speed.base = f(0.6); a.fly.base = f(0.6); a.follow.base = 40.0; a.armor.base = 4.0; }
+            Kind::Guardian => { a.damage.base = 6.0; a.speed.base = 0.5; a.follow.base = 16.0; a.max_health.base = 30.0; }
+            Kind::ElderGuardian => { a.damage.base = 8.0; a.speed.base = f(0.3); a.follow.base = 16.0; a.max_health.base = 80.0; }
+            Kind::Pillager => { a.speed.base = f(0.35); a.max_health.base = 24.0; a.damage.base = 5.0; a.follow.base = 32.0; }
+            Kind::Vindicator => { a.speed.base = f(0.35); a.follow.base = 12.0; a.max_health.base = 24.0; a.damage.base = 5.0; }
+            Kind::Evoker => { a.speed.base = 0.5; a.follow.base = 12.0; a.max_health.base = 24.0; }
+            Kind::Illusioner => { a.speed.base = 0.5; a.follow.base = 18.0; a.max_health.base = 32.0; }
+            Kind::Ravager => { a.max_health.base = 100.0; a.speed.base = 0.3; a.kb_res.base = 0.75; a.damage.base = 12.0; a.attack_kb.base = 1.5; a.follow.base = 32.0; a.step.base = 1.0; }
+            Kind::Vex => { a.max_health.base = 14.0; a.damage.base = 4.0; }
+            Kind::Breeze => { a.speed.base = f(0.63); a.max_health.base = 30.0; a.follow.base = 24.0; a.damage.base = 3.0; }
+            Kind::Warden => { a.max_health.base = 500.0; a.speed.base = f(0.3); a.kb_res.base = 1.0; a.attack_kb.base = 1.5; a.damage.base = 30.0; }
+            Kind::Horse => { horse(&mut a); }
+            Kind::Donkey => { chested(&mut a); }
+            Kind::Mule => { chested(&mut a); }
+            Kind::SkeletonHorse => { horse(&mut a); a.max_health.base = 15.0; a.speed.base = f(0.2); }
+            Kind::ZombieHorse => { horse(&mut a); a.max_health.base = 15.0; a.speed.base = f(0.2); }
+            Kind::Llama => { chested(&mut a); a.follow.base = 40.0; }
+            Kind::TraderLlama => { chested(&mut a); a.follow.base = 40.0; }
+            Kind::Wolf => { a.speed.base = f(0.3); a.max_health.base = 8.0; a.damage.base = 4.0; }
+            Kind::Cat => { a.max_health.base = 10.0; a.speed.base = f(0.3); a.damage.base = 3.0; }
+            Kind::Ocelot => { a.max_health.base = 10.0; a.speed.base = f(0.3); a.damage.base = 3.0; }
+            Kind::Fox => { a.speed.base = f(0.3); a.max_health.base = 10.0; a.follow.base = 32.0; a.damage.base = 2.0; a.safe_fall.base = 5.0; }
+            Kind::Rabbit => { a.max_health.base = 3.0; a.speed.base = f(0.3); a.damage.base = 3.0; }
+            Kind::Goat => { a.max_health.base = 10.0; a.speed.base = f(0.2); a.damage.base = 2.0; }
+            Kind::Bee => { a.max_health.base = 10.0; a.fly.base = f(0.6); a.speed.base = f(0.3); a.damage.base = 2.0; a.follow.base = 48.0; }
+            Kind::Frog => { a.speed.base = 1.0; a.max_health.base = 10.0; a.damage.base = 10.0; a.step.base = 1.0; }
+            Kind::Tadpole => { a.speed.base = 1.0; a.max_health.base = 6.0; }
+            Kind::Armadillo => { a.max_health.base = 12.0; a.speed.base = 0.14; }
+            Kind::Parrot => { a.max_health.base = 6.0; a.fly.base = f(0.4); a.speed.base = f(0.2); a.damage.base = 3.0; }
+            Kind::Turtle => { a.max_health.base = 30.0; a.speed.base = 0.25; a.step.base = 1.0; }
+            Kind::Panda => { a.speed.base = f(0.15); a.damage.base = 6.0; }
+            Kind::PolarBear => { a.max_health.base = 30.0; a.follow.base = 20.0; a.speed.base = 0.25; a.damage.base = 6.0; }
+            Kind::Mooshroom => { a.max_health.base = 10.0; a.speed.base = f(0.2); }
+            Kind::Sniffer => { a.speed.base = f(0.1); a.max_health.base = 14.0; }
+            Kind::Camel => { horse(&mut a); a.max_health.base = 32.0; a.speed.base = f(0.09); a.jump.base = f(0.42); a.step.base = 1.5; }
+            Kind::Axolotl => { a.max_health.base = 14.0; a.speed.base = 1.0; a.damage.base = 2.0; a.step.base = 1.0; }
+            Kind::Squid => { a.max_health.base = 10.0; }
+            Kind::GlowSquid => { a.max_health.base = 10.0; }
+            Kind::Cod => { a.max_health.base = 3.0; }
+            Kind::Salmon => { a.max_health.base = 3.0; }
+            Kind::Pufferfish => { a.max_health.base = 3.0; }
+            Kind::TropicalFish => { a.max_health.base = 3.0; }
+            Kind::Dolphin => { a.max_health.base = 10.0; a.speed.base = f(1.2); a.damage.base = 3.0; }
+            Kind::Allay => { a.max_health.base = 20.0; a.fly.base = f(0.1); a.speed.base = f(0.1); a.damage.base = 2.0; a.follow.base = 48.0; }
+            Kind::Bat => { a.max_health.base = 6.0; }
+            Kind::WanderingTrader => {}
+            Kind::SnowGolem => { a.max_health.base = 4.0; a.speed.base = f(0.2); }
         }
         a
     }
     /// Mob.xpReward.
     pub fn xp(self) -> i32 { if self.monster() { 5 } else { 0 } }
-    /// EntityTypeTags.CAN_BREATHE_UNDER_WATER (#undead).
-    pub fn breathes_water(self) -> bool { self.undead() }
-    /// EntityTypeTags.FALL_DAMAGE_IMMUNE (EntityTypeTagsProvider): chickens and iron golems of the modelled types.
-    pub fn fall_immune(self) -> bool { matches!(self, Kind::Chicken | Kind::IronGolem) }
+    /// EntityTypeTags.CAN_BREATHE_UNDER_WATER (#undead and the water mobs).
+    pub fn breathes_water(self) -> bool {
+        self.undead() || matches!(self, Kind::Axolotl | Kind::Frog | Kind::Guardian | Kind::ElderGuardian | Kind::Turtle | Kind::GlowSquid | Kind::Cod | Kind::Pufferfish
+            | Kind::Salmon | Kind::Squid | Kind::TropicalFish | Kind::Tadpole)
+    }
+    /// EntityTypeTags.FALL_DAMAGE_IMMUNE (EntityTypeTagsProvider).
+    pub fn fall_immune(self) -> bool {
+        matches!(self, Kind::IronGolem | Kind::SnowGolem | Kind::Shulker | Kind::Allay | Kind::Bat | Kind::Bee | Kind::Blaze | Kind::Cat | Kind::Chicken | Kind::Ghast
+            | Kind::Phantom | Kind::MagmaCube | Kind::Ocelot | Kind::Parrot | Kind::Wither | Kind::Breeze)
+    }
     /// LivingEntity.decreaseAirSupply overridden to keep the air (IronGolem).
     pub fn keeps_air(self) -> bool { self == Kind::IronGolem }
     /// Mob.getAmbientSound is not null (Creeper and AbstractGolem have none: Mob.playAmbientSound then draws no pitch).
     pub fn has_ambient_sound(self) -> bool { !matches!(self, Kind::Creeper | Kind::IronGolem) }
-    pub fn fire_immune(self) -> bool { false }
+    /// EntityType.Builder.fireImmune.
+    pub fn fire_immune(self) -> bool { self.info().fire }
 }
 
 /// A mob's synched data that changed since ServerEntity.sendChanges last ran (DATA_SHARED_FLAGS_ID, DATA_HEALTH_ID, the type's own).
@@ -161,6 +474,8 @@ pub struct Mob {
     pub last_damage_by: Option<i32>,
     /// The villager's own state (villager/mod.rs).
     pub vil: Option<Box<villager::Vil>>,
+    /// LivingEntity.activeEffects and the absorption amount (serve/effect.rs).
+    pub fx: crate::serve::effect::Effects,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -473,6 +788,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
+            fx: Default::default(),
         };
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
@@ -792,11 +1108,12 @@ impl Server {
         if m.invul > 0 { m.invul -= 1; }
         if m.hp <= 0.0 && !m.removed {
             m.death_time += 1;
-            if m.death_time >= 20 { self.ents.ev.push(track::Ev::Status(m.id, 60)); m.removed = true; return; }
+            if m.death_time >= 20 { self.ents.ev.push(track::Ev::Status(m.id, 60)); self.mob_effects_on_removed(m); m.removed = true; return; }
         }
         if m.hurt_by_player_time > 0 { m.hurt_by_player_time -= 1; } else { m.hurt_by_player = None; }
         if let Some(t) = m.last_hurt_mob { if !self.liv(t).map_or(false, |l| l.alive) { m.last_hurt_mob = None; } }
         if let Some(t) = m.hurt_by { if !self.liv(t).map_or(false, |l| l.alive) || m.tick_count - m.hurt_by_ts > 100 { m.hurt_by = None; } }
+        self.mob_tick_effects(m);
         m.body_o = m.body; m.head_o = m.head; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
         // Mob.baseTick: the ambient sound clock
         if m.alive() {
@@ -906,7 +1223,7 @@ impl Server {
     fn jump_in_liquid(&mut self, m: &mut Mob) { m.vel[1] += if m.nav_float() { 0.04f32 as f64 } else { 0.3 }; }
     /// LivingEntity.jumpFromGround: the jump power (JUMP_STRENGTH x the block jump factor).
     fn jump_from_ground(&mut self, m: &mut Mob) {
-        let f = m.a.jump.value() as f32 * self.jump_factor(m);
+        let f = m.a.jump.value() as f32 * self.jump_factor(m) + m.fx.jump_boost();
         if f <= 1.0E-5 { return; }
         m.vel[1] = f as f64;
         m.impulse = true;
@@ -1221,6 +1538,7 @@ impl Server {
     pub fn mob_hurt(&mut self, m: &mut Mob, mut f: f32, src: Src) -> bool {
         if m.removed || m.hp <= 0.0 { return false; }
         if src.is_fire() && m.kind.fire_immune() { return false; }
+        if src.is_fire() && m.fx.has(crate::serve::effect::Eff::FireResistance) { return false; }
         // LivingEntity.hurt: a sleeper wakes
         if m.vil.as_ref().map_or(false, |v| v.sleeping.is_some()) { if let Some(mut br) = m.brain.take() { self.stop_sleeping(m, &mut br); m.brain = Some(br); } }
         m.no_action = 0;
@@ -1259,6 +1577,7 @@ impl Server {
             self.mob_die(m, src);
         } else if first { m.ambient = -self.ambient_interval(m); m.voice(); }
         m.last_damage = Some(src.ty); m.last_damage_by = src.attacker; m.last_damage_stamp = self.game_time();
+        self.mob_effects_on_hurt(m);
         // Zombie.hurt: reinforcements on hard
         if m.kind == Kind::Zombie && self.difficulty == 3 {
             let t = m.target.or(src.attacker);
@@ -1306,6 +1625,10 @@ impl Server {
             let tough = (m.a.toughness.value() + m.equip[2..6].iter().flatten().map(|i| armor_of(&i.id).1).sum::<f64>()) as f32;
             f = damage_after_absorb(f, armor, tough);
         }
+        // getDamageAfterMagicAbsorb (resistance), then the absorption amount (effect.rs)
+        f = m.fx.after_resistance(src.ty, f);
+        let ma = m.a.max_absorption.value() as f32;
+        f = m.fx.absorb(f, ma);
         if f != 0.0 { let h = m.hp - f; m.set_hp(h); }
     }
     /// LivingEntity.die: loot (when the last hit was a player's within 100 ticks: lastHurtByPlayerTime), equipment, experience; the death event.
