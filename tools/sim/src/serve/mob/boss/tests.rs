@@ -280,7 +280,7 @@ fn u11fam_wind_burst_triggers_blocks() {
         "setblock 1 64 1 minecraft:stone_button[face=floor,facing=north]"] { cmd(&mut s, c); }
     let c = Calc { breeze: true, ..super::wind::calc(None, true) };
     s.explode_with(None, [0.5, 64.5, 0.5], 3.0, super::super::boom::Interaction::Trigger, None, &c);
-    let p = |s: &Server, x: i32, y: i32, z: i32, k: &str| s.d.prop(s.s.blk(x, y, z).unwrap_or(0), k).unwrap_or("").to_string();
+    let p = |s: &Server, x: i32, y: i32, z: i32, k: &str| crate::redstone::pr(&s.d, s.s.blk(x, y, z).unwrap_or(0), k).to_string();
     assert_eq!(p(&s, 1, 64, 0, "powered"), "true");
     assert_eq!(p(&s, -1, 64, 0, "open"), "true");
     assert_eq!(p(&s, 0, 64, 1, "open"), "true");
