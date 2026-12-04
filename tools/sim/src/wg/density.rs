@@ -143,7 +143,7 @@ fn d(u: u64) -> f64 { f64::from_bits(u) }
 /// The graph and the tables its nodes index. `min`/`max` are the nodes' minValue()/maxValue().
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
-    pub nodes: Vec<Node>, pub min: Vec<f64>, pub max: Vec<f64>, cons: HashMap<Node, Id>,
+    pub nodes: Vec<Node>, pub min: Vec<f64>, pub max: Vec<f64>, pub cons: HashMap<Node, Id>,
     pub noises: Vec<Normal>, pub splines: Vec<Spline>, pub blended: Vec<Blended>, pub islands: Vec<Simplex>,
 }
 impl Graph {
@@ -520,7 +520,7 @@ impl RandomState {
     pub fn map_graph(&self, out: &mut Graph, memo: &mut HashMap<Id, Id>, id: Id, visit: &mut dyn FnMut(&mut Graph, Node) -> Id) -> Id {
         if let Some(&v) = memo.get(&id) { return v; }
         let n = self.g.nodes[id as usize].clone();
-        let mut m = |s: &Self, out: &mut Graph, memo: &mut HashMap<Id, Id>, c: Id, visit: &mut dyn FnMut(&mut Graph, Node) -> Id| s.map_graph(out, memo, c, visit);
+        let m = |s: &Self, out: &mut Graph, memo: &mut HashMap<Id, Id>, c: Id, visit: &mut dyn FnMut(&mut Graph, Node) -> Id| s.map_graph(out, memo, c, visit);
         let r = match n {
             Node::Ap2(op, a, c) => { let a = m(self, out, memo, a, visit); let c = m(self, out, memo, c, visit); let t = out.two(op, a, c); visit(out, out.nodes[t as usize].clone()) }
             Node::MulOrAdd { mul, input, arg } => { let i = m(self, out, memo, input, visit); out.add(Node::MulOrAdd { mul, input: i, arg }) }

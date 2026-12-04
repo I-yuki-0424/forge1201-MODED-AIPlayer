@@ -152,7 +152,7 @@ fn noise_oracle(name: &str, dim: &str) {
         if nb == 0 && nbi == 0 { exact += 1; } else { println!("  {name} chunk {cx},{cz}: {nb} blocks, {nbi} biomes differ"); }
     }
     let ms = t0.elapsed().as_secs_f64() * 1000.0 / total.max(1) as f64;
-    println!("ORACLE noise {name} {exact}/{total} chunks exact ({bad_blocks} blocks, {bad_biomes} biome cells differ; {ms:.1} ms per chunk)");
+    println!("\nORACLE noise {name} {exact}/{total} chunks exact ({bad_blocks} blocks, {bad_biomes} biome cells differ; {ms:.1} ms per chunk)");
     assert!(total > 0);
 }
 
@@ -190,7 +190,7 @@ fn density_oracle(name: &str, dim: &str) {
         if ok { exact += 1; }
     }
     let fb: Vec<String> = field_bad.iter().enumerate().filter(|p| *p.1 > 0).map(|(i, n)| format!("{} {n}", Router::FIELDS[i])).collect();
-    println!("ORACLE density {name} {exact}/{total} samples exact (fields off: [{}]; biomes off {biome_bad}, climate off {climate_bad})", fb.join(", "));
+    println!("\nORACLE density {name} {exact}/{total} samples exact (fields off: [{}]; biomes off {biome_bad}, climate off {climate_bad})", fb.join(", "));
     assert!(total > 0);
 }
 
