@@ -276,10 +276,22 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
         Some(v) => (c.solid)(v[0], v[1], v[2]),
         None => false,
     };
-    let n = if item == "redstone" {
-        "redstone_wire"
-    } else {
-        item
+    // the block an item places when its name differs (BlockItem / ItemNameBlockItem in Items)
+    let n = match item {
+        "redstone" => "redstone_wire",
+        "string" => "tripwire",
+        "wheat_seeds" => "wheat",
+        "carrot" => "carrots",
+        "potato" => "potatoes",
+        "beetroot_seeds" => "beetroots",
+        "melon_seeds" => "melon_stem",
+        "pumpkin_seeds" => "pumpkin_stem",
+        "cocoa_beans" => "cocoa",
+        "sweet_berries" => "sweet_berry_bush",
+        "glow_berries" => "cave_vines",
+        "torchflower_seeds" => "torchflower_crop",
+        "pitcher_pod" => "pitcher_crop",
+        _ => item,
     };
     if torch_wall(n).is_some() || n.ends_with("_sign") || n.ends_with("_banner") {
         for d in &ld {

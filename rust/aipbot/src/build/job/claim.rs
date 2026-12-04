@@ -864,7 +864,14 @@ impl BuildJob {
                     [0, 0, -1],
                 ]
                 .iter()
-                .all(|[dx, dy, dz]| airy(bot.seen(seed.x + dx, seed.y + dy, seed.z + dz)));
+                .all(|[dx, dy, dz]| airy(bot.seen(seed.x + dx, seed.y + dy, seed.z + dz)))
+                // TASK-090: or every cell a click can give its state against is empty (a column of z-axis logs: blocks above and
+                // below, yet only a north or south face gives the axis)
+                || (seed.kind == Kind::Place
+                    && seed.i >= 0
+                    && self.t.supports_of(seed.i as usize).is_some_and(|sup| {
+                        !sup.is_empty() && sup.iter().all(|&[x, y, z]| airy(bot.seen(x, y, z)))
+                    }));
             let in_reach = |c: Cell| in_reach_set.as_ref().is_none_or(|s| s.contains(&c));
             let above = (seed.x, seed.y + 1, seed.z);
             {
@@ -1236,7 +1243,9 @@ impl BuildJob {
                     continue;
                 }
                 self.cool.set(seed.k.clone(), now + 6000.0);
-                if lonely && seed.kind == Kind::Place && self.scaffold_for_task(&seed_r) {
+                // (TASK-090) or stances were there and no click from any of them gives the state: a support beside makes one
+                let no_click = rej.iter().any(|e| e.0 == "way" && e.1 > 0.0);
+                if (lonely || no_click) && seed.kind == Kind::Place && self.scaffold_for_task(&seed_r) {
                     self.no_stance.delete(&seed.k);
                     continue;
                 }

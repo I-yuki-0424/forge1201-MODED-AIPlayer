@@ -440,9 +440,12 @@ impl BuildJob {
             None
         };
         if let Some(sup) = &sup {
-            if sup
-                .iter()
-                .any(|[x, y, z]| *x == tk.x && *y == tk.y + 1 && *z == tk.z)
+            // (TASK-090) under the feet only when a body can stand on the block over it: the cell over that one ends empty
+            let stand_over = !self.t.inside(tk.x, tk.y + 2, tk.z) || self.t.is_air(self.t.idx(tk.x, tk.y + 2, tk.z));
+            if stand_over
+                && sup
+                    .iter()
+                    .any(|[x, y, z]| *x == tk.x && *y == tk.y + 1 && *z == tk.z)
             {
                 let ak = key(tk.x, tk.y + 1, tk.z);
                 if let Some(at) = self.task(&ak) {
