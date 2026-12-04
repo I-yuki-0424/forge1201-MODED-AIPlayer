@@ -255,6 +255,7 @@ impl Server {
         if m.kind.animal() && !m.kind.monster() { return 1 + self.s.rt.random.next_int_b(3); }
         let mut x = if m.kind.monster() { 5 } else { 0 };
         if let Some(v) = super::cave::xp_reward(m) { x = v; }
+        if let Some(v) = super::nether::xp_reward(m) { x = v; }
         if super::undead::zombie_like(m.kind) && m.baby { x = (x as f64 * 2.5) as i32; }
         if x <= 0 { return x; }
         let mut i = x;

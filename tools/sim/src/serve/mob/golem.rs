@@ -136,6 +136,8 @@ impl Server {
         let (mb_kind, mb_alive) = (mb.kind, mb.alive());
         // ZombieVillager's golden apple, Bogged's shears (undead.rs)
         if self.u1_interact(pi, target, slot) { return; }
+        // Piglin.mobInteract (mob/piglin.rs)
+        if self.neth_interact(pi, target, slot) { return; }
         let p = &self.players[pi];
         // Villager.mobInteract
         if mb_kind == Kind::Villager { let held = p.inv[slot].as_ref().map(|i| i.id.clone()).unwrap_or_default(); self.villager_interact(pi, target, hand, &held); return; }

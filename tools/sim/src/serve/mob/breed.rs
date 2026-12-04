@@ -29,6 +29,9 @@ pub fn is_food(k: Kind, id: &str) -> bool {
         Kind::Horse | Kind::Donkey | Kind::Mule | Kind::SkeletonHorse | Kind::ZombieHorse => matches!(id, "wheat" | "sugar" | "hay_block" | "apple" | "golden_carrot" | "golden_apple" | "enchanted_golden_apple"),
         Kind::Llama | Kind::TraderLlama => matches!(id, "wheat" | "hay_block"),
         Kind::Camel => id == "cactus",
+        // Hoglin (HOGLIN_FOOD) and Strider (STRIDER_FOOD): unit U5
+        Kind::Hoglin => id == "crimson_fungus",
+        Kind::Strider => id == "warped_fungus",
         _ => false,
     }
 }
@@ -132,6 +135,9 @@ impl Server {
         let held = self.players[pi].inv[slot].as_ref().map(|i| i.id.clone()).unwrap_or_default();
         match m.kind {
             k if k.family() == super::Fam::Horse => return self.horse_interact(pi, m, slot, &held),
+            Kind::Strider => return self.strider_interact(pi, m, slot, &held),
+            // Hoglin.mobInteract: a consumed action makes it persistent
+            Kind::Hoglin => { let r = self.animal_mob_interact(pi, m, slot, &held); if r { m.persistent = true; } return r; }
             Kind::Cow if held == "bucket" && !m.baby => { self.fill_hand(pi, slot, "milk_bucket"); return true; }
             Kind::Sheep if held == "shears" => {
                 if m.alive() && !m.own.sheared && !m.baby { self.shear(m); self.hurt_hand(pi, slot, 1); }
@@ -305,6 +311,7 @@ impl Server {
                 Some(c)
             }
             k if k.family() == super::Fam::Horse => self.horse_offspring(m, o),
+            Kind::Hoglin | Kind::Strider => Some(self.hoglin_offspring(m)),
             _ => None,
         }
     }
@@ -326,6 +333,8 @@ impl Server {
             return (m.own.saddle && (stick(p.held_item()) || stick(&p.inv[45]))).then_some(first);
         }
         if m.hb.is_some() && super::horse::saddled(m) { return Some(first); }
+        // Strider.getControllingPassenger: a player with a warped fungus on a stick
+        if m.kind == Kind::Strider { let p = &self.players[pi]; let st = |s: &super::super::items::Slot| s.as_ref().map_or(false, |i| i.id == "warped_fungus_on_a_stick"); return (m.own.saddle && (st(p.held_item()) || st(&p.inv[45]))).then_some(first); }
         None
     }
     /// LivingEntity.aiStep's travelRidden for a player-controlled mob: getRiddenInput, tickRidden, and (the rider's client moves it: not
@@ -333,8 +342,8 @@ impl Server {
     pub(super) fn travel_ridden(&mut self, m: &mut Mob, input: [f64; 3]) -> bool {
         if !m.alive() { return false; }
         let Some(pi) = self.controller_of(m).and_then(|c| self.players.iter().position(|p| p.eid == c)) else { return false };
-        if m.kind == Kind::Pig {
-            // Pig.tickRidden: the player's look, ItemBasedSteering.tickBoost
+        if m.kind == Kind::Pig || m.kind == Kind::Strider {
+            // Pig.tickRidden (and Strider.tickRidden): the player's look, ItemBasedSteering.tickBoost
             let (yaw, pitch) = (self.players[pi].yaw as f32, self.players[pi].pitch as f32);
             m.yaw = yaw % 360.0; m.pitch = (pitch * 0.5) % 360.0;
             m.yaw_o = m.yaw; m.body = m.yaw; m.head = m.yaw;
@@ -430,6 +439,7 @@ impl Server {
     /// Item.use of MilkBucketItem (ItemUtils.startUsingInstantly: 32 ticks, always) and FoodOnAStickItem (the pig's boost). True when used.
     pub fn fam_use_item(&mut self, pi: usize, slot: usize, it: &Item) -> bool {
         if it.id == "milk_bucket" { self.players[pi].using = Some((slot, 32)); return true; }
+        if it.id == "warped_fungus_on_a_stick" { return self.strider_boost(pi, slot); }
         if it.id != "carrot_on_a_stick" { return false; }
         let eid = self.players[pi].eid;
         let Some(v) = self.vehicle_id(eid) else { return false };
