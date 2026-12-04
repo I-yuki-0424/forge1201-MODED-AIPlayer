@@ -270,8 +270,10 @@ impl Server {
     }
     /// The first cell above the highest block with a collision box (Heightmap MOTION_BLOCKING, near enough for the spawn).
     pub fn top(&self, x: i32, z: i32) -> i32 {
+        if let Some(c) = self.s.cols.borrow().get(&(x, z)) { if c[0] != i32::MIN { return c[0]; } }
         let mut y = MINY + HEIGHT - 1;
         while y > MINY && self.s.blk(x, y, z).map_or(true, |b| { let k = self.d.block(b).kind; matches!(k, Kind::Air | Kind::Passable | Kind::Climb) }) { y -= 1; }
+        self.s.cols.borrow_mut().entry((x, z)).or_insert([i32::MIN; 2])[0] = y + 1;
         y + 1
     }
     /// ServerPlayer.teleportTo -> ServerGamePacketListenerImpl.teleport (moving.rs `conn_teleport`: the position packet; moves are ignored until the

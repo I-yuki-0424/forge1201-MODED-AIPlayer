@@ -91,8 +91,11 @@ impl Server {
         let Some(mut st) = self.ents.spawning.take() else { return };
         if !self.rule("doMobSpawning") { self.ents.spawning = Some(st); return; }
         let persistent = self.game_time() % 400 == 0;
+        // ServerChunkCache's spawnEnemies (MinecraftServer.isSpawningMonsters: not Peaceful) and spawnFriendlies (always on a dedicated
+        // server), then spawnForChunk's filter on the categories
+        let enemies = self.difficulty != 0;
         for cat in Cat::SPAWNING {
-            if cat.persistent() && !persistent { continue; }
+            if (!enemies && !cat.friendly()) || (cat.persistent() && !persistent) { continue; }
             // canSpawnForCategory: the global cap, then a nearby player under the local cap
             let cap = cat.max() * st.chunks / 289;
             if *st.counts.get(&cat).unwrap_or(&0) >= cap { continue; }
@@ -104,8 +107,10 @@ impl Server {
     }
     /// The WORLD_SURFACE heightmap: the highest non-air cell of a column (MINY - 1 when none).
     pub fn surface(&self, x: i32, z: i32) -> i32 {
+        if let Some(c) = self.s.cols.borrow().get(&(x, z)) { if c[1] != i32::MIN { return c[1]; } }
         let mut y = crate::tile::MINY + crate::tile::HEIGHT - 1;
         while y >= crate::tile::MINY && self.bf([x, y, z]).air { y -= 1; }
+        self.s.cols.borrow_mut().entry((x, z)).or_insert([i32::MIN; 2])[1] = y;
         y
     }
     fn spawn_category_for_chunk(&mut self, st: &mut State, cat: Cat, cx: i32, cz: i32) {
@@ -120,6 +125,8 @@ impl Server {
     fn spawn_category_for_position(&mut self, st: &mut State, cat: Cat, cx: i32, cz: i32, p: [i32; 3]) {
         let y = p[1];
         if self.bf(p).conductor { return; }
+        // Level.getSharedSpawnPos: one stored position (here computed once per call; no block changes inside the loop)
+        let sp = self.world_spawn();
         let mut j = 0;
         for _ in 0..3 {
             let (mut l, mut m) = (p[0], p[2]);
@@ -138,7 +145,6 @@ impl Server {
                 let Some(f) = best else { continue };
                 // isRightDistanceToPlayerAndSpawnPoint
                 if f <= 576.0 { continue; }
-                let sp = self.world_spawn();
                 let c = [sp[0].floor() + 0.5, sp[1].floor() + 0.5, sp[2].floor() + 0.5];
                 if (c[0] - d).powi(2) + (c[1] - y as f64).powi(2) + (c[2] - e).powi(2) < 576.0 { continue; }
                 if !((l >> 4, m >> 4) == (cx, cz) || self.s.blk(l, 0, m).is_some()) { continue; }

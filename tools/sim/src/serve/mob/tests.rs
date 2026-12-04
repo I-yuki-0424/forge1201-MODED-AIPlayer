@@ -260,3 +260,26 @@ fn tick_cost_with_50_mobs() {
     eprintln!("tick with {} mobs: {:.3} ms", s.ents.count(), per);
     assert!(s.ents.count() == 50);
 }
+
+/// Tick cost on a cached CI world (opt-in: SIM_PERF_WORLD=<world dir with region/>, SIM_PERF_R, SIM_PERF_TICKS): 8 players at the
+/// world's spawn on Peaceful, the cost per tick with mobs and block ticks on, and what lives in the world at the end.
+#[test]
+fn perf_probe_cached_world() {
+    let Ok(w) = std::env::var("SIM_PERF_WORLD") else { return };
+    let r: i32 = std::env::var("SIM_PERF_R").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let n: i32 = std::env::var("SIM_PERF_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(2400);
+    let d = Rc::new(crate::data::Data::parse(super::super::DATA_1211).unwrap());
+    let mut s = super::super::open(d, &format!("{}/region", w), "", 0, 0, r).unwrap();
+    cmd(&mut s, &format!("difficulty {}", std::env::var("SIM_PERF_DIFFICULTY").unwrap_or_else(|_| "peaceful".into())));
+    for i in 0..8 { let p = format!("B{}", i); q(&mut s, &format!(r#"{{"op":"join","p":"{}"}}"#, p)); q(&mut s, &format!(r#"{{"op":"confirm","p":"{}","tp":1}}"#, p)); }
+    let t0 = std::time::Instant::now();
+    let mut worst = 0f64; let mut slow = vec![];
+    for t in 0..n {
+        let a = std::time::Instant::now(); tick(&mut s); let e = a.elapsed().as_secs_f64() * 1e3;
+        if e > worst { worst = e; } if e > 20.0 && slow.len() < 12 { slow.push((t, e)); }
+    }
+    let el = t0.elapsed().as_secs_f64();
+    let mut kinds: HashMap<String, usize> = HashMap::new();
+    for m in s.ents.mobs.iter().flatten() { *kinds.entry(format!("{:?}", m.kind)).or_default() += 1; }
+    eprintln!("PERF ticks={} ms/tick={:.3} worst={:.1} slow={:?} mobs={:?} falling={} mobs_on={} blocks_on={}", n, el * 1e3 / n as f64, worst, slow, kinds, s.s.rt.falling.len(), s.ents.on, s.s.rt.on);
+}
