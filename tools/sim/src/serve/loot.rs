@@ -358,13 +358,15 @@ impl Server {
     pub fn block_loot(&mut self, c: [i32; 3], state: u16, tool: Option<Item>, this: Option<EntInfo>, radius: Option<f32>, be: Option<(Vec<(u8, Item)>, Option<String>)>) -> Vec<Item> {
         let d = self.d.clone();
         let table = block_table(&d.block(state).name);
+        let mut level = std::mem::replace(&mut self.s.rt.random, crate::jrand::JRandom::new(0));
         let s = &self.s;
         let look = |p: [i32; 3]| s.blk(p[0], p[1], p[2]);
         let mut x = Ctx::new(&d);
         x.origin = [c[0] as f64 + 0.5, c[1] as f64 + 0.5, c[2] as f64 + 0.5]; x.state = Some(state); x.tool = tool; x.this = this; x.explosion_radius = radius; x.be = be;
         x.world = Some(&look);
-        let mut level = crate::jrand::JRandom::new(0);
-        roll(&table, &x, &mut self.saved.seqs, &mut level)
+        let v = roll(&table, &x, &mut self.saved.seqs, &mut level);
+        self.s.rt.random = level;
+        v
     }
 }
 
