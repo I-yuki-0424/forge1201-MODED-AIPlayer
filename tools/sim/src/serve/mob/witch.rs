@@ -13,7 +13,7 @@ impl Server {
     /// Witch.aiStep before LivingEntity.aiStep.
     pub fn witch_ai_step(&mut self, m: &mut Mob) {
         if !m.alive() { return; }
-        // UNIT illager: healRaidersGoal.decrementCooldown / attackPlayersGoal.setCanAttack (the cooldown never rises without raids)
+        // healRaidersGoal.decrementCooldown / attackPlayersGoal.setCanAttack: in Raider.aiStep's hook (mob/illager/mod.rs ill_ai_step_pre)
         let drinking = m.und.as_ref().map_or(false, |u| u.drinking);
         if drinking {
             let t = m.und.as_ref().map_or(0, |u| u.using_time);
@@ -55,8 +55,9 @@ impl Server {
         let g = t.pos[2] + tv[2] - m.pos[2];
         let h = (d * d + g * g).sqrt();
         let mut p = "harming";
-        // UNIT illager: a Raider target gets healing (4 health or less) or regeneration, and the witch drops its target
-        if h >= 8.0 && !self.liv_has(t.id, Eff::Slowness) { p = "slowness"; }
+        // a Raider target gets healing (4 health or less) or regeneration, and the witch drops its target (mob/illager/)
+        if t.kind.map_or(false, super::illager::raider) { p = if self.liv_hp(t.id) <= 4.0 { "healing" } else { "regeneration" }; m.target = None; }
+        else if h >= 8.0 && !self.liv_has(t.id, Eff::Slowness) { p = "slowness"; }
         else if self.liv_hp(t.id) >= 8.0 && !self.liv_has(t.id, Eff::Poison) { p = "poison"; }
         else if h <= 3.0 && !self.liv_has(t.id, Eff::Weakness) && m.rng.next_float() < 0.25 { p = "weakness"; }
         let mut tp = self.new_thrown(Some(m.id), [m.pos[0], m.eye_y() - 0.1f32 as f64, m.pos[2]], p, false);

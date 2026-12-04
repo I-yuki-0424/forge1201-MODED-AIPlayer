@@ -124,6 +124,8 @@ impl Server {
         self.players[pi].using = None;
         // PotionItem.finishUsingItem (mob/thrown.rs)
         if self.finish_potion(pi, slot, &it) { return; }
+        // OminousBottleItem.finishUsingItem (mob/illager/raid.rs)
+        if self.finish_ominous(pi, slot, &it) { return; }
         let eid = self.players[pi].eid;
         // MilkBucketItem.finishUsingItem (mob/breed.rs)
         if it.id == "milk_bucket" { return self.milk_done(pi, slot, it); }

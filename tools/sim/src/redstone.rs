@@ -67,7 +67,7 @@ const EXTREMELY_HIGH: i8 = -3; const VERY_HIGH: i8 = -2; const HIGH: i8 = -1; co
 /// a crafter's tick (CrafterBlock.dispenseFrom), a level event (ServerLevel.levelEvent: type, cell, data), an iron golem made by a carved
 /// pumpkin (CarvedPumpkinBlock.spawnGolemInWorld: the server adds it at the cell, serve/mob/golem.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Golem(P) }
+pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Golem(P), SnowGolem(P) }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]

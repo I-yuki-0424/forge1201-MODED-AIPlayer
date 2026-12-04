@@ -255,7 +255,7 @@ impl Server {
         if m.kind.animal() && !m.kind.monster() { return 1 + self.s.rt.random.next_int_b(3); }
         // WaterAnimal.getBaseExperienceReward (mob/water/)
         if super::water::water_animal(m.kind) { return 1 + self.s.rt.random.next_int_b(3); }
-        let mut x = if m.kind.monster() { 5 } else { 0 };
+        let mut x = super::illager::xp_reward(m.kind).unwrap_or(if m.kind.monster() { 5 } else { 0 });
         if let Some(v) = super::cave::xp_reward(m) { x = v; }
         if let Some(v) = super::nether::xp_reward(m) { x = v; }
         if super::water::guardian(m.kind) { x = 10; }

@@ -387,11 +387,10 @@ impl Server {
             Eff::Absorption => return self.players[pi].fx.absorption > 0.0,
             // BadOmenMobEffect: in a village (not Peaceful, not a spectator) without a raid at its top omen level it turns into raid omen
             // (600 ticks) and returns false
-            // UNIT 9a: ServerLevel.isVillage / getRaidAt, addEffect(RAID_OMEN), setRaidOmenPosition
-            Eff::BadOmen => {}
-            // RaidOmenMobEffect at 1 tick left: createOrExtendRaid at the raid omen position, then false
-            // UNIT 9a: the raid start
-            Eff::RaidOmen => {}
+            // (mob/illager/raid.rs)
+            Eff::BadOmen => return self.bad_omen_tick(pi, amp),
+            // RaidOmenMobEffect at 1 tick left: createOrExtendRaid at the raid omen position, then false (mob/illager/raid.rs)
+            Eff::RaidOmen => return self.raid_omen_tick(pi),
             _ => {}
         }
         true

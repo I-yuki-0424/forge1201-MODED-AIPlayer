@@ -64,6 +64,9 @@ impl Server {
                 // Pig.DATA_SADDLE_ID 17, DATA_BOOST_TIME 18; AbstractHorse and its kinds (mob/horse/)
                 Kind::Pig => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } if !all || m.own.saddle { out.push(e(17, "boolean", J::Bool(m.own.saddle))); } if !all || m.own.boost_total != 0 { out.push(e(18, "int", J::n(m.own.boost_total as f64))); } }
                 k if k.family() == super::Fam::Horse => out.extend(super::horse::meta(m, all)),
+                k if k.family() == super::Fam::Illager => out.extend(self.ill_meta(m, all)),
+                Kind::Witch => { out.extend(self.ill_meta(m, all)); out.extend(self.u1_meta(m, all)); }
+                Kind::SnowGolem => out.extend(self.ill_meta(m, all)),
                 Kind::Skeleton => out.extend(self.u1_meta(m, all)),
                 k if super::undead::mine(k) => out.extend(self.u1_meta(m, all)),
                 k if super::cave::mine(k) => out.extend(self.cave_meta(m, all)),
@@ -169,6 +172,8 @@ impl Server {
         // thrown potions, clouds and experience orbs (thrown.rs)
         self.track_thrown();
         self.track_balls();
+        // evoker fangs, snowballs, door breaking, banners taken (mob/illager/spell.rs)
+        self.track_ill();
     }
     fn send_mob_changes(&mut self, id: i32) {
         // a passenger sends only its look (ServerEntity.sendChanges' isPassenger branch); the first move after riding is a teleport

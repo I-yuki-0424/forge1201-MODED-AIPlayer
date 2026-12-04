@@ -119,7 +119,8 @@ fn natural_spawning_at_night() {
     assert!(!mobs.is_empty(), "nothing spawned");
     assert!(mobs.iter().all(|m| m.0.monster()), "{:?}", mobs);
     for (_, p) in &mobs { assert!(p[1] >= 64.0); }
-    assert!(mobs.len() <= 70);
+    // the cap is checked once per chunk: its pack (up to 4) may go past it (spawnCategoryForPosition counts up to maxSpawnClusterSize)
+    assert!(mobs.len() <= 73, "{}", mobs.len());
     // the spawn state: one player, 17 x 17 chunks
     s.spawn_state();
     assert_eq!(s.ents.spawning.as_ref().unwrap().chunks, 289);
@@ -290,9 +291,9 @@ fn perf_probe_cached_world() {
 fn kinds_registry_covers_every_mob() {
     assert_eq!((Kind::ALL.len(), super::INFO.len()), (81, 81));
     for (i, &k) in Kind::ALL.iter().enumerate() { assert_eq!(k as usize, i); assert_eq!(Kind::by_name(k.name()), Some(k)); }
-    // the ten first kinds, unit U1's eight (zombie and skeleton variants, witch), U2's eight (horse family), U3's eight (cave family), U5's seven (nether family) and U6's nine (water family)
-    assert_eq!(Kind::ALL.iter().filter(|k| k.implemented()).count(), 50);
-    assert_eq!((Kind::of("minecraft:pillager"), Kind::by_name("minecraft:pillager"), Kind::of("zombie")), (None, Some(Kind::Pillager), Some(Kind::Zombie)));
+    // the ten first kinds, unit U1's eight (zombie and skeleton variants, witch), U2's eight (horse family), U3's eight (cave family), U4's seven (illagers, ravager, vex, snow golem), U5's seven (nether family) and U6's nine (water family)
+    assert_eq!(Kind::ALL.iter().filter(|k| k.implemented()).count(), 57);
+    assert_eq!((Kind::of("minecraft:ender_dragon"), Kind::by_name("minecraft:ender_dragon"), Kind::of("zombie")), (None, Some(Kind::EnderDragon), Some(Kind::Zombie)));
     assert_eq!((Kind::WitherSkeleton.dims(), Kind::WitherSkeleton.fire_immune(), Kind::Warden.tracking(), Kind::Dolphin.tracking()), ((0.7, 2.4, 2.1), true, 16, 5));
     assert_eq!((Kind::Ravager.attrs().max_health.base, Kind::Camel.attrs().step.base, Kind::Donkey.attrs().jump.base), (100.0, 1.5, 0.5));
     assert!(Kind::Phantom.undead() && Kind::Phantom.fall_immune() && !Kind::Hoglin.undead() && Kind::Hoglin.animal() && Kind::Cod.breathes_water());
