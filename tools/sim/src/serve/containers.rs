@@ -1,7 +1,11 @@
 //! Containers: the menus that show a block entity's Items and the player's inventory, and a click on them with the vanilla rules
 //! (AbstractContainerMenu.doClick, moveItemStackTo, each menu's quickMoveStack). A click works on a `Menu`, a copy of the slots it shows
 //! (the server copies the items in, clicks, and writes them back), so the rules are a pure function of the slots and are tested as such.
+//! The merchant menu (MerchantMenu, MerchantContainer, MerchantResultSlot, handleSelectTrade) works on the villager itself, taken out of the
+//! level for the click (`Trade`); its offers and the villager's side of a trade are in mob/villager/trades.rs.
 use super::items::{Item, Slot};
+use super::mob::villager::trades;
+use super::mob::Mob;
 use super::players::Open;
 use super::Server;
 use crate::data::Data;
@@ -10,18 +14,18 @@ use crate::sim::Sim;
 
 /// The menu types the bots meet (MenuType), with the number of slots their container part has.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Inventory, Chest(u8), Shulker, Hopper, Dispenser, Furnace(u8), Crafting }
+pub enum Kind { Inventory, Chest(u8), Shulker, Hopper, Dispenser, Furnace(u8), Crafting, Merchant }
 impl Kind {
     /// Slots before the player's 36 (the inventory menu: result, grid, armour).
-    pub fn size(self) -> usize { match self { Kind::Inventory => 9, Kind::Chest(r) => r as usize * 9, Kind::Shulker => 27, Kind::Hopper => 5, Kind::Dispenser => 9, Kind::Furnace(_) => 3, Kind::Crafting => 10 } }
+    pub fn size(self) -> usize { match self { Kind::Inventory => 9, Kind::Chest(r) => r as usize * 9, Kind::Shulker => 27, Kind::Hopper => 5, Kind::Dispenser => 9, Kind::Furnace(_) => 3, Kind::Crafting => 10, Kind::Merchant => 3 } }
     /// The menu type's registry name (BuiltInRegistries.MENU): the front end turns it into the protocol id.
     pub fn menu(self) -> &'static str {
         match self { Kind::Chest(6) => "generic_9x6", Kind::Chest(_) => "generic_9x3", Kind::Shulker => "shulker_box", Kind::Hopper => "hopper", Kind::Dispenser => "generic_3x3",
-            Kind::Furnace(1) => "blast_furnace", Kind::Furnace(2) => "smoker", Kind::Furnace(_) => "furnace", Kind::Crafting => "crafting", Kind::Inventory => "inventory" }
+            Kind::Furnace(1) => "blast_furnace", Kind::Furnace(2) => "smoker", Kind::Furnace(_) => "furnace", Kind::Crafting => "crafting", Kind::Inventory => "inventory", Kind::Merchant => "merchant" }
     }
     pub fn title(self) -> &'static str {
         match self { Kind::Chest(6) => "Large Chest", Kind::Chest(_) => "Chest", Kind::Shulker => "Shulker Box", Kind::Hopper => "Item Hopper", Kind::Dispenser => "Dispenser",
-            Kind::Furnace(1) => "Blast Furnace", Kind::Furnace(2) => "Smoker", Kind::Furnace(_) => "Furnace", Kind::Crafting => "Crafting", Kind::Inventory => "" }
+            Kind::Furnace(1) => "Blast Furnace", Kind::Furnace(2) => "Smoker", Kind::Furnace(_) => "Furnace", Kind::Crafting => "Crafting", Kind::Inventory | Kind::Merchant => "" }
     }
     /// The default name of the block entity's container (getDefaultName): a barrel is "Barrel" and a dropper "Dropper", though they show the chest
     /// and the 3x3 menus; a trapped chest is "Chest" (container.chest).
@@ -55,7 +59,15 @@ pub struct Menu<'a> {
     /// The drag in progress (quickcraftStatus, quickcraftType, quickcraftSlots).
     pub qc: (u8, u8, Vec<usize>),
     pub d: &'a Data,
+    /// The merchant menu's villager and MerchantContainer state (Kind::Merchant only).
+    pub trade: Option<Box<Trade>>,
 }
+/// MerchantContainer's state kept with the open menu: the villager's entity id, selectionHint, activeOffer (an index into the villager's
+/// offers) and futureXp.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MState { pub villager: i32, pub hint: i32, pub active: Option<usize>, pub future_xp: i32 }
+/// The merchant side of a click: the villager (out of the level while the menu works on it) and the container state.
+pub struct Trade { pub m: Box<Mob>, pub st: MState }
 pub const PICKUP: i32 = 0; pub const QUICK_MOVE: i32 = 1; pub const SWAP: i32 = 2; pub const CLONE: i32 = 3; pub const THROW: i32 = 4; pub const QUICK_CRAFT: i32 = 5; pub const PICKUP_ALL: i32 = 6;
 
 impl<'a> Menu<'a> {
@@ -69,6 +81,7 @@ impl<'a> Menu<'a> {
             Kind::Shulker if i < n => !is_shulker(&it.id),                            // ShulkerBoxSlot: no shulker box in a shulker box
             Kind::Furnace(_) => match i { 2 => false, 1 => Sim::fuel_value(&it.id) > 0.0 || it.id == "bucket", _ => true },
             Kind::Crafting => i != 0,
+            Kind::Merchant => i != 2,                                                   // MerchantResultSlot.mayPlace
             _ => true,
         }
     }
@@ -159,6 +172,8 @@ impl<'a> Menu<'a> {
                     else if i < 30 { self.move_to(&mut st, 30, 39, false) } else { self.move_to(&mut st, 3, 30, false) }
                 } else { self.move_to(&mut st, 3, 39, false) }
             }
+            // MerchantMenu.quickMoveStack (the result slot is merchant_quick_move_result): payment -> the player's slots, main <-> hotbar
+            Kind::Merchant => if i < 3 { self.move_to(&mut st, 3, 39, false) } else if i < 30 { self.move_to(&mut st, 30, 39, false) } else { self.move_to(&mut st, 3, 30, false) },
             Kind::Crafting => {
                 if i == 0 { self.move_to(&mut st, 10, 46, true) }
                 else if i >= 10 { self.move_to(&mut st, 1, 10, false) || if i < 37 { self.move_to(&mut st, 37, 46, false) } else { self.move_to(&mut st, 10, 37, false) } }
@@ -236,8 +251,146 @@ impl<'a> Menu<'a> {
     /// AbstractContainerMenu.doClick: one click on `slot` (-999 outside the window) with `button` in `mode`; a crafting grid's result follows.
     pub fn click(&mut self, slot: i32, button: i32, mode: i32) {
         if slot == 0 && self.grid().is_some() && matches!(mode, PICKUP | QUICK_MOVE | THROW) && self.qc.0 == 0 { self.result_click(mode); }
+        else if slot == 2 && self.kind == Kind::Merchant && matches!(mode, PICKUP | QUICK_MOVE | THROW | SWAP) && self.qc.0 == 0 { self.merchant_result_click(mode, button); }
+        else if self.kind == Kind::Merchant {
+            // a payment slot set or taken from (Slot.set / setChanged, MerchantContainer.removeItem): updateSellItem
+            let pay = (self.items[0].clone(), self.items[1].clone());
+            self.click_slots(slot, button, mode);
+            if (self.items[0].clone(), self.items[1].clone()) != pay { self.update_sell(); }
+        }
         else { self.click_slots(slot, button, mode); }
         self.recompute();
+    }
+
+    // ---- the merchant menu (MerchantMenu, MerchantContainer, MerchantResultSlot) ----
+    /// MerchantContainer.updateSellItem: the first payment slot (or the second when the first is empty) and the other one against the offers
+    /// (getRecipeFor with the selection hint, then the two swapped when none or one out of stock was found): the result is the offer's
+    /// assemble(), futureXp its xp, activeOffer the offer (or the out-of-stock one found first); then notifyTradeUpdated. Both payment
+    /// slots empty: no result, no notification.
+    pub fn update_sell(&mut self) {
+        let d = self.d;
+        let (x, y) = if self.items[0].is_none() { (self.items[1].clone(), None) } else { (self.items[0].clone(), self.items[1].clone()) };
+        let Some(t) = self.trade.as_mut() else { return };
+        t.st.active = None;
+        if x.is_none() { self.items[2] = None; t.st.future_xp = 0; return; }
+        let offers = trades::get_offers(&mut t.m).map(|o| o.clone()).unwrap_or_default();
+        if !offers.is_empty() {
+            let mut k = trades::recipe_for(&offers, &x, &y, t.st.hint, d);
+            if k.map_or(true, |k| offers[k].out_of_stock()) { t.st.active = k; k = trades::recipe_for(&offers, &y, &x, t.st.hint, d); }
+            match k.filter(|&k| !offers[k].out_of_stock()) {
+                Some(k) => { t.st.active = Some(k); self.items[2] = Some(offers[k].result.clone()); t.st.future_xp = offers[k].xp; }
+                None => { self.items[2] = None; t.st.future_xp = 0; }
+            }
+        }
+        trades::notify_trade_updated(&mut t.m);
+    }
+    /// Slot.tryRemove on the result slot (MerchantResultSlot.remove -> MerchantContainer.removeItem(2): the whole stack whatever was asked),
+    /// then setByPlayer(EMPTY): Slot.setChanged -> updateSellItem, which puts the next result in while the payment is still there.
+    fn merchant_take(&mut self) -> Slot {
+        let r = self.items[2].take()?;
+        self.update_sell();
+        Some(r)
+    }
+    /// MerchantResultSlot.onTake: the active offer takes its costs from the payment slots (in order, else swapped); a trade notifies the
+    /// villager (trades::notify_trade) and puts the payment back (setItem: updateSellItem each); overrideXp does nothing on a villager.
+    fn merchant_on_take(&mut self) {
+        let d = self.d;
+        let Some(t) = self.trade.as_mut() else { return };
+        let Some(k) = t.st.active else { return };
+        let Some(o) = trades::get_offers(&mut t.m).and_then(|o| o.get(k)).cloned() else { return };
+        let (mut x, mut y) = (self.items[0].clone(), self.items[1].clone());
+        if o.take(&mut x, &mut y, d) || o.take(&mut y, &mut x, d) {
+            trades::notify_trade(&mut t.m, k);
+            self.items[0] = x; self.update_sell();
+            self.items[1] = y; self.update_sell();
+        }
+    }
+    /// A click on the merchant result slot (AbstractContainerMenu.doClick with MerchantResultSlot: mayPlace false, the whole stack taken):
+    /// PICKUP onto an empty cursor (either button) or onto the same stack with room for all of it, then onTake; QUICK_MOVE repeats
+    /// MerchantMenu.quickMoveStack(2) while the slot holds the same item; THROW (cursor empty, either button) safeTake then the drop; SWAP into
+    /// an empty hotbar slot or offhand, then onTake.
+    fn merchant_result_click(&mut self, mode: i32, button: i32) {
+        match mode {
+            PICKUP if button == 0 || button == 1 => {
+                let Some(r) = self.items[2].clone() else { return };
+                match self.carried.clone() {
+                    None => if let Some(t) = self.merchant_take() { self.carried = Some(t); self.merchant_on_take(); },
+                    Some(c) if c.same(&r) && c.max(self.d).saturating_sub(c.n) >= r.n => if let Some(t) = self.merchant_take() { self.carried = Some(c.with(c.n + t.n)); self.merchant_on_take(); },
+                    _ => {}
+                }
+            }
+            QUICK_MOVE => {
+                let mut moved = self.merchant_quick_move_result();
+                for _ in 0..4096 {
+                    match moved { Some(m) if self.items[2].as_ref().map_or(false, |x| x.id == m.id) => moved = self.merchant_quick_move_result(), _ => break }
+                }
+            }
+            THROW if self.carried.is_none() => if let Some(t) = self.merchant_take() { self.merchant_on_take(); self.drops.push(t); },
+            SWAP if (0..9).contains(&button) || button == 40 => {
+                let tgt = if button == 40 { None } else { Some(self.inv_index(button as usize)) };
+                let other = match tgt { Some(i) => self.items[i].is_some(), None => self.offhand.is_some() };
+                if other { return; }
+                let Some(r) = self.items[2].take() else { return };
+                match tgt { Some(i) => self.items[i] = Some(r), None => self.offhand = Some(r) }
+                self.update_sell();
+                self.merchant_on_take();
+            }
+            _ => {}
+        }
+    }
+    /// MerchantMenu.quickMoveStack(2): the result into the player's slots from the end; the slot's own stack shrinks, then setByPlayer(EMPTY)
+    /// or setChanged, an updateSellItem either way (a part that did not fit is replaced by a whole new result: it is lost, as in vanilla);
+    /// onTake. Returns the stack as it was (None: nothing moved).
+    fn merchant_quick_move_result(&mut self) -> Slot {
+        let orig = self.items[2].clone()?;
+        let mut st = orig.clone();
+        if !self.move_to(&mut st, 3, 39, true) { return None; }
+        self.items[2] = if st.n == 0 { None } else { Some(st.clone()) };
+        self.update_sell();
+        if st.n == orig.n { return None; }
+        self.merchant_on_take();
+        Some(orig)
+    }
+    /// MerchantMenu.setSelectionHint + tryMoveItems(i) (handleSelectTrade): the hint set (updateSellItem); for an offer that exists, the
+    /// payment slots emptied into the player's slots from the end (moveItemStackTo; one that cannot move at all stops it), then with both
+    /// empty moveFromInventoryToPaymentSlot for costA and costB.
+    pub fn select_trade(&mut self, i: i32) {
+        if let Some(t) = self.trade.as_mut() { t.st.hint = i; }
+        self.update_sell();
+        let n = self.trade.as_mut().and_then(|t| trades::get_offers(&mut t.m).map(|o| o.len())).unwrap_or(0);
+        if i < 0 || i as usize >= n { return; }
+        for k in 0..2 {
+            if let Some(mut st) = self.items[k].clone() {
+                if !self.move_to(&mut st, 3, 39, true) { return; }
+                self.items[k] = if st.n == 0 { None } else { Some(st) };
+                self.update_sell();
+            }
+        }
+        if self.items[0].is_none() && self.items[1].is_none() {
+            let Some(o) = self.trade.as_mut().and_then(|t| trades::get_offers(&mut t.m).and_then(|o| o.get(i as usize).cloned())) else { return };
+            self.move_to_payment(0, &o.a);
+            if let Some(b) = &o.b { self.move_to_payment(1, b); }
+        }
+    }
+    /// MerchantMenu.moveFromInventoryToPaymentSlot: the player's slots 3..39 in order, each stack the cost takes (ItemCost.test) and that is
+    /// the same item and components as the payment slot (or it is empty) tops the slot up to its max stack size (setItem: updateSellItem).
+    fn move_to_payment(&mut self, slot: usize, cost: &trades::Cost) {
+        for j in 3..39 {
+            let Some(mut st) = self.items[j].clone() else { continue };
+            if !cost.test(&Some(st.clone())) { continue; }
+            let cur = self.items[slot].clone();
+            if cur.as_ref().map_or(true, |c| st.same(c)) {
+                let k = st.max(self.d);
+                let have = cur.as_ref().map_or(0, |c| c.n);
+                let l = k.saturating_sub(have).min(st.n);
+                let put = st.with(have + l);
+                st.n -= l;
+                self.items[j] = if st.n == 0 { None } else { Some(st) };
+                self.items[slot] = Some(put.clone()).filter(|x| x.n > 0);
+                self.update_sell();
+                if put.n >= k { break; }
+            }
+        }
     }
     fn click_slots(&mut self, slot: i32, button: i32, mode: i32) {
         let all = self.len() as i32;
@@ -341,6 +494,8 @@ impl<'a> Menu<'a> {
                     if let Some(t) = self.try_remove(i, k, u32::MAX) { self.drops.push(t); }
                 }
             }
+            // MerchantMenu.canTakeItemForPickAll is false for every slot: a double click gathers nothing
+            PICKUP_ALL if self.kind == Kind::Merchant => {}
             PICKUP_ALL if slot >= 0 && slot < all => {
                 let i = slot as usize;
                 let Some(mut c) = self.carried.clone() else { return };
@@ -389,7 +544,7 @@ impl Server {
         match &p.open {
             None => (p.inv.clone(), p.carried.clone()),
             Some(o) => {
-                let mut v: Vec<Slot> = if o.kind == Kind::Crafting { o.grid.clone() } else { o.cells.iter().flat_map(|c| self.bes.get(c).cloned().unwrap_or_else(|| vec![None; o.kind.size() / o.cells.len().max(1)])).collect() };
+                let mut v: Vec<Slot> = if matches!(o.kind, Kind::Crafting | Kind::Merchant) { o.grid.clone() } else { o.cells.iter().flat_map(|c| self.bes.get(c).cloned().unwrap_or_else(|| vec![None; o.kind.size() / o.cells.len().max(1)])).collect() };
                 v.extend(p.inv[9..45].iter().cloned());
                 (v, o.carried.clone())
             }
@@ -403,7 +558,7 @@ impl Server {
                 let n = o.kind.size();
                 p.inv[9..45].clone_from_slice(&items[n..n + 36]);
                 o.carried = carried;
-                if o.kind == Kind::Crafting { o.grid = items[..n].to_vec(); return; }
+                if matches!(o.kind, Kind::Crafting | Kind::Merchant) { o.grid = items[..n].to_vec(); return; }
                 let per = n / o.cells.len().max(1);
                 let cells = o.cells.clone();
                 for (k, c) in cells.iter().enumerate() { if let Some(v) = self.be(*c) { if v.len() == per { v.clone_from_slice(&items[k * per..(k + 1) * per]); } } }
@@ -437,17 +592,21 @@ impl Server {
         self.send(pi, "window_items", pk);
     }
     /// ServerPlayer.openMenu: the open one closed first, the next window id (containerCounter % 100 + 1), open_window, then all the slots.
-    pub fn open_menu(&mut self, pi: usize, kind: Kind, cells: Vec<[i32; 3]>) {
+    pub fn open_menu(&mut self, pi: usize, kind: Kind, cells: Vec<[i32; 3]>) { self.open_menu_as(pi, kind, cells, None, None) }
+    /// openMenu with a title of its own (the menu provider's display name) and, for a MerchantMenu, the villager.
+    pub fn open_menu_as(&mut self, pi: usize, kind: Kind, cells: Vec<[i32; 3]>, title: Option<String>, merchant: Option<i32>) {
         if self.players[pi].open.is_some() { self.close_menu(pi, true); }
         for c in &cells { self.be(*c); }
         let p = &mut self.players[pi];
         p.counter = p.counter % 100 + 1;
         let id = p.counter;
-        p.open = Some(Open { id, kind, cells: cells.clone(), grid: vec![None; if kind == Kind::Crafting { 10 } else { 0 }], state: 0, remote: vec![], rcarried: None, carried: None, qc: (0, 0, vec![]) });
+        let grid = match kind { Kind::Crafting => 10, Kind::Merchant => 3, _ => 0 };
+        p.open = Some(Open { id, kind, cells: cells.clone(), grid: vec![None; grid], state: 0, remote: vec![], rcarried: None, carried: None, qc: (0, 0, vec![]),
+            merchant: merchant.map(|v| MState { villager: v, ..MState::default() }) });
         // ChestMenu / BarrelBlockEntity.startOpen: the openers counter of each chest half or barrel (not for spectators)
         if self.players[pi].gm != 3 { for c in &cells { crate::redstone::openers(&mut self.s, *c, true); } }
-        let title = cells.first().map_or(kind.title(), |c| kind.title_of(&self.name_at(*c)));
-        self.send(pi, "open_window", J::o(vec![("windowId", J::n(id)), ("inventoryType", J::st(kind.menu())), ("windowTitle", J::st(title))]));
+        let title = title.unwrap_or_else(|| cells.first().map_or(kind.title(), |c| kind.title_of(&self.name_at(*c))).to_string());
+        self.send(pi, "open_window", J::o(vec![("windowId", J::n(id)), ("inventoryType", J::st(kind.menu())), ("windowTitle", J::st(&title))]));
         self.full_state(pi);
         if let (Kind::Furnace(_), Some(c)) = (kind, self.players[pi].open.as_ref().and_then(|o| o.cells.first().copied())) { self.furnace_data(pi, c, id); }
     }
@@ -465,6 +624,16 @@ impl Server {
             let p = &mut self.players[pi];
             for k in 0..27 { p.inv_remote[9 + k] = o.remote[n + k].clone(); }
             for k in 0..9 { p.inv_remote[36 + k] = o.remote[n + 27 + k].clone(); }
+        }
+        if let Some(ms) = o.merchant {
+            // MerchantMenu.removed: the carried stack back (super.removed), trader.setTradingPlayer(null), then the two payment slots
+            // (placeItemBackInInventory; a dead player drops them)
+            if let Some(it) = o.carried { if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); } }
+            if let Some(m) = self.ents.get_mut(ms.villager) { trades::set_trading_none(m); }
+            for it in o.grid.into_iter().take(2).flatten() {
+                if self.players[pi].dead { self.throw(pi, it); } else if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); }
+            }
+            return;
         }
         // the grid without its result slot goes back (CraftingMenu.removed -> clearContainer)
         for it in o.carried.into_iter().chain(o.grid.into_iter().skip(1).flatten()) { if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); } }
@@ -485,6 +654,8 @@ impl Server {
     /// same (CraftingMenu: the block is a crafting table, canInteractWithBlock(pos, 4.0)); the inventory menu is always valid.
     fn menu_valid(&self, pi: usize) -> bool {
         let Some(o) = &self.players[pi].open else { return true };
+        // MerchantMenu.stillValid: the trader's trading player is this player
+        if let Some(ms) = o.merchant { return self.ents.get(ms.villager).and_then(|m| m.vil.as_ref()).map_or(false, |v| v.trading == Some(self.players[pi].eid)); }
         if o.cells.is_empty() { return true; }
         let p = &self.players[pi];
         if o.kind == Kind::Crafting { return o.cells.iter().all(|c| self.name_at(*c) == "crafting_table" && p.can_reach(*c, 4.0)); }
@@ -492,6 +663,38 @@ impl Server {
     }
     /// AbstractContainerMenu.stillValid each tick (ServerPlayer.tick): the menu closes (with the packet) when it is no longer valid.
     pub fn check_menu(&mut self, pi: usize) { if !self.menu_valid(pi) { self.close_menu(pi, true); } }
+    /// The villager of a merchant menu out of the level for a click (its entity slot is empty meanwhile).
+    fn take_trader(&mut self, st: MState) -> Option<Box<Trade>> {
+        let i = self.ents.ix.get(&st.villager).copied()?;
+        let m = self.ents.mobs.get_mut(i)?.take()?;
+        Some(Box::new(Trade { m, st }))
+    }
+    /// The villager back into the level and MerchantContainer's state back into the open menu.
+    fn put_trader(&mut self, pi: usize, t: Option<Box<Trade>>) {
+        let Some(t) = t else { return };
+        let Trade { m, st } = *t;
+        if let Some(o) = self.players[pi].open.as_mut() { o.merchant = Some(st); }
+        if let Some(i) = self.ents.ix.get(&m.id).copied() { if let Some(s) = self.ents.mobs.get_mut(i) { *s = Some(m); } }
+    }
+    /// ServerGamePacketListenerImpl.handleSelectTrade: with a merchant menu that is still valid, setSelectionHint and tryMoveItems; the
+    /// slots reach the client with the tick's broadcastChanges.
+    pub fn select_trade(&mut self, pi: usize, i: i32) {
+        let Some(ms) = self.players[pi].open.as_ref().and_then(|o| o.merchant) else { return };
+        if !self.menu_valid(pi) { return; }
+        let (items, carried) = self.menu_items(pi);
+        let d = self.d.clone();
+        let p = &self.players[pi];
+        let (offhand, selected, creative) = (p.inv[45].clone(), p.held, p.creative());
+        let trade = self.take_trader(ms);
+        let mut m = Menu { kind: Kind::Merchant, items, carried, offhand, selected, creative, drops: vec![], qc: (0, 0, vec![]), d: &d, trade };
+        m.select_trade(i);
+        let trade = m.trade.take();
+        let Menu { items, carried, offhand, drops, .. } = m;
+        self.put_trader(pi, trade);
+        self.players[pi].inv[45] = offhand;
+        self.put_menu_items(pi, items, carried);
+        for it in drops { self.throw(pi, it); }
+    }
     /// handleSetCreativeModeSlot: in creative a slot 1..45 of the inventory menu is set (a stack above its max size is refused) and the inventory
     /// menu broadcasts at once; a negative slot drops the stack (at most 10 drops per 200 ticks: dropSpamTickCount += 20 below 200, falling by 1 a tick).
     pub fn creative_slot(&mut self, pi: usize, slot: i32, item: Slot) {
@@ -526,8 +729,14 @@ impl Server {
         let kind = p.open.as_ref().map_or(Kind::Inventory, |o| o.kind);
         let qc = match &mut p.open { Some(o) => std::mem::take(&mut o.qc), None => std::mem::take(&mut p.inv_qc) };
         let before = items.clone();
-        let mut m = Menu { kind, items, carried, offhand: if kind == Kind::Inventory { None } else { p.inv[45].clone() }, selected: p.held, creative: p.creative(), drops: vec![], qc, d: &d };
+        let ms = p.open.as_ref().and_then(|o| o.merchant);
+        let (offhand, selected, creative) = (if kind == Kind::Inventory { None } else { p.inv[45].clone() }, p.held, p.creative());
+        let trade = ms.and_then(|st| self.take_trader(st));
+        let mut m = Menu { kind, items, carried, offhand, selected, creative, drops: vec![], qc, d: &d, trade };
         m.click(slot, q.get("button").i() as i32, q.get("mode").i() as i32);
+        let trade = m.trade.take();
+        self.put_trader(pi, trade);
+        let p = &mut self.players[pi];
         // CraftingMenu.slotChangedCraftingGrid sends the result slot whenever the grid changed, whether or not the result did (the client waits for it)
         let grid = match kind { Kind::Inventory => Some(1..5), Kind::Crafting => Some(1..10), _ => None };
         let regrid = grid.map_or(false, |g| m.items[g.clone()] != before[g]);
@@ -557,7 +766,7 @@ pub fn slot_json(s: &Slot) -> J { s.as_ref().map_or(J::Null, |i| i.json()) }
 mod tests {
     use super::*;
     fn d() -> Data { Data::from_file(concat!(env!("CARGO_MANIFEST_DIR"), "/data/data-1.21.1.json")).unwrap() }
-    fn chest<'a>(d: &'a Data, kind: Kind) -> Menu<'a> { Menu { kind, items: vec![None; kind.size() + 36], carried: None, offhand: None, selected: 0, creative: false, drops: vec![], qc: (0, 0, vec![]), d } }
+    fn chest<'a>(d: &'a Data, kind: Kind) -> Menu<'a> { Menu { kind, items: vec![None; kind.size() + 36], carried: None, offhand: None, selected: 0, creative: false, drops: vec![], qc: (0, 0, vec![]), d, trade: None } }
     fn it(n: &str, k: u32) -> Slot { Some(Item::new(n, k)) }
     /// PICKUP: a left click takes the stack, a right click half (rounded up); putting back with a right click places one; a different item swaps.
     #[test]
@@ -641,7 +850,7 @@ mod tests {
         assert_eq!(m.items, before);
     }
     /// The inventory menu's 46 slots (result 0, grid 1-4, armour 5-8, main 9-35, hotbar 36-44, offhand 45).
-    fn inv<'a>(d: &'a Data) -> Menu<'a> { Menu { kind: Kind::Inventory, items: vec![None; 46], carried: None, offhand: None, selected: 0, creative: false, drops: vec![], qc: (0, 0, vec![]), d } }
+    fn inv<'a>(d: &'a Data) -> Menu<'a> { Menu { kind: Kind::Inventory, items: vec![None; 46], carried: None, offhand: None, selected: 0, creative: false, drops: vec![], qc: (0, 0, vec![]), d, trade: None } }
     fn log(n: u32) -> Slot { it("oak_log", n) }
     /// ResultSlot.onTake runs once for every way the result leaves the slot: a SWAP into an empty hotbar slot used to keep every ingredient (a dupe).
     #[test]

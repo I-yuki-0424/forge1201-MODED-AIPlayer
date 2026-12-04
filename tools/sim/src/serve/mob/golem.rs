@@ -130,7 +130,7 @@ impl Server {
         if !(dd < r * r) { return; }
         let slot = if hand == 1 { 45 } else { 36 + p.held.min(8) };
         // Villager.mobInteract
-        if mb.kind == Kind::Villager { let held = p.inv[slot].as_ref().map(|i| i.id.clone()).unwrap_or_default(); self.villager_interact(target, hand, &held); return; }
+        if mb.kind == Kind::Villager { let held = p.inv[slot].as_ref().map(|i| i.id.clone()).unwrap_or_default(); self.villager_interact(pi, target, hand, &held); return; }
         if !mb.alive() || mb.kind != Kind::IronGolem { return; }
         if p.inv[slot].as_ref().map_or(true, |i| i.id != "iron_ingot") { return; }
         let creative = p.creative();

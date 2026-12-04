@@ -230,6 +230,15 @@ pub fn to_notch(reg: &Registry, j: &J) -> Json {
                 .map(|d| obj(vec![("id", num(d.id as f64)), ("level", num(e.at(1).f()))]))
         })
         .collect();
+    let stored: Vec<Json> = j
+        .get("stored")
+        .arr()
+        .iter()
+        .filter_map(|e| {
+            reg.enchantment_by_name(e.at(0).s())
+                .map(|d| obj(vec![("id", num(d.id as f64)), ("level", num(e.at(1).f()))]))
+        })
+        .collect();
     if !j.get("ench").arr().is_empty() {
         comps.push(obj(vec![
             ("type", Json::Str("enchantments".into())),
@@ -237,6 +246,18 @@ pub fn to_notch(reg: &Registry, j: &J) -> Json {
                 "data",
                 obj(vec![
                     ("enchantments", Json::Arr(ench)),
+                    ("showTooltip", Json::Bool(true)),
+                ]),
+            ),
+        ]));
+    }
+    if !stored.is_empty() {
+        comps.push(obj(vec![
+            ("type", Json::Str("stored_enchantments".into())),
+            (
+                "data",
+                obj(vec![
+                    ("enchantments", Json::Arr(stored)),
                     ("showTooltip", Json::Bool(true)),
                 ]),
             ),
@@ -292,8 +313,12 @@ pub fn from_notch(reg: &Registry, s: &Json) -> J {
         match c.get("type").str() {
             Some("damage") => v.push(("dmg", J::n(d.num().unwrap_or(0.0)))),
             Some("unbreakable") => v.push(("unb", J::Bool(true))),
-            Some("enchantments") => v.push((
-                "ench",
+            Some(k @ ("enchantments" | "stored_enchantments")) => v.push((
+                if k == "enchantments" {
+                    "ench"
+                } else {
+                    "stored"
+                },
                 J::Arr(
                     d.get("enchantments")
                         .items()
@@ -505,10 +530,62 @@ fn equipment_json(reg: &Registry, a: &J) -> Json {
     ])
 }
 
+/// ClientboundMerchantOffersPacket from serve's `merchant_offers` ({windowId, offers: [{a, b, result, out, uses, maxUses, xp, special, pm,
+/// demand}], level, xp, showProgress, canRestock}): each cost as an ItemCost (item, base count, no component predicate), the result as a Slot.
+fn trade_list_json(reg: &Registry, a: &J) -> Json {
+    let cost = |c: &J| {
+        let id = reg
+            .item_by_name(c.get("id").s())
+            .map_or(0.0, |i| i.id as f64);
+        obj(vec![
+            ("itemId", num(id)),
+            ("itemCount", num(c.get("n").f())),
+            ("addedComponentCount", num(0.0)),
+            ("components", Json::Arr(vec![])),
+        ])
+    };
+    let trades = a
+        .get("offers")
+        .arr()
+        .iter()
+        .map(|o| {
+            let mut v = vec![
+                ("inputItem1", cost(o.get("a"))),
+                ("outputItem", to_notch(reg, o.get("result"))),
+            ];
+            if !o.get("b").is_null() {
+                v.push(("inputItem2", cost(o.get("b"))));
+            }
+            v.extend([
+                ("tradeDisabled", Json::Bool(o.get("out").b())),
+                ("nbTradeUses", num(o.get("uses").f())),
+                ("maximumNbTradeUses", num(o.get("maxUses").f())),
+                ("xp", num(o.get("xp").f())),
+                ("specialPrice", num(o.get("special").f())),
+                ("priceMultiplier", num(o.get("pm").f())),
+                ("demand", num(o.get("demand").f())),
+            ]);
+            obj(v)
+        })
+        .collect();
+    obj(vec![
+        ("windowId", num(a.get("windowId").f())),
+        ("trades", Json::Arr(trades)),
+        ("villagerLevel", num(a.get("level").f())),
+        ("experience", num(a.get("xp").f())),
+        ("isRegularVillager", Json::Bool(a.get("showProgress").b())),
+        ("canRestock", Json::Bool(a.get("canRestock").b())),
+    ])
+}
+
 /// The window title serve sends (the container's default name in English, `windowTitle`: a barrel is "Barrel", a dropper "Dropper", though they
 /// open the chest and 3x3 menus) as the translatable component the vanilla server sends (BaseContainerBlockEntity.getDisplayName: the
 /// `container.*` key); a title it does not know goes as plain text.
 fn window_title(title: &str) -> Json {
+    // a merchant menu's title is the villager's type name (Villager.getTypeName), sent as its key
+    if title.starts_with("entity.minecraft.") {
+        return text(title);
+    }
     let key = match title {
         "Chest" => "container.chest",
         "Large Chest" => "container.chestDouble",
@@ -953,6 +1030,8 @@ impl Front {
                 ]
             }
             "close_window" => vec![("op", J::st("close")), ("win", n("windowId"))],
+            // ServerboundSelectTradePacket -> handleSelectTrade (serve/containers.rs)
+            "select_trade" => vec![("op", J::st("select_trade")), ("slot", n("slot"))],
             // ServerboundInteractPacket: an attack (mouse 1) goes to Player.attack, INTERACT (mouse 0) to Player.interactOn (serve/mob);
             // INTERACT_AT (mouse 2) reaches Entity.interactAt, which no modelled entity overrides (PASS)
             "use_entity" => match a.get("mouse").int() {
@@ -1139,6 +1218,7 @@ impl Front {
             }
             // ServerEntity.sendPairingData: the equipment slots (ClientboundSetEquipmentPacket) and the syncable attributes
             "entity_equipment" => ("entity_equipment", equipment_json(reg, a)),
+            "merchant_offers" => ("trade_list", trade_list_json(reg, a)),
             "entity_attributes" => ("entity_update_attributes", base()),
             "system_chat" => (
                 "system_chat",
@@ -1453,6 +1533,42 @@ mod tests {
         assert_eq!(back.get("box").at(0).at(0).i(), 2);
         assert_eq!(back.get("box").at(0).at(1).get("n").i(), 40);
         assert!(from_notch(&reg, &to_notch(&reg, &J::Null)).is_null());
+    }
+
+    /// serve's merchant_offers -> trade_list through the codec: the costs as ItemCost (base count), the second cost optional, an enchanted
+    /// book's stored enchantments, the offer's counters and the villager's level and xp.
+    #[test]
+    fn merchant_offers_encode_as_trade_list() {
+        let reg = reg();
+        let a = forgeaip_sim::json::parse(
+            r#"{"windowId":3,"offers":[{"a":{"id":"emerald","n":12},"b":{"id":"book","n":1},"result":{"id":"enchanted_book","n":1,"stored":[["mending",1]]},"out":false,"uses":2,"maxUses":12,"xp":1,"special":-5,"pm":0.2,"demand":4},{"a":{"id":"wheat","n":20},"b":null,"result":{"id":"emerald","n":1},"out":true,"uses":16,"maxUses":16,"xp":2,"special":0,"pm":0.05,"demand":0}],"level":2,"xp":15,"showProgress":true,"canRestock":true}"#,
+        )
+        .unwrap();
+        let p = V767::from_json(
+            State::Play,
+            Dir::ToClient,
+            "trade_list",
+            &trade_list_json(&reg, &a),
+        )
+        .unwrap();
+        let b = body(&p);
+        let mut r = Reader::new(&b);
+        let id = r.varint().unwrap();
+        let back = V767::decode(State::Play, Dir::ToClient, id, &b[r.pos()..]).unwrap();
+        let j = V767::to_json(&back);
+        assert_eq!(j.get("windowId").int(), Some(3));
+        assert_eq!(j.get("villagerLevel").int(), Some(2));
+        assert_eq!(j.get("experience").int(), Some(15));
+        let t = j.get("trades").items();
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].get("inputItem1").get("itemCount").int(), Some(12));
+        assert_eq!(t[0].get("inputItem2").get("itemCount").int(), Some(1));
+        assert_eq!(t[0].get("specialPrice").int(), Some(-5));
+        assert_eq!(t[0].get("demand").int(), Some(4));
+        let book = from_notch(&reg, t[0].get("outputItem"));
+        assert_eq!(book.get("stored").at(0).at(0).s(), "mending");
+        assert!(t[1].get("inputItem2").absent());
+        assert_eq!(t[1].get("tradeDisabled"), &Json::Bool(true));
     }
 
     /// Paletted containers: single values, indirect palettes and the direct width decode to the same cells in the bot's world decoder.

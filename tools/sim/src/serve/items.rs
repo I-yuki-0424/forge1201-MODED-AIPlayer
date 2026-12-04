@@ -6,7 +6,14 @@ use crate::data::Data;
 use crate::json::J;
 
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Comps { pub ench: Vec<(String, i32)>, pub unbreakable: bool, pub damage: u32, pub container: Vec<(u8, Item)>, pub name: Option<String> }
+pub struct Comps {
+    pub ench: Vec<(String, i32)>, pub unbreakable: bool, pub damage: u32, pub container: Vec<(u8, Item)>, pub name: Option<String>,
+    /// minecraft:stored_enchantments (an enchanted book's), in insertion order.
+    pub stored: Vec<(String, i32)>,
+    /// The other components a stack can carry here (potion_contents, dyed_color, suspicious_stew_effects, item_name ...): the component's
+    /// name without the namespace and its SNBT value, sorted by name. Compared as written; the front end does not put them on the wire.
+    pub extra: Vec<(String, String)>,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item { pub id: String, pub n: u32, pub c: Comps }
 pub type Slot = Option<Item>;
@@ -29,13 +36,17 @@ impl Item {
         if self.c.damage > 0 { v.push(("dmg", J::n(self.c.damage))); }
         if !self.c.container.is_empty() { v.push(("box", J::Arr(self.c.container.iter().map(|(s, it)| J::Arr(vec![J::n(*s), it.json()])).collect()))); }
         if let Some(n) = &self.c.name { v.push(("name", J::st(n))); }
+        if !self.c.stored.is_empty() { v.push(("stored", J::Arr(self.c.stored.iter().map(|(k, l)| J::Arr(vec![J::st(k), J::n(*l)])).collect()))); }
+        if !self.c.extra.is_empty() { v.push(("extra", J::Arr(self.c.extra.iter().map(|(k, x)| J::Arr(vec![J::st(k), J::st(x)])).collect()))); }
         J::o(v)
     }
     pub fn from_json(j: &J) -> Slot {
         let id = bare(j.get("id").s());
         let n = j.get("n").i();
         if id.is_empty() || id == "air" || n <= 0 { return None; }
-        let mut c = Comps { ench: j.get("ench").arr().iter().map(|e| (bare(e.at(0).s()).to_string(), e.at(1).i() as i32)).collect(), unbreakable: j.get("unb").b(), damage: j.get("dmg").i().max(0) as u32, container: vec![], name: None };
+        let mut c = Comps { ench: j.get("ench").arr().iter().map(|e| (bare(e.at(0).s()).to_string(), e.at(1).i() as i32)).collect(), unbreakable: j.get("unb").b(), damage: j.get("dmg").i().max(0) as u32, container: vec![], name: None, stored: vec![], extra: vec![] };
+        c.stored = j.get("stored").arr().iter().map(|e| (bare(e.at(0).s()).to_string(), e.at(1).i() as i32)).collect();
+        c.extra = j.get("extra").arr().iter().map(|e| (bare(e.at(0).s()).to_string(), e.at(1).s().to_string())).collect();
         c.container = j.get("box").arr().iter().filter_map(|e| Item::from_json(e.at(1)).map(|it| (e.at(0).i() as u8, it))).collect();
         if !j.get("name").is_null() { c.name = Some(j.get("name").s().to_string()); }
         Some(Item { id: id.to_string(), n: n as u32, c })
@@ -65,6 +76,8 @@ impl Item {
         if !self.c.ench.is_empty() { c.push(format!("\"minecraft:enchantments\": {{levels: {{{}}}}}", self.c.ench.iter().map(|(k, l)| format!("\"minecraft:{}\": {}", k, l)).collect::<Vec<_>>().join(", "))); }
         if self.c.unbreakable { c.push("\"minecraft:unbreakable\": {}".into()); }
         if let Some(n) = &self.c.name { c.push(format!("\"minecraft:custom_name\": '\"{}\"'", n)); }
+        if !self.c.stored.is_empty() { c.push(format!("\"minecraft:stored_enchantments\": {{levels: {{{}}}}}", self.c.stored.iter().map(|(k, l)| format!("\"minecraft:{}\": {}", k, l)).collect::<Vec<_>>().join(", "))); }
+        for (k, x) in &self.c.extra { c.push(format!("\"minecraft:{}\": {}", k, x)); }
         if !c.is_empty() { s += &format!(", components: {{{}}}", c.join(", ")); }
         s + "}"
     }
@@ -91,6 +104,10 @@ fn comps_of(t: &Nbt) -> Comps {
             "enchantments" => {
                 let lv = val.get("levels").unwrap_or(val);
                 if let Nbt::Comp(l) = lv { for (e, n) in l { if bare(e) != "show_in_tooltip" { c.ench.push((bare(e).to_string(), n.num() as i32)); } } }
+            }
+            "stored_enchantments" => {
+                let lv = val.get("levels").unwrap_or(val);
+                if let Nbt::Comp(l) = lv { for (e, n) in l { if bare(e) != "show_in_tooltip" { c.stored.push((bare(e).to_string(), n.num() as i32)); } } }
             }
             "unbreakable" => c.unbreakable = true,
             "damage" => c.damage = val.num().max(0.0) as u32,

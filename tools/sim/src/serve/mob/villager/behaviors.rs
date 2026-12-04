@@ -109,7 +109,7 @@ fn work_package(srv: &mut Server, p: Prof, f: f32) -> Vec<(i32, Ctl)> {
     vec![ml, (5, ro), (10, show_trades()), (10, shot(SetLookAndInteract { max: 4 })), (2, shot(SetWalkTargetFromBlockMemory { mem: Mem::JobSite, speed: f, i: 9, j: 100, k: 1200 })),
         (3, give_gift()), (99, UpdateActivityFromSchedule::new())]
 }
-fn show_trades() -> Ctl { Ctl::beh(vec![(Mem::InteractionTarget, Present)], 400, 1600, ShowTradesToPlayer { look_time: 0 }) }
+fn show_trades() -> Ctl { Ctl::beh(vec![(Mem::InteractionTarget, Present)], 400, 1600, ShowTradesToPlayer::default()) }
 fn give_gift() -> Ctl { Ctl::beh(vec![(Mem::WalkTarget, Registered), (Mem::LookTarget, Registered), (Mem::InteractionTarget, Registered), (Mem::NearestVisiblePlayer, Present)], 100, 100, Inert("GiveGiftToHero")) }
 /// VillagerGoalPackages.getPlayPackage.
 fn play_package(srv: &mut Server, f: f32) -> Vec<(i32, Ctl)> {
@@ -477,7 +477,7 @@ impl Trigger for AssignProfessionFromJobSite {
         srv.ents.ev.push(Ev::Status(m.id, 14));
         if prof(m) != Prof::None { return true; }
         if let Some(np) = srv.s.rt.poi.get_type(p).and_then(Prof::of_poi) {
-            if let Some(v) = m.vil.as_mut() { v.prof = np; }
+            if let Some(v) = m.vil.as_mut() { v.set_prof(np); }
             m.dirty.own = true;
             request_refresh(srv, m, br);
         }
@@ -493,7 +493,7 @@ impl Trigger for ResetProfession {
         if !br.cond(&[(Mem::JobSite, Absent)]) { return false; }
         let Some(v) = m.vil.as_mut() else { return false };
         if v.prof == Prof::None || v.prof == Prof::Nitwit || v.xp != 0 || v.level > 1 { return false; }
-        v.prof = Prof::None;
+        v.set_prof(Prof::None);
         m.dirty.own = true;
         request_refresh(srv, m, br);
         true
@@ -502,7 +502,7 @@ impl Trigger for ResetProfession {
 
 // ---- work ----
 /// WorkAtPoi (WorkAtComposter for the farmer): every 300 ticks, 1 in 2 (Level.random), within 1.73 of the job site: LAST_WORKED_AT_POI,
-/// look at it, the work sound, useWorkstation (the farmer's bread and composting). Restocking is the trading unit's.
+/// look at it, the work sound, useWorkstation (the farmer's bread and composting), then Villager.shouldRestock -> restock (trades.rs).
 #[derive(Clone, Debug)]
 pub struct WorkAtPoi { pub composter: bool, pub last_check: i64 }
 impl Task for WorkAtPoi {
@@ -518,6 +518,7 @@ impl Task for WorkAtPoi {
         if let Some(p) = gpos(br, Mem::JobSite) { br.put(Mem::LookTarget, MemVal::Look(Tracker::block(p))); }
         if prof(m).poi().is_some() { m.voice(); }
         if self.composter { if let Some(p) = gpos(br, Mem::JobSite) { if srv.s.name(p[0], p[1], p[2]) == "composter" { make_bread(srv, m); compost_items(srv, m, p); } } }
+        if srv.villager_should_restock(m) { srv.villager_restock(m); }
     }
     fn still(&mut self, _: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) -> bool { gpos(br, Mem::JobSite).map_or(false, |p| closer_to_center(p, m.pos, 1.73)) }
 }
@@ -744,32 +745,55 @@ impl Task for UseBonemeal {
         self.worked += 1;
     }
 }
-/// ShowTradesToPlayer(400, 1600): a player interaction target within sqrt 17 of an adult: the villager looks at them; with no offers the
-/// look lasts 40 ticks, the held item cleared; stopping forgets the interaction target.
-#[derive(Clone, Debug)]
-pub struct ShowTradesToPlayer { pub look_time: i32 }
+/// ShowTradesToPlayer(400, 1600): a player interaction target within sqrt 17 of an adult: the villager looks at them; when the player's main
+/// hand item changes to one an offer in stock costs (getCostA or getCostB, isSameItem), the offers' results are shown in the villager's
+/// hand (drop chance 0), cycling every 40 ticks, and the look lasts 900 ticks; else the hand is cleared and the look lasts at most 40.
+/// Stopping forgets the interaction target and clears the hand.
+#[derive(Clone, Debug, Default)]
+pub struct ShowTradesToPlayer { pub look_time: i32, pub player_item: Option<Option<Item>>, pub display: Vec<Item>, pub cycle: i32, pub index: usize }
 impl ShowTradesToPlayer {
     fn ok(srv: &Server, m: &Mob, br: &Brain) -> bool {
         let Some(id) = br.get_entity(Mem::InteractionTarget) else { return false };
         let Some(l) = srv.liv(id) else { return false };
         l.player.is_some() && m.alive() && l.alive && !m.baby && dist2(m.pos, l.pos) <= 17.0
     }
+    /// ShowTradesToPlayer.lookAtTarget.
+    fn look(br: &mut Brain) -> Option<i32> {
+        let id = br.get_entity(Mem::InteractionTarget)?;
+        br.put(Mem::LookTarget, MemVal::Look(Tracker::Entity { id, eye: true }));
+        Some(id)
+    }
+    /// ShowTradesToPlayer.displayAsHeldItem / clearHeldItem.
+    fn hold(m: &mut Mob, it: Option<Item>) { let c = if it.is_some() { 0.0 } else { 0.085 }; if m.equip[0] != it { m.equip[0] = it; m.dirty.equip = true; } m.drop_chance[0] = c; }
+    /// ShowTradesToPlayer.findItemsToDisplay with updateDisplayItems.
+    fn find_items(&mut self, srv: &Server, m: &mut Mob, id: i32) {
+        let stack = srv.liv(id).and_then(|l| l.player).and_then(|pi| { let p = &srv.players[pi]; p.inv.get(36 + p.held.min(8)).cloned().flatten() });
+        let same = |a: &Option<Item>, b: &Option<Item>| a.as_ref().map(|x| &x.id) == b.as_ref().map(|x| &x.id);
+        let mut bl = false;
+        if self.player_item.as_ref().map_or(true, |p| !same(p, &stack)) { self.player_item = Some(stack.clone()); bl = true; self.display.clear(); }
+        if bl && stack.is_some() {
+            let d = srv.d.clone();
+            if let Some(offers) = super::trades::get_offers(m) {
+                for o in offers.iter() { if !o.out_of_stock() && (same(&stack, &Some(o.cost_a(&d))) || same(&stack, &o.cost_b())) { self.display.push(o.result.clone()); } }
+            }
+            if !self.display.is_empty() { self.look_time = 900; Self::hold(m, Some(self.display[0].clone())); }
+        }
+    }
 }
 impl Task for ShowTradesToPlayer {
     fn name(&self) -> &'static str { "ShowTradesToPlayer" }
     fn extra(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain) -> bool { Self::ok(srv, m, br) }
     fn still(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) -> bool { Self::ok(srv, m, br) && self.look_time > 0 && br.has(Mem::InteractionTarget) }
-    fn start(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) {
-        if let Some(id) = br.get_entity(Mem::InteractionTarget) { br.put(Mem::LookTarget, MemVal::Look(Tracker::Entity { id, eye: true })); }
-        self.look_time = 40;
+    fn start(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { Self::look(br); self.cycle = 0; self.index = 0; self.look_time = 40; }
+    fn tick(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) {
+        if let Some(id) = Self::look(br) { self.find_items(srv, m, id); }
+        if !self.display.is_empty() {
+            // displayCyclingItems
+            if self.display.len() >= 2 { self.cycle += 1; if self.cycle >= 40 { self.index += 1; self.cycle = 0; if self.index > self.display.len() - 1 { self.index = 0; } Self::hold(m, Some(self.display[self.index].clone())); } }
+        } else { Self::hold(m, None); self.look_time = self.look_time.min(40); }
+        self.look_time -= 1;
     }
-    fn tick(&mut self, _: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) {
-        if let Some(id) = br.get_entity(Mem::InteractionTarget) { br.put(Mem::LookTarget, MemVal::Look(Tracker::Entity { id, eye: true })); }
-        if m.equip[0].is_some() { m.equip[0] = None; m.dirty.equip = true; }
-        m.drop_chance[0] = 0.085;
-        self.look_time = self.look_time.min(40) - 1;
-    }
-    fn stop(&mut self, _: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) { br.erase(Mem::InteractionTarget); if m.equip[0].is_some() { m.equip[0] = None; m.dirty.equip = true; } }
+    fn stop(&mut self, _: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) { br.erase(Mem::InteractionTarget); Self::hold(m, None); self.player_item = None; }
 }
 /// SetLookAndInteract.create(PLAYER, 4): the nearest visible player within 4 becomes INTERACTION_TARGET and the look target.
 #[derive(Clone, Debug)]
