@@ -80,6 +80,8 @@ pub enum G {
     Neth(super::nether::GN),
     /// The raiders' and the vex's goals (mob/illager/goals.rs).
     Ill(super::illager::IG),
+    /// The wandering trader's goals (mob/trader.rs).
+    Wt(super::trader::GT),
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -102,6 +104,7 @@ fn flags_of(g: &G) -> u8 {
         G::Water(x) => x.flags(),
         G::Neth(x) => x.flags(),
         G::Ill(x) => x.flags(),
+        G::Wt(x) => x.flags(),
     }
 }
 /// Goal.requiresUpdateEveryTick.
@@ -184,6 +187,8 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         k if super::nether::mine(k) => super::nether::register(srv, m),
         // the illagers, the ravager and the vex (mob/illager/)
         k if super::illager::mine(k) => super::illager::register(srv, m),
+        // the wandering trader (mob/trader.rs)
+        Kind::WanderingTrader => Server::trader_goals(m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -416,6 +421,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Cave(x) => super::cave::can_use(srv, m, x),
         G::Water(x) => super::water::can_use(srv, m, x),
         G::Neth(x) => super::nether::can_use(srv, m, x),
+        G::Wt(x) => srv.trader_goal_can_use(m, x),
         G::Ill(x) => super::illager::goals::can_use(srv, m, x),
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
@@ -463,6 +469,7 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Cave(x) => super::cave::can_continue(srv, m, x),
         G::Water(x) => super::water::can_continue(srv, m, x),
         G::Neth(x) => super::nether::can_continue(srv, m, x),
+        G::Wt(x) => srv.trader_goal_can_use(m, x),
         G::Ill(x) => super::illager::goals::can_continue(srv, m, x),
         _ => goal_can_use(srv, m, g),
     }
@@ -542,6 +549,7 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Cave(x) => super::cave::stop(srv, m, x),
         G::Water(x) => super::water::stop(srv, m, x),
         G::Neth(x) => super::nether::stop(srv, m, x),
+        G::Wt(x) => srv.trader_goal_stop(m, x),
         _ => {}
     }
 }
@@ -561,6 +569,7 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Cave(x) => super::cave::tick(srv, m, x),
         G::Water(x) => super::water::tick(srv, m, x),
         G::Neth(x) => super::nether::tick(srv, m, x),
+        G::Wt(x) => srv.trader_goal_tick(m, x),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
             set_look_at_entity(m, &t, 30.0, 30.0);

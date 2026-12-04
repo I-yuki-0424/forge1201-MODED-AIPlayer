@@ -55,11 +55,13 @@ pub struct Rt {
     pub queue: std::collections::VecDeque<(i32, i32)>, pub spawned: bool, pub spawning: bool,
     /// The level's weather (weather.rs, unit U9).
     pub wx: crate::weather::Weather,
+    /// Bells rung by redstone this step, for the server's BellBlockEntity.onHit (serve/mob/bell.rs).
+    pub bells: Vec<P>,
 }
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default() }
+            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![] }
     }
 }
 

@@ -160,7 +160,7 @@ impl Server {
         s.rs.container_signal = Some(Box::new(move |p| read.borrow().get(&p).copied().unwrap_or(0)));
         let rules = [("keepInventory", "false"), ("doDaylightCycle", "true"), ("doMobSpawning", "true"), ("naturalRegeneration", "true"), ("sendCommandFeedback", "true"), ("logAdminCommands", "true"),
             ("doTileDrops", "true"), ("doWeatherCycle", "true"), ("fallDamage", "true"), ("spawnRadius", "10"), ("randomTickSpeed", "3"), ("doImmediateRespawn", "false"), ("commandBlockOutput", "true"), ("mobGriefing", "true"), ("doFireTick", "true"), ("announceAdvancements", "true"),
-            ("universalAnger", "false"), ("forgiveDeadPlayers", "true"), ("snowAccumulationHeight", "1")]
+            ("universalAnger", "false"), ("forgiveDeadPlayers", "true"), ("snowAccumulationHeight", "1"), ("doTraderSpawning", "true")]
             .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let d2 = d.clone();
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
@@ -235,11 +235,12 @@ impl Server {
                     crate::level::Step::Mobs => { self.raids_tick_once(); self.tick_mobs() }
                     // ServerChunkCache.tickChunks' custom spawners after the chunk loop (mob/phantom.rs)
                     // PhantomSpawner (mob/phantom.rs), then PatrolSpawner (mob/illager/patrol.rs), as ServerLevel's customSpawners list
-                    crate::level::Step::Custom => if self.ents.on { self.custom_spawners(); self.patrol_tick(); },
+                    crate::level::Step::Custom => if self.ents.on { self.custom_spawners(); self.patrol_tick(); self.trader_spawner_tick(); },
                     // tickChunk's lightning strike (mob/lightning.rs)
                     crate::level::Step::Thunder(p) => self.thunder_strike(p),
                 }
                 self.lit_tnt();
+                self.bells_rung();
                 self.effects();
                 self.refresh_signals();
             }

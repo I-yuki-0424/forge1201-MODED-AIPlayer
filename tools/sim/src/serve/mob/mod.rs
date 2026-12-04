@@ -43,6 +43,8 @@ pub mod illager;
 pub mod lightning;
 pub mod enchant;
 pub mod enchant_data;
+pub mod trader;
+pub mod bell;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -288,6 +290,8 @@ impl Kind {
             Kind::Guardian | Kind::ElderGuardian | Kind::Squid | Kind::GlowSquid | Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish | Kind::Dolphin => true,
             // unit U5 (mob/nether.rs)
             Kind::Blaze | Kind::Ghast | Kind::Piglin | Kind::PiglinBrute | Kind::Hoglin | Kind::Zoglin | Kind::Strider => true,
+            // unit U9 (mob/trader.rs)
+            Kind::WanderingTrader => true,
             // unit U4 (mob/illager/)
             Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner | Kind::Ravager | Kind::Vex | Kind::SnowGolem => true,
             _ => false,
@@ -577,11 +581,15 @@ pub struct Ents {
     pub ill: illager::Store,
     /// The lightning bolts (mob/lightning.rs).
     pub sky: lightning::Store,
+    /// The wandering traders and their spawner (mob/trader.rs).
+    pub traders: trader::Store,
+    /// The bells that were rung (mob/bell.rs).
+    pub bells: bell::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), sky: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -1083,6 +1091,8 @@ impl Server {
         if !self.ents.neth.balls.is_empty() { self.tick_balls(); }
         // the lightning bolts (mob/lightning.rs)
         if !self.ents.sky.bolts.is_empty() { self.tick_bolts(); }
+        // BellBlockEntity.serverTick (mob/bell.rs)
+        if !self.ents.bells.is_empty() { self.tick_bells(); }
         self.sweep_ents();
     }
     fn chunk_loaded(&self, p: [f64; 3]) -> bool { self.s.blk(p[0].floor() as i32, 0, p[2].floor() as i32).is_some() }
@@ -1317,6 +1327,8 @@ impl Server {
             } else if m.fire < 160 { m.fire = 160; m.dirty.flags = true; }
         }
         if undead::mine(m.kind) { self.u1_ai_step(m); }
+        // WanderingTrader.aiStep's maybeDespawn (mob/trader.rs)
+        if m.kind == Kind::WanderingTrader { self.trader_ai_step(m); }
         if m.no_jump_delay > 0 { m.no_jump_delay -= 1; }
         for k in 0..3 { if m.vel[k].abs() < 0.003 { m.vel[k] = 0.0; } }
         if m.hp <= 0.0 || horse::immobile(m) || illager::immobile(m) { m.jumping = false; m.xxa = 0.0; m.zza = 0.0; }
@@ -1965,7 +1977,8 @@ impl Server {
     /// The TNT the level lit this step (fire, redstone): TntBlock.explode primes it.
     pub fn lit_tnt(&mut self) { for p in std::mem::take(&mut self.s.rt.tnt_lit) { self.tnt_lit(p); } }
     /// Player.attack on a mob (ServerGamePacketListenerImpl.handleInteract ATTACK): the attack strength scale, the sprint knockback, the
-    /// critical hit, the sword sweep, the weapon's wear and the exhaustion. Enchantments are not modelled.
+    /// critical hit, the sword sweep, the weapon's wear and the exhaustion; the enchantments' damage, knockback, sweeping and fire aspect
+    /// (mob/enchant.rs).
     pub fn player_attack(&mut self, pi: usize, target: i32) {
         if self.vehicle(target).is_some() { return self.attack_vehicle(pi, target); }
         // a fireball redirected (mob/fireball.rs)

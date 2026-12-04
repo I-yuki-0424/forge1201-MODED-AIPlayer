@@ -111,7 +111,7 @@ pub(super) fn neighbor_changed(s: &mut Sim, p: P, st: u16, src: u16) {
         // NoteBlock.neighborChanged: playNote on the rising edge, then POWERED with flags 3
         "note_block" => { let pw = has_neighbor_signal(s, p); if pw != on(&d, st, "powered") { if pw { play_note(s, p, st); } set_block(s, p, with(&d, st, "powered", tf(pw)), 3, REC); } }
         // BellBlock.neighborChanged: attemptToRing (BellBlockEntity.onHit: block event 1 with the facing), then POWERED with flags 3
-        "bell" => { let pw = has_neighbor_signal(s, p); if pw != on(&d, st, "powered") { if pw { block_event(s, p, st, 1, facing(&d, st) as u8); } set_block(s, p, with(&d, st, "powered", tf(pw)), 3, REC); } }
+        "bell" => { let pw = has_neighbor_signal(s, p); if pw != on(&d, st, "powered") { if pw { block_event(s, p, st, 1, facing(&d, st) as u8); s.rt.bells.push(p); } set_block(s, p, with(&d, st, "powered", tf(pw)), 3, REC); } }
         _ if bulb(n) => bulb_flip(s, p, st),
         // TntBlock.neighborChanged / onPlace (prime + removeBlock on a signal): HOOK for the explosions unit; until then TNT stays a block
         "tnt" => {}

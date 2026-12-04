@@ -270,3 +270,77 @@ fn u9fam_loot_enchant_functions() {
     assert_eq!(b.id, "enchanted_book");
     assert!(!b.c.stored.is_empty());
 }
+/// WanderingTrader.updateTrades: five distinct level-1 listings drawn without replacement, then one of the six level-2 ones, as
+/// ItemsForEmeralds (emerald cost, count, uses, xp 1, multiplier 0.05).
+#[test]
+fn u9fam_trader_trades() {
+    let o = trader::update_trades(&mut crate::jrand::JRandom::new(5));
+    assert_eq!(o.len(), 6);
+    for x in &o[..5] { assert!(trader::TRADES_1.iter().any(|t| t.0 == x.result.id && t.1 == x.a.n && t.2 == x.result.n && t.3 == x.max_uses)); assert_eq!((x.xp, x.pm, x.a.item.as_str()), (1, 0.05, "emerald")); }
+    assert!(trader::TRADES_2.iter().any(|t| t.0 == o[5].result.id));
+    let mut ids: Vec<&str> = o[..5].iter().map(|x| x.result.id.as_str()).collect(); ids.sort(); ids.dedup();
+    assert_eq!(ids.len(), 5);
+    // the first pick by hand: nextInt(64) into the listing
+    let mut r = crate::jrand::JRandom::new(5);
+    assert_eq!(o[0].result.id, trader::TRADES_1[r.next_int_b(64) as usize].0);
+}
+/// WanderingTraderSpawner.tick: 1200-tick steps of the spawn delay; at 0 the delay restarts at 24000 and the chance climbs by 25 (to 75)
+/// unless the trader spawned; doTraderSpawning off stops it all.
+#[test]
+fn u9fam_trader_spawner_cycle() {
+    let mut s = flat(7);
+    s.ents.traders.spawner.spawn_delay = 2400;
+    for _ in 0..1199 { s.trader_spawner_tick(); }
+    assert_eq!((s.ents.traders.spawner.spawn_delay, s.ents.traders.spawner.tick_delay), (2400, 1));
+    s.trader_spawner_tick();
+    assert_eq!((s.ents.traders.spawner.spawn_delay, s.ents.traders.spawner.tick_delay), (1200, 1200));
+    for _ in 0..1200 { s.trader_spawner_tick(); }
+    assert_eq!(s.ents.traders.spawner.spawn_delay, 24000);
+    let c = s.ents.traders.spawner.chance;
+    assert!(c == 50 || c == 25, "{}", c);
+    cmd(&mut s, "gamerule doTraderSpawning false");
+    let t = s.ents.traders.spawner.tick_delay;
+    s.trader_spawner_tick();
+    assert_eq!(s.ents.traders.spawner.tick_delay, t);
+    let mut sp = trader::Spawner::default(); sp.load(0, 0);
+    assert_eq!((sp.spawn_delay, sp.chance), (24000, 25));
+}
+/// WanderingTraderSpawner.spawn: the trader on the surface near the player with despawnDelay 48000 and its wander target, persistent;
+/// the trader llamas next to it; maybeDespawn discards it when the delay runs out.
+#[test]
+fn u9fam_trader_spawn_and_despawn() {
+    let mut s = flat(7);
+    let mut ok = false;
+    for _ in 0..300 { if s.trader_spawn() && !kinds(&s, Kind::WanderingTrader).is_empty() { ok = true; break; } }
+    assert!(ok);
+    let id = kinds(&s, Kind::WanderingTrader)[0];
+    let m = s.ents.get(id).expect("trader");
+    assert!(m.persistent && m.pos[1] == 64.0 && (m.pos[0] - m.pos[0].floor() - 0.5).abs() < 1e-9);
+    let t = s.ents.traders.traders.get(&id).expect("state");
+    assert_eq!((t.despawn, t.wander.is_some(), t.restrict.map(|r| r.1)), (48000, true, Some(16)));
+    assert!(kinds(&s, Kind::TraderLlama).len() <= 2);
+    if let Some(t) = s.ents.traders.traders.get_mut(&id) { t.despawn = 2; }
+    s.players[0].pos = [0.5, 64.0, 0.5];
+    for _ in 0..4 { tick(&mut s); }
+    assert!(s.ents.get(id).is_none());
+}
+/// A bell rung by a redstone rising edge: villagers within 32 hear it (HEARD_BELL_TIME = the game time), a raider within 48 makes it
+/// resonate from tick 5 and glows (60 ticks) 40 ticks later.
+#[test]
+fn u9fam_bell_rings_villagers_and_raiders() {
+    let mut s = world();
+    s.players[0].pos = [40.0, 64.0, 40.0];
+    put_state(&mut s, [3, 64, 3], "bell", &[("attachment", "floor"), ("facing", "north")]);
+    let v = spawn(&mut s, Kind::Villager, [6.5, 64.0, 3.5]);
+    let pl = spawn(&mut s, Kind::Pillager, [10.5, 64.0, 3.5]);
+    put(&mut s, [4, 64, 3], "redstone_block");
+    assert_eq!(s.s.rt.bells, vec![[3, 64, 3]]);
+    s.bells_rung();
+    let now = s.game_time();
+    let heard = s.ents.get(v).and_then(|m| m.brain.as_ref()).and_then(|b| match b.get(brain::Mem::HeardBellTime) { Some(brain::MemVal::Long(t)) => Some(*t), _ => None });
+    assert_eq!(heard, Some(now));
+    for _ in 0..44 { s.tick_bells(); }
+    assert!(!s.ents.get(pl).map_or(false, |m| m.fx.has(crate::serve::effect::Eff::Glowing)));
+    s.tick_bells();
+    assert!(s.ents.get(pl).map_or(false, |m| m.fx.has(crate::serve::effect::Eff::Glowing)));
+}
