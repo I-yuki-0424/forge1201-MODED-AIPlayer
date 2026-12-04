@@ -176,7 +176,7 @@ fn u6fam_squid_ink_and_dark() {
 }
 
 /// GuardianAttackGoal.tick: attackTime 0 sets the laser target (entity event 21); at the attack duration the target takes 1 (+2 hard) of
-/// indirect magic and the melee damage 6; the target is dropped.
+/// indirect magic, then the melee damage 6 counts only its excess over the 1 inside the invulnerability window; the target is dropped.
 #[test]
 fn u6fam_guardian_laser() {
     let mut s = world();
@@ -191,7 +191,7 @@ fn u6fam_guardian_laser() {
     let hp = s.players[0].hp;
     t = 79;
     s.guardian_attack_tick(&mut m, &mut t);
-    assert_eq!(s.players[0].hp, hp - 1.0 - 6.0);
+    assert_eq!(s.players[0].hp, hp - 1.0 - (6.0 - 1.0));
     assert!(m.target.is_none());
 }
 
