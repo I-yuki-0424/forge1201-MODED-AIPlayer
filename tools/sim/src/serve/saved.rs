@@ -54,7 +54,7 @@ impl Server {
         if dir.is_empty() { return; }
         if let Some(l) = crate::rsupport::read_gz_nbt(&format!("{}/level.dat", dir)) {
             if let Some(s) = l.get("Data").and_then(|d| d.get("WorldGenSettings")).and_then(|w| w.get("seed")) { self.set_world_seed(s.int()); }
-            if let Some(d) = l.get("Data") { self.load_weather(d); self.load_trader_spawner(d); }
+            if let Some(d) = l.get("Data") { self.load_weather(d); self.load_trader_spawner(d); self.load_dragon_fight(d); }
         }
         if let Some(t) = crate::rsupport::read_gz_nbt(&format!("{}/data/random_sequences.dat", dir)) { self.saved.seqs = Seqs::load(self.saved.seqs.world_seed, &t); }
         // Raids (data/raids.dat) before the raiders that name them (mob/illager/raid.rs)
@@ -77,6 +77,7 @@ impl Server {
     }
     /// EntityType.loadEntityRecursive for a modelled type (no passengers): create, load, add. The new entity id, None when skipped.
     pub fn load_entity(&mut self, t: &N) -> Option<i32> {
+        if t.get("id")?.str() == "minecraft:end_crystal" { return self.load_crystal(t); }
         let kind = Kind::of(t.get("id")?.str())?;
         let pos = list3(t.get("Pos"))?;
         if pos.iter().any(|v| !v.is_finite()) { return None; }

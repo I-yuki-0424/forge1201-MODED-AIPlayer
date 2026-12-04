@@ -5,11 +5,16 @@
 //! (anger.rs). The warden itself and the ender dragon are open (unit-U11.md).
 pub mod anger;
 pub mod breeze;
+pub mod crystal;
+pub mod dragon;
+pub mod fight;
 pub mod vibration;
 pub mod wind;
 pub mod wither;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod dragon_tests;
 
 use super::goals::Tgt;
 use super::{meets, Kind, Mob, Server, Src};
@@ -33,6 +38,8 @@ pub struct Boss {
     pub pose: u8,
     /// LivingEntity.discardFriction (the breeze's long jump), Breeze.soundTick.
     pub discard_friction: bool, pub sound_tick: i32,
+    /// The ender dragon's own state (dragon.rs).
+    pub drg: Option<Box<dragon::Drg>>,
 }
 /// The level's state of the family: the hurting projectiles in flight, the last bar progress sent per (boss, player).
 #[derive(Clone, Debug, Default)]
@@ -40,7 +47,9 @@ pub struct Store { pub shots: Vec<Shot>, pub bars: std::collections::HashMap<(i3
     /// ItemCooldowns of the wind charge item per player (the game time it ends).
     pub wind_cooldown: std::collections::HashMap<i32, i64>,
     /// The sculk sensors' vibration data (vibration.rs).
-    pub vib: vibration::Store }
+    pub vib: vibration::Store,
+    /// The dragon fight and the end crystals (dragon.rs, fight.rs, crystal.rs).
+    pub dragon: dragon::Store }
 
 /// The kind of a hurting projectile.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +58,8 @@ pub enum ShotKind {
     Skull { dangerous: bool },
     /// BreezeWindCharge (`breeze`) or the player's WindCharge (noDeflectTicks).
     Wind { breeze: bool, no_deflect: i32 },
+    /// DragonFireball (dragon.rs).
+    Dragon,
 }
 /// An AbstractHurtingProjectile of the family in flight.
 #[derive(Clone, Debug)]
@@ -63,10 +74,11 @@ impl Shot {
         let r = (0.3125f32 / 2.0) as f64;
         match self.kind {
             ShotKind::Skull { .. } => super::bb_of(self.pos, 0.3125, 0.3125),
+            ShotKind::Dragon => super::bb_of(self.pos, 1.0, 1.0),
             ShotKind::Wind { .. } => [self.pos[0] - r, self.pos[1] - 0.15f32 as f64, self.pos[2] - r, self.pos[0] + r, self.pos[1] - 0.15f32 as f64 + 0.3125f32 as f64, self.pos[2] + r],
         }
     }
-    pub fn name(&self) -> &'static str { match self.kind { ShotKind::Skull { .. } => "wither_skull", ShotKind::Wind { breeze: true, .. } => "breeze_wind_charge", ShotKind::Wind { .. } => "wind_charge" } }
+    pub fn name(&self) -> &'static str { match self.kind { ShotKind::Skull { .. } => "wither_skull", ShotKind::Wind { breeze: true, .. } => "breeze_wind_charge", ShotKind::Wind { .. } => "wind_charge", ShotKind::Dragon => "dragon_fireball" } }
 }
 
 /// The ExplosionDamageCalculator of an explosion (the default: blocks by their resistance, entities hurt, knockback x 1).
@@ -116,23 +128,23 @@ impl GB {
     pub fn every_tick(&self) -> bool { matches!(self, GB::Ranged { .. }) }
 }
 /// The kinds of this file's family that are implemented.
-pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wither | Kind::Breeze) }
+pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wither | Kind::Breeze | Kind::EnderDragon) }
 pub fn sv(m: &Mob) -> &Boss { static D: std::sync::OnceLock<Boss> = std::sync::OnceLock::new(); m.boss.as_deref().unwrap_or_else(|| D.get_or_init(Boss::default)) }
 pub fn st(m: &mut Mob) -> &mut Boss { m.boss.get_or_insert_with(Box::default) }
 /// Entity.isNoGravity (FlyingMoveControl of the wither).
 pub fn no_gravity(m: &Mob) -> bool { m.boss.as_ref().map_or(false, |b| b.no_gravity) }
 /// checkDespawn: the wither never despawns but on peaceful (noActionTime 0).
-pub fn never_despawn(m: &Mob) -> bool { m.kind == Kind::Wither }
+pub fn never_despawn(m: &Mob) -> bool { m.kind == Kind::Wither || m.kind == Kind::EnderDragon }
 /// xpReward: the wither 50, the breeze 10.
-pub fn xp_reward(k: Kind) -> Option<i32> { match k { Kind::Wither => Some(50), Kind::Breeze => Some(10), _ => None } }
+pub fn xp_reward(k: Kind) -> Option<i32> { match k { Kind::Wither => Some(50), Kind::Breeze => Some(10), Kind::EnderDragon => Some(0), _ => None } }
 /// The effects the kind refuses (WitherBoss.addEffect: all).
-pub fn refuses_effects(k: Kind) -> bool { k == Kind::Wither }
+pub fn refuses_effects(k: Kind) -> bool { k == Kind::Wither || k == Kind::EnderDragon }
 /// The family's move control instead of MoveControl.tick (FlyingMoveControl of the wither). True when it ran.
 pub fn move_control(m: &mut Mob) -> bool { if m.kind == Kind::Wither { wither::fly_move_control(m); true } else { false } }
 
 pub fn register(srv: &mut Server, m: &mut Mob) {
     m.boss = Some(Box::default());
-    match m.kind { Kind::Wither => wither::register(srv, m), Kind::Breeze => breeze::init(srv, m), _ => {} }
+    match m.kind { Kind::Wither => wither::register(srv, m), Kind::Breeze => breeze::init(srv, m), Kind::EnderDragon => dragon::init(srv, m), _ => {} }
 }
 /// Mob.canAttackType: the breeze attacks players and iron golems only.
 pub fn can_attack_type(m: &Mob, t: &super::Liv) -> bool { m.kind != Kind::Breeze || t.player.is_some() || t.kind == Some(Kind::IronGolem) }
@@ -157,6 +169,7 @@ impl Server {
     pub fn boss_hurt(&mut self, m: &mut Mob, f: f32, src: Src) -> Option<bool> {
         match m.kind {
             Kind::Wither => self.wither_hurt(m, f, src),
+            Kind::EnderDragon => self.dragon_hurt(m, f, src),
             Kind::Breeze => if src.attacker.and_then(|a| self.ents.get(a)).map_or(false, |o| o.kind == Kind::Breeze) { Some(false) } else { None },
             _ => None,
         }
@@ -167,11 +180,12 @@ impl Server {
     pub fn boss_death_loot(&mut self, m: &mut Mob) { if m.kind == Kind::Wither { self.spawn_at(m, "nether_star", 1, 0.0); } }
     /// The family's entity data.
     pub fn boss_meta(&self, m: &Mob, all: bool) -> Vec<J> {
-        match m.kind { Kind::Wither => wither::meta(m, all), Kind::Breeze => breeze::meta(m, all), _ => vec![] }
+        match m.kind { Kind::Wither => wither::meta(m, all), Kind::Breeze => breeze::meta(m, all), Kind::EnderDragon => dragon::meta(m, all), _ => vec![] }
     }
     /// readAdditionalSaveData of the family.
     pub fn boss_read(&mut self, m: &mut Mob, t: &crate::nbt::N) {
         if m.kind == Kind::Wither { let i = t.get("Invul").map_or(0, |v| v.int() as i32); wither::set_inv(m, i); }
+        if m.kind == Kind::EnderDragon { self.dragon_read(m, t); }
     }
 
     // ---- the hurting projectiles ----
@@ -223,7 +237,7 @@ impl Server {
         // the motion: getInertia (0.95, a dangerous skull 0.73), getLiquidInertia 0.8 in water, the acceleration along the motion
         let c = [b.pos[0].floor() as i32, b.pos[1].floor() as i32, b.pos[2].floor() as i32];
         let water = self.bf(c).fluid == 1;
-        let h = match b.kind { ShotKind::Skull { dangerous } => if water { 0.8f32 } else if dangerous { 0.73f32 } else { 0.95f32 }, ShotKind::Wind { .. } => 1.0f32 } as f64;
+        let h = match b.kind { ShotKind::Skull { dangerous } => if water { 0.8f32 } else if dangerous { 0.73f32 } else { 0.95f32 }, ShotKind::Wind { .. } => 1.0f32, ShotKind::Dragon => if water { 0.8f32 } else { 0.95f32 } } as f64;
         let v = b.vel; let n = super::cave::normalize(v);
         let next = [b.pos[0] + v[0], b.pos[1] + v[1], b.pos[2] + v[2]];
         b.vel = [(v[0] + n[0] * b.accel) * h, (v[1] + n[1] * b.accel) * h, (v[2] + n[2] * b.accel) * h];
@@ -236,6 +250,8 @@ impl Server {
         match b.kind {
             ShotKind::Skull { .. } => self.skull_hit(b, ent),
             ShotKind::Wind { .. } => self.wind_hit(b, ent, block),
+            // DragonFireball.onHit: nothing on its owner
+            ShotKind::Dragon => if !self.dragon_fireball_hit(b, ent) { return; },
         }
         b.removed = true;
     }
@@ -252,6 +268,8 @@ impl Server {
         }
         for (id, _, pos, vel, ..) in list { self.send_object_changes(id, pos, vel, 10, false); }
         self.wither_bars();
+        // the end crystals (crystal.rs)
+        if !self.ents.boss.dragon.crystals.is_empty() { self.track_crystals(); }
     }
     pub fn shot_count(&self) -> usize { self.ents.boss.shots.iter().filter(|b| !b.removed).count() }
 }

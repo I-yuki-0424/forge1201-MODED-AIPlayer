@@ -28,6 +28,8 @@ pub struct Cloud {
     pub id: i32, pub pos: [f64; 3], pub owner: Option<i32>, pub potion: &'static str, pub radius: f32, pub radius_on_use: f32, pub radius_per_tick: f32,
     pub wait: i32, pub duration: i32, pub duration_on_use: i32, pub reapply: i32, pub tick_count: i32, pub waiting: bool,
     pub victims: Vec<(i32, i32)>, pub removed: bool, pub sent_radius: f32,
+    /// PotionContents' custom effects (the dragon's breath: mob/boss/dragon.rs).
+    pub fx: Vec<(Eff, i32, i32)>,
 }
 /// The entities of unit U1 and the players' experience.
 #[derive(Clone, Debug)]
@@ -191,7 +193,7 @@ impl Server {
     fn make_cloud(&mut self, t: &Thrown, p: &'static Potion) {
         let id = self.next_eid; self.next_eid += 1;
         let c = Cloud { id, pos: t.pos, owner: t.owner, potion: p.name, radius: 3.0, radius_on_use: -0.5, radius_per_tick: -3.0 / 600.0, wait: 10, duration: 600,
-            duration_on_use: 0, reapply: 20, tick_count: 0, waiting: false, victims: vec![], removed: false, sent_radius: 3.0 };
+            duration_on_use: 0, reapply: 20, tick_count: 0, waiting: false, victims: vec![], removed: false, sent_radius: 3.0, fx: vec![] };
         self.ents.thrown.clouds.push(c);
         self.ents.order.push(Ent::Thrown(id));
     }
@@ -218,9 +220,9 @@ impl Server {
         if c.tick_count % 5 != 0 { return; }
         let tc = c.tick_count;
         c.victims.retain(|v| tc < v.1);
-        let Some(p) = Potion::by_name(c.potion) else { c.victims.clear(); return };
-        if p.effects.is_empty() { c.victims.clear(); return; }
-        let list: Vec<(Eff, i32, i32)> = p.effects.iter().map(|&(e, d, a)| (e, potion::map_duration(d, |x| x / 4), a)).collect();
+        let mut list: Vec<(Eff, i32, i32)> = Potion::by_name(c.potion).map_or(vec![], |p| p.effects.iter().map(|&(e, d, a)| (e, potion::map_duration(d, |x| x / 4), a)).collect());
+        list.extend(c.fx.iter().map(|&(e, d, a)| (e, potion::map_duration(d, |x| x / 4), a)));
+        if list.is_empty() { c.victims.clear(); return; }
         let r = c.radius as f64;
         let b = [c.pos[0] - r, c.pos[1], c.pos[2] - r, c.pos[0] + r, c.pos[1] + 0.5, c.pos[2] + r];
         for l in self.entities_in(b, None) {

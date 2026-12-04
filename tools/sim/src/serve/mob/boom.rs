@@ -166,6 +166,7 @@ impl Server {
             if let Some(t) = self.ents.tnt.iter_mut().find(|t| t.id == tid) { t.vel = [t.vel[0] + w * aa, t.vel[1] + x * aa, t.vel[2] + y * aa]; }
         }
         self.explode_vehicles(c, q, source, src, bx);
+        if !self.ents.boss.dragon.crystals.is_empty() { self.explode_crystals(c, q, source, src, bx); }
         // toBlow.addAll(set): the HashSet<BlockPos>'s iteration order (Vec3i.hashCode spread by HashMap.hash into the final table size,
         // insertion order within a bucket), then finalizeExplosion(false)
         let mut cap = 16usize; while order.len() > cap * 3 / 4 { cap *= 2; }

@@ -59,6 +59,8 @@ impl Server {
     /// Buckets have no useOn (PASS): the client follows with use_item (`use_item`). Anything else falls through to placement.
     fn item_use_on(&mut self, pi: usize, slot: usize, c: [i32; 3], face: usize, _cur: [f64; 3], it: &Item) -> bool {
         if self.minecart_use_on(pi, slot, c, it) { return true; }
+        // EndCrystalItem.useOn (mob/boss/crystal.rs)
+        if self.crystal_use_on(pi, slot, c, it) { return true; }
         if it.id != "flint_and_steel" { return false; }
         let name = self.name_at(c);
         let lit = |s: &Server| s.prop(c, "lit") == "false" && s.prop(c, "waterlogged") != "true";

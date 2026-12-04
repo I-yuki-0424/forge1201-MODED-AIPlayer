@@ -304,6 +304,8 @@ impl Kind {
             Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
             // unit U11 (mob/boss/)
             Kind::Wither | Kind::Breeze => true,
+            // unit U13 (mob/boss/dragon.rs)
+            Kind::EnderDragon => true,
             // unit U10 (mob/pet/: bee.rs, fly.rs)
             Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda | Kind::Sniffer => true,
             _ => false,
@@ -1090,6 +1092,8 @@ impl Server {
     /// ServerLevel.tick's entity loop for the mob world: every entity in spawn order: checkDespawn, then tickNonPassenger (setOldPosAndRot,
     /// tickCount + 1, tick). Then the gone ones leave the list.
     pub fn tick_mobs(&mut self) {
+        // EndDragonFight.tick before the entities (mob/boss/fight.rs)
+        if self.ents.boss.dragon.fight.is_some() { self.fight_tick(); }
         let order = self.ents.order.clone();
         self.ride_cooldowns();
         for e in order {
@@ -1101,7 +1105,7 @@ impl Server {
                     let Some(mut m) = self.ents.mobs[i].take() else { continue };
                     let mut ticked = false;
                     if !m.removed {
-                        if self.difficulty == 0 && m.kind.monster() { m.removed = true; }
+                        if self.difficulty == 0 && m.kind.monster() && m.kind != Kind::EnderDragon { m.removed = true; }
                         else { self.check_despawn(&mut m); }
                         if !m.removed && self.chunk_loaded(m.pos) {
                             m.old = m.pos; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
@@ -1129,6 +1133,7 @@ impl Server {
         // BellBlockEntity.serverTick (mob/bell.rs)
         if !self.ents.bells.is_empty() { self.tick_bells(); }
         if !self.ents.boss.shots.is_empty() { self.tick_shots(); }
+        if !self.ents.boss.dragon.crystals.is_empty() { self.tick_crystals(); }
         self.sweep_ents();
         // the sculk sensors' VibrationSystem.Ticker (block entities tick after the entities: mob/boss/vibration.rs)
         self.tick_vibrations();
@@ -1263,7 +1268,8 @@ impl Server {
         m.first_tick = false;
         // LivingEntity.baseTick
         if m.alive() {
-            if self.in_wall(m) { self.mob_hurt(m, 1.0, Src::env("in_wall")); }
+            // Entity.isInWall: never for noPhysics (the dragon)
+            if m.kind != Kind::EnderDragon && self.in_wall(m) { self.mob_hurt(m, 1.0, Src::env("in_wall")); }
             let eye_cell = [m.pos[0].floor() as i32, m.eye_y().floor() as i32, m.pos[2].floor() as i32];
             if m.eye_water && !self.bf(eye_cell).bubble {
                 if !m.kind.breathes_water() && !m.kind.keeps_air() {
@@ -1279,7 +1285,9 @@ impl Server {
         if m.alive() && m.fire > 0 && (m.in_water || self.bf(m.cell()).bubble || self.in_rain(m)) { self.extinguish(m); }   // isInWaterRainOrBubble
         if m.hurt_time > 0 { m.hurt_time -= 1; }
         if m.invul > 0 { m.invul -= 1; }
-        if m.hp <= 0.0 && !m.removed {
+        // EnderDragon.tickDeath (mob/boss/dragon.rs)
+        if m.hp <= 0.0 && !m.removed && m.kind == Kind::EnderDragon { self.dragon_tick_death(m); if m.removed { return; } }
+        else if m.hp <= 0.0 && !m.removed {
             m.death_time += 1;
             if m.death_time >= 20 { self.ents.ev.push(track::Ev::Status(m.id, 60)); self.cave_on_removed(m); self.mob_effects_on_removed(m); m.removed = true; return; }
         }
@@ -1353,6 +1361,8 @@ impl Server {
 
     /// LivingEntity.aiStep (with Monster.aiStep's swing and no-action updates, Zombie and AbstractSkeleton's sun burning, Mob.aiStep).
     fn ai_step(&mut self, m: &mut Mob) {
+        // EnderDragon.aiStep replaces LivingEntity.aiStep (mob/boss/dragon.rs)
+        if m.kind == Kind::EnderDragon { return self.dragon_ai_step(m); }
         // AbstractHorse.aiStep's tail draw comes before super.aiStep
         if m.hb.is_some() { self.horse_ai_step_pre(m); }
         if cave::mine(m.kind) { self.cave_ai_step_pre(m); }
@@ -2061,6 +2071,9 @@ impl Server {
     /// (mob/enchant.rs).
     pub fn player_attack(&mut self, pi: usize, target: i32) {
         if self.vehicle(target).is_some() { return self.attack_vehicle(pi, target); }
+        // an end crystal, a part of the ender dragon (mob/boss/crystal.rs, dragon.rs)
+        if self.crystal_attacked(pi, target) { return; }
+        let target = self.dragon_part_target(target);
         // a fireball redirected (mob/fireball.rs)
         if self.deflect_ball(pi, target) { return; }
         let Some(t) = self.ents.get(target).map(|m| m.liv()) else { return };
