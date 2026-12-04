@@ -194,3 +194,80 @@ fn real_chunk_written_back_matches_svsave() {
     }
     assert!(done > 0);
 }
+
+/// The nether and the end save into DIM-1 and DIM1 (their own data, raids_end.dat in the End; sections over y 0..256) and come back as
+/// their own levels when the world is opened again.
+#[test]
+fn other_levels_save_into_their_dim_folders_svsave() {
+    let dir = tmp("dims");
+    let mut s = world();
+    saving(&mut s, &dir);
+    s.command("execute in minecraft:the_nether run setblock 0 64 0 minecraft:netherrack");
+    s.command("execute in minecraft:the_end run setblock 1 64 1 minecraft:end_stone");
+    assert_eq!(s.command("save-all"), "Saving the game (this may take a moment!)\nSaved the game");
+    for f in ["DIM-1/region/r.0.0.mca", "DIM-1/data/raids.dat", "DIM1/region/r.0.0.mca", "DIM1/data/raids_end.dat", "data/raids.dat", "data/scoreboard.dat", "data/chunks.dat"] { assert!(dir.join(f).exists(), "{}", f); }
+    let raw = crate::anvil_save::read_raw(&dir.join("DIM-1/region/r.0.0.mca").display().to_string()).expect("raw");
+    let t = crate::anvil_save::decompress(&raw[0].as_ref().expect("chunk 0").0).expect("tree");
+    assert_eq!(t.get("yPos").map(|v| v.int()), Some(0));
+    let ys: Vec<i64> = t.get("sections").map(|l| l.list().iter().filter(|x| x.get("block_states").is_some()).filter_map(|x| x.get("Y").map(|y| y.int())).collect()).unwrap_or_default();
+    assert_eq!(ys, (0..16).collect::<Vec<i64>>());
+    let s2 = super::open(d(), &dir.join("region").display().to_string(), "", 0, 0, 1).expect("open");
+    let n = s2.level(super::dims::NETHER).expect("nether");
+    assert_eq!(n.name_at([0, 64, 0]), "netherrack");
+    let e = s2.level(super::dims::END).expect("end");
+    assert_eq!(e.name_at([1, 64, 1]), "end_stone");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Saving a world opened from another folder: the stored entities of types the server does not model stay (once), the modelled ones are
+/// the server's; region files the save does not touch are copied; the POI of a job site block is saved with its type and tickets.
+#[test]
+fn stored_entities_and_untouched_files_stay_svsave() {
+    let (a, b) = (tmp("src"), tmp("dst"));
+    let mut s = world();
+    saving(&mut s, &a);
+    s.command("summon minecraft:cow 2.5 64 2.5");
+    s.command("setblock 5 64 5 minecraft:composter");
+    s.command("save-all");
+    // an armor stand (not modelled) in chunk (0, 0); a region file far away
+    let ep = a.join("entities/r.0.0.mca").display().to_string();
+    let mut raw = crate::anvil_save::read_raw(&ep).expect("entities");
+    let mut ch = crate::anvil_save::decompress(&raw[0].as_ref().expect("chunk").0).expect("tree");
+    let stand = comp(vec![("id", N::Str("minecraft:armor_stand".into())), ("Pos", super::save_ents::dl(&[1.0, 64.0, 1.0]))]);
+    if let Some(N::List(l)) = ch.get_mut("Entities") { l.push(stand); }
+    raw[0] = Some((crate::anvil_save::compress(&ch), 5));
+    crate::anvil_save::write_region(&ep, &raw).expect("write");
+    let far = a.join("region/r.9.9.mca");
+    std::fs::copy(a.join("region/r.0.0.mca"), &far).expect("copy");
+    let mut s2 = super::open(d(), &a.join("region").display().to_string(), "", 0, 0, 1).expect("open");
+    saving(&mut s2, &b);
+    s2.command("save-all");
+    assert!(b.join("region/r.9.9.mca").exists());
+    let raw = crate::anvil_save::read_raw(&b.join("entities/r.0.0.mca").display().to_string()).expect("entities");
+    let ch = crate::anvil_save::decompress(&raw[0].as_ref().expect("chunk").0).expect("tree");
+    let ids: Vec<String> = ch.get("Entities").map(|l| l.list().iter().map(|e| e.get("id").map_or("", |x| x.str()).to_string()).collect()).unwrap_or_default();
+    assert_eq!(ids.iter().filter(|x| *x == "minecraft:armor_stand").count(), 1, "{:?}", ids);
+    assert_eq!(ids.iter().filter(|x| *x == "minecraft:cow").count(), 1, "{:?}", ids);
+    let raw = crate::anvil_save::read_raw(&b.join("poi/r.0.0.mca").display().to_string()).expect("poi");
+    let p = crate::anvil_save::decompress(&raw[0].as_ref().expect("poi chunk").0).expect("tree");
+    let rec = p.get("Sections").and_then(|x| x.get("4")).and_then(|x| x.get("Records")).map(|l| l.list().to_vec()).unwrap_or_default();
+    assert_eq!(rec.len(), 1);
+    assert_eq!(rec[0].get("type").map(|x| x.str()), Some("minecraft:farmer"));
+    assert_eq!(rec[0].get("free_tickets").map(|x| x.int()), Some(1));
+    let _ = std::fs::remove_dir_all(&a); let _ = std::fs::remove_dir_all(&b);
+}
+
+/// The heightmaps of a saved chunk: 37 longs of 9 bits; the column with a block at y 63 reads 128 (64 - -64) for WORLD_SURFACE, a leaf
+/// above it counts for MOTION_BLOCKING but not for MOTION_BLOCKING_NO_LEAVES.
+#[test]
+fn heightmaps_svsave() {
+    let mut s = world();
+    s.command("setblock 0 70 0 minecraft:oak_leaves");
+    let t = s.chunk_tag(0, 0, 0, None);
+    let h = t.get("Heightmaps").expect("heightmaps");
+    let col = |k: &str, i: usize| match h.get(k) { Some(N::Longs(l)) => { assert_eq!(l.len(), 37); ((l[i / 7] as u64 >> ((i % 7) * 9)) & 511) as i64 } _ => -1 };
+    assert_eq!(col("WORLD_SURFACE", 1), 128);
+    assert_eq!(col("MOTION_BLOCKING", 0), 135);
+    assert_eq!(col("MOTION_BLOCKING_NO_LEAVES", 0), 128);
+    assert_eq!(col("OCEAN_FLOOR", 0), 135);
+}
