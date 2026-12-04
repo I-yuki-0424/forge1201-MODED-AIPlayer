@@ -489,13 +489,7 @@ pub fn plan(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Vec<Grou
     let mut out = Vec::new();
     while let Some(comp) = groups.pop() {
         let mine: HashSet<P> = comp.iter().copied().collect();
-        let others: HashSet<P> = groups
-            .iter()
-            .flatten()
-            .copied()
-            .chain(out.iter().flat_map(|g: &Group| g.steps.iter().map(|s| s.c)))
-            .filter(|p| !mine.contains(p))
-            .collect();
+        let others: HashSet<P> = all.keys().copied().filter(|p| !mine.contains(p)).collect();
         let alone = |p: P| {
             free(p)
                 && !others.contains(&p)
