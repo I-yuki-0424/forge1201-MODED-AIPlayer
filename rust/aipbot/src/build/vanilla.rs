@@ -1,6 +1,7 @@
 //! Port of src/build/vanilla.js: vanilla's placement rules as a forward model (a survival player clicks face F of a block, looking along a
 //! ray: which state does the block get?), only the properties the builder decides. Pure.
 
+use super::rails;
 use super::rules::{ccw, cw, opp, vec_of};
 use super::state::{self as S, St};
 use crate::work::js::Props;
@@ -49,6 +50,12 @@ pub fn ordered_by_nearest(dx: f64, dy: f64, dz: f64) -> [&'static str; 6] {
     } else {
         arr(zd, yd, xd)
     }
+}
+
+/// `RotationSegment.convertToSegment(yaw + 180)` for a look vector (Minecraft yaw: 0 south, 90 west).
+pub fn rotation16(look: [f64; 3]) -> i64 {
+    let yaw = (-look[0]).atan2(look[2]).to_degrees();
+    (((yaw + 180.0) / 22.5 + 0.5).floor() as i64).rem_euclid(16)
 }
 
 /// `horizontalOf(dx, dz)`.
@@ -236,6 +243,8 @@ fn wall_of(n: &str) -> String {
 pub struct Click<'a> {
     pub face: &'a str,
     pub hit_y: f64,
+    /// the hit point's x and z inside the placed cell (0..1; a door's hinge reads them)
+    pub hit_xz: [f64; 2],
     pub look: [f64; 3],
     pub sneak: bool,
     pub at: &'a dyn Fn(i32, i32, i32) -> Option<St>,
@@ -279,7 +288,11 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
             }
             if *d == "down" {
                 if solid("down") {
-                    return st(n, Props::new());
+                    if torch_wall(n).is_some() {
+                        return st(n, Props::new());
+                    }
+                    // StandingSignBlock / BannerBlock: RotationSegment.convertToSegment(player yaw + 180)
+                    return st(n, pr(&[("rotation", &rotation16(c.look).to_string())]));
                 }
                 continue;
             }
@@ -387,6 +400,46 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
             )
         };
     }
+    if n.ends_with("_door") {
+        // DoorBlock.getStateForPlacement: the player's facing, the lower half, the hinge from the full blocks and doors beside it, else
+        // from the hit point; a sturdy top below (canSurvive)
+        if !solid("down") {
+            return None;
+        }
+        let dir = horizontal;
+        let (l, r) = (ccw(dir).unwrap_or(""), cw(dir).unwrap_or(""));
+        let full = |d: &str, dy: i32| match vec_of(d) {
+            Some(v) => (c.solid)(v[0], dy, v[2]),
+            None => false,
+        };
+        let door = |d: &str| match vec_of(d) {
+            Some(v) => (c.at)(v[0], 0, v[2])
+                .is_some_and(|s| S::bare(&s.name).ends_with("_door") && s.prop("half") == Some("lower")),
+            None => false,
+        };
+        let i = -(full(l, 0) as i32) - (full(l, 1) as i32) + (full(r, 0) as i32) + (full(r, 1) as i32);
+        let (bl, bl2) = (door(l), door(r));
+        let hinge = if (!bl || bl2) && i <= 0 {
+            if (!bl2 || bl) && i >= 0 {
+                let v = vec_of(dir).unwrap_or([0, 0, 0]);
+                let (j, k) = (v[0], v[2]);
+                let (d, e) = (c.hit_xz[0], c.hit_xz[1]);
+                if (j >= 0 || e >= 0.5) && (j <= 0 || e <= 0.5) && (k >= 0 || d <= 0.5) && (k <= 0 || d >= 0.5) {
+                    "left"
+                } else {
+                    "right"
+                }
+            } else {
+                "left"
+            }
+        } else {
+            "right"
+        };
+        return st(
+            n,
+            pr(&[("facing", dir), ("half", "lower"), ("hinge", hinge), ("open", "false")]),
+        );
+    }
     let half = if f != "down" && (f == "up" || c.hit_y.is_nan() || c.hit_y <= 0.5) {
         "bottom"
     } else {
@@ -460,17 +513,22 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
         n,
         "rail" | "powered_rail" | "detector_rail" | "activator_rail"
     ) {
-        return st(
-            n,
-            pr(&[(
-                "shape",
-                if horizontal == "east" || horizontal == "west" {
-                    "east_west"
-                } else {
-                    "north_south"
-                },
-            )]),
-        );
+        // BaseRailBlock: the player's facing gives the first shape, RailState.place bends it to the connectable rails around (unpowered)
+        if !solid("down") {
+            return None;
+        }
+        let base = |p: [i32; 3]| {
+            (c.at)(p[0], p[1], p[2]).and_then(|s| {
+                let b = S::bare(&s.name).to_string();
+                rails::is_rail(&b).then(|| (b, s.prop("shape").unwrap_or("north_south").to_string()))
+            })
+        };
+        let mut m = rails::Overlay {
+            base: &base,
+            ch: Default::default(),
+        };
+        let sh = rails::place(&mut m, [0, 0, 0], n, horizontal, false);
+        return st(n, pr(&[("shape", &sh)]));
     }
     st(n, Props::new())
 }

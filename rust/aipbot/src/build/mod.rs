@@ -19,6 +19,7 @@ pub mod machine;
 pub mod mover;
 pub mod pauses;
 pub mod pistons;
+pub mod rails;
 pub mod place;
 pub mod pool;
 pub mod recover;
