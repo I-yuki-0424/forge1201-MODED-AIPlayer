@@ -36,6 +36,8 @@ pub mod slime;
 pub mod phantom;
 pub mod water;
 pub mod nether;
+pub mod amphib;
+pub mod shulker;
 pub mod fireball;
 pub mod piglin;
 pub mod hoglin;
@@ -288,6 +290,8 @@ impl Kind {
             Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner | Kind::Ravager | Kind::Vex | Kind::SnowGolem => true,
             // unit U7 (mob/pet/)
             Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom => true,
+            // unit U8 (mob/amphib/, mob/shulker.rs)
+            Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
             _ => false,
         }
     }
@@ -528,6 +532,10 @@ pub struct Mob {
     pub ill: Option<Box<illager::Ill>>,
     /// The pet family's own state (pet/).
     pub pet: Option<Box<pet::Pet>>,
+    /// The amphibians' own state (amphib/).
+    pub amph: Option<Box<amphib::Amph>>,
+    /// The shulker's own state (shulker.rs).
+    pub end: Option<Box<shulker::Shul>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -576,11 +584,13 @@ pub struct Ents {
     /// Raids, the evoker fangs and the family's packets (mob/illager/).
     pub ill: illager::Store,
     pub pet: pet::Store,
+    /// The shulker bullets (shulker.rs).
+    pub end: shulker::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -727,8 +737,10 @@ impl Mob {
         crate::serve::ctx::Ctx { bottom: self.pos[1], descending: false, fall: self.fall, walks_on_powder: matches!(self.kind, Kind::Endermite | Kind::Silverfish) || self.equip[2].as_ref().map_or(false, |i| i.id == "leather_boots") }
     }
     pub fn path_who(&self, difficulty: usize) -> path::Who {
-        path::Who { pos: self.pos, w: self.w, h: self.h, ground: self.ground, in_water: self.in_water, step: self.a.step.value() as f32, max_fall: self.max_fall(difficulty),
-            malus: self.malus, pass_doors: true, open_doors: self.own.break_doors || self.kind == Kind::Villager, float: self.nav_float() || self.kind == Kind::Villager || self.kind == Kind::Camel, over_fences: self.kind == Kind::Camel }
+        let mut w = path::Who { pos: self.pos, w: self.w, h: self.h, ground: self.ground, in_water: self.in_water, step: self.a.step.value() as f32, max_fall: self.max_fall(difficulty),
+            malus: self.malus, pass_doors: true, open_doors: self.own.break_doors || self.kind == Kind::Villager, float: self.nav_float() || self.kind == Kind::Villager || self.kind == Kind::Camel, over_fences: self.kind == Kind::Camel, amph: 0 };
+        amphib::prepare(self.kind, &mut w);
+        w
     }
     pub fn nav_float(&self) -> bool { self.goals.list.iter().any(|g| matches!(g.g, goals::G::Float | goals::G::Cave(cave::GC::SlimeFloat))) }
     /// Mob.isWithinMeleeAttackRange: the attack box (the box inflated by sqrt(2.04) - 0.6 sideways) meets the target's hitbox.
@@ -853,7 +865,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, ill: None, pet: None,
+            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, ill: None, pet: None, amph: None, end: None,
         };
         illager::init(&mut m);
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
@@ -904,6 +916,8 @@ impl Server {
         if water::mine(m.kind) { self.water_finalize_pre(m); }
         // the nether family's own finalizeSpawn before Mob's (nether.rs)
         if nether::mine(m.kind) { self.neth_finalize_pre(m, reason, group); }
+        if amphib::mine(m.kind) && self.amph_finalize_pre(m, reason, group) { return; }
+        if m.kind == Kind::Shulker { shulker::finalize(m); }
         let (_, special) = self.local_difficulty();
         // Sheep and AgeableMob roll before Mob.finalizeSpawn (they call super last)
         match m.kind {
@@ -977,7 +991,7 @@ impl Server {
         let _ = reason;
     }
     /// AgeableMob.finalizeSpawn: the pack's group data, a baby when the group already has some and the 0.05 roll says so.
-    fn ageable_spawn(&mut self, m: &mut Mob, group: &mut Option<spawn::Group>) {
+    pub(super) fn ageable_spawn(&mut self, m: &mut Mob, group: &mut Option<spawn::Group>) {
         if group.is_none() { *group = Some(spawn::Group::Ageable { count: 0, baby_chance: 0.05, should_spawn_baby: true }); }
         if let Some(spawn::Group::Ageable { count, baby_chance, should_spawn_baby }) = group {
             if *should_spawn_baby && *count > 0 && self.s.rt.random.next_float() <= *baby_chance { m.own.age = -24000; m.baby = true; m.dirty.own = true; }
@@ -1076,6 +1090,7 @@ impl Server {
         if !self.ents.spits.is_empty() { self.tick_spits(); }
         // the fireballs (mob/fireball.rs)
         if !self.ents.neth.balls.is_empty() { self.tick_balls(); }
+        if !self.ents.end.bullets.is_empty() { self.tick_bullets(); }
         self.sweep_ents();
     }
     fn chunk_loaded(&self, p: [f64; 3]) -> bool { self.s.blk(p[0].floor() as i32, 0, p[2].floor() as i32).is_some() }
@@ -1098,7 +1113,7 @@ impl Server {
     /// Mob.checkDespawn.
     fn check_despawn(&mut self, m: &mut Mob) {
         // Raider.requiresCustomPersistence: in a raid (mob/illager/)
-        if m.persistent || cave::custom_persistence(m) || water::custom_persistence(m) || illager::custom_persistence(m) { m.no_action = 0; return; }
+        if m.persistent || cave::custom_persistence(m) || water::custom_persistence(m) || illager::custom_persistence(m) || amphib::custom_persistence(m) { m.no_action = 0; return; }
         // Level.getNearestPlayer(entity, -1): the nearest non-spectator
         let mut best: Option<f64> = None;
         for p in &self.players { if p.gm == 3 { continue; } let d = dist2(p.pos, m.pos); if best.map_or(true, |b| d < b) { best = Some(d); } }
@@ -1113,7 +1128,7 @@ impl Server {
         else if d < l { m.no_action = 0; }
     }
     /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey), AbstractGolem never.
-    fn remove_when_far(&self, m: &Mob) -> bool { if let Some(r) = nether::remove_when_far(m) { return r; } if let Some(v) = pet::remove_when_far(m) { return v; } (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Villager && undead::remove_when_far(m) && water::remove_when_far(m) }
+    fn remove_when_far(&self, m: &Mob) -> bool { if let Some(r) = nether::remove_when_far(m) { return r; } if let Some(v) = pet::remove_when_far(m) { return v; } (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Shulker && m.kind != Kind::Villager && undead::remove_when_far(m) && water::remove_when_far(m) && amphib::remove_when_far(m) }
 
     /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
     fn mob_tick(&mut self, m: &mut Mob) {
@@ -1132,8 +1147,10 @@ impl Server {
         if cave::mine(m.kind) { self.cave_tick_pre(m); }
         if water::mine(m.kind) { self.water_tick_pre(m); }
         if nether::mine(m.kind) { self.neth_tick_pre(m); }
+        if amphib::mine(m.kind) { self.amph_tick_pre(m); }
         self.base_tick(m);
         if water::mine(m.kind) { self.water_base_tick_post(m); }
+        if amphib::mine(m.kind) { self.amph_base_tick_post(m); }
         // LivingEntity.tick
         self.updating_using_item(m);
         if !m.removed { self.ai_step(m); }
@@ -1155,6 +1172,7 @@ impl Server {
         // Vex.tick's limited life (mob/illager/)
         if m.kind == Kind::Vex { self.ill_tick_end(m); }
         if pet::mine(m.kind) && !m.removed { self.pet_tick_post(m); }
+        if m.kind == Kind::Shulker { self.shulker_tick_post(m); }
         self.refile(m);
     }
     /// Creeper.setSwellDir (DATA_SWELL_DIR).
@@ -1237,7 +1255,7 @@ impl Server {
         }
     }
     /// Mob.getAmbientSoundInterval (Animal and AbstractGolem 120).
-    fn ambient_interval(&self, m: &Mob) -> i32 { if m.hb.is_some() { return horse::ambient_interval(m.kind); } if let Some(v) = water::ambient_interval(m.kind) { return v; } if m.kind.animal() || m.kind == Kind::IronGolem { 120 } else { 80 } }
+    fn ambient_interval(&self, m: &Mob) -> i32 { if m.hb.is_some() { return horse::ambient_interval(m.kind); } if let Some(v) = water::ambient_interval(m.kind) { return v; } if let Some(v) = amphib::ambient_interval(m.kind) { return v; } if m.kind.animal() || m.kind == Kind::IronGolem { 120 } else { 80 } }
     fn extinguish(&mut self, m: &mut Mob) { if m.fire > 0 { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } m.fire = 0; m.dirty.flags = true; }
     /// Entity.lavaHurt.
     fn lava_hurt(&mut self, m: &mut Mob) {
@@ -1335,6 +1353,7 @@ impl Server {
         if water::mine(m.kind) { self.water_ai_step_post(m); }
         if nether::mine(m.kind) { self.neth_ai_step_post(m); }
         if pet::mine(m.kind) { self.pet_ai_step_post(m); }
+        if amphib::mine(m.kind) && !m.removed { self.amph_ai_step_post(m); }
         // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
         if m.kind.animal() { self.animal_step(m); }
         if m.hb.is_some() { self.horse_ai_step_post(m); }
@@ -1435,6 +1454,9 @@ impl Server {
         if self.neth_travel(m, input) { return; }
         // the vex: noPhysics, no gravity (mob/illager/spell.rs)
         if m.kind == Kind::Vex { self.vex_travel(m, input); return; }
+        if self.amph_travel(m, input) { return; }
+        // Shulker: getDeltaMovement is always zero (shulker.rs)
+        if m.kind == Kind::Shulker { m.vel = [0.0; 3]; return; }
         // Entity.isNoGravity: the flying parrot (pet/parrot.rs)
         let d = if pet::no_gravity(m) { 0.0 } else { m.a.gravity.value() };
         let bl = m.vel[1] <= 0.0;
@@ -1504,6 +1526,8 @@ impl Server {
         let mut shapes: Vec<[f64; 6]> = colliders_for(&self.s, &q, Some(&ctx)).into_iter().flatten().collect();
         // a strider stands on lava (nether.rs)
         if m.kind == Kind::Strider { shapes.extend(self.neth_lava_shapes(m, &q)); }
+        // a shulker's box is a block to the others (shulker.rs)
+        shapes.extend(self.shulker_shapes(m, &q));
         let v2 = if v[0] * v[0] + v[1] * v[1] + v[2] * v[2] == 0.0 { v } else { crate::physics::collide_with_shapes(v, b, &shapes) };
         let (bx, by, bz) = (v[0] != v2[0], v[1] != v2[1], v[2] != v2[2]);
         let bl4 = by && v[1] < 0.0;
@@ -1630,6 +1654,8 @@ impl Server {
         if m.hb.is_some() { return self.horse_fall_damage(m, f, g); }
         let h = m.a.safe_fall.value() as f32;
         let i = (((f - h) * g) as f64 * m.a.fall_mult.value()).ceil() as i32;
+        // Frog.calculateFallDamage: 5 less (mob/amphib/)
+        let i = if m.kind == Kind::Frog { i - 5 } else { i };
         if i > 0 { self.mob_hurt(m, i as f32, Src::env("fall")); }
         if m.kind == Kind::Creeper { m.own.swell += (f * 1.5) as i32; if m.own.swell > 25 { m.own.swell = 25; } }
     }
@@ -1705,7 +1731,9 @@ impl Server {
         if let Some(r) = self.cave_hurt(m, f, src) { return r; }
         if water::mine(m.kind) { self.water_hurt_pre(m, &src); }
         if pet::mine(m.kind) { self.pet_hurt_pre(m, &src); }
+        if m.kind == Kind::Axolotl { self.axolotl_hurt_pre(m, f, &src); }
         if let Some(r) = self.neth_hurt(m, f, src) { return r; }
+        if let Some(r) = self.shulker_hurt(m, f, src) { return r; }
         if src.is_fire() && m.kind.fire_immune() && !self.neth_bypass_fire(m) { return false; }
         if src.is_fire() && m.fx.has(crate::serve::effect::Eff::FireResistance) { return false; }
         // LivingEntity.hurt: a sleeper wakes

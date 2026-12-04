@@ -82,6 +82,10 @@ pub enum G {
     Ill(super::illager::IG),
     /// The pet family's goals (pet/).
     Pet(super::pet::GP),
+    /// The amphibians' goals (amphib/: the turtle's).
+    Amph(super::amphib::GA),
+    /// The shulker's goals (shulker.rs).
+    End(super::shulker::GE),
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -105,12 +109,14 @@ fn flags_of(g: &G) -> u8 {
         G::Neth(x) => x.flags(),
         G::Ill(x) => x.flags(),
         G::Pet(x) => x.flags(),
+        G::Amph(x) => x.flags(),
+        G::End(x) => x.flags(),
     }
 }
 pub(super) fn flags_of_pub(g: &G) -> u8 { flags_of(g) }
 pub(super) fn every_tick_pub(g: &G) -> bool { every_tick(g) }
 /// Goal.requiresUpdateEveryTick.
-fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) || matches!(g, G::Cave(x) if x.every_tick()) || matches!(g, G::Water(x) if x.every_tick()) || matches!(g, G::Neth(x) if x.every_tick()) || matches!(g, G::Ill(x) if x.every_tick()) || matches!(g, G::Pet(x) if x.every_tick()) }
+fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) || matches!(g, G::Cave(x) if x.every_tick()) || matches!(g, G::Water(x) if x.every_tick()) || matches!(g, G::Neth(x) if x.every_tick()) || matches!(g, G::Ill(x) if x.every_tick()) || matches!(g, G::Pet(x) if x.every_tick()) || matches!(g, G::Amph(x) if x.every_tick()) || matches!(g, G::End(x) if x.every_tick()) }
 /// Goal.reducedTickDelay.
 pub fn reduced(i: i32) -> i32 { (i + 1).div_euclid(2) }
 
@@ -193,6 +199,8 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         // the illagers, the ravager and the vex (mob/illager/)
         k if super::illager::mine(k) => super::illager::register(srv, m),
         k if super::pet::mine(k) => super::pet::register(srv, m),
+        k if super::amphib::mine(k) && k != Kind::Tadpole => super::amphib::register(srv, m),
+        Kind::Shulker => super::shulker::register(srv, m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -365,7 +373,10 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         }
         G::Panic { pos, .. } => {
             if !m.last_damage.map_or(false, |t| super::Src::env(t).panic()) { return false; }
-            if m.on_fire() {
+            // TurtlePanicGoal.canUse: water within 7 first (amphib/)
+            if m.kind == Kind::Turtle {
+                if let Some(p) = super::amphib::turtle_water(srv, m) { *pos = [p[0] as f64, p[1] as f64, p[2] as f64]; return true; }
+            } else if m.on_fire() {
                 if let Some(p) = look_for_water(srv, m) { *pos = [p[0] as f64, p[1] as f64, p[2] as f64]; return true; }
             }
             match default_random_pos(srv, m, 5, 4) { Some(p) => { *pos = p; true } None => false }
@@ -427,6 +438,8 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Neth(x) => super::nether::can_use(srv, m, x),
         G::Ill(x) => super::illager::goals::can_use(srv, m, x),
         G::Pet(x) => super::pet::can_use(srv, m, x),
+        G::Amph(x) => super::amphib::can_use(srv, m, x),
+        G::End(x) => super::shulker::can_use(srv, m, x),
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
             let c = m.cell();
@@ -475,6 +488,8 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Neth(x) => super::nether::can_continue(srv, m, x),
         G::Ill(x) => super::illager::goals::can_continue(srv, m, x),
         G::Pet(x) => super::pet::can_continue(srv, m, x),
+        G::Amph(x) => super::amphib::can_continue(srv, m, x),
+        G::End(x) => super::shulker::can_continue(srv, m, x),
         _ => goal_can_use(srv, m, g),
     }
 }
@@ -526,6 +541,8 @@ pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Neth(x) => super::nether::start(srv, m, x),
         G::Ill(x) => super::illager::goals::start(srv, m, x),
         G::Pet(x) => super::pet::start(srv, m, x),
+        G::Amph(x) => super::amphib::start(srv, m, x),
+        G::End(x) => super::shulker::start(srv, m, x),
         _ => {}
     }
 }
@@ -555,6 +572,8 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Water(x) => super::water::stop(srv, m, x),
         G::Neth(x) => super::nether::stop(srv, m, x),
         G::Pet(x) => super::pet::stop(srv, m, x),
+        G::Amph(x) => super::amphib::stop(srv, m, x),
+        G::End(x) => super::shulker::stop(srv, m, x),
         _ => {}
     }
 }
@@ -575,6 +594,8 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Water(x) => super::water::tick(srv, m, x),
         G::Neth(x) => super::nether::tick(srv, m, x),
         G::Pet(x) => super::pet::tick(srv, m, x),
+        G::Amph(x) => super::amphib::tick(srv, m, x),
+        G::End(x) => super::shulker::tick(srv, m, x),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
             set_look_at_entity(m, &t, 30.0, 30.0);
@@ -753,6 +774,7 @@ pub fn walk_target(srv: &mut Server, m: &Mob, p: [i32; 3]) -> f32 {
     if let Some(v) = super::cave::walk_target(srv, m, p) { return v; }
     if let Some(v) = super::water::walk_target(srv, m, p) { return v; }
     if let Some(v) = super::nether::walk_target(srv, m, p) { return v; }
+    if let Some(v) = super::amphib::walk_target(srv, m, p) { return v; }
     if m.kind == Kind::IronGolem || m.kind == Kind::Villager { return 0.0; }   // PathfinderMob's default
     if m.kind.monster() { return -(super::light_magic_at(srv, p) - 0.5); }
     if srv.s.name(p[0], p[1] - 1, p[2]) == "grass_block" { 10.0 } else { super::light_magic_at(srv, p) - 0.5 }
@@ -762,6 +784,8 @@ pub(super) fn toward(m: &Mob, d: [i32; 3]) -> [i32; 3] { [(d[0] as f64 + m.pos[0
 pub(super) fn outside(p: [i32; 3]) -> bool { p[1] < crate::tile::MINY || p[1] > crate::tile::MINY + crate::tile::HEIGHT }
 /// PathNavigation.isStableDestination: the block below renders solid.
 pub(super) fn stable(srv: &Server, p: [i32; 3]) -> bool { srv.bf([p[0], p[1] - 1, p[2]]).solid_render }
+/// The mob's navigation's isStableDestination (AmphibiousPathNavigation's: amphib/).
+pub(super) fn stable_for(srv: &Server, m: &Mob, p: [i32; 3]) -> bool { super::amphib::stable(srv, m, p).unwrap_or_else(|| stable(srv, p)) }
 pub(super) fn has_malus(srv: &Server, m: &Mob, p: [i32; 3]) -> bool { let t = path_type_static(&srv.s, &srv.ents.table, p); m.malus[t as usize].unwrap_or(t.malus()) != 0.0 }
 pub(super) fn pick(srv: &mut Server, m: &mut Mob, cands: &mut dyn FnMut(&mut Server, &mut Mob) -> Option<[i32; 3]>) -> Option<[f64; 3]> {
     let mut best: Option<(f32, [i32; 3])> = None;
@@ -772,13 +796,13 @@ pub(super) fn pick(srv: &mut Server, m: &mut Mob, cands: &mut dyn FnMut(&mut Ser
 }
 /// DefaultRandomPos.getPos.
 pub fn default_random_pos(srv: &mut Server, m: &mut Mob, i: i32, j: i32) -> Option<[f64; 3]> {
-    pick(srv, m, &mut |srv: &mut Server, m: &mut Mob| { let d = gen_dir(m, i, j); let p = toward(m, d); if !outside(p) && stable(srv, p) && !has_malus(srv, m, p) { Some(p) } else { None } })
+    pick(srv, m, &mut |srv: &mut Server, m: &mut Mob| { let d = gen_dir(m, i, j); let p = toward(m, d); if !outside(p) && stable_for(srv, m, p) && !has_malus(srv, m, p) { Some(p) } else { None } })
 }
 /// LandRandomPos.getPos: the cell moved up out of solid blocks, not water, no malus.
 pub fn land_random_pos(srv: &mut Server, m: &mut Mob, i: i32, j: i32) -> Option<[f64; 3]> {
     pick(srv, m, &mut |srv: &mut Server, m: &mut Mob| {
         let d = gen_dir(m, i, j); let mut p = toward(m, d);
-        if outside(p) || !stable(srv, p) { return None; }
+        if outside(p) || !stable_for(srv, m, p) { return None; }
         p = move_up_out_of_solid(srv, m, p)?;
         Some(p)
     })
@@ -807,7 +831,7 @@ fn mob_look_at(m: &mut Mob, t: &Liv, f: f32, g: f32) {
 pub fn look_control(_srv: &mut Server, m: &mut Mob) {
     // PhantomLookControl.tick does nothing
     if m.kind == Kind::Phantom { return; }
-    if _srv.water_look_control(m) { return; }
+    if _srv.amph_look_control(m) || _srv.water_look_control(m) { return; }
     m.pitch = 0.0;
     if m.look.cooldown > 0 {
         m.look.cooldown -= 1;
@@ -830,7 +854,7 @@ fn rot_towards(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f); f + i.clamp
 pub fn move_control(srv: &mut Server, m: &mut Mob) {
     if super::undead::drowned_move_control(srv, m) { return; }
     if super::slime::move_control(m) || super::phantom::move_control(m) { return; }
-    if srv.water_move_control(m) { return; }
+    if srv.amph_move_control(m) || srv.water_move_control(m) { return; }
     if super::nether::move_control(srv, m) { return; }
     if super::pet::move_control(srv, m) { return; }
     match m.mv.op {
@@ -879,6 +903,7 @@ impl Server {
     /// solid blocks goes up out of them; then PathNavigation.createPath (8 blocks of region margin).
     pub fn create_path(&mut self, m: &mut Mob, mut p: [i32; 3], reach: i32) -> Option<Path> {
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) { m.nav_spider = Some(p); }
+        if let Some(r) = self.amph_create_path(m, p, reach) { return r; }
         if let Some(r) = self.water_create_path(m, p, reach) { return r; }
         if self.s.blk(p[0], p[1], p[2]).is_none() { return None; }
         let air = |srv: &Server, q: [i32; 3]| srv.bf(q).air;
@@ -962,7 +987,7 @@ impl Server {
     }
     /// PathNavigation.tick (WallClimberNavigation's for spiders).
     pub fn nav_tick(&mut self, m: &mut Mob) {
-        if self.water_nav_tick(m) { return; }
+        if self.amph_nav_tick(m) || self.water_nav_tick(m) { return; }
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.nav.is_done() {
             if let Some(p) = m.nav_spider {
                 let w = m.w as f64;

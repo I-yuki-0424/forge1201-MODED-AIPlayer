@@ -20,7 +20,8 @@ fn u6fam_kinds_and_classes() {
     for k in [Kind::Guardian, Kind::ElderGuardian, Kind::Squid, Kind::GlowSquid, Kind::Cod, Kind::Salmon, Kind::Pufferfish, Kind::TropicalFish, Kind::Dolphin] {
         assert!(k.implemented() && mine(k) && Kind::of(k.name()) == Some(k) && k.family() == super::super::Fam::Water, "{:?}", k);
     }
-    for k in [Kind::Axolotl, Kind::Turtle, Kind::Frog, Kind::Tadpole] { assert!(!k.implemented() && !mine(k)); }
+    // unit U8's amphibians (the tadpole is an AbstractFish here too)
+    for k in [Kind::Axolotl, Kind::Turtle, Kind::Frog, Kind::Tadpole] { assert!(k.implemented() && super::super::amphib::mine(k) && mine(k) == (k == Kind::Tadpole)); }
     assert!(water_animal(Kind::Dolphin) && water_animal(Kind::GlowSquid) && !water_animal(Kind::Guardian) && schooling(Kind::TropicalFish) && !schooling(Kind::Pufferfish));
     assert!(not_scary(Kind::Dolphin) && !not_scary(Kind::Drowned) && is_fish_item("cooked_salmon") && !is_fish_item("kelp"));
     assert_eq!((max_spawn_cluster(Kind::Salmon), max_spawn_cluster(Kind::Cod), max_spawn_cluster(Kind::Squid), max_spawn_cluster(Kind::Horse)), (5, 8, 4, 6));

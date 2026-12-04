@@ -39,7 +39,7 @@ impl Sensor {
 
 fn dist2(a: [f64; 3], b: [f64; 3]) -> f64 { (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2) }
 /// Sensor's conditions: forNonCombat / forCombat, range 16, with or without invisibility testing and line of sight.
-fn conds(combat: bool, invisible: bool, los: bool) -> Cond { Cond { combat, range: 16.0, los, test_invisible: invisible, not_riding_only: false } }
+pub fn conds(combat: bool, invisible: bool, los: bool) -> Cond { Cond { combat, range: 16.0, los, test_invisible: invisible, not_riding_only: false } }
 /// Sensor.isEntityTargetable: TARGET_CONDITIONS, without invisibility testing for the current attack target.
 pub fn is_entity_targetable(srv: &Server, m: &mut Mob, br: &Brain, t: &Liv) -> bool { let at = br.is_entity(Mem::AttackTarget, t.id); srv.cond_test(m, &conds(false, !at, true), t) }
 /// Sensor.isEntityAttackable: ATTACK_TARGET_CONDITIONS, without invisibility testing for the current attack target.

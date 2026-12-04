@@ -122,7 +122,7 @@ fn saved_world_files_loot9j() {
     let seqs = comp(vec![("data", comp(vec![("salt", N::Int(3)), ("include_world_seed", N::Byte(1)), ("sequences", comp(vec![("minecraft:blocks/dirt", comp(vec![("source", N::Longs(vec![11, 22]))]))]))]))]);
     std::fs::write(dir.join("data/random_sequences.dat"), gzip_stored(&nbt_bytes(&seqs))).ok();
     let cow = comp(vec![("id", N::Str("minecraft:cow".into())), ("Pos", N::List(vec![N::Double(2.5), N::Double(64.0), N::Double(2.5)])), ("Rotation", N::List(vec![N::Float(45.0), N::Float(0.0)])), ("Health", N::Float(7.0))]);
-    let fish = comp(vec![("id", N::Str("minecraft:axolotl".into())), ("Pos", N::List(vec![N::Double(1.0), N::Double(60.0), N::Double(1.0)]))]);
+    let fish = comp(vec![("id", N::Str("minecraft:ender_dragon".into())), ("Pos", N::List(vec![N::Double(1.0), N::Double(60.0), N::Double(1.0)]))]);
     let ch = comp(vec![("DataVersion", N::Int(3955)), ("Position", N::Ints(vec![0, 0])), ("Entities", N::List(vec![fish, cow]))]);
     std::fs::write(dir.join("entities/r.0.0.mca"), region_with(0, 0, &ch)).ok();
     let mut s = world();
