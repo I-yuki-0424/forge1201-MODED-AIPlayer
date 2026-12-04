@@ -391,3 +391,58 @@ fn u13fam_dragon_fireball_and_breath() {
     assert_eq!((c.radius, c.duration, c.radius_per_tick, c.fx[0].0, c.fx[0].2), (3.0, 600, 4.0 / 600.0, crate::serve::effect::Eff::InstantDamage, 1));
     assert!(c.pos[1] >= 64.0 && c.pos[1] < 66.5, "{:?}", c.pos);
 }
+
+/// DragonStrafePlayerPhase: in sight within 64 and facing the target within 10 degrees, the fifth charged tick shoots a DragonFireball
+/// from in front of the head (the head - the view vector, half the head's height + 0.5 up) towards the target's middle, then HOLDING_PATTERN.
+#[test]
+fn u13fam_strafe_shoots_a_fireball() {
+    let mut s = world();
+    let pe = s.players[0].eid;
+    let mut m = dragon_at(&mut s, [0.5, 80.0, 20.5], dragon::STRAFE_PLAYER);
+    dg(&mut m).ph.sp_attack = Some(pe);
+    dg(&mut m).ph.sp_charge = 4;
+    dg(&mut m).parts[HEAD] = [0.5, 80.0, 14.0];
+    s.dragon_phase_tick(&mut m, dragon::STRAFE_PLAYER);
+    assert_eq!((phase(&m), dv(&m).ph.sp_charge), (HOLDING_PATTERN, 0));
+    let b = s.ents.boss.shots.iter().find(|b| b.kind == ShotKind::Dragon).expect("a fireball");
+    assert_eq!((b.owner, b.pos, b.accel), (Some(m.id), [0.5, 81.0, 13.0], 0.1));
+    let l = (b.vel[0] * b.vel[0] + b.vel[1] * b.vel[1] + b.vel[2] * b.vel[2]).sqrt();
+    assert!((l - 0.1).abs() < 1e-9 && b.vel[1] < 0.0 && b.vel[2] < 0.0, "{:?}", b.vel);
+    // out of sight range: the charge runs down
+    let mut m = dragon_at(&mut s, [0.5, 80.0, 90.5], dragon::STRAFE_PLAYER);
+    dg(&mut m).ph.sp_attack = Some(pe);
+    dg(&mut m).ph.sp_charge = 3;
+    s.dragon_phase_tick(&mut m, dragon::STRAFE_PLAYER);
+    assert_eq!((phase(&m), dv(&m).ph.sp_charge), (dragon::STRAFE_PLAYER, 2));
+    // no target: HOLDING_PATTERN
+    let mut m = dragon_at(&mut s, [0.5, 80.0, 20.5], dragon::STRAFE_PLAYER);
+    s.dragon_phase_tick(&mut m, dragon::STRAFE_PLAYER);
+    assert_eq!(phase(&m), HOLDING_PATTERN);
+}
+
+/// SittingScanning: a player within 20 (and 10 in height) for more than 25 ticks -> SittingAttacking, 41 ticks of it -> SittingFlaming;
+/// nobody near for 100 ticks: TAKEOFF, then CHARGING_PLAYER at the nearest player within 150.
+#[test]
+fn u13fam_scanning_attacking_and_charge() {
+    let mut s = world();
+    let mut m = dragon_at(&mut s, [0.5, 64.0, 10.5], SITTING_SCANNING);
+    for _ in 0..25 { s.dragon_phase_tick(&mut m, SITTING_SCANNING); }
+    assert_eq!(phase(&m), SITTING_SCANNING);
+    s.dragon_phase_tick(&mut m, SITTING_SCANNING);
+    assert_eq!(phase(&m), dragon::SITTING_ATTACKING);
+    for _ in 0..40 { s.dragon_phase_tick(&mut m, dragon::SITTING_ATTACKING); }
+    assert_eq!(phase(&m), dragon::SITTING_ATTACKING);
+    s.dragon_phase_tick(&mut m, dragon::SITTING_ATTACKING);
+    assert_eq!((phase(&m), dv(&m).ph.sf_count), (SITTING_FLAMING, 1));
+    let mut m = dragon_at(&mut s, [0.5, 64.0, 30.5], SITTING_SCANNING);
+    for _ in 0..99 { s.dragon_phase_tick(&mut m, SITTING_SCANNING); }
+    assert_eq!(phase(&m), SITTING_SCANNING);
+    s.dragon_phase_tick(&mut m, SITTING_SCANNING);
+    assert_eq!((phase(&m), dv(&m).ph.cp_target), (dragon::CHARGING_PLAYER, Some(s.players[0].pos)));
+    // ChargingPlayer: within 10 of the target the first tick starts the recovery, ten more end it in HOLDING_PATTERN
+    dg(&mut m).ph.cp_target = Some(m.pos);
+    for _ in 0..10 { s.dragon_phase_tick(&mut m, dragon::CHARGING_PLAYER); }
+    assert_eq!(phase(&m), dragon::CHARGING_PLAYER);
+    s.dragon_phase_tick(&mut m, dragon::CHARGING_PLAYER);
+    assert_eq!(phase(&m), HOLDING_PATTERN);
+}
