@@ -223,7 +223,7 @@ pub async fn work(
     if super::trace_on() {
         let p = B::pos(&dx.io.bot());
         dx.say(&format!(
-            "[walk] {name} to {},{},{} {} ms, ok {}, now at {:.1},{:.1},{:.1}, {} tasks",
+            "[walk] {name} to {},{},{} {} ms, ok {}, now at {:.1},{:.1},{:.1}, {} tasks{}",
             station.0,
             station.1,
             station.2,
@@ -232,7 +232,13 @@ pub async fn work(
             p[0],
             p[1],
             p[2],
-            tasks.len()
+            tasks.len(),
+            if t1 - tw > 8000.0 {
+                let tr: Vec<String> = mv.trace.iter().rev().take(14).rev().cloned().collect();
+                format!("; moves {}", tr.join(" | "))
+            } else {
+                String::new()
+            }
         ));
     }
     if !r.ok {
