@@ -1,6 +1,7 @@
-//! EndDragonFight, DragonRespawnAnimation, SpikeFeature, EndPodiumFeature and EndGatewayFeature of vanilla 1.21.1 (unit U13), in the level
-//! the server runs (it has one level, no End dimension: the fight is the level's when level.dat holds Data.DragonFight or `start_dragon_fight`
-//! made one; its coordinates are vanilla's, around the origin, with the level's own sea level and heights):
+//! EndDragonFight, DragonRespawnAnimation, SpikeFeature, EndPodiumFeature and EndGatewayFeature of vanilla 1.21.1 (unit U13), in the End
+//! level (serve/dims.rs, unit U16: the End's level makes its fight from level.dat's Data.DragonFight or a new one; a server opened on the
+//! End's own region folder has it as its one level; `start_dragon_fight` gives any level one, as vanilla's tests do); its coordinates are
+//! vanilla's, around the origin, with the level's own sea level and heights:
 //!   tick: the bar visible while the dragon lives, the players within 192 of (0, 128, 0) every 20 ticks (the boss bar: pink, PROGRESS, boss
 //!     music and fog), and while somebody sees the bar: the state scan once the arena is loaded (an exit portal means a dragon was killed; no
 //!     portal: one is built inactive and a live dragon is discarded), the respawn animation, a dragon found or made every 1200 ticks without
@@ -16,8 +17,8 @@
 //!     1 and 2), the top boxes the crystals are counted in.
 //!   saved: EndDragonFight.Data (NeedsStateScanning, DragonKilled, PreviouslyKilled, IsRespawning, Dragon, ExitPortalLocation, Gateways).
 //! Differences: the arena check and the chunk tickets: chunks are loaded or not (`skip_arena_check` as vanilla's test hook); the block
-//! entity scan for the end portal reads the blocks (y, then z, then x within a chunk); the gateways' block entities (exit positions,
-//! cooldowns) and the end gateway / end portal teleports are not modelled (no other dimension).
+//! entity scan for the end portal reads the blocks (y, then z, then x within a chunk); the gateways' teleports and block entities are
+//! serve/portal.rs's (unit U16).
 use super::super::golem::{BlockPattern, Builder};
 use super::super::{Kind, Mob, Server, Src};
 use super::dragon;
