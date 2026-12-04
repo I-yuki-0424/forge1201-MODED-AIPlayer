@@ -16,7 +16,7 @@
 //!     400 ticks out when sedated), CampfireBlock.isSmokeyPos.
 //!   BeehiveBlock: useItemOn at honey 5 (shears: 3 honeycomb; glass bottle: a honey bottle; then without smoke angerNearbyBees and the
 //!     emergency release, with smoke just the reset), playerDestroy (the release and angerNearbyBees unless Silk Touch).
-//! Differences: rain is never on here (// UNIT weather: isRaining); the hive's occupants of a world's bee nests are not in the tile format
+//! Differences: the hive's occupants of a world's bee nests are not in the tile format
 //! (a nest from the world starts empty); a creative player's hive item with its bees (playerWillDestroy) and explosions' release
 //! (getDrops) are not modelled; the sting count of the target is not kept; BeeGrowCropGoal's pitcher crop is not a CropBlock (nothing, as
 //! vanilla).
@@ -54,8 +54,8 @@ pub const BEE_FOOD: &[&str] = &["dandelion", "poppy", "blue_orchid", "allium", "
     "cornflower", "lily_of_the_valley", "wither_rose", "torchflower", "sunflower", "lilac", "peony", "rose_bush", "pitcher_plant", "flowering_azalea_leaves",
     "flowering_azalea", "mangrove_propagule", "cherry_leaves", "pink_petals", "chorus_flower", "spore_blossom"];
 pub fn hive_block(n: &str) -> bool { n == "beehive" || n == "bee_nest" }
-/// Level.isRaining (// UNIT weather: no rain here).
-pub fn raining(_srv: &Server) -> bool { false }
+/// Level.isRaining.
+pub fn raining(srv: &Server) -> bool { srv.s.rt.wx.is_raining() }
 /// Level.isNight.
 pub fn night(srv: &Server) -> bool { !srv.is_day() }
 
@@ -191,11 +191,17 @@ impl Server {
 }
 
 pub fn can_use(srv: &mut Server, m: &mut Mob, g: &mut GB) -> bool {
+    // BaseBeeGoal.canUse: canBeeUse() (with its draws and side effects) first, then !isAngry()
     let base = |m: &Mob| !angry(m);
+    match g {
+        GB::EnterHive | GB::GoToHive { .. } | GB::GoToFlower { .. } | GB::Pollinate { .. } | GB::GrowCrop | GB::LocateHive => bee_use(srv, m, g) && base(m),
+        _ => bee_use(srv, m, g),
+    }
+}
+fn bee_use(srv: &mut Server, m: &mut Mob, g: &mut GB) -> bool {
     match g {
         GB::Attack(x) => goals::goal_can_use(srv, m, x) && angry(m) && !flag(m, STUNG),
         GB::EnterHive => {
-            if !base(m) { return false; }
             let Some(h) = hive_pos(m) else { return false };
             if !wants_to_enter_hive(srv, m) { return false; }
             let c = [h[0] as f64 + 0.5, h[1] as f64 + 0.5, h[2] as f64 + 0.5];
@@ -204,19 +210,18 @@ pub fn can_use(srv: &mut Server, m: &mut Mob, g: &mut GB) -> bool {
             bm(m).hive = None;
             false
         }
-        GB::GoToHive { .. } => base(m) && go_to_hive_ok(srv, m),
-        GB::GoToFlower { .. } => base(m) && go_to_flower_ok(srv, m),
+        GB::GoToHive { .. } => go_to_hive_ok(srv, m),
+        GB::GoToFlower { .. } => go_to_flower_ok(srv, m),
         GB::Pollinate { .. } => {
-            if !base(m) { return false; }
             if bs(m).cd_flower > 0 || flag(m, NECTAR) || raining(srv) { return false; }
             match find_flower(srv, m) {
                 Some(p) => { bm(m).flower = Some(p); srv.move_to_pos(m, [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5], 1.2f32 as f64); true }
                 None => { let c = 20 + m.rng.next_int_b(41); bm(m).cd_flower = c; false }
             }
         }
-        GB::GrowCrop => base(m) && grow_crop_ok(srv, m),
+        GB::GrowCrop => grow_crop_ok(srv, m),
         GB::Wander => m.nav.is_done() && m.rng.next_int_b(10) == 0,
-        GB::LocateHive => base(m) && bs(m).cd_hive == 0 && hive_pos(m).is_none() && wants_to_enter_hive(srv, m),
+        GB::LocateHive => bs(m).cd_hive == 0 && hive_pos(m).is_none() && wants_to_enter_hive(srv, m),
         GB::HurtBy(x) => goals::goal_can_use(srv, m, x),
         GB::Angry(x) => angry(m) && !flag(m, STUNG) && goals::goal_can_use(srv, m, x),
     }
@@ -239,16 +244,16 @@ pub fn can_continue(srv: &mut Server, m: &mut Mob, g: &mut GB) -> bool {
     match g {
         GB::Attack(x) => goals::goal_continue(srv, m, x) && angry(m) && !flag(m, STUNG),
         GB::EnterHive | GB::LocateHive => false,
-        GB::GoToHive { .. } => !angry(m) && go_to_hive_ok(srv, m),
-        GB::GoToFlower { .. } => !angry(m) && go_to_flower_ok(srv, m),
+        GB::GoToHive { .. } => go_to_hive_ok(srv, m) && !angry(m),
+        GB::GoToFlower { .. } => go_to_flower_ok(srv, m) && !angry(m),
         GB::Pollinate { ok, .. } => {
-            if angry(m) { return false; }
-            if !bs(m).pollinating || flower_pos(m).is_none() || raining(srv) { return false; }
-            if *ok > 400 { return m.rng.next_float() < 0.2; }
-            if m.tick_count % 20 == 0 && !flower_pos(m).map_or(false, |f| flower_valid(srv, f)) { bm(m).flower = None; return false; }
-            true
+            let go = if !bs(m).pollinating || flower_pos(m).is_none() || raining(srv) { false }
+                else if *ok > 400 { m.rng.next_float() < 0.2 }
+                else if m.tick_count % 20 == 0 && !flower_pos(m).map_or(false, |f| flower_valid(srv, f)) { bm(m).flower = None; false }
+                else { true };
+            go && !angry(m)
         }
-        GB::GrowCrop => !angry(m) && grow_crop_ok(srv, m),
+        GB::GrowCrop => grow_crop_ok(srv, m) && !angry(m),
         GB::Wander => !m.nav.is_done(),
         GB::HurtBy(x) => angry(m) && goals::goal_continue(srv, m, x),
         GB::Angry(x) => {
@@ -266,7 +271,7 @@ pub fn start(srv: &mut Server, m: &mut Mob, g: &mut GB) {
             // HurtByTargetGoal.alertOthers with Bee's alertOther: the bees around that see the attacker take it
             let Some(who) = m.hurt_by.and_then(|h| srv.liv(h)) else { return };
             let d = m.a.follow.value();
-            let c = [m.pos[0].floor(), m.pos[1].floor(), m.pos[2].floor()];
+            let c = m.pos;
             let b = [c[0] - d, c[1] - 10.0, c[2] - d, c[0] + 1.0 + d, c[1] + 1.0 + 10.0, c[2] + 1.0 + d];
             for l in srv.entities_in(b, Some(m.id)) {
                 if l.kind != Some(Kind::Bee) { continue; }
@@ -449,18 +454,20 @@ impl Server {
     pub fn bee_hive_tick(&mut self, h: [i32; 3]) {
         if !hive_block(&self.s.name(h[0], h[1], h[2])) { self.ents.pet.hives.remove(&h); return; }
         let Some(mut hv) = self.ents.pet.hives.remove(&h) else { return };
-        let mut i = 0;
+        let (mut i, mut left) = (0, false);
         while i < hv.stored.len() {
             let t = hv.stored[i].1; hv.stored[i].1 += 1;
             if t > hv.stored[i].2 {
                 let st = if flag(&hv.stored[i].0, NECTAR) { Release::Honey } else { Release::Released };
                 let occ = hv.stored[i].clone();
-                if self.release_occupant(h, &occ, st, hv.flower).is_some() { hv.stored.remove(i); continue; }
+                if self.release_occupant(h, &occ, st, hv.flower).is_some() { hv.stored.remove(i); left = true; continue; }
             }
             i += 1;
         }
-        let any = !hv.stored.is_empty();
         self.ents.pet.hives.insert(h, hv);
+        // tickOccupants' setChanged: a fire around empties the hive
+        if left { self.hive_set_changed(h); }
+        let any = self.ents.pet.hives.get(&h).map_or(false, |x| !x.stored.is_empty());
         if any { let _ = self.s.rt.random.next_double(); }
     }
     /// BeehiveBlockEntity.releaseOccupant: the new bee's id when it left.
@@ -478,7 +485,7 @@ impl Server {
         n.hp = old.hp; n.a.max_health = old.a.max_health.clone(); n.persistent = old.persistent; n.fx = old.fx.clone();
         n.own.anger_time = old.own.anger_time; n.own.anger_target = old.own.anger_target; n.own.in_love = old.own.in_love; n.own.love_cause = old.own.love_cause;
         if old.own.age != 0 { self.set_age(&mut n, old.own.age); }
-        { let ob = bs(old); let b = bm(&mut n); b.flags = ob.flags & (NECTAR | STUNG); b.flower = ob.flower; b.since_sting = ob.since_sting; }
+        { let ob = bs(old); let b = bm(&mut n); b.flags = ob.flags & (NECTAR | STUNG); b.flower = ob.flower; }
         st_mut(&mut n).no_gravity = true;
         bm(&mut n).hive = Some(h);
         let i = occ.1;
