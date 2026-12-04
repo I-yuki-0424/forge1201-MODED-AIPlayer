@@ -511,8 +511,15 @@ fn same_rail_with_power(s: &Sim, q: P, me: u16, fwd: bool, i: i32, sh: &str) -> 
 fn detector_check(s: &mut Sim, p: P, st: u16) {
     let d = s.d.clone();
     if !d.sturdy_rigid(get(s, off(p, DOWN)), UP) { return; }
-    let pressed = false;                                    // getInteractingMinecartOfType: the minecart hook
+    // getInteractingMinecartOfType over getSearchBB (Rs.carts: serve's minecarts)
+    let pressed = s.rs.carts.iter().any(|c| crate::fluid::meets(&c.0, &detector_box(p)));
     let me = ty(&d, st);
+    if pressed && !on(&d, st, "powered") {
+        let u = with(&d, st, "powered", "true");
+        set_block(s, p, u, 3, REC);
+        for q in rail_links(p, pr(&d, u, "shape")) { let qs = get(s, q); let src = ty(&d, qs); add(s, Upd::Full { at: q, state: qs, src }); }
+        update_neighbors_at(s, p, me); update_neighbors_at(s, off(p, DOWN), me);
+    }
     if !pressed && on(&d, st, "powered") {
         let u = with(&d, st, "powered", "false");
         set_block(s, p, u, 3, REC);
@@ -520,7 +527,15 @@ fn detector_check(s: &mut Sim, p: P, st: u16) {
         for q in rail_links(p, pr(&d, u, "shape")) { let qs = get(s, q); let src = ty(&d, qs); add(s, Upd::Full { at: q, state: qs, src }); }
         update_neighbors_at(s, p, me); update_neighbors_at(s, off(p, DOWN), me);
     }
+    if pressed { schedule(s, p, get(s, p), 20, NORMAL); }
     output_update(s, p, me);
+}
+/// DetectorRailBlock.getSearchBB.
+fn detector_box(p: P) -> [f64; 6] { [p[0] as f64 + 0.2, p[1] as f64, p[2] as f64 + 0.2, p[0] as f64 + 0.8, p[1] as f64 + 0.8, p[2] as f64 + 0.8] }
+/// DetectorRailBlock.getAnalogOutputSignal: while powered, the reading of the first container minecart in the search box.
+pub(super) fn detector_analog(s: &Sim, p: P) -> i32 {
+    if !on(&s.d, get(s, p), "powered") { return 0; }
+    s.rs.carts.iter().find(|c| c.1 >= 0 && crate::fluid::meets(&c.0, &detector_box(p))).map_or(0, |c| c.1)
 }
 
 // ---- pressure plates, tripwire (entities) ----
@@ -637,6 +652,7 @@ pub fn inside_cell(s: &mut Sim, c: P) {
     let n = nm(&d, st);
     if plate(n) { let i = plate_signal(&d, st); if i == 0 { plate_check(s, c, st, 0); } }       // BasePressurePlateBlock.entityInside
     else if n == "tripwire" && !on(&d, st, "powered") { string_check(s, c); }                   // TripWireBlock.entityInside
+    else if n == "detector_rail" && !on(&d, st, "powered") { detector_check(s, c, st); }         // DetectorRailBlock.entityInside (minecarts)
 }
 /// The blocks whose entityInside the redstone runs.
 pub fn triggers(n: &str) -> bool { plate(n) || n == "tripwire" }

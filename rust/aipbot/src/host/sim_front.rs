@@ -1044,6 +1044,31 @@ impl Front {
                 _ => return,
             },
             "arm_animation" => vec![("op", J::st("swing"))],
+            // ServerboundPlayerInputPacket (flags: 1 jump, 2 shift), ServerboundMoveVehiclePacket, ServerboundPaddleBoatPacket
+            // (tools/sim serve/mob/ride)
+            "steer_vehicle" => {
+                let f = a.get("jump").int().unwrap_or(0);
+                vec![
+                    ("op", J::st("steer")),
+                    ("sideways", n("sideways")),
+                    ("forward", n("forward")),
+                    ("jump", J::Bool(f & 1 != 0)),
+                    ("sneak", J::Bool(f & 2 != 0)),
+                ]
+            }
+            "vehicle_move" => vec![
+                ("op", J::st("move_vehicle")),
+                ("x", n("x")),
+                ("y", n("y")),
+                ("z", n("z")),
+                ("yaw", n("yaw")),
+                ("pitch", n("pitch")),
+            ],
+            "steer_boat" => vec![
+                ("op", J::st("paddle")),
+                ("left", J::Bool(a.get("leftPaddle").bool().unwrap_or(false))),
+                ("right", J::Bool(a.get("rightPaddle").bool().unwrap_or(false))),
+            ],
             "client_command" => {
                 let v = if a.has("payload") {
                     a.get("payload")
@@ -1449,7 +1474,7 @@ impl Front {
 
 /// The packet names serve sends as they are (a closed list: an unknown one is not sent).
 fn static_name(n: &str) -> &'static str {
-    const NAMES: [&str; 25] = [
+    const NAMES: [&str; 27] = [
         "animation",
         "damage_event",
         "acknowledge_player_digging",
@@ -1475,6 +1500,8 @@ fn static_name(n: &str) -> &'static str {
         "collect",
         "experience",
         "world_event",
+        "set_passengers",
+        "vehicle_move",
     ];
     NAMES
         .iter()

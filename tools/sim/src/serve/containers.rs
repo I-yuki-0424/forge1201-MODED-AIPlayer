@@ -657,6 +657,7 @@ impl Server {
         // MerchantMenu.stillValid: the trader's trading player is this player
         if let Some(ms) = o.merchant { return self.ents.get(ms.villager).and_then(|m| m.vil.as_ref()).map_or(false, |v| v.trading == Some(self.players[pi].eid)); }
         if o.cells.is_empty() { return true; }
+        if let Some(v) = self.vehicle_menu_valid(pi, &o.cells) { return v; }
         let p = &self.players[pi];
         if o.kind == Kind::Crafting { return o.cells.iter().all(|c| self.name_at(*c) == "crafting_table" && p.can_reach(*c, 4.0)); }
         o.cells.iter().all(|c| container_of(&self.name_at(*c)).is_some() && p.can_reach(*c, 4.0))

@@ -55,6 +55,7 @@ impl Server {
     /// obsidian frame), and BaseFireBlock.onPlace turns it into a portal when the frame is complete (PortalShape); the item takes 1 damage.
     /// Buckets have no useOn (PASS): the client follows with use_item (`use_item`). Anything else falls through to placement.
     fn item_use_on(&mut self, pi: usize, slot: usize, c: [i32; 3], face: usize, _cur: [f64; 3], it: &Item) -> bool {
+        if self.minecart_use_on(pi, slot, c, it) { return true; }
         if it.id != "flint_and_steel" { return false; }
         let name = self.name_at(c);
         let lit = |s: &Server| s.prop(c, "lit") == "false" && s.prop(c, "waterlogged") != "true";
@@ -87,6 +88,7 @@ impl Server {
         let Some(it) = p.inv[slot].clone() else { return };
         let (eye, yaw, pitch, creative) = (p.eye(), p.yaw, p.pitch, p.creative());
         if self.start_eating(pi, slot, &it) { return; }
+        if self.boat_use(pi, slot, &it) { return; }
         if !matches!(it.id.as_str(), "bucket" | "water_bucket" | "lava_bucket" | "powder_snow_bucket") { return; }
         let Some(u) = crate::fluid::use_bucket(&mut self.s, eye, yaw, pitch, &it.id) else { return };
         if creative {

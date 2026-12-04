@@ -30,7 +30,7 @@ fn damage_type_id(t: &str) -> i32 {
 
 impl Server {
     fn view_r(&self) -> i32 { std::env::var("SIM_VIEW").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32 }
-    fn watches(&self, v: usize, pos: [f64; 3], range_chunks: i32) -> bool {
+    pub(super) fn watches(&self, v: usize, pos: [f64; 3], range_chunks: i32) -> bool {
         let view = self.view_r();
         let p = &self.players[v];
         if p.dead { return false; }
@@ -38,7 +38,7 @@ impl Server {
         let (dx, dz) = (pos[0] - p.pos[0], pos[2] - p.pos[2]);
         dx * dx + dz * dz <= r * r && super::super::tracking::chunk_tracked([(p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4], view, [(pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4])
     }
-    fn to_watchers(&mut self, id: i32, name: &str, j: J) {
+    pub(super) fn to_watchers(&mut self, id: i32, name: &str, j: J) {
         for v in 0..self.players.len() { if self.players[v].tracking.contains(&id) { self.send(v, name, j.clone()); } }
     }
     /// The entity data of a mob as (index, type, value): all of it at pairing, the dirty parts afterwards.
@@ -97,12 +97,12 @@ impl Server {
         self.send(v, "entity_head_rotation", J::o(vec![("entityId", J::n(id)), ("headYaw", J::n(angle_i(head) as i8 as f64))]));
         self.players[v].tracking.insert(id);
     }
-    fn spawn_object_to(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64) {
+    pub(super) fn spawn_object_to(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64) {
         self.send(v, "mob_spawn", J::o(vec![("entityId", J::n(id)), ("type", J::st(kind)), ("uuid", J::st(&format!("{:032x}", (id as u128) << 64 | 0x4000_8000_0000_0000_0000u128))), ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])),
             ("yaw", J::n(angle_i(yaw) as i8 as f64)), ("pitch", J::n(angle_i(pitch) as i8 as f64)), ("headPitch", J::n(0.0)), ("velocity", vel_json(vel)), ("data", J::n(data as f64))]));
         self.players[v].tracking.insert(id);
     }
-    fn destroy_for(&mut self, v: usize, id: i32) { if self.players[v].tracking.remove(&id) { self.send(v, "entity_destroy", J::o(vec![("entityIds", J::Arr(vec![J::n(id)]))])); } }
+    pub(super) fn destroy_for(&mut self, v: usize, id: i32) { if self.players[v].tracking.remove(&id) { self.send(v, "entity_destroy", J::o(vec![("entityIds", J::Arr(vec![J::n(id)]))])); } }
     /// The events of the entity phase and ServerEntity.sendChanges of every mob, arrow and primed TNT; then the pairing changes.
     pub fn track_mobs(&mut self) {
         for ev in std::mem::take(&mut self.ents.ev) {
@@ -158,8 +158,11 @@ impl Server {
         for id in ids { self.send_mob_changes(id); }
         for (id, pos, vel, _, _, _) in arrows { self.send_object_changes(id, pos, vel, 20, true); }
         for (id, pos, vel, _) in tnt { self.send_object_changes(id, pos, vel, 10, false); }
+        self.track_vehicles();
     }
     fn send_mob_changes(&mut self, id: i32) {
+        // a passenger sends only its look (ServerEntity.sendChanges' isPassenger branch); the first move after riding is a teleport
+        let (riding, was_riding) = (self.vehicle_id(id).is_some(), self.ents.ride.was_riding.contains(&id));
         let Some(m) = self.ents.get(id) else { return };
         let (pos, yaw, pitch, head, ground, vel, impulse, hurt) = (m.pos, m.yaw, m.pitch, m.head, m.ground, m.vel, m.impulse, m.hurt_marked);
         let dirty = { let d = m.dirty; d.flags || d.health || d.mob_flags || d.own || d.living_flags };
@@ -171,7 +174,7 @@ impl Server {
         let mut sent_vel = m.sent_vel;
         let mut pk: Vec<(&str, J)> = vec![];
         if tick % 3 == 0 || impulse || dirty {
-            delay += 1;
+            if !riding { delay += 1; }
             let (i, j) = (angle_i(yaw), angle_i(pitch));
             let moved = (0..3).map(|k| (pos[k] - base[k]).powi(2)).sum::<f64>() >= 7.6293945E-6f32 as f64;
             let bl3 = moved || tick % 60 == 0;
@@ -182,7 +185,8 @@ impl Server {
             let (ya, xa) = (i as i8 as f64, j as i8 as f64);
             let (mut sp, mut sl) = (false, false);
             let mut mv: Option<(&str, J)> = None;
-            if far || delay > 400 || tg != ground {
+            if riding { if bl4 { mv = Some(("entity_look", J::o(vec![idj.clone(), ("yaw", J::n(ya)), ("pitch", J::n(xa)), ("onGround", J::Bool(ground))]))); sl = true; } sp = true; }
+            else if far || delay > 400 || tg != ground || was_riding {
                 tg = ground; delay = 0;
                 mv = Some(("entity_teleport", J::o(vec![idj, ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])), ("yaw", J::n(ya)), ("pitch", J::n(xa)), ("onGround", J::Bool(ground))])));
                 sp = true; sl = true;
@@ -193,7 +197,7 @@ impl Server {
                 mv = Some(("entity_move_look", J::o(vec![idj, ("dX", J::n(enc[0] as f64)), ("dY", J::n(enc[1] as f64)), ("dZ", J::n(enc[2] as f64)), ("yaw", J::n(ya)), ("pitch", J::n(xa)), ("onGround", J::Bool(ground))])));
                 sp = true; sl = true;
             }
-            if tick > 0 {
+            if tick > 0 && !riding {
                 let d: f64 = (0..3).map(|k| (vel[k] - sent_vel[k]).powi(2)).sum();
                 let l: f64 = vel.iter().map(|x| x * x).sum();
                 if d > 1.0E-7 || d > 0.0 && l == 0.0 { sent_vel = vel; pk.push(("entity_velocity", J::o(vec![("entityId", J::n(id)), ("velocity", vel_json(vel))]))); }
@@ -216,6 +220,7 @@ impl Server {
             m.dirty.equip = false;
             m.sent = Some((base, y0, x0, h0)); m.track_ticks = tick + 1; m.track_delay = delay; m.track_ground = tg; m.sent_vel = sent_vel; m.hurt_marked = false;
         }
+        if tick % 3 == 0 || impulse || dirty { if riding { self.ents.ride.was_riding.insert(id); } else { self.ents.ride.was_riding.remove(&id); } }
         for (n, j) in pk { self.to_watchers(id, n, j); }
         if let Some(j) = hurt_pk { self.to_watchers(id, "entity_velocity", j); }
     }
