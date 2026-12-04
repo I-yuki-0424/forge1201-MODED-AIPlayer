@@ -425,7 +425,8 @@ with what matches vanilla, the differences and the tests; "open" there lists wha
 | Wither, breeze and wind charges, sculk sensors and vibrations | U11 | done |
 | Vibration events, calibrated sensor, sculk shrieker, warden, allay | U12 | done (sculk catalyst open) |
 | Ender dragon, end crystals, the dragon fight (in the one level the server runs; no End dimension) | U13 | done |
-| Leads, entity containers, burning players, player UUIDs, remaining enchantments, egg hatching, sculk catalyst | U14 | in progress |
+| Leads, horse menu, burning players, player UUIDs, thorns / respiration / depth strider / punch, egg hatching, vibration events | U14 | done |
+| Sim front encodes every serve packet (boss_bar ...), sculk catalyst, smaller leftovers | U15 | in progress |
 
 Tests (`cargo test serve::mob`, 11): a path around a wall, path types and jumps, a zombie reaching and hitting a player (3 per hit, the
 20-tick cooldown, the goal restarting after its path ends, the player's 10-tick hurt cooldown), despawn distances, natural spawning at night on
