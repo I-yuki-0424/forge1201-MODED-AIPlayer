@@ -644,7 +644,13 @@ pub fn recipe(t: &St, at: &dyn Fn(i32, i32, i32) -> Option<St>) -> Result<Option
         r = place(&item, Some("up"), lk(Some("north")));
     }
     let face = g("face");
+    // a pointed dripstone tip down hangs from the block above (PointedDripstoneBlock.canSurvive): that block first, nothing below
+    let hangs = n == "pointed_dripstone" && g("vertical_direction") == Some("down");
+    if hangs {
+        r.deps = vec![[0, 1, 0]];
+    }
     if floor_re(n)
+        && !hangs
         && !r.deps.contains(&[0, -1, 0])
         && !(face == Some("wall") || face == Some("ceiling") || g("hanging") == Some("true"))
     {
