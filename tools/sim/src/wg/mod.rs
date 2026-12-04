@@ -1,0 +1,70 @@
+//! World generation (TASK-20261203-089, docs/proposed/fabric-engine/unit-w1.md): vanilla 1.21.1's chunk pipeline as a library. Unit W1 holds
+//! the terrain shape and the biomes, ChunkStatus BIOMES and NOISE: the random sources (rand.rs), the noises (noise.rs), the density
+//! functions and RandomState (density.rs), NoiseChunk with the aquifer and the ore veins (chunk.rs), and the biome sources (biome.rs). The
+//! data (noises, density functions, noise settings, biome parameter lists) is data/wg-1.21.1.json, made by gen_wg.py from the server jar.
+// UNIT surface/carvers/features/structures: the later stages take a chunk from `WorldGen::generate` (the NOISE stage's blocks and biomes).
+pub mod biome;
+pub mod chunk;
+pub mod density;
+pub mod noise;
+pub mod rand;
+#[cfg(test)]
+mod wg1_tests;
+
+use crate::json::J;
+pub use chunk::{Adapt, Beard, NoiseChunk, NoiseOut};
+pub use density::RandomState;
+
+const RAW: &str = include_str!("../../data/wg-1.21.1.json");
+/// The world generation data (data/wg-1.21.1.json), parsed once.
+pub fn data() -> &'static J {
+    static D: std::sync::OnceLock<J> = std::sync::OnceLock::new();
+    D.get_or_init(|| crate::json::parse(RAW).unwrap_or(J::Null))
+}
+
+/// A dimension's generator: its RandomState (from the noise settings and the seed), its biome source, its level height.
+#[derive(Debug)]
+pub struct WorldGen { pub dim: String, pub rs: RandomState, pub biomes: biome::Source, pub level_min_y: i32, pub level_height: i32 }
+impl WorldGen {
+    /// The generator of `dim` ("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end") for a world seed, with the default
+    /// noise settings of the dimension (`settings` overrides them, e.g. "minecraft:large_biomes" or "minecraft:amplified").
+    pub fn new(seed: i64, dim: &str, settings: Option<&str>) -> Result<WorldGen, String> {
+        let (def, min_y, h) = match dim {
+            "minecraft:the_nether" => ("minecraft:nether", 0, 256),
+            "minecraft:the_end" => ("minecraft:end", 0, 256),
+            _ => ("minecraft:overworld", -64, 384),
+        };
+        let rs = RandomState::new(data(), settings.unwrap_or(def), seed)?;
+        Ok(WorldGen { dim: dim.to_string(), rs, biomes: biome::Source::for_dimension(data(), dim), level_min_y: min_y, level_height: h })
+    }
+    /// The NoiseChunk of chunk (cx, cz) (NoiseChunk.forChunk) with the Beardifier's inputs of its structures.
+    pub fn noise_chunk(&self, cx: i32, cz: i32, beard: Beard) -> NoiseChunk<'_> {
+        NoiseChunk::new(16 / self.rs.settings.cell_width, &self.rs, cx << 4, cz << 4, beard)
+    }
+    /// Chunk (cx, cz) through BIOMES and NOISE (one NoiseChunk for both, as ChunkAccess.getOrCreateNoiseChunk): the blocks and the quart
+    /// biome grid (index (qy * 4 + qz) * 4 + qx, qy from the level's bottom).
+    pub fn generate(&self, cx: i32, cz: i32, beard: Beard) -> (NoiseOut, Vec<String>) {
+        let mut nc = self.noise_chunk(cx, cz, beard);
+        let b = biome::fill_biomes(&self.biomes, &mut nc, cx, cz, self.level_min_y, self.level_height);
+        let out = nc.fill(self.level_min_y, self.level_height);
+        (out, b)
+    }
+    /// The six climate values at a quart (Climate.Sampler.sample on RandomState.sampler(): the router without its caches).
+    pub fn climate(&self, qx: i32, qy: i32, qz: i32) -> [i64; 6] {
+        let r = &self.rs.router;
+        let ids = [r.temperature, r.vegetation, r.continents, r.erosion, r.depth, r.ridges];
+        ids.map(|id| biome::quantize(self.rs.g.point(id, qx << 2, qy << 2, qz << 2) as f32))
+    }
+    /// BiomeSource.getNoiseBiome(qx, qy, qz, randomState.sampler()).
+    pub fn biome_at(&self, qx: i32, qy: i32, qz: i32) -> String {
+        let r = &self.rs.router;
+        let ids = [r.temperature, r.vegetation, r.continents, r.erosion, r.depth, r.ridges];
+        self.biomes.noise_biome(&ids, &mut |id, x, y, z| self.rs.g.point(id, x, y, z), qx, qy, qz)
+    }
+    /// NoiseBasedChunkGenerator.getBaseHeight with the opaque or the motion-blocking predicate given as `stop` (no structures).
+    pub fn base_height(&self, x: i32, z: i32, stop: &dyn Fn(&str) -> bool) -> i32 {
+        let w = self.rs.settings.cell_width;
+        let mut nc = NoiseChunk::new(1, &self.rs, x.div_euclid(w) * w, z.div_euclid(w) * w, Beard::default());
+        nc.column(x, z, stop).0.unwrap_or(self.level_min_y)
+    }
+}

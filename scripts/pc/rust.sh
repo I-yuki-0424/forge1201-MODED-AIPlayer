@@ -4,6 +4,7 @@
 # /root/aip/src/<name> in WSL; the target dir /root/aip/target/<name> stays between runs. Fixtures (corpus, cached CI world, 1.21.1 capture)
 # are copied once with `fixtures` and read from /root/aip/fx.
 #   scripts/pc/rust.sh fixtures                    copy /mnt/data/forgeaip-play/{corpus,sim/worlds/<CI seed>,t26/out/simrec/capture-1.21.1.jsonl}
+#   scripts/pc/rust.sh wgfx                        copy the world generation oracle /mnt/data/forgeaip-play/wg/oracle (again after adding data)
 #   scripts/pc/rust.sh test [cargo test args]      fmt, clippy -D warnings (1.99.1), cargo test of rust/aipbot (= scripts/bot/test.sh), then tools/sim
 #   scripts/pc/rust.sh run 'bash commands'         anything, in /root/aip/src/<name>, cargo on PATH
 # By default only the committed HEAD is sent; DIRTY=1 sends the working tree (tracked + untracked, not ignored). NAME (default: the branch)
@@ -15,7 +16,8 @@ root=$(git rev-parse --show-toplevel); name=${NAME:-$(git -C "$root" rev-parse -
 FX=/mnt/data/forgeaip-play; SEED=1082013240725284109
 env_lines() {
   printf '%s\n' '. ~/.cargo/env; set -eo pipefail' "export CARGO_TARGET_DIR=/root/aip/target/$name AIPBOT_CORPUS=/root/aip/fx/corpus" \
-    "export AIPBOT_SIM_WORLD=/root/aip/fx/sim/worlds/$SEED AIPBOT_SIM_CAPTURE=/root/aip/fx/t26/out/simrec/capture-1.21.1.jsonl" "cd /root/aip/src/$name"
+    "export AIPBOT_SIM_WORLD=/root/aip/fx/sim/worlds/$SEED AIPBOT_SIM_CAPTURE=/root/aip/fx/t26/out/simrec/capture-1.21.1.jsonl" \
+    "export SIM_WG_ORACLE=/root/aip/fx/wg/oracle" "cd /root/aip/src/$name"
 }
 sync() {
   # stdin of wsl.exe carries the tar (binary-safe over the Windows OpenSSH), then the script runs in a second call
@@ -26,8 +28,10 @@ sync() {
 case ${1:-} in
   fixtures) (cd "$FX" && tar cf - corpus "sim/worlds/$SEED" t26/out/simrec/capture-1.21.1.jsonl) |
               ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -i "$KEY" "$HOST" 'wsl.exe -d Ubuntu-24.04 -- bash -c "mkdir -p /root/aip/fx && tar xf - -C /root/aip/fx"' ;;
+  wgfx) (cd "$FX" && tar cf - wg/oracle) |
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -i "$KEY" "$HOST" 'wsl.exe -d Ubuntu-24.04 -- bash -c "rm -rf /root/aip/fx/wg/oracle && mkdir -p /root/aip/fx && tar xf - -C /root/aip/fx"' ;;
   test) shift; sync; { env_lines; printf '%s\n' 'cd rust/aipbot && cargo +1.99.1 fmt --check && cargo +1.99.1 clippy -q --all-targets -- -D warnings' \
           "cargo +1.99.1 test -q $*" 'cd ../../tools/sim && cargo +1.99.1 test --release -q'; } | pc ;;
   run) shift; sync; { env_lines; printf '%s\n' "$*"; } | pc ;;
-  *) sed -n 2,9p "$0"; exit 2 ;;
+  *) sed -n 2,10p "$0"; exit 2 ;;
 esac
