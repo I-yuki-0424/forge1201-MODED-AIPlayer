@@ -611,6 +611,7 @@ mod tests {
                 }
                 m.retain(|p, _| {
                     done.contains(p)
+                        || finished.contains(p)
                         || s.temps.contains(p)
                         || !tg.contains_key(p) && !gr.steps.iter().any(|q| q.temps.contains(p))
                 });
