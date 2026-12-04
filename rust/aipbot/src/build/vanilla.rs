@@ -337,8 +337,34 @@ pub fn predict(item: &str, c: &Click) -> Option<St> {
     if n == "observer" {
         return st(n, pr(&[("facing", nearest)]));
     }
+    if n == "crafter" {
+        // CrafterBlock.getStateForPlacement: the front faces the player (opposite of the nearest looking direction); the top is up for a
+        // horizontal front, else the horizontal look (front up) or its opposite (front down)
+        let front = opp(nearest).unwrap_or("");
+        let top = match front {
+            "down" => opp(horizontal).unwrap_or(""),
+            "up" => horizontal,
+            _ => "up",
+        };
+        return st(n, pr(&[("orientation", &format!("{front}_{top}"))]));
+    }
     if pistonlike(n) {
         return st(n, pr(&[("facing", opp(nearest).unwrap_or(""))]));
+    }
+    if n == "pointed_dripstone" {
+        // PointedDripstoneBlock: the tip points opposite to the look's vertical half (looking up hangs it down); a side that cannot hold it
+        // (calculateTipDirection: the block behind the tip's base must be sturdy toward it) flips it, neither side fails the placement
+        let want = if c.look[1] > 0.0 { "down" } else { "up" };
+        let holds = |d: &str| solid(opp(d).unwrap_or(""));
+        let other = if want == "down" { "up" } else { "down" };
+        let d = if holds(want) {
+            want
+        } else if holds(other) {
+            other
+        } else {
+            return None;
+        };
+        return st(n, pr(&[("vertical_direction", d)]));
     }
     if n.ends_with("_trapdoor") {
         return if horiz(f) {
