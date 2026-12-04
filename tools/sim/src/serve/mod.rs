@@ -27,7 +27,7 @@
 //! falling.rs (the level's inputs for random ticks and fire, falling blocks' packets),
 //! food.rs (FoodData, exhaustion, eating, the player's doTick), tracking.rs (players seeing each other, with their attributes and equipment),
 //! moving.rs (handleMovePlayer: speed and collision checks, teleports and their confirmation, the connection tick, the floating kick).
-mod commands; mod containers; mod craft; mod dig; mod entities; mod falling; mod food; mod hopper; mod items; mod moving; mod tracking; mod place; mod players; mod world;
+mod commands; mod containers; pub mod effect; mod craft; mod dig; mod entities; mod falling; mod food; mod hopper; mod items; mod moving; mod tracking; mod place; mod players; mod world;
 pub mod mob;
 pub use dig::break_progress;
 pub use place::placement;
@@ -290,8 +290,14 @@ impl Server {
     /// LivingEntity.hurt (ServerPlayer.hurt -> Player.hurt -> actuallyHurt): `take_damage` decides what counts (creative, spawn protection, the
     /// 10-tick cooldown), the health goes down, the damage type's exhaustion is added; the health packet follows on the connection's tick.
     pub fn hurt(&mut self, pi: usize, amount: f64, cause: &str) {
+        // LivingEntity.hurt: fire is refused under fire resistance
+        if matches!(cause, "in_fire" | "campfire" | "on_fire" | "onFire" | "lava" | "hot_floor" | "inFire") && self.players[pi].fx.has(effect::Eff::FireResistance) { return; }
         let Some(dmg) = self.players[pi].take_damage(amount as f32, cause) else { return };
         let p = &mut self.players[pi];
+        // actuallyHurt: resistance (getDamageAfterMagicAbsorb), then the absorption amount (effect.rs)
+        let dmg = p.fx.after_resistance(cause, dmg);
+        let ma = p.attrs.max_absorption.value() as f32;
+        let dmg = p.fx.absorb(dmg, ma);
         p.hp = (p.hp as f32 - dmg).max(0.0) as f64;
         self.exhaust(pi, Player::damage_exhaustion(cause));
         if self.players[pi].hp <= 0.0 { self.die(pi); }

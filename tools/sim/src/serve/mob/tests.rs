@@ -283,3 +283,17 @@ fn perf_probe_cached_world() {
     for m in s.ents.mobs.iter().flatten() { *kinds.entry(format!("{:?}", m.kind)).or_default() += 1; }
     eprintln!("PERF ticks={} ms/tick={:.3} worst={:.1} slow={:?} mobs={:?} falling={} mobs_on={} blocks_on={}", n, el * 1e3 / n as f64, worst, slow, kinds, s.s.rt.falling.len(), s.ents.on, s.s.rt.on);
 }
+
+/// The kind registry: every 1.21.1 mob, the table in `Kind` order, only the implemented ten made by name (spawning and /summon go through
+/// `Kind::of`), the vanilla builder values of a few new kinds.
+#[test]
+fn kinds_registry_covers_every_mob() {
+    assert_eq!((Kind::ALL.len(), super::INFO.len()), (81, 81));
+    for (i, &k) in Kind::ALL.iter().enumerate() { assert_eq!(k as usize, i); assert_eq!(Kind::by_name(k.name()), Some(k)); }
+    assert_eq!(Kind::ALL.iter().filter(|k| k.implemented()).count(), 10);
+    assert_eq!((Kind::of("minecraft:witch"), Kind::by_name("minecraft:witch"), Kind::of("zombie")), (None, Some(Kind::Witch), Some(Kind::Zombie)));
+    assert_eq!((Kind::WitherSkeleton.dims(), Kind::WitherSkeleton.fire_immune(), Kind::Warden.tracking(), Kind::Dolphin.tracking()), ((0.7, 2.4, 2.1), true, 16, 5));
+    assert_eq!((Kind::Ravager.attrs().max_health.base, Kind::Camel.attrs().step.base, Kind::Donkey.attrs().jump.base), (100.0, 1.5, 0.5));
+    assert!(Kind::Phantom.undead() && Kind::Phantom.fall_immune() && !Kind::Hoglin.undead() && Kind::Hoglin.animal() && Kind::Cod.breathes_water());
+    assert_eq!((Kind::Bat.family(), Kind::Strider.family(), Kind::Ravager.family(), Kind::SnowGolem.family()), (super::Fam::Cave, super::Fam::Nether, super::Fam::Illager, super::Fam::Pet));
+}
