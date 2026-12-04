@@ -294,7 +294,7 @@ impl Kind {
             // unit U8 (mob/amphib/, mob/shulker.rs)
             Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
             // unit U11 (mob/boss/)
-            Kind::Wither => true,
+            Kind::Wither | Kind::Breeze => true,
             _ => false,
         }
     }
@@ -734,7 +734,7 @@ impl Mob {
         if i < 0 { i = 0; }
         (i as f32 + 3.0).floor() as i32
     }
-    pub fn fluid_jump_threshold(&self) -> f64 { if (self.eye as f64) < 0.4 { 0.0 } else { 0.4 } }
+    pub fn fluid_jump_threshold(&self) -> f64 { if self.kind == Kind::Breeze { return self.eye as f64; } if (self.eye as f64) < 0.4 { 0.0 } else { 0.4 } }
     /// LivingEntity.getVoicePitch: two draws.
     pub fn voice(&mut self) { let _ = self.rng.next_float(); let _ = self.rng.next_float(); }
     pub fn holding_bow(&self) -> bool { self.equip[0].as_ref().map_or(false, |i| i.id == "bow") || self.equip[1].as_ref().map_or(false, |i| i.id == "bow") }
@@ -830,7 +830,7 @@ impl Server {
         if c.combat {
             if !t.enemy_ok() || (t.player.is_some() && self.difficulty == 0) { return false; }
             if t.kind.map_or(false, |k| k == m.kind) && false { return false; }
-            if !golem::can_attack_type(m, t) || !illager::can_attack(m, t) { return false; }
+            if !golem::can_attack_type(m, t) || !illager::can_attack(m, t) || !boss::can_attack_type(m, t) { return false; }
         }
         if c.range > 0.0 {
             let d = if c.test_invisible { t.visibility() } else { 1.0 };
@@ -1158,6 +1158,7 @@ impl Server {
         if water::mine(m.kind) { self.water_tick_pre(m); }
         if nether::mine(m.kind) { self.neth_tick_pre(m); }
         if amphib::mine(m.kind) { self.amph_tick_pre(m); }
+        if boss::mine(m.kind) { self.boss_tick_pre(m); }
         self.base_tick(m);
         if water::mine(m.kind) { self.water_base_tick_post(m); }
         if amphib::mine(m.kind) { self.amph_base_tick_post(m); }
@@ -1509,7 +1510,8 @@ impl Server {
             let mut v = m.vel;
             if (m.hcoll || m.jumping) && self.on_climbable(m) { v[1] = 0.2; }
             let q = v[1] - d;
-            m.vel = [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64];
+            // LivingEntity.shouldDiscardFriction (the breeze's long jump: mob/boss/)
+            m.vel = if boss::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64] };
         }
     }
     /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).

@@ -1,6 +1,6 @@
-//! Unit U11's checks (FILTER u11fam): the wither and its skulls.
+//! Unit U11's checks (FILTER u11fam): the wither and its skulls, the wind charges, the breeze.
 use super::super::super::effect::{Eff, Inst};
-use super::super::super::tests::q;
+use super::super::super::tests::{cmd, q};
 use super::super::tests::flat;
 use super::super::{Kind, Mob, Server, Src};
 use super::wither::{self, can_destroy};
@@ -235,4 +235,185 @@ fn u11fam_wither_save_data() {
     s.boss_read(&mut m, &t);
     assert_eq!(sv(&m).inv, 57);
     assert!(wither::meta(&m, true).iter().any(|e| e.at(0).i() == 19 && e.at(2).i() == 57));
+}
+
+// ---- wind charges ----
+
+/// WindChargeItem.use: a WindCharge at the eyes flying at 1.5, one item used, then 10 ticks of cooldown.
+#[test]
+fn u11fam_wind_charge_item_throws() {
+    let mut s = world();
+    s.players[0].pos = [0.5, 64.0, 0.5]; s.players[0].pitch = 0.0; s.players[0].yaw = 0.0;
+    let slot = 36 + s.players[0].held;
+    s.players[0].inv[slot] = Some(crate::serve::items::Item::new("wind_charge", 3));
+    let it = s.players[0].inv[slot].clone().unwrap();
+    assert!(s.use_wind_charge(0, slot, &it));
+    assert_eq!(s.shot_count(), 1);
+    let b = s.ents.boss.shots[0].clone();
+    assert_eq!((b.kind, b.pos[1], b.accel), (ShotKind::Wind { breeze: false, no_deflect: 5 }, s.players[0].eye()[1], 0.0));
+    let v = (b.vel[0] * b.vel[0] + b.vel[1] * b.vel[1] + b.vel[2] * b.vel[2]).sqrt();
+    assert!((v - 1.5).abs() < 0.1 && b.vel[2] > 1.4, "{:?}", b.vel);
+    assert_eq!(s.players[0].inv[slot].as_ref().map(|i| i.n), Some(2));
+    let it = s.players[0].inv[slot].clone().unwrap();
+    assert!(s.use_wind_charge(0, slot, &it));
+    assert_eq!((s.shot_count(), s.players[0].inv[slot].as_ref().map(|i| i.n)), (1, Some(2)));
+}
+
+/// AbstractWindCharge: no acceleration, inertia 1: the motion stays as shot; noDeflectTicks counts down.
+#[test]
+fn u11fam_wind_charge_flies_straight() {
+    let mut s = world();
+    s.shoot_shot(ShotKind::Wind { breeze: false, no_deflect: 5 }, None, [0.5, 100.0, 0.5], [0.5, 0.0, 0.0], 0.0, 0.0, 0.0);
+    for _ in 0..3 { s.tick_shots(); }
+    let b = &s.ents.boss.shots[0];
+    assert_eq!((b.pos, b.vel, b.kind), ([2.0, 100.0, 0.5], [0.5, 0.0, 0.0], ShotKind::Wind { breeze: false, no_deflect: 2 }));
+    assert_eq!(b.bb()[1], 100.0 - 0.15f32 as f64);
+}
+
+/// The burst's TRIGGER_BLOCK: a lever pulled, a button pressed, a wooden trapdoor and a fence gate opened, a candle put out; an iron
+/// trapdoor stays; the blocks themselves stay.
+#[test]
+fn u11fam_wind_burst_triggers_blocks() {
+    let mut s = world();
+    for c in ["setblock 1 64 0 minecraft:lever[face=floor,facing=north]", "setblock -1 64 0 minecraft:oak_trapdoor[half=bottom,facing=north]",
+        "setblock 0 64 1 minecraft:oak_fence_gate[facing=north]", "setblock 0 64 -1 minecraft:candle[lit=true]", "setblock 0 65 0 minecraft:iron_trapdoor[half=bottom,facing=north]",
+        "setblock 1 64 1 minecraft:stone_button[face=floor,facing=north]"] { cmd(&mut s, c); }
+    let c = Calc { breeze: true, ..super::wind::calc(None, true) };
+    s.explode_with(None, [0.5, 64.5, 0.5], 3.0, super::super::boom::Interaction::Trigger, None, &c);
+    let p = |s: &Server, x: i32, y: i32, z: i32, k: &str| s.d.prop(s.s.blk(x, y, z).unwrap_or(0), k).unwrap_or("").to_string();
+    assert_eq!(p(&s, 1, 64, 0, "powered"), "true");
+    assert_eq!(p(&s, -1, 64, 0, "open"), "true");
+    assert_eq!(p(&s, 0, 64, 1, "open"), "true");
+    assert_eq!(p(&s, 0, 64, -1, "lit"), "false");
+    assert_eq!(p(&s, 0, 65, 0, "open"), "false");
+    assert_eq!(p(&s, 1, 64, 1, "powered"), "true");
+    // a breeze's burst with mobGriefing off triggers nothing
+    cmd(&mut s, "gamerule mobGriefing false");
+    s.explode_with(None, [0.5, 64.5, 0.5], 3.0, super::super::boom::Interaction::Trigger, None, &c);
+    assert_eq!(p(&s, -1, 64, 0, "open"), "true");
+    assert_eq!(p(&s, 1, 64, 0, "powered"), "true");
+}
+
+/// The burst pushes but does not hurt; bedrock and barriers are immune at 3600000.
+#[test]
+fn u11fam_wind_burst_knockback_only() {
+    let mut s = world();
+    let z = s.new_mob(Kind::Zombie, [2.0, 64.0, 0.5], 0.0);
+    let id = s.add_mob(z);
+    s.shoot_shot(ShotKind::Wind { breeze: false, no_deflect: 5 }, None, [0.5, 64.5, 0.5], [0.0; 3], 0.0, 0.0, 0.0);
+    let b = s.ents.boss.shots[0].clone();
+    s.wind_explode(&b, [0.5, 64.5, 0.5]);
+    let z = s.ents.get(id).unwrap();
+    assert_eq!(z.hp, z.max_hp());
+    assert!(z.vel[0] > 0.1, "{:?}", z.vel);
+    let c = super::wind::calc(Some(1.22), false);
+    assert_eq!((c.resistance("bedrock", 3600000.0), c.resistance("barrier", 3600000.8), c.resistance("stone", 6.0), c.damages), (3600000.0, 3600000.0, 6.0, false));
+}
+
+/// WindChargedMobEffect.onMobRemoved: a killed mob with wind_charged bursts (power 3..5).
+#[test]
+fn u11fam_wind_charged_burst_on_death() {
+    let mut s = world();
+    s.players[0].pos = [0.5, 64.0, 10.5];
+    let mut z = s.new_mob(Kind::Zombie, [0.5, 64.0, 0.5], 0.0);
+    assert!(s.mob_add_effect(&mut z, Inst::new(Eff::WindCharged, 1000, 0)));
+    let id = s.add_mob(z);
+    assert!(s.hurt_mob_id(id, 1000.0, Src::env("generic_kill")));
+    let mut r = None;
+    for _ in 0..30 {
+        let a = q(&mut s, r#"{"op":"tick"}"#);
+        for p in a.get("out").arr() { if p.at(1).s() == "explosion" { r = Some(p.at(2).get("radius").f()); } }
+    }
+    let r = r.expect("a burst");
+    assert!((3.0..=5.0).contains(&r), "{}", r);
+}
+
+// ---- the breeze ----
+
+/// The breeze's attributes, xp, brain (default FIGHT), maluses and canAttackType (players and iron golems only).
+#[test]
+fn u11fam_breeze_kind_and_brain() {
+    let mut s = world();
+    assert!(Kind::Breeze.implemented());
+    let m = s.new_mob(Kind::Breeze, [0.5, 64.0, 0.5], 0.0);
+    assert_eq!((m.max_hp(), m.a.follow.value(), m.a.speed.value() as f32, m.a.damage.value()), (30.0, 24.0, 0.63, 3.0));
+    assert_eq!(super::xp_reward(Kind::Breeze), Some(10));
+    let br = m.brain.as_ref().expect("a brain");
+    assert!(br.is_active(super::super::brain::Act::Fight) && br.is_active(super::super::brain::Act::Core));
+    assert_eq!(m.malus[super::super::blocks::Pt::DangerTrapdoor as usize], Some(-1.0));
+    let golem = s.new_mob(Kind::IronGolem, [3.5, 64.0, 0.5], 0.0);
+    let cow = s.new_mob(Kind::Cow, [3.5, 64.0, 0.5], 0.0);
+    assert!(super::can_attack_type(&m, &s.player_liv(0)) && super::can_attack_type(&m, &golem.liv()) && !super::can_attack_type(&m, &cow.liv()));
+    assert_eq!(m.fluid_jump_threshold(), m.eye as f64);
+}
+
+/// Breeze.isInvulnerableTo: another breeze's damage does nothing.
+#[test]
+fn u11fam_breeze_immune_to_breezes() {
+    let mut s = world();
+    let o = s.new_mob(Kind::Breeze, [5.5, 64.0, 0.5], 0.0);
+    let o = s.add_mob(o);
+    let mut m = s.new_mob(Kind::Breeze, [0.5, 64.0, 0.5], 0.0);
+    assert!(!s.mob_hurt(&mut m, 4.0, Src { ty: "wind_charge", attacker: Some(o), direct: None, pos: None, direct_vel: None }));
+    assert!(s.mob_hurt(&mut m, 4.0, Src::env("generic")));
+}
+
+/// LongJumpUtil.calculateJumpVectorForAngle: a reachable point gives a vector under 1.4 x 0.95; 30 blocks away is beyond 1.4 at every angle.
+#[test]
+fn u11fam_breeze_jump_vector() {
+    let mut s = world();
+    let m = s.new_mob(Kind::Breeze, [0.5, 64.0, 0.5], 0.0);
+    let v = super::breeze::jump_vector(&m, [6.5, 64.0, 0.5], 1.4, 40).expect("a jump");
+    let sp = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    assert!(v[0] > 0.0 && v[1] > 0.0 && v[2].abs() < 1e-9 && sp <= 1.4 * 0.95 + 1e-9, "{:?}", v);
+    // the pitch of the vector is the angle
+    assert!(((v[1] / v[0]).atan().to_degrees() - 40.0).abs() < 0.01);
+    for a in [40, 55, 60, 75, 80] { assert!(super::breeze::jump_vector(&m, [30.5, 64.0, 0.5], 1.4, a).is_none()); }
+}
+
+/// Shoot.isFacingTarget and Entity.lookAt(EYES): looking at a point turns the breeze to it.
+#[test]
+fn u11fam_breeze_look_and_facing() {
+    let mut s = world();
+    let mut m = s.new_mob(Kind::Breeze, [0.5, 64.0, 0.5], 0.0);
+    let p = s.player_liv(0);
+    let mut p = p; p.pos = [0.5, 64.0, 8.5];
+    super::breeze::look_at(&mut m, [-7.5, 64.0, 0.5]);
+    assert!(!super::breeze::facing(&m, &p));
+    super::breeze::look_at(&mut m, p.pos);
+    assert!(super::breeze::facing(&m, &p));
+    assert!((m.yaw - 0.0).abs() < 0.01 && m.head == m.yaw);
+}
+
+/// The breeze in a fight: it takes the survival player as its target, slides or jumps, and shoots breeze wind charges at it.
+#[test]
+fn u11fam_breeze_fights_and_shoots() {
+    let mut s = world();
+    s.players[0].pos = [0.5, 64.0, 8.5];
+    let m = s.new_mob(Kind::Breeze, [0.5, 64.0, 0.5], 0.0);
+    let id = s.add_mob(m);
+    let eid = s.players[0].eid;
+    let (mut targeted, mut shot, mut poses) = (false, false, std::collections::BTreeSet::new());
+    for _ in 0..400 {
+        q(&mut s, r#"{"op":"tick"}"#);
+        s.players[0].pos = [0.5, 64.0, 8.5]; s.players[0].hp = 20.0;
+        let Some(m) = s.ents.get(id) else { break };
+        if m.target == Some(eid) { targeted = true; }
+        poses.insert(sv(m).pose);
+        if s.ents.boss.shots.iter().any(|b| b.kind == ShotKind::Wind { breeze: true, no_deflect: 0 } && b.owner == Some(id)) { shot = true; }
+        if targeted && shot { break; }
+    }
+    assert!(targeted && shot, "{} {} {:?}", targeted, shot, poses);
+}
+
+/// WitherBoss.hurt: a player's WindCharge bounces off a powered wither, a BreezeWindCharge does not.
+#[test]
+fn u11fam_wither_powered_wind_charges() {
+    let mut s = world();
+    let mut m = ready(&mut s, [0.5, 64.0, 0.5]);
+    m.set_hp(100.0);
+    let w = s.shoot_shot(ShotKind::Wind { breeze: false, no_deflect: 5 }, None, [0.5, 66.0, 0.5], [0.0; 3], 0.0, 0.0, 0.0);
+    let b = s.shoot_shot(ShotKind::Wind { breeze: true, no_deflect: 0 }, None, [0.5, 66.0, 0.5], [0.0; 3], 0.0, 0.0, 0.0);
+    assert!(!s.mob_hurt(&mut m, 1.0, Src { ty: "wind_charge", attacker: None, direct: Some(w), pos: None, direct_vel: None }));
+    assert!(s.mob_hurt(&mut m, 1.0, Src { ty: "wind_charge", attacker: None, direct: Some(b), pos: None, direct_vel: None }));
 }

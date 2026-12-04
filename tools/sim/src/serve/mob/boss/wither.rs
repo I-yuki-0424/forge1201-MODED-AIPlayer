@@ -402,8 +402,8 @@ impl Server {
         if sv(m).inv > 0 && !src.bypasses_invulnerability() { return Some(false); }
         if powered(m) {
             let d = src.direct;
-            // UNIT U11 wind charges: a WindCharge bounces off too
-            if d.map_or(false, |d| self.ents.arrows.iter().any(|a| a.id == d)) { return Some(false); }
+            // AbstractArrow or WindCharge (not a BreezeWindCharge)
+            if d.map_or(false, |d| self.ents.arrows.iter().any(|a| a.id == d) || self.ents.boss.shots.iter().any(|s| s.id == d && matches!(s.kind, ShotKind::Wind { breeze: false, .. }))) { return Some(false); }
         }
         if attacker_kind.map_or(false, |k| k.undead()) { return Some(false); }
         if sv(m).destroy_tick <= 0 { st(m).destroy_tick = 20; }

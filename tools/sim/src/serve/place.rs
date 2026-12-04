@@ -93,6 +93,8 @@ impl Server {
         if self.boat_use(pi, slot, &it) { return; }
         // potions: drinking, throwing splash and lingering ones (mob/thrown.rs)
         if self.use_potion(pi, slot, &it) { return; }
+        // WindChargeItem.use (mob/boss/wind.rs)
+        if self.use_wind_charge(pi, slot, &it) { return; }
         // MobBucketItem: water and the fish it holds (mob/water/)
         if self.amph_bucket_use(pi, slot, &it) || self.water_bucket_use(pi, slot, &it) { return; }
         // OminousBottleItem.use (mob/illager/raid.rs)

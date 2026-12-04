@@ -270,8 +270,8 @@ impl Server {
                 Eff::Oozing => self.oozing_slimes(m),
                 // UNIT cave: WeavingMobEffect.onMobRemoved (2-3 cobwebs in a 15-try random cube when mobGriefing)
                 Eff::Weaving => self.weaving_cobwebs(m),
-                // UNIT end: WindChargedMobEffect.onMobRemoved (a wind burst of power 3 + nextFloat x 2)
-                Eff::WindCharged => {}
+                // WindChargedMobEffect.onMobRemoved (mob/boss/wind.rs)
+                Eff::WindCharged => self.wind_charged_burst(m),
                 _ => {}
             }
         }

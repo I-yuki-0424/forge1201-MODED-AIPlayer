@@ -1090,6 +1090,31 @@ pub fn use_block_facing(s: &mut Sim, p: P, look: Option<&str>) -> bool {
     };
     done
 }
+/// Block.onExplosionHit under Explosion.BlockInteraction.TRIGGER_BLOCK (the wind charges, serve/mob/boss/wind.rs) when the explosion can
+/// trigger blocks: LeverBlock.pull, ButtonBlock.press (not powered), DoorBlock.setOpen of the lower half (not iron, not powered: flags 10),
+/// TrapDoorBlock.toggle (not iron, not powered), FenceGateBlock (not powered: OPEN flipped with setBlockAndUpdate, the sound's pitch on the
+/// level's random), AbstractCandleBlock.extinguish (lit candles and candle cakes: flags 11). Whether the block reacted.
+pub fn wind_hit(s: &mut Sim, p: P) -> bool {
+    let d = s.d.clone();
+    let st = get(s, p); let n = nm(&d, st);
+    s.rs.time = s.rs.time.max(s.tick);
+    let powered = on(&d, st, "powered");
+    match n {
+        "lever" => use_block_facing(s, p, None),
+        _ if button(n) => !powered && use_block_facing(s, p, None),
+        _ if n.ends_with("_door") => n != "iron_door" && pr(&d, st, "half") == "lower" && !powered && use_block_facing(s, p, None),
+        _ if n.ends_with("_trapdoor") => n != "iron_trapdoor" && !powered && use_block_facing(s, p, None),
+        _ if n.ends_with("_fence_gate") => {
+            if powered { return false; }
+            set_block(s, p, with(&d, st, "open", tf(!on(&d, st, "open"))), 3, REC);
+            let _ = s.rt.random.next_float();
+            true
+        }
+        _ if (n == "candle" || n.ends_with("_candle") || n.ends_with("candle_cake")) && on(&d, st, "lit") => { set_block(s, p, with(&d, st, "lit", "false"), 11, REC); true }
+        // UNIT U9: BellBlock.attemptToRing (the bell's block entity lives with unit U9)
+        _ => false,
+    }
+}
 /// BlockEntity.setChanged of a container -> Level.updateNeighbourForOutputSignal: its comparators re-read it, now.
 #[allow(dead_code)]
 pub fn container_changed(s: &mut Sim, p: P) { s.rs.time = s.rs.time.max(s.tick); let src = ty(&s.d, get(s, p)); output_update(s, p, src); }
