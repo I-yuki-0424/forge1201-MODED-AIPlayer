@@ -270,6 +270,8 @@ impl Server {
     fn snowball_tick(&mut self, i: usize) {
         let mut s = self.ents.ill.snowballs[i].clone();
         if s.removed { return; }
+        // Projectile.tick: PROJECTILE_SHOOT once (u15.rs)
+        self.projectile_shot(s.id, s.pos, s.owner);
         if !s.left_owner {
             s.left_owner = match s.owner { None => true, Some(o) => {
                 let q = bb_of(s.pos, 0.25, 0.25); let v = s.vel;

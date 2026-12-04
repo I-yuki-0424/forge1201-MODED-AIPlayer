@@ -63,11 +63,15 @@ impl Server {
         if self.crystal_use_on(pi, slot, c, it) { return true; }
         // EnderEyeItem.useOn (portal.rs)
         if self.ender_eye_use_on(pi, slot, c, it) { return true; }
+        // TntBlock.useItemOn: flint and steel or a fire charge primes it (mob/mech.rs)
+        if self.mech_tnt_use(pi, slot, c, it) { return true; }
         if it.id != "flint_and_steel" { return false; }
         let name = self.name_at(c);
         let lit = |s: &Server| s.prop(c, "lit") == "false" && s.prop(c, "waterlogged") != "true";
         if (name == "campfire" || name == "soul_campfire" || name.ends_with("candle") || name.ends_with("candle_cake")) && lit(self) {
             self.set_props(c, &[("lit", "true".into())]);
+            // FlintAndSteelItem.useOn: BLOCK_CHANGE (mob/mech.rs)
+            self.mech_player_event(pi, super::mob::boss::vibration::Ge::BlockChange, c);
         } else {
             let n = DIRS[face].1;
             let t = [c[0] + n[0], c[1] + n[1], c[2] + n[2]];
@@ -81,6 +85,8 @@ impl Server {
                 }
                 None => return true,
             }
+            // FlintAndSteelItem.useOn: BLOCK_PLACE of the fire (mob/mech.rs)
+            self.mech_player_event(pi, super::mob::boss::vibration::Ge::BlockPlace, t);
         }
         if !self.players[pi].creative() { let held = self.players[pi].held; if slot == 36 + held { self.wear(pi, 1); } else if let Some(x) = self.players[pi].inv[slot].as_mut() { x.c.damage += 1; } }
         true
@@ -109,6 +115,8 @@ impl Server {
         if self.use_ominous(pi, slot, &it) { return; }
         if !matches!(it.id.as_str(), "bucket" | "water_bucket" | "lava_bucket" | "powder_snow_bucket") { return; }
         let Some(u) = crate::fluid::use_bucket(&mut self.s, eye, yaw, pitch, &it.id) else { return };
+        // BucketItem.use: FLUID_PICKUP / emptyContents' FLUID_PLACE (mob/mech.rs)
+        if let Some(&c) = u.cells.first() { self.mech_player_event(pi, if it.id == "bucket" { super::mob::boss::vibration::Ge::FluidPickup } else { super::mob::boss::vibration::Ge::FluidPlace }, c); }
         if creative {
             if it.id == "bucket" && !self.players[pi].inv.iter().any(|s| s.as_ref().map_or(false, |x| x.id == u.item)) { let d = self.d.clone(); if let Some(l) = self.players[pi].add(Item::new(u.item, 1), &d) { self.throw(pi, l); } }
             return;
@@ -160,6 +168,8 @@ impl Server {
             } else { self.open_menu(pi, kind, vec![c]); if name == "barrel" { self.anger_nearby_piglins(pi, true); } }
             return true;
         }
+        // the block's game event after its use (mob/mech.rs)
+        let old = self.s.blk(c[0], c[1], c[2]).unwrap_or(self.d.air);
         match name.as_str() {
             "crafting_table" => self.open_menu(pi, Menu::Crafting, vec![c]),
             // RepeaterBlock (delay 1 -> 4 -> 1), ComparatorBlock (compare <-> subtract), LeverBlock.pull, ButtonBlock.press, DaylightDetectorBlock
@@ -173,6 +183,7 @@ impl Server {
             n if n.ends_with("_bed") => self.use_bed(pi, c),
             _ => return false,
         }
+        self.mech_used_block(pi, c, old);
         true
     }
     /// BedBlock.useWithoutItem -> ServerPlayer.startSleepInBed: within 3 blocks (2 up or down) of either half, the cells above free; the respawn

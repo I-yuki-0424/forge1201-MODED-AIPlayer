@@ -54,6 +54,7 @@ pub mod enchant_more;
 pub mod hatch;
 pub mod sculk;
 pub mod u15;
+pub mod mech;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -628,11 +629,13 @@ pub struct Ents {
     pub sculk: sculk::Store,
     /// Unit U15's leftovers: shulker box openers, the knots the clients have (u15.rs).
     pub u15: u15::Store,
+    /// Unit M's per-entity state (mech.rs).
+    pub mech: mech::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -1199,6 +1202,8 @@ impl Server {
 
     /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
     fn mob_tick(&mut self, m: &mut Mob) {
+        // LivingEntity.onEquipItem's EQUIP / UNEQUIP (mech.rs)
+        self.mech_mob_equip(m);
         // Zombie.tick's conversion clock, ZombieVillager.tick, Skeleton.tick (undead.rs): a converted mob is gone
         if matches!(m.kind, Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Skeleton) && self.u1_tick(m) { return; }
         // Creeper.tick
@@ -1206,6 +1211,7 @@ impl Server {
             m.own.old_swell = m.own.swell;
             if m.own.ignited { self.set_swell_dir(m, 1); }
             let i = m.own.swell_dir;
+            if i > 0 && m.own.swell == 0 { self.mech_creeper_prime(m); }
             m.own.swell += i;
             if m.own.swell < 0 { m.own.swell = 0; }
             if m.own.swell >= 30 { m.own.swell = 30; self.explode_creeper(m); }
@@ -1276,6 +1282,8 @@ impl Server {
     }
     /// Entity.baseTick, LivingEntity.baseTick, Mob.baseTick.
     fn base_tick(&mut self, m: &mut Mob) {
+        // LivingEntity.baseTick: EnchantmentHelper.tickEffects (mech.rs)
+        if m.equip[2].is_some() { self.mech_mob_tick_effects(m); }
         // Entity.handlePortal (serve/portal.rs)
         if !self.dims.portal.is_empty() { self.mob_portal_tick(m); }
         // Entity.baseTick: IronGolem.canSpawnSprintParticle (moving sideways and 1 in 5) -> spawnSprintParticle's two draws
@@ -1309,6 +1317,8 @@ impl Server {
                     }
                 }
             } else if m.air < 300 { m.air = (m.air + 4).min(300); }
+            // the lastPos check: onChangedBlock (mech.rs)
+            self.mech_mob_changed_block(m, false);
         }
         if m.alive() && m.fire > 0 && (m.in_water || self.bf(m.cell()).bubble || self.in_rain(m)) { self.extinguish(m); }   // isInWaterRainOrBubble
         if m.hurt_time > 0 { m.hurt_time -= 1; }
@@ -1496,6 +1506,7 @@ impl Server {
     }
     /// Chicken.aiStep: the egg clock (a random 6000..12000 tick wait, an egg item, the next wait).
     fn chicken_step(&mut self, m: &mut Mob) {
+        self.mech_chicken_flap(m);
         if !m.ground && m.vel[1] < 0.0 { m.vel[1] *= 0.6; }
         // flap: oFlap / wing animations are client-side; the egg:
         if m.alive() && !m.baby && !self.chicken_jockey(m.id) {
@@ -1679,7 +1690,7 @@ impl Server {
         }
         if m.ground {
             // Entity.checkFallDamage: fallOn, then GameEvent.HIT_GROUND with the supporting block (boss/vibration.rs)
-            if m.fall > 0.0 { self.fall_on(m, st, bp); let l = m.liv(); self.game_event(boss::vibration::Ge::HitGround, m.pos, Some(&l), Some(st)); }
+            if m.fall > 0.0 { self.mech_mob_changed_block(m, true); self.fall_on(m, st, bp); let l = m.liv(); self.game_event(boss::vibration::Ge::HitGround, m.pos, Some(&l), Some(st)); }
             m.fall = 0.0;
         } else if v2[1] < 0.0 { m.fall -= v2[1] as f32; }
         if m.removed { return; }
@@ -1705,9 +1716,11 @@ impl Server {
             // MovementEmission.EVENTS (silverfish, endermites, bats: cave.rs) makes no swim sound
             else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) && !water::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } let l = m.liv(); self.game_event(boss::vibration::Ge::Swim, m.pos, Some(&l), None); }
         }
+        // Entity.move's flyDist and processFlappingMovement (mech.rs)
+        self.mech_after_move(m, mv, ost.air);
         self.inside_blocks(m);
-        // the speed factor (soul sand, honey)
-        let h = self.speed_factor(m) as f64;
+        // the speed factor (soul sand, honey; soul speed's movement efficiency: mech.rs)
+        let h = self.mech_speed_factor(m.id, self.speed_factor(m)) as f64;
         m.vel = [m.vel[0] * h, m.vel[1], m.vel[2] * h];
         let b = m.bb();
         let q = [b[0] + 1e-6, b[1] + 1e-6, b[2] + 1e-6, b[3] - 1e-6, b[4] - 1e-6, b[5] - 1e-6];

@@ -931,6 +931,8 @@ fn neighbor_changed_state(s: &mut Sim, p: P, st: u16, src: u16) {
     if matches!(n, "water" | "lava") { if s.fluids { crate::fluid::liquid_neighbor_changed(s, p, st); } return; }   // LiquidBlock.neighborChanged
     // TntBlock.neighborChanged: a signal lights it (the server primes it, serve/mob/boom.rs) and the block goes
     if n == "tnt" { if s.rt.on && has_neighbor_signal(s, p) { s.rt.tnt_lit.push(p); remove_block(s, p, false); } return; }
+    // FrostedIceBlock.neighborChanged (serve/mob/mech.rs)
+    if n == "frosted_ice" { if s.rt.on { let f = nm(&d, src) == "frosted_ice"; crate::serve::mob::mech::frosted_neighbor_changed(s, p, f); } return; }
     if !s.redstone { return; }
     match n {
         // PistonHeadBlock.neighborChanged: passed on to the base while the head can survive

@@ -142,10 +142,10 @@ impl Server {
             // Hoglin.mobInteract: a consumed action makes it persistent
             Kind::Hoglin => { let r = self.animal_mob_interact(pi, m, slot, &held); if r { m.persistent = true; } return r; }
             // SnowGolem.mobInteract (mob/illager/snow.rs)
-            Kind::SnowGolem if held == "shears" && super::illager::snow::ready_for_shearing(m) => { self.snow_golem_shear(m); self.hurt_hand(pi, slot, 1); return true; }
+            Kind::SnowGolem if held == "shears" && super::illager::snow::ready_for_shearing(m) => { self.snow_golem_shear(m); self.mech_sheared(pi, m.pos); self.hurt_hand(pi, slot, 1); return true; }
             Kind::Cow if held == "bucket" && !m.baby => { self.fill_hand(pi, slot, "milk_bucket"); return true; }
             Kind::Sheep if held == "shears" => {
-                if m.alive() && !m.own.sheared && !m.baby { self.shear(m); self.hurt_hand(pi, slot, 1); }
+                if m.alive() && !m.own.sheared && !m.baby { self.shear(m); self.mech_sheared(pi, m.pos); self.hurt_hand(pi, slot, 1); }
                 return true;
             }
             Kind::Pig => {

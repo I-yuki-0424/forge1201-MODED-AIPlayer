@@ -87,17 +87,21 @@ impl Server {
     /// An entity's UUID (a mob's, a player's offline UUID).
     pub fn uuid_of(&self, id: i32) -> Option<u128> {
         if let Some(p) = self.players.iter().find(|p| p.eid == id) { return Some(crate::serve::players::offline_uuid(&p.name)); }
+        if let Some(v) = self.vehicle(id) { return Some(v.uuid); }
         self.ents.get(id).map(|m| m.uuid)
     }
     /// ServerLevel.getEntity(UUID) for players and mobs.
     pub fn entity_by_uuid(&self, u: u128) -> Option<i32> {
         if let Some(p) = self.players.iter().find(|p| crate::serve::players::offline_uuid(&p.name) == u) { return Some(p.eid); }
+        if let Some(v) = self.ents.ride.vehicles.iter().flatten().find(|v| v.uuid == u && !v.removed) { return Some(v.id); }
         self.ents.live().find(|m| m.uuid == u).map(|m| m.id)
     }
     /// A holder's position and Entity.isAlive (a player, a mob, a knot); None when it is gone from the level.
     pub fn leash_holder_at(&self, h: i32) -> Option<([f64; 3], bool)> {
         if let Some(p) = self.players.iter().find(|p| p.eid == h) { return Some((p.pos, !p.dead && p.hp > 0.0)); }
         if let Some(k) = self.ents.leash.knots.iter().find(|k| k.id == h) { return Some((k.at(), !k.removed)); }
+        // a boat holding a lead (mob/mech.rs)
+        if let Some(v) = self.vehicle(h) { return Some((v.pos, !v.removed)); }
         self.ents.get(h).map(|m| (m.pos, m.alive()))
     }
     pub fn is_knot(&self, h: i32) -> bool { self.ents.leash.knots.iter().any(|k| k.id == h) }

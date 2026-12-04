@@ -99,6 +99,8 @@ pub struct Vehicle {
     /// the entity data as last sent.
     pub sent: Option<([f64; 3], i64, i64)>, pub track_ticks: i64, pub track_delay: i32, pub track_ground: bool, pub sent_vel: [f64; 3],
     pub impulse: bool, pub hurt_marked: bool, pub sent_meta: Vec<(i64, &'static str, f64)>,
+    /// Entity.uuid (a new vehicle's from its id, as the mobs'); Boat's Leashable.LeashData (mob/mech.rs).
+    pub uuid: u128, pub leash: Option<Box<super::leash::Data>>,
 }
 impl Vehicle {
     pub fn w(&self) -> f32 { self.kind.dims().0 }
@@ -128,7 +130,8 @@ impl Vehicle {
             status: None, old_status: None, water_level: 0.0, land_friction: 0.0, inv_friction: 0.0, out_of_control: 0.0, delta_rot: 0.0, paddle: [false; 2], paddle_pos: [0.0; 2],
             last_yd: 0.0, bubble_time: 0, above_bubble: false, bubble_down: false,
             flipped: false, on_rails: false, fuel: 0, push: [0.0; 2], enabled: true, fuse: -1,
-            sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, sent_meta: vec![] }
+            sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, sent_meta: vec![],
+            uuid: ((id as u128) << 64) | 0x4000_8000_0000_0000_0000u128, leash: None }
     }
 }
 
@@ -281,6 +284,8 @@ impl Server {
         let first_player = self.passengers_of(v).first().map_or(false, |f| self.pidx_of(*f).is_some());
         let list = self.ents.ride.passengers.entry(v).or_default();
         if !list.is_empty() && self.players.iter().any(|p| p.eid == rider) && !first_player { list.insert(0, rider); } else { list.push(rider); }
+        // addPassenger's ENTITY_MOUNT (mech.rs)
+        self.mech_mount(rider, v, true);
         // Mob.startRiding: the lead is dropped (leash.rs)
         self.leash_on_mount(rider);
         true
@@ -290,6 +295,8 @@ impl Server {
         let v = self.ents.ride.vehicle_of.remove(&rider)?;
         if let Some(l) = self.ents.ride.passengers.get_mut(&v) { l.retain(|x| *x != rider); if l.is_empty() { self.ents.ride.passengers.remove(&v); } }
         self.ents.ride.cooldown.insert(rider, 60);
+        // removePassenger's ENTITY_DISMOUNT (mech.rs)
+        self.mech_mount(rider, v, false);
         Some(v)
     }
     /// LivingEntity.stopRiding (players and mobs dismount; a vehicle riding something just leaves it).
@@ -505,6 +512,8 @@ impl Server {
         }
         let dead: Vec<i32> = self.ents.ride.vehicles.iter().flatten().filter(|v| v.removed).map(|v| v.id).collect();
         if dead.is_empty() { return; }
+        // Boat.remove: a leashed boat drops its lead (mob/mech.rs)
+        for id in &dead { self.mech_boat_removed(*id); }
         for id in &dead { self.ents.ev.push(super::track::Ev::Gone(*id)); self.bes.remove(&vcell(*id)); self.ents.ride.sent_passengers.remove(id); }
         self.ents.ride.vehicles.retain(|v| v.as_ref().map_or(false, |v| !v.removed));
         self.ents.order.retain(|e| !matches!(e, Ent::Vehicle(i) if dead.contains(i)));
@@ -699,6 +708,8 @@ impl Server {
         if !(dd < r * r) { return; }
         let (eid, sneak) = (p.eid, p.sneak);
         if p.gm == 3 { if v.kind.size() > 0 { self.open_vehicle_menu(pi, &v); } return; }
+        // Boat's Leashable part of Entity.interact (ChestBoat: not while sneaking; mob/mech.rs)
+        if v.kind.boat() && !(v.kind == VKind::ChestBoat && sneak) && self.mech_boat_leash_interact(pi, id, hand) { return; }
         match v.kind {
             VKind::Boat => if !sneak && v.out_of_control < 60.0 { self.start_riding(eid, id, false); },
             VKind::ChestBoat => {

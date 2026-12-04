@@ -481,6 +481,7 @@ impl Server {
                     for it in stacks { self.spawn_at_item(&m, it, h); }
                     if let Some(u) = m.und.as_mut() { u.sheared = true; }
                     m.dirty.own = true;
+                    self.mech_sheared(pi, m.pos);
                     if !creative { self.wear_slot(pi, slot, 1); }
                 }
                 self.ents.mobs[i] = Some(m);
