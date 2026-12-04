@@ -124,7 +124,7 @@ async fn raise_in(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok) 
         let have = get_count(&dx.hands.carried(), "scaffolding");
         if have < 1.0 {
             let mut need = Counts::new();
-            need.set("scaffolding".into(), f64::from((c.y1 - top).min(128)));
+            crate::work::ordmap::bump(&mut need, "scaffolding", f64::from((c.y1 - top).min(128)));
             let t = dx.within(cancel, 180000.0);
             if !supply_trip(dx, mv, &need, &t).await {
                 dx.say(&format!("{name}: column {},{}: no scaffolding to raise it", c.x, c.z));
