@@ -716,6 +716,19 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             let v = t.map_or(0.0, |t| get_count(&have, &t));
             dx.crew.job().temps_of.set(name.clone(), v);
         }
+        // a scaffolding column of the target raised from its foot (TASK-090), before the claims reach it
+        if dx.crew.job().stage == Stage::Place && !dx.crew.job().wrapping {
+            if let Some(col) = super::column::due(dx) {
+                settle(dx, mv, None, "column").await;
+                let w = dx.pz_begin("work");
+                let n = super::column::raise(dx, mv, col, &dx.cancel).await;
+                dx.pz_end(w);
+                if n > 0 {
+                    progress(dx);
+                }
+                continue;
+            }
+        }
         let my_skip = dx.crew.ds().no_item.get(&name).cloned().unwrap_or_default();
         let tc = dx.now();
         let cl = claim_now(dx, mv, &have, &my_skip, chain.as_ref());

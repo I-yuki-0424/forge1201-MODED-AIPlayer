@@ -30,6 +30,7 @@
 )]
 
 pub mod bot;
+pub mod column;
 pub mod feed;
 pub mod ground;
 pub mod hooks;
@@ -244,6 +245,16 @@ pub struct DriveShared {
     pub ledger_converted: f64,
     /// each running drive's cancel tokens (the mover's walks for supply and pool register theirs here)
     pub toks: OrdMap<String, Toks>,
+    /// the target's scaffolding columns (TASK-090, [`column`]), the bot raising one now, and columns that failed until a time
+    pub columns: Option<Vec<column::Column>>,
+    pub column_by: Option<String>,
+    pub column_fail: OrdMap<String, f64>,
+}
+
+/// The bot made progress now (drive.js `job.progressAt[name] = Date.now()`).
+pub fn progress_now(dx: &Dx) {
+    let now = dx.now();
+    dx.crew.ds().progress_at.set(dx.name.clone(), now);
 }
 
 /// The crew of one build: everything its bots share.
