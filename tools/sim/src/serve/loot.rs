@@ -13,8 +13,8 @@
 //!     random_chance, random_chance_with_enchanted_bonus, killed_by_player, block_state_property, inverted, any_of, all_of,
 //!     entity_properties (type and tags, flags.is_on_fire, equipment.mainhand), damage_source_properties (source entity type, the
 //!     is_lightning tag), location_check (a block predicate at an offset).
-//! Not modelled: enchant_randomly / enchant_with_levels and set_components (no table of blocks or entities uses them; the enchanting tables are
-//! not ported: UNIT enchanting), luck (players' luck attribute is 0), type_specific entity predicates (slime size, raider captain: false).
+//! enchant_randomly / enchant_with_levels: mob/enchant.rs (unit U9).
+//! Not modelled: set_components (no table of blocks or entities uses it), luck (players' luck attribute is 0), type_specific entity predicates (slime size, raider captain: false).
 use super::items::Item;
 use super::Server;
 use crate::data::Data;
@@ -268,7 +268,15 @@ fn func(f: &J, mut s: St, x: &Ctx, r: &mut dyn Rand) -> St {
             if !v.is_empty() { s.it.c.extra.retain(|e| e.0 != "block_state"); s.it.c.extra.push(("block_state".into(), format!("{{{}}}", v.join(",")))); s.it.c.extra.sort(); }
         },
         "set_potion" => { s.it.c.extra.retain(|e| e.0 != "potion_contents"); s.it.c.extra.push(("potion_contents".into(), format!("{{potion:\"{}\"}}", f.get("id").s()))); s.it.c.extra.sort(); }
-        _ => {}   // UNIT enchanting: enchant_randomly, enchant_with_levels; set_components
+        // EnchantRandomlyFunction and EnchantWithLevelsFunction (mob/enchant.rs)
+        "enchant_randomly" => { let o = super::mob::enchant::options_of(f.get("options")); let only = f.get("only_compatible").is_null() || f.get("only_compatible").b(); super::mob::enchant::enchant_randomly(&mut s.it, &o, only, r); }
+        "enchant_with_levels" => {
+            let lv = num_i(f.get("levels"), r);
+            let o = super::mob::enchant::options_of(f.get("options"));
+            let pool: Vec<&str> = if o.is_empty() { super::mob::enchant_data::ALL.iter().map(|d| d.name).collect() } else { o };
+            super::mob::enchant::enchant_item(r, &mut s.it, lv, &pool);
+        }
+        _ => {}   // set_components: not modelled
     }
     s
 }

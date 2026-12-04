@@ -160,7 +160,7 @@ impl Server {
         s.rs.container_signal = Some(Box::new(move |p| read.borrow().get(&p).copied().unwrap_or(0)));
         let rules = [("keepInventory", "false"), ("doDaylightCycle", "true"), ("doMobSpawning", "true"), ("naturalRegeneration", "true"), ("sendCommandFeedback", "true"), ("logAdminCommands", "true"),
             ("doTileDrops", "true"), ("doWeatherCycle", "true"), ("fallDamage", "true"), ("spawnRadius", "10"), ("randomTickSpeed", "3"), ("doImmediateRespawn", "false"), ("commandBlockOutput", "true"), ("mobGriefing", "true"), ("doFireTick", "true"), ("announceAdvancements", "true"),
-            ("universalAnger", "false"), ("forgiveDeadPlayers", "true")]
+            ("universalAnger", "false"), ("forgiveDeadPlayers", "true"), ("snowAccumulationHeight", "1")]
             .iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let d2 = d.clone();
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
@@ -211,7 +211,8 @@ impl Server {
             self.s.dead = false; self.s.hp = 20.0; self.s.air = 300.0; self.s.food = 20.0;
             self.level_inputs();
             // ServerLevel.updateSkyBrightness (before tickTime), then tickTime: the day time moves with the game time, before the block ticks
-            self.s.rs.sky_darken = crate::redstone::sky_darken(self.day);
+            self.weather_tick();                                                      // advanceWeatherCycle (mob/lightning.rs)
+            self.s.rs.sky_darken = crate::weather::sky_darken(self.day, &self.s.rt.wx);
             self.sync_bodies();
             if self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
             self.s.rs.day = self.day;
@@ -235,6 +236,8 @@ impl Server {
                     // ServerChunkCache.tickChunks' custom spawners after the chunk loop (mob/phantom.rs)
                     // PhantomSpawner (mob/phantom.rs), then PatrolSpawner (mob/illager/patrol.rs), as ServerLevel's customSpawners list
                     crate::level::Step::Custom => if self.ents.on { self.custom_spawners(); self.patrol_tick(); },
+                    // tickChunk's lightning strike (mob/lightning.rs)
+                    crate::level::Step::Thunder(p) => self.thunder_strike(p),
                 }
                 self.lit_tnt();
                 self.effects();
@@ -291,6 +294,7 @@ impl Server {
         self.pair_items(pi);
         let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]);
         self.send(pi, "update_time", t);
+        self.weather_join(pi);
         self.health(pi);
         pi
     }
@@ -329,6 +333,8 @@ impl Server {
         let p = &mut self.players[pi];
         // actuallyHurt: resistance (getDamageAfterMagicAbsorb), then the absorption amount (effect.rs)
         let dmg = p.fx.after_resistance(cause, dmg);
+        // the armour's damage_protection enchantments (feather falling, protection ...: mob/enchant.rs)
+        let dmg = mob::enchant::after_magic_absorb(dmg, &p.inv[5..9], &mob::enchant::DmgTags::of_ty(cause));
         let ma = p.attrs.max_absorption.value() as f32;
         let dmg = p.fx.absorb(dmg, ma);
         p.hp = (p.hp as f32 - dmg).max(0.0) as f64;

@@ -253,7 +253,8 @@ pub fn dark_enough(srv: &mut Server, p: [i32; 3]) -> bool {
     if sky > srv.s.rt.random.next_int_b(32) { return false; }
     if crate::ticking::block_light(&mut srv.s, p) > 0 { return false; }
     srv.s.rt.day = srv.day;
-    let j = crate::ticking::local_brightness(&mut srv.s, p);
+    // isThundering: getMaxLocalRawBrightness(pos, 10)
+    let j = if srv.s.rt.wx.is_thundering() { crate::ticking::raw_brightness(&mut srv.s, p, 10) } else { crate::ticking::local_brightness(&mut srv.s, p) };
     j <= srv.s.rt.random.next_int_b(8)
 }
 /// The summon command's mob: EntityType.create, moveTo, finalizeSpawn(COMMAND) (SummonCommand.createEntity).

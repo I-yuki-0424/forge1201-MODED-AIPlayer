@@ -120,7 +120,7 @@ impl Server {
                     _ => UNKNOWN.into(),
                 }
             }
-            "weather" => format!("Set the weather to {}", match a(1) { "rain" => "rain", "thunder" => "rain & thunder", _ => "clear" }),
+            "weather" => self.weather_command(a(1), a(2)),
             "tick" => match a(1) {
                 "freeze" => { self.frozen = true; "The game has been frozen".into() }
                 "unfreeze" => { self.frozen = false; "The game is running normally".into() }

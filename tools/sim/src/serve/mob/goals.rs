@@ -1041,16 +1041,20 @@ impl Server {
         // Ravager.doHurtTarget: attackTick, event 4 (mob/illager/)
         if m.kind == Kind::Ravager { self.ill_hurt_target(m); }
         let weapon = m.equip[0].as_ref().map(|i| weapon_damage(&i.id)).unwrap_or(0.0);
-        let f = (m.a.damage.value() + weapon) as f32;
+        // EnchantmentHelper.modifyDamage of the weapon against the target (mob/enchant.rs)
+        let f = (m.a.damage.value() + weapon) as f32 + super::enchant::damage_bonus(m.equip[0].as_ref(), Some(t.kind.map_or("player", |k| k.name())), false);
         let src = super::Src { ty: "mob_attack", attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), direct_vel: None };
         let bl = match t.player { Some(pi) => self.player_hurt(pi, f, src), None => self.hurt_mob_id(t.id, f, src) };
         if bl {
-            let g = m.a.attack_kb.value() as f32;
+            let g = m.a.attack_kb.value() as f32 + super::enchant::knockback_bonus(m.equip[0].as_ref(), false);
             if g > 0.0 {
                 let (s, c) = (mth_sin(m.yaw * DEG) as f64, -(mth_cos(m.yaw * DEG) as f64));
                 match t.player { Some(pi) => self.player_knockback(pi, (g * 0.5) as f64, s, c), None => if let Some(o) = self.ents.get_mut(t.id) { super::knockback(o, (g * 0.5) as f64, s, c); } }
                 m.vel = [m.vel[0] * 0.6, m.vel[1], m.vel[2] * 0.6];
             }
+            // EnchantmentHelper.doPostAttackEffects: fire aspect (the players' fire: not modelled)
+            let ft = super::enchant::fire_aspect_ticks(m.equip[0].as_ref());
+            if ft > 0 { if let Some(o) = self.ents.get_mut(t.id) { if o.fire < ft { o.fire = ft; o.dirty.flags = true; } } }
             m.last_hurt_mob = Some(t.id);
             self.u1_killed(m, t);
             if super::undead::zombie_like(m.kind) {

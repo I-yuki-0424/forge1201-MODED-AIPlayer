@@ -63,6 +63,11 @@ impl Server {
         let _ = m.rng.next_float();
         let mut a = Arrow { id, pos, vel: v, yaw, pitch, yaw_o: yaw, pitch_o: pitch, owner: Some(m.id), left_owner: false, damage, in_ground: false, last_state: None, life: 0, shake: 0, removed: false, rng, in_water: false, first: true, fire: 0, hit_ground_sent: false, fx: vec![], trident: false, dealt: false };
         self.u1_arrow(m, &mut a);
+        // the bow's enchantments (mob/enchant.rs): power's damage effect (target-independent: added to the base damage the hit reads),
+        // flame's projectile_spawned ignite (100 ticks); punch needs the weapon at the hit (// UNIT later)
+        let bow = if m.equip[0].as_ref().map_or(false, |i| i.id == "bow") { m.equip[0].as_ref() } else { m.equip[1].as_ref() };
+        a.damage += super::enchant::damage_bonus(bow, None, true) as f64;
+        if bow.map_or(0, |b| b.level("flame")) > 0 && a.fire < 100 { a.fire = 100; }
         // the owner's position as the arrow's start (x and z of the skeleton): pos already
         let _ = (m.pos[0] - pos[0], bb_of);
         self.ents.arrows.push(a);

@@ -77,6 +77,8 @@ pub fn set_flag(m: &mut Mob, f: u8, on: bool) {
 }
 pub fn flag(m: &Mob, f: u8) -> bool { hb(m).flag(f) }
 /// isTamed (Camel always).
+/// SkeletonHorse.isTrap.
+pub fn hb_trap(m: &Mob) -> bool { m.hb.as_ref().map_or(false, |h| h.trap) }
 pub fn tamed(m: &Mob) -> bool { m.kind == Kind::Camel || flag(m, TAME) }
 pub fn saddled(m: &Mob) -> bool { flag(m, SADDLE) }
 pub fn chested(k: Kind) -> bool { matches!(k, Kind::Donkey | Kind::Mule | Kind::Llama | Kind::TraderLlama) }
@@ -141,9 +143,11 @@ pub enum HG {
     AttackWolf,
     /// TraderLlama.TraderLlamaDefendWanderingTraderGoal: needs a lead to a wandering trader (// UNIT leads).
     DefendTrader,
+    /// SkeletonHorse's SkeletonTrapGoal (mob/lightning.rs).
+    SkeletonTrap,
 }
 impl HG {
-    pub fn flags(&self) -> u8 { match self { HG::RunAround { .. } | HG::Caravan { .. } => MOVE, HG::Ranged { .. } => MOVE | LOOK, HG::Stand { .. } => 0, HG::LlamaHurtBy(_) | HG::AttackWolf | HG::DefendTrader => TARGET } }
+    pub fn flags(&self) -> u8 { match self { HG::RunAround { .. } | HG::Caravan { .. } => MOVE, HG::Ranged { .. } => MOVE | LOOK, HG::Stand { .. } | HG::SkeletonTrap => 0, HG::LlamaHurtBy(_) | HG::AttackWolf | HG::DefendTrader => TARGET } }
     pub fn every_tick(&self) -> bool { matches!(self, HG::Ranged { .. }) }
     pub fn can_use(&mut self, srv: &mut Server, m: &mut Mob) -> bool {
         match self {
@@ -161,6 +165,7 @@ impl HG {
             HG::LlamaHurtBy(g) => goals::goal_can_use(srv, m, g),
             HG::AttackWolf => { let _ = m.rng.next_int_b(reduced(16)) != 0; false }
             HG::DefendTrader => false,
+            HG::SkeletonTrap => srv.skeleton_trap_can_use(m),
         }
     }
     pub fn can_continue(&mut self, srv: &mut Server, m: &mut Mob) -> bool {
@@ -179,6 +184,7 @@ impl HG {
                 goals::goal_continue(srv, m, g)
             }
             HG::AttackWolf | HG::DefendTrader => false,
+            HG::SkeletonTrap => srv.skeleton_trap_can_use(m),
         }
     }
     pub fn start(&mut self, srv: &mut Server, m: &mut Mob) {
@@ -203,6 +209,7 @@ impl HG {
             HG::Caravan { speed, .. } => llama::caravan_tick(srv, m, *speed),
             HG::Ranged { speed, min, max, radius, target, see, attack } => llama::ranged_tick(srv, m, *speed, *min, *max, *radius, *target, see, attack),
             HG::LlamaHurtBy(g) => goals::goal_tick(srv, m, g),
+            HG::SkeletonTrap => srv.skeleton_trap_tick(m),
             _ => {}
         }
     }
@@ -657,8 +664,9 @@ impl Server {
         h.chest = chested(m.kind) && int("ChestedHorse") != 0;
         if matches!(m.kind, Kind::Horse | Kind::Llama | Kind::TraderLlama) { h.variant = int("Variant") as i32; }
         if let Some(v) = t.get("DespawnDelay") { h.despawn_delay = v.int() as i32; }
-        h.trap = int("SkeletonTrap") != 0; h.trap_time = int("SkeletonTrapTime") as i32;
+        let trap = int("SkeletonTrap") != 0; h.trap_time = int("SkeletonTrapTime") as i32;
         if m.kind == Kind::Camel { h.last_pose = int("LastPoseTick"); }
+        super::lightning::set_trap(m, trap);
         resize_inventory(m);
         if let Some(h) = m.hb.as_mut() {
             h.inv[0] = saddle;

@@ -92,7 +92,9 @@ pub enum Step { Ran, Ticker(P), Inside(u32),
     /// The server's entities of the entity phase: mobs, arrows, primed TNT (serve/mob).
     Mobs,
     /// ServerChunkCache.tickChunks' custom spawners after the chunk loop (serve/mob/phantom.rs).
-    Custom }
+    Custom,
+    /// ServerLevel.tickChunk's thunder hit: the random position for findLightningTargetAround (serve/mob/lightning.rs, unit U9).
+    Thunder(P) }
 
 /// ServerLevel.tick up to the scheduled ticks: handlingTick = true, tickTime (gameTime + 1), the block ticks collected.
 pub fn begin(s: &mut Sim) {
@@ -133,7 +135,7 @@ pub fn next(s: &mut Sim) -> Option<Step> {
                 }
                 match crate::ticking::chunks_next(s) {
                     Some((cx, cz, true)) => return Some(Step::Spawn(cx, cz)),
-                    Some(_) => return Some(Step::Ran),
+                    Some(_) => { if let Some(p) = s.rt.wx.strike.take() { return Some(Step::Thunder(p)); } return Some(Step::Ran) }
                     // then ServerChunkCache.tick's "unload" step: ChunkMap.tick -> PoiManager.tick, before the block events
                     None => {
                         if s.rt.spawning && !s.rs.custom_done { s.rs.custom_done = true; return Some(Step::Custom); }

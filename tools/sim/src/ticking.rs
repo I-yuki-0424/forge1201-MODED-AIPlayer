@@ -53,11 +53,13 @@ pub struct Rt {
     pub tnt_lit: Vec<P>,
     /// The chunks of this tick's random-tick phase, shuffled, and whether the next one has had its spawning step (level.rs).
     pub queue: std::collections::VecDeque<(i32, i32)>, pub spawned: bool, pub spawning: bool,
+    /// The level's weather (weather.rs, unit U9).
+    pub wx: crate::weather::Weather,
 }
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false }
+            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default() }
     }
 }
 
@@ -132,7 +134,7 @@ pub fn raw_brightness(s: &mut Sim, p: P, darken: i32) -> i32 {
     sky.max(block_light(s, p))
 }
 /// LevelReader.getMaxLocalRawBrightness(pos): with the level's sky darkening.
-pub fn local_brightness(s: &mut Sim, p: P) -> i32 { let d = sky_darken(s.rt.day); raw_brightness(s, p, d) }
+pub fn local_brightness(s: &mut Sim, p: P) -> i32 { let d = crate::weather::sky_darken(s.rt.day, &s.rt.wx); raw_brightness(s, p, d) }
 
 // ---- the random-tick phase ----
 /// Level.getBlockRandomPos(x, y, z, mask).
@@ -162,7 +164,7 @@ pub fn chunks_begin(s: &mut Sim) {
     let t = s.tile.clone();
     let mut list: Vec<(i32, i32)> = (0..t.h).flat_map(|z| (0..t.w).map(move |x| (x, z))).filter(|&(x, z)| t.chunks[(z * t.w + x) as usize].is_some()).map(|(x, z)| (x + t.cx0, z + t.cz0)).collect();
     jrand::shuffle(&mut list, &mut s.rt.random);
-    s.rt.queue = list.into(); s.rt.spawned = false;
+    s.rt.queue = list.into(); s.rt.spawned = false; s.rt.wx.thunder_rolled = false;
 }
 /// The next chunk of the loop that a player is close enough to (anyPlayerCloseEnoughForSpawning), its spawning step first when
 /// `spawning`: Some((cx, cz, true)) asks the server to spawn there, Some((cx, cz, false)) ran its random ticks; None at the end.
@@ -171,16 +173,22 @@ pub fn chunks_next(s: &mut Sim) -> Option<(i32, i32, bool)> {
         let &(cx, cz) = s.rt.queue.front()?;
         if !close_enough(&s.rt, cx, cz) { s.rt.queue.pop_front(); continue; }
         if s.rt.spawning && !s.rt.spawned { s.rt.spawned = true; return Some((cx, cz, true)); }
-        s.rt.queue.pop_front(); s.rt.spawned = false;
+        // tickChunk's thunder: a strike goes to the server (level.rs Step::Thunder) before the rest of the chunk's tick (weather.rs)
+        if !s.rt.wx.thunder_rolled { s.rt.wx.thunder_rolled = true; if let Some(p) = crate::weather::thunder_roll(s, cx, cz) { s.rt.wx.strike = Some(p); return Some((cx, cz, false)); } }
+        s.rt.queue.pop_front(); s.rt.spawned = false; s.rt.wx.thunder_rolled = false;
         let speed = s.rt.speed;
-        tick_chunk(s, cx, cz, speed);
+        tick_chunk_rest(s, cx, cz, speed);
         return Some((cx, cz, false));
     }
 }
 /// ServerLevel.tickChunk(chunk, randomTickSpeed).
 pub fn tick_chunk(s: &mut Sim, cx: i32, cz: i32, speed: i32) {
+    let _ = crate::weather::thunder_roll(s, cx, cz);                           // thunder: without a server the strike is dropped
+    tick_chunk_rest(s, cx, cz, speed);
+}
+/// ServerLevel.tickChunk after the thunder step: ice and snow, then the random ticks.
+pub fn tick_chunk_rest(s: &mut Sim, cx: i32, cz: i32, speed: i32) {
     let (j, k) = (cx * 16, cz * 16);
-    // thunder: isRaining is false, so no draw
     for _ in 0..speed {                                                        // iceandsnow
         if s.rt.random.next_int_b(48) == 0 { let p = block_random_pos(&mut s.rt, j, 0, k, 15); tick_precipitation(s, p); }
     }
@@ -196,8 +204,8 @@ pub fn tick_chunk(s: &mut Sim, cx: i32, cz: i32, speed: i32) {
         }
     }
 }
-/// ServerLevel.tickPrecipitation: freezing and snow need a biome (cold) or rain; with neither nothing happens here.
-fn tick_precipitation(_s: &mut Sim, _p: P) {}
+/// ServerLevel.tickPrecipitation (weather.rs).
+fn tick_precipitation(s: &mut Sim, p: P) { crate::weather::tick_precipitation(s, p); }
 
 // ---- dispatch of the block hooks (called from redstone.rs's Level machinery when `rt.on`) ----
 /// Block.randomTick of the state at p.
