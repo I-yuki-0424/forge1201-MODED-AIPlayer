@@ -1551,13 +1551,18 @@ impl Server {
     /// LivingEntity.pushEntities: the pushable entities meeting the box (cramming after 24), each pushed and pushing.
     fn push_entities(&mut self, m: &mut Mob) {
         self.vehicles_pushed_by(m);
-        let list: Vec<Liv> = self.entities_in(m.bb(), Some(m.id)).into_iter().filter(|l| l.alive && !l.spectator).collect();
+        let list: Vec<Liv> = self.entities_in(m.bb(), Some(m.id)).into_iter().filter(|l| l.alive && !l.spectator)
+            // AbstractHorse.isPushable: not while it carries someone (mob/horse/)
+            .filter(|l| !self.ents.get(l.id).map_or(false, |o| o.hb.is_some() && !self.passengers_of(o.id).is_empty())).collect();
         if list.is_empty() { return; }
         let i = 24;
         if list.len() > i - 1 && m.rng.next_int_b(4) == 0 && list.len() > i - 1 { self.mob_hurt(m, 6.0, Src::env("cramming")); }
+        let root = self.root_vehicle(m.id);
         for l in list {
             // IronGolem.doPush: an Enemy that is not a creeper becomes the target 1 in 20
             if m.kind == Kind::IronGolem && l.kind.map_or(false, |k| k.monster() && k != Kind::Creeper) && m.rng.next_int_b(20) == 0 { m.target = Some(l.id); }
+            // Entity.push: not between passengers of the same vehicle
+            if self.root_vehicle(l.id) == root { continue; }
             // entity2.push(mob): both move apart by 0.05 x (1 / sqrt(absMax)) along the larger axis distance
             let (mut d, mut e) = (m.pos[0] - l.pos[0], m.pos[2] - l.pos[2]);
             let mut f = d.abs().max(e.abs());

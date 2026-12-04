@@ -177,3 +177,84 @@ fn camels_follow_cactus_u2fam() {
     assert!(br.has(brain::Mem::TemptingPlayer));
     assert!(m.pos[0] < d0, "walks towards the player: {} -> {}", d0, m.pos[0]);
 }
+/// Two tame horses at full health fed golden carrots breed (BreedGoal with the AbstractHorse partner class): a foal with attributes inside
+/// the ranges; both parents age 6000.
+#[test]
+fn tame_horses_breed_a_foal_u2fam() {
+    let mut s = flat(3);
+    let a = add(&mut s, Kind::Horse, 3.5, 3.5);
+    let b = add(&mut s, Kind::Horse, 5.5, 3.5);
+    for id in [a, b] { tame(&mut s, id); let m = s.ents.get_mut(id).unwrap(); m.a.max_health.base = 20.0; m.hp = 20.0; }
+    cmd(&mut s, "give A minecraft:golden_carrot 2");
+    for id in [a, b] { s.players[0].pos = [s.ents.get(id).unwrap().pos[0] - 1.0, 64.0, 3.5]; interact(&mut s, id); }
+    assert!(s.ents.get(a).unwrap().own.in_love > 0 && s.ents.get(b).unwrap().own.in_love > 0, "{} {} {:?} {:?}", s.ents.get(a).unwrap().own.in_love, s.ents.get(b).unwrap().own.in_love, s.players[0].inv[36], s.vehicle_id(s.players[0].eid));
+    let mut born = false;
+    for _ in 0..400 { tick(&mut s, 1); if s.ents.count() == 3 { born = true; break; } }
+    assert!(born);
+    let f = s.ents.live().find(|m| m.id != a && m.id != b).unwrap();
+    assert!(f.kind == Kind::Horse && f.baby && (MIN_HEALTH..=MAX_HEALTH).contains(&f.a.max_health.base));
+    assert!((min_speed()..=max_speed()).contains(&f.a.speed.base) && (min_jump()..=max_jump()).contains(&f.a.jump.base));
+    let age = s.ents.get(a).unwrap().own.age; assert!((5990..=6000).contains(&age), "{}", age);
+}
+/// isImmobile: a grazing (eating) horse runs no AI and takes no input; the flag drops after 50 ticks (eatingCounter).
+#[test]
+fn an_eating_horse_is_immobile_u2fam() {
+    let mut s = flat(3);
+    let h = add(&mut s, Kind::Horse, 4.5, 4.5);
+    set_flag(s.ents.get_mut(h).unwrap(), EATING, true);
+    assert!(immobile(s.ents.get(h).unwrap()));
+    let mut cleared = None;
+    for t in 1..=60 { tick(&mut s, 1); if !flag(s.ents.get(h).unwrap(), EATING) { cleared = Some(t); break; } }
+    assert_eq!(cleared, Some(51));
+}
+/// Llama: carpets are its body item (isBodyArmorItem), horse armour is not; a trader llama's despawn delay counts down from 47999.
+#[test]
+fn llama_carpets_and_trader_llama_despawn_u2fam() {
+    let mut s = flat(3);
+    let l = add(&mut s, Kind::Llama, 1.5, 0.5);
+    tame(&mut s, l);
+    cmd(&mut s, "give A minecraft:iron_horse_armor 1");
+    interact(&mut s, l);
+    assert!(s.ents.get(l).unwrap().hb.as_ref().unwrap().body.is_none());
+    let eid = s.players[0].eid;
+    q(&mut s, r#"{"op":"action","p":"A","a":0}"#);
+    q(&mut s, r#"{"op":"steer","p":"A","sideways":0,"forward":0,"jump":false,"sneak":true}"#);
+    tick(&mut s, 1);
+    assert_eq!(s.vehicle_id(eid), None, "sneaking dismounts");
+    q(&mut s, r#"{"op":"action","p":"A","a":1}"#);
+    cmd(&mut s, "clear A");
+    cmd(&mut s, "give A minecraft:red_carpet 1");
+    interact(&mut s, l);
+    assert_eq!(s.ents.get(l).unwrap().hb.as_ref().unwrap().body.as_ref().map(|i| i.id.clone()), Some("red_carpet".to_string()));
+    let t = add(&mut s, Kind::TraderLlama, 6.5, 6.5);
+    assert_eq!(s.ents.get(t).unwrap().hb.as_ref().unwrap().despawn_delay, 47999);
+    tick(&mut s, 10);
+    assert_eq!(s.ents.get(t).unwrap().hb.as_ref().unwrap().despawn_delay, 47989);
+}
+/// AbstractHorse.causeFallDamage: ceil((fall - 6) x 0.5) to the horse and to its rider.
+#[test]
+fn a_falling_horse_hurts_its_rider_u2fam() {
+    let mut s = flat(3);
+    let h = add(&mut s, Kind::Horse, 1.5, 0.5);
+    interact(&mut s, h);
+    let (hp_h, hp_p) = (s.ents.get(h).unwrap().hp, s.players[0].hp);
+    let mut m = s.ents.get(h).cloned().unwrap();
+    s.horse_fall_damage(&mut m, 16.0, 1.0);
+    assert_eq!(m.hp, hp_h - 5.0);
+    assert_eq!(s.players[0].hp, hp_p - 5.0);
+}
+/// Riding seats: a horse's rider sits at 1.44375 (a foal's at (1.6 + 0.125) / 2), a llama's 0.3 back, a pig's at 0.86875.
+#[test]
+fn passenger_points_of_the_kinds_u2fam() {
+    let mut s = flat(3);
+    let h = add(&mut s, Kind::Horse, 1.5, 0.5);
+    let l = add(&mut s, Kind::Llama, 4.5, 0.5);
+    let p = add(&mut s, Kind::Pig, 7.5, 0.5);
+    assert_eq!(s.fam_passenger_point(h, 0, 0), Some([0.0, 1.44375f32 as f64, 0.0]));
+    let q = s.fam_passenger_point(l, 0, 0).unwrap();
+    assert!((q[1] - 1.37f32 as f64).abs() < 1e-9 && (q[2] + 0.3f32 as f64).abs() < 1e-6, "{:?}", q);
+    assert_eq!(s.fam_passenger_point(p, 0, 0), Some([0.0, 0.86875f32 as f64, 0.0]));
+    let mut m = s.ents.get(h).cloned().unwrap(); s.set_age(&mut m, -24000); *s.ents.get_mut(h).unwrap() = m;
+    let q = s.fam_passenger_point(h, 0, 0).unwrap();
+    assert!((q[1] - ((1.6f32 + 0.125) * 0.5) as f64).abs() < 1e-6, "{:?}", q);
+}
