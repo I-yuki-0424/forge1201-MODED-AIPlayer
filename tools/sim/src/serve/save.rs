@@ -211,8 +211,9 @@ impl Server {
         let mut secs = vec![];
         let mut any_light = !fresh && !lit;
         for y in min_s - 1..max_s + 1 {
-            let mut v: Vec<(String, N)> = vec![];
             let o = old.get(&y);
+            // the stored section's other keys (a light mod's state) stay
+            let mut v: Vec<(String, N)> = match o { Some(N::Comp(c)) => c.iter().filter(|e| !matches!(e.0.as_str(), "Y" | "block_states" | "biomes" | "BlockLight" | "SkyLight")).cloned().collect(), _ => vec![] };
             if (min_s..max_s).contains(&y) {
                 let mut blocks = vec![0u16; 4096];
                 for (i, b) in blocks.iter_mut().enumerate() { *b = self.s.blk(cx * 16 + (i & 15) as i32, y * 16 + (i >> 8) as i32, cz * 16 + ((i >> 4) & 15) as i32).unwrap_or(self.d.air); }

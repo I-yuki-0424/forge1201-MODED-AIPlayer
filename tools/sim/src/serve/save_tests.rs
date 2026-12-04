@@ -151,8 +151,23 @@ fn save_commands_only_with_a_directory_svsave() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A chunk's tree without its sections' palettes, and the cells and biomes they hold (decoded by anvil.rs): the palette order is the
+/// writer's (vanilla rebuilds it in first-occurrence order; the CI world's Fabric server with Lithium keeps the generation order), the
+/// states are not.
+fn split(t: &N) -> (N, Vec<u16>, Vec<[u16; 64]>, Vec<String>) {
+    let d = d();
+    let mut unk = std::collections::HashMap::new();
+    let cells = crate::anvil::chunk_sections(t, &d, &mut unk).map(|c| (0..crate::tile::SECS).flat_map(|s| (0..4096).map(move |i| (s, i))).map(|(s, i)| c.secs[s].get(i)).collect()).unwrap_or_default();
+    let mut names = vec![];
+    let bio = crate::anvil::chunk_biomes(t, &mut names).unwrap_or_default();
+    let bio_named: Vec<String> = bio.iter().flat_map(|b| b.iter().map(|&i| names[i as usize].clone())).collect();
+    let mut t = t.clone();
+    if let Some(N::List(l)) = t.get_mut("sections") { for x in l.iter_mut() { for k in ["block_states", "biomes"] { if let Some(v) = x.get_mut(k) { v.remove("palette"); v.remove("data"); } } } }
+    (t, cells, bio, bio_named)
+}
+
 /// A chunk of a world the real server saved (the CI world, AIPBOT_SIM_WORLD), read and written back: the same tree but LastUpdate
-/// (the game time of the save); its sections also come out the same when written from scratch (palette order, bits, biomes, light).
+/// (the game time of the save) and the palettes' order (`split`); the same cells and biomes, also when written from scratch.
 #[test]
 fn real_chunk_written_back_matches_svsave() {
     let world = std::env::var("AIPBOT_SIM_WORLD").unwrap_or_else(|_| "/mnt/data/forgeaip-play/sim/worlds/1082013240725284109".into());
@@ -167,12 +182,14 @@ fn real_chunk_written_back_matches_svsave() {
         s.load_saved_chunks();
         let mut t = s.chunk_tag(cx, cz, 0, Some(src.clone()));
         t.put("LastUpdate", src.get("LastUpdate").cloned().unwrap_or(N::Long(0)));
-        assert_eq!(nbt::diff(&src, &t, 0.0, "chunk"), None);
-        let fresh = s.chunk_tag(cx, cz, 0, None);
-        let secs = |t: &N| t.get("sections").map(|l| l.list().iter().filter(|x| x.get("block_states").is_some()).map(|x| (x.get("block_states").cloned(), x.get("biomes").cloned())).collect::<Vec<_>>()).unwrap_or_default();
-        let (a, b) = (secs(&src), secs(&fresh));
-        assert_eq!(a.len(), b.len());
-        for (x, y) in a.iter().zip(b.iter()) { assert!(nbt::same(&x.0.clone().expect("a"), &y.0.clone().expect("b"), 0.0)); assert!(nbt::same(&x.1.clone().expect("a"), &y.1.clone().expect("b"), 0.0)); }
+        let (a, b) = (split(&src), split(&t));
+        assert_eq!(nbt::diff(&a.0, &b.0, 0.0, "chunk"), None);
+        assert!(a.1 == b.1 && !a.1.is_empty(), "cells");
+        assert_eq!(a.3, b.3, "biomes");
+        // from scratch: the same cells and biomes
+        let f = split(&s.chunk_tag(cx, cz, 0, None));
+        assert!(a.1 == f.1, "cells from scratch");
+        assert_eq!(a.3, f.3, "biomes from scratch");
         done += 1;
     }
     assert!(done > 0);
