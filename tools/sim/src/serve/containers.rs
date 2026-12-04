@@ -624,7 +624,12 @@ impl Server {
         p.open = Some(Open { id, kind, cells: cells.clone(), grid: vec![None; grid], state: 0, remote: vec![], rcarried: None, carried: None, qc: (0, 0, vec![]),
             merchant: merchant.map(|v| MState { villager: v, ..MState::default() }) });
         // ChestMenu / BarrelBlockEntity.startOpen: the openers counter of each chest half or barrel (not for spectators)
-        if self.players[pi].gm != 3 { for c in &cells { crate::redstone::openers(&mut self.s, *c, true); } }
+        // ContainerOpenersCounter.incrementOpeners: GameEvent.CONTAINER_OPEN by the player when the count leaves 0 (mob/boss/vibration.rs)
+        if self.players[pi].gm != 3 { for c in &cells {
+            let was = self.s.rs.openers.get(c).copied().unwrap_or(0);
+            crate::redstone::openers(&mut self.s, *c, true);
+            if was == 0 && self.s.rs.openers.get(c).copied().unwrap_or(0) == 1 { let eid = self.players[pi].eid; self.game_event_by(super::mob::boss::vibration::Ge::ContainerOpen, super::mob::boss::vibration::center(*c), Some(eid)); }
+        } }
         let title = title.unwrap_or_else(|| cells.first().map_or(kind.title(), |c| kind.title_of(&self.name_at(*c))).to_string());
         // ServerPlayer.openHorseInventory: ClientboundHorseScreenOpenPacket (the columns and the horse's entity id) instead of open_window
         if let (Kind::Horse { cols, .. }, Some(c)) = (kind, cells.first()) { self.send(pi, "open_horse_window", J::o(vec![("windowId", J::n(id)), ("nbSlots", J::n(cols)), ("entityId", J::n(c[0]))])); }
@@ -660,7 +665,12 @@ impl Server {
         // the grid without its result slot goes back (CraftingMenu.removed -> clearContainer)
         for it in o.carried.into_iter().chain(o.grid.into_iter().skip(1).flatten()) { if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); } }
         // ChestMenu.removed -> stopOpen: the openers counter (a container already broken is not counted)
-        if self.players[pi].gm != 3 { for c in &o.cells { crate::redstone::openers(&mut self.s, *c, false); } }
+        // decrementOpeners: GameEvent.CONTAINER_CLOSE when the count reaches 0 (mob/boss/vibration.rs)
+        if self.players[pi].gm != 3 { for c in &o.cells {
+            let was = self.s.rs.openers.get(c).copied().unwrap_or(0);
+            crate::redstone::openers(&mut self.s, *c, false);
+            if was == 1 && self.s.rs.openers.get(c).copied().unwrap_or(0) == 0 { let eid = self.players[pi].eid; self.game_event_by(super::mob::boss::vibration::Ge::ContainerClose, super::mob::boss::vibration::center(*c), Some(eid)); }
+        } }
     }
     /// handleContainerClose -> ServerPlayer.doCloseContainer: closes whatever menu is current, without a window id check. With only the inventory
     /// menu open, InventoryMenu.removed returns the carried stack and the 2x2 grid to the pack (the result slot is cleared).

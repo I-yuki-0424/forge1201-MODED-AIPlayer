@@ -431,3 +431,31 @@ fn sniffer_eggs_hatch_u14fam() {
     hatch::sniffer_egg_on_place(&mut s.s, [5, 64, 5], st);
     assert!(!s.s.rs.out.iter().any(|e| matches!(e, crate::redstone::Effect::LevelEvent(3009, ..))), "no moss: no boost event");
 }
+
+fn candidate(s: &Server, c: [i32; 3]) -> Option<boss::vibration::Ge> { s.ents.boss.vib.sensors.get(&c).and_then(|d| d.candidate.as_ref()).map(|x| x.0.ev) }
+fn heard(s: &Server, c: [i32; 3]) -> Option<boss::vibration::Ge> { s.ents.boss.vib.sensors.get(&c).and_then(|d| d.candidate.as_ref().map(|x| x.0.ev).or(d.current.as_ref().map(|x| x.ev))) }
+/// ContainerOpenersCounter: the first opener of a chest posts CONTAINER_OPEN by the player, the last closer CONTAINER_CLOSE; a sculk sensor
+/// within 8 takes them as candidates.
+#[test]
+fn chests_post_container_open_and_close_u14fam() {
+    let mut s = flat(3);
+    super::super::tests::cmd(&mut s, "setblock 2 64 0 minecraft:chest");
+    super::super::tests::cmd(&mut s, "setblock 5 64 0 minecraft:sculk_sensor");
+    s.open_menu(0, crate::serve::containers::Kind::Chest(3), vec![[2, 64, 0]]);
+    assert_eq!(candidate(&s, [5, 64, 0]), Some(boss::vibration::Ge::ContainerOpen));
+    s.ents.boss.vib.sensors.clear();
+    s.close_menu(0, true);
+    assert_eq!(candidate(&s, [5, 64, 0]), Some(boss::vibration::Ge::ContainerClose));
+}
+/// Entity.checkFallDamage posts HIT_GROUND after fallOn; doWaterSplashEffect SPLASH; the sensor hears them from a falling mob.
+#[test]
+fn a_landing_mob_posts_hit_ground_u14fam() {
+    let mut s = flat(3);
+    super::super::tests::cmd(&mut s, "setblock 5 64 0 minecraft:sculk_sensor");
+    // a short drop: no fall damage (ENTITY_DAMAGE, frequency 7, would win the tick's selection)
+    let m = s.new_mob(Kind::Cow, [2.5, 64.6, 0.5], 0.0);
+    let id = s.add_mob(m);
+    for _ in 0..30 { q(&mut s, r#"{"op":"tick"}"#); if heard(&s, [5, 64, 0]).is_some() { break; } }
+    assert_eq!(heard(&s, [5, 64, 0]), Some(boss::vibration::Ge::HitGround));
+    assert!(s.ents.get(id).unwrap().ground);
+}

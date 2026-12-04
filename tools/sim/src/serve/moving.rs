@@ -238,6 +238,12 @@ impl Server {
             } } }
             // fire and campfires inside, the fire count's reset and extinguishing (burn.rs)
             self.player_move_fire(pi);
+            // Block.stepOn on the ground: SculkShriekerBlock.stepOn -> tryShriek for the player (getOnPosLegacy: 0.2 below the feet)
+            if self.players[pi].ground {
+                let p = self.players[pi].pos;
+                let c = [p[0].floor() as i32, (p[1] - 0.2).floor() as i32, p[2].floor() as i32];
+                if self.name_at(c) == "sculk_shrieker" { self.try_shriek(c, Some(pi)); }
+            }
         }
         // `m` is zeroed by the game's test `m > -0.5 || m < 0.5` (always true): only the horizontal error counts
         let pos = self.players[pi].pos;

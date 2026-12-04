@@ -1362,6 +1362,8 @@ impl Server {
         let n = (1.0 + m.w * 20.0) as i32;
         for _ in 0..n { for _ in 0..3 { m.rng.next_double(); } }
         for _ in 0..n { for _ in 0..2 { m.rng.next_double(); } }
+        // doWaterSplashEffect's GameEvent.SPLASH (boss/vibration.rs)
+        let l = m.liv(); self.game_event(boss::vibration::Ge::Splash, m.pos, Some(&l), None);
     }
     /// Entity.updateFluidOnEyes (water only matters to mobs here).
     fn fluid_on_eyes(&mut self, m: &mut Mob) {
@@ -1659,7 +1661,8 @@ impl Server {
             if w { if !m.in_water && !m.first_tick { self.splash(m); } m.fall = 0.0; m.in_water = true; m.fh_water = hw; if m.fire > 0 { m.fire = 0; m.dirty.flags = true; } } else { m.in_water = false; }
         }
         if m.ground {
-            if m.fall > 0.0 { self.fall_on(m, st, bp); }
+            // Entity.checkFallDamage: fallOn, then GameEvent.HIT_GROUND with the supporting block (boss/vibration.rs)
+            if m.fall > 0.0 { self.fall_on(m, st, bp); let l = m.liv(); self.game_event(boss::vibration::Ge::HitGround, m.pos, Some(&l), Some(st)); }
             m.fall = 0.0;
         } else if v2[1] < 0.0 { m.fall -= v2[1] as f32; }
         if m.removed { return; }
@@ -1683,7 +1686,7 @@ impl Server {
                 if !self.s.name(op[0], op[1], op[2]).ends_with("_wool") { let l = m.liv(); self.game_event(boss::vibration::Ge::Step, m.pos, Some(&l), None); }
             }
             // MovementEmission.EVENTS (silverfish, endermites, bats: cave.rs) makes no swim sound
-            else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) && !water::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } }
+            else if m.in_water { m.next_step = (m.move_dist as i32 + 1) as f32; if !cave::events_only(m.kind) && !water::events_only(m.kind) { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } let l = m.liv(); self.game_event(boss::vibration::Ge::Swim, m.pos, Some(&l), None); }
         }
         self.inside_blocks(m);
         // the speed factor (soul sand, honey)
