@@ -19,6 +19,7 @@ pub mod wither;
 mod tests;
 #[cfg(test)]
 mod u12_tests;
+#[cfg(test)]
 mod dragon_tests;
 
 use super::goals::Tgt;

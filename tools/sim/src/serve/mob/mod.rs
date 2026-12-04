@@ -310,7 +310,6 @@ impl Kind {
             Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda | Kind::Sniffer => true,
             // unit U12 (mob/boss/: warden.rs, allay.rs)
             Kind::Warden | Kind::Allay => true,
-            _ => false,
         }
     }
     /// An implemented kind by its id (with or without the namespace): what spawning, /summon and every other maker of mobs asks.
