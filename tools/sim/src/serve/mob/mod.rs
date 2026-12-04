@@ -36,6 +36,7 @@ pub mod slime;
 pub mod phantom;
 pub mod water;
 pub mod nether;
+pub mod amphib;
 pub mod fireball;
 pub mod piglin;
 pub mod hoglin;
@@ -518,6 +519,8 @@ pub struct Mob {
     pub wat: Option<Box<water::Wat>>,
     /// The nether family's own state (nether.rs).
     pub neth: Option<Box<nether::Neth>>,
+    /// The amphibians' own state (amphib/).
+    pub amph: Option<Box<amphib::Amph>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -714,8 +717,10 @@ impl Mob {
         crate::serve::ctx::Ctx { bottom: self.pos[1], descending: false, fall: self.fall, walks_on_powder: matches!(self.kind, Kind::Endermite | Kind::Silverfish) || self.equip[2].as_ref().map_or(false, |i| i.id == "leather_boots") }
     }
     pub fn path_who(&self, difficulty: usize) -> path::Who {
-        path::Who { pos: self.pos, w: self.w, h: self.h, ground: self.ground, in_water: self.in_water, step: self.a.step.value() as f32, max_fall: self.max_fall(difficulty),
-            malus: self.malus, pass_doors: true, open_doors: self.own.break_doors || self.kind == Kind::Villager, float: self.nav_float() || self.kind == Kind::Villager || self.kind == Kind::Camel, over_fences: self.kind == Kind::Camel }
+        let mut w = path::Who { pos: self.pos, w: self.w, h: self.h, ground: self.ground, in_water: self.in_water, step: self.a.step.value() as f32, max_fall: self.max_fall(difficulty),
+            malus: self.malus, pass_doors: true, open_doors: self.own.break_doors || self.kind == Kind::Villager, float: self.nav_float() || self.kind == Kind::Villager || self.kind == Kind::Camel, over_fences: self.kind == Kind::Camel, amph: 0 };
+        amphib::prepare(self.kind, &mut w);
+        w
     }
     pub fn nav_float(&self) -> bool { self.goals.list.iter().any(|g| matches!(g.g, goals::G::Float | goals::G::Cave(cave::GC::SlimeFloat))) }
     /// Mob.isWithinMeleeAttackRange: the attack box (the box inflated by sqrt(2.04) - 0.6 sideways) meets the target's hitbox.
@@ -840,7 +845,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None,
+            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, amph: None,
         };
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
@@ -890,6 +895,7 @@ impl Server {
         if water::mine(m.kind) { self.water_finalize_pre(m); }
         // the nether family's own finalizeSpawn before Mob's (nether.rs)
         if nether::mine(m.kind) { self.neth_finalize_pre(m, reason, group); }
+        if amphib::mine(m.kind) && self.amph_finalize_pre(m, reason, group) { return; }
         let (_, special) = self.local_difficulty();
         // Sheep and AgeableMob roll before Mob.finalizeSpawn (they call super last)
         match m.kind {
@@ -956,7 +962,7 @@ impl Server {
         let _ = reason;
     }
     /// AgeableMob.finalizeSpawn: the pack's group data, a baby when the group already has some and the 0.05 roll says so.
-    fn ageable_spawn(&mut self, m: &mut Mob, group: &mut Option<spawn::Group>) {
+    pub(super) fn ageable_spawn(&mut self, m: &mut Mob, group: &mut Option<spawn::Group>) {
         if group.is_none() { *group = Some(spawn::Group::Ageable { count: 0, baby_chance: 0.05, should_spawn_baby: true }); }
         if let Some(spawn::Group::Ageable { count, baby_chance, should_spawn_baby }) = group {
             if *should_spawn_baby && *count > 0 && self.s.rt.random.next_float() <= *baby_chance { m.own.age = -24000; m.baby = true; m.dirty.own = true; }
@@ -1076,7 +1082,7 @@ impl Server {
     }
     /// Mob.checkDespawn.
     fn check_despawn(&mut self, m: &mut Mob) {
-        if m.persistent || cave::custom_persistence(m) || water::custom_persistence(m) { m.no_action = 0; return; }
+        if m.persistent || cave::custom_persistence(m) || water::custom_persistence(m) || amphib::custom_persistence(m) { m.no_action = 0; return; }
         // Level.getNearestPlayer(entity, -1): the nearest non-spectator
         let mut best: Option<f64> = None;
         for p in &self.players { if p.gm == 3 { continue; } let d = dist2(p.pos, m.pos); if best.map_or(true, |b| d < b) { best = Some(d); } }
@@ -1091,7 +1097,7 @@ impl Server {
         else if d < l { m.no_action = 0; }
     }
     /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey), AbstractGolem never.
-    fn remove_when_far(&self, m: &Mob) -> bool { if let Some(r) = nether::remove_when_far(m) { return r; } (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Villager && undead::remove_when_far(m) && water::remove_when_far(m) }
+    fn remove_when_far(&self, m: &Mob) -> bool { if let Some(r) = nether::remove_when_far(m) { return r; } (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Villager && undead::remove_when_far(m) && water::remove_when_far(m) && amphib::remove_when_far(m) }
 
     /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
     fn mob_tick(&mut self, m: &mut Mob) {
@@ -1110,8 +1116,10 @@ impl Server {
         if cave::mine(m.kind) { self.cave_tick_pre(m); }
         if water::mine(m.kind) { self.water_tick_pre(m); }
         if nether::mine(m.kind) { self.neth_tick_pre(m); }
+        if amphib::mine(m.kind) { self.amph_tick_pre(m); }
         self.base_tick(m);
         if water::mine(m.kind) { self.water_base_tick_post(m); }
+        if amphib::mine(m.kind) { self.amph_base_tick_post(m); }
         // LivingEntity.tick
         self.updating_using_item(m);
         if !m.removed { self.ai_step(m); }
@@ -1212,7 +1220,7 @@ impl Server {
         }
     }
     /// Mob.getAmbientSoundInterval (Animal and AbstractGolem 120).
-    fn ambient_interval(&self, m: &Mob) -> i32 { if m.hb.is_some() { return horse::ambient_interval(m.kind); } if let Some(v) = water::ambient_interval(m.kind) { return v; } if m.kind.animal() || m.kind == Kind::IronGolem { 120 } else { 80 } }
+    fn ambient_interval(&self, m: &Mob) -> i32 { if m.hb.is_some() { return horse::ambient_interval(m.kind); } if let Some(v) = water::ambient_interval(m.kind) { return v; } if let Some(v) = amphib::ambient_interval(m.kind) { return v; } if m.kind.animal() || m.kind == Kind::IronGolem { 120 } else { 80 } }
     fn extinguish(&mut self, m: &mut Mob) { if m.fire > 0 { let _ = m.rng.next_float(); let _ = m.rng.next_float(); } m.fire = 0; m.dirty.flags = true; }
     /// Entity.lavaHurt.
     fn lava_hurt(&mut self, m: &mut Mob) {
@@ -1306,6 +1314,7 @@ impl Server {
         if cave::mine(m.kind) { self.cave_ai_step_post(m); }
         if water::mine(m.kind) { self.water_ai_step_post(m); }
         if nether::mine(m.kind) { self.neth_ai_step_post(m); }
+        if amphib::mine(m.kind) && !m.removed { self.amph_ai_step_post(m); }
         // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
         if m.kind.animal() { self.animal_step(m); }
         if m.hb.is_some() { self.horse_ai_step_post(m); }
@@ -1397,6 +1406,7 @@ impl Server {
         if self.cave_travel(m, input) { return; }
         if self.water_travel(m, input) { return; }
         if self.neth_travel(m, input) { return; }
+        if self.amph_travel(m, input) { return; }
         let d = m.a.gravity.value();
         let bl = m.vel[1] <= 0.0;
         if m.in_water {
@@ -1662,6 +1672,7 @@ impl Server {
         if m.removed || m.hp <= 0.0 { return false; }
         if let Some(r) = self.cave_hurt(m, f, src) { return r; }
         if water::mine(m.kind) { self.water_hurt_pre(m, &src); }
+        if m.kind == Kind::Axolotl { self.axolotl_hurt_pre(m, f, &src); }
         if let Some(r) = self.neth_hurt(m, f, src) { return r; }
         if src.is_fire() && m.kind.fire_immune() && !self.neth_bypass_fire(m) { return false; }
         if src.is_fire() && m.fx.has(crate::serve::effect::Eff::FireResistance) { return false; }

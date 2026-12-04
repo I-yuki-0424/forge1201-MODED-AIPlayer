@@ -57,7 +57,9 @@ pub enum Group { Zombie { baby: bool, jockey: bool }, Ageable { count: i32, baby
     /// Horse.HorseGroupData / Llama.LlamaGroupData: AgeableMobGroupData with the herd's variant (mob/horse/).
     Herd { count: i32, baby_chance: f32, should_spawn_baby: bool, variant: i32 },
     /// AbstractSchoolingFish.SchoolSpawnGroupData (the leader) / TropicalFish.TropicalFishGroupData (with the variant) (mob/water/).
-    School { leader: i32, variant: Option<i32> } }
+    School { leader: i32, variant: Option<i32> },
+    /// Axolotl.AxolotlGroupData: the two variants and AgeableMobGroupData(false)'s count (mob/amphib/).
+    Axolotl { vars: [i32; 2], count: i32 } }
 /// NaturalSpawner.SpawnState: the spawnable chunk count, the counts per category, the per-player counts.
 pub struct State { pub chunks: i32, pub counts: HashMap<Cat, i32>, pub per_player: HashMap<i32, HashMap<Cat, i32>>, near: HashMap<(i32, i32), Vec<i32>> }
 
@@ -234,6 +236,7 @@ pub fn spawn_rules(srv: &mut Server, kind: Kind, p: [i32; 3], reason: &str) -> b
     if let Some(r) = super::undead::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::cave::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::water::spawn_rules(srv, kind, p, reason) { return r; }
+    if let Some(r) = super::amphib::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::nether::spawn_rules(srv, kind, p, reason) { return r; }
     if kind.monster() {
         if srv.difficulty == 0 { return false; }

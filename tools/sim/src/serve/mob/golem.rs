@@ -137,7 +137,7 @@ impl Server {
         // ZombieVillager's golden apple, Bogged's shears (undead.rs)
         if self.u1_interact(pi, target, slot) { return; }
         // Bucketable.bucketMobPickup, Dolphin.mobInteract (mob/water/)
-        if self.water_interact(pi, target, slot) { return; }
+        if self.amph_interact(pi, target, slot) || self.water_interact(pi, target, slot) { return; }
         // Piglin.mobInteract (mob/piglin.rs)
         if self.neth_interact(pi, target, slot) { return; }
         let p = &self.players[pi];
@@ -295,7 +295,7 @@ pub fn default_random_pos_towards(srv: &mut Server, m: &mut Mob, i: i32, j: i32,
     goals::pick(srv, m, &mut |srv: &mut Server, m: &mut Mob| {
         let dir = random_direction_within_radians(&mut m.rng, i, j, 0, v[0], v[2], d)?;
         let p = goals::toward(m, dir);
-        if !goals::outside(p) && goals::stable(srv, p) && !goals::has_malus(srv, m, p) { Some(p) } else { None }
+        if !goals::outside(p) && goals::stable_for(srv, m, p) && !goals::has_malus(srv, m, p) { Some(p) } else { None }
     })
 }
 /// RandomPos.generateRandomDirectionWithinRadians: the angle Mth.atan2(z, x) - PI/2 (float) + (2 nextFloat - 1) x d, the distance
@@ -380,7 +380,7 @@ pub fn land_random_pos_towards(srv: &mut Server, m: &mut Mob, i: i32, j: i32, to
     goals::pick(srv, m, &mut |srv: &mut Server, m: &mut Mob| {
         let dir = random_direction_within_radians(&mut m.rng, i, j, 0, v[0], v[2], std::f32::consts::FRAC_PI_2 as f64)?;
         let p = goals::toward(m, dir);
-        if goals::outside(p) || !goals::stable(srv, p) { return None; }
+        if goals::outside(p) || !goals::stable_for(srv, m, p) { return None; }
         goals::move_up_out_of_solid(srv, m, p)
     })
 }

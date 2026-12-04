@@ -245,7 +245,8 @@ impl Server {
     /// LivingEntity.dropExperience: when a player hurt it within 100 ticks, it drops experience (monsters always, others not as babies) and
     /// doMobLoot is on: ExperienceOrb.award at its position with getExperienceReward.
     pub fn drop_experience(&mut self, m: &mut Mob, _src: &Src) {
-        let drops = m.kind.monster() || !m.baby;
+        // Tadpole.shouldDropExperience: never (mob/amphib/)
+        let drops = (m.kind.monster() || !m.baby) && m.kind != super::Kind::Tadpole;
         if !(m.hurt_by_player_time > 0 && drops && self.rule("doMobLoot")) { return; }
         let n = self.mob_xp_reward(m);
         self.award_xp(m.pos, n);

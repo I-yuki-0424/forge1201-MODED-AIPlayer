@@ -47,7 +47,6 @@ fn dir_within_radians(m: &mut Mob, i: i32, j: i32, k: i32, d: f64, e: f64, f: f6
 fn toward(m: &Mob, d: [i32; 3]) -> [i32; 3] { containing([d[0] as f64 + m.pos[0], d[1] as f64 + m.pos[1], d[2] as f64 + m.pos[2]]) }
 fn outside(p: [i32; 3]) -> bool { p[1] < crate::tile::MINY || p[1] > crate::tile::MINY + crate::tile::HEIGHT }
 /// GoalUtils.isNotStable: GroundPathNavigation.isStableDestination (the block below renders solid).
-fn not_stable(srv: &Server, p: [i32; 3]) -> bool { !srv.bf([p[0], p[1] - 1, p[2]]).solid_render }
 /// GoalUtils.hasMalus.
 fn has_malus(srv: &Server, m: &Mob, p: [i32; 3]) -> bool { let t = path_type_static(&srv.s, &srv.ents.table, p); m.malus[t as usize].unwrap_or(t.malus()) != 0.0 }
 /// RandomPos.generateRandomPos: ten tries, the best walk target value (the first of equals), at the bottom centre.
@@ -61,7 +60,7 @@ fn land_in_direction(srv: &mut Server, m: &mut Mob, i: i32, j: i32, v: [f64; 3])
     generate(srv, m, &mut |srv: &mut Server, m: &mut Mob| {
         let d = dir_within_radians(m, i, j, 0, v[0], v[2], (std::f64::consts::FRAC_PI_2 as f32) as f64)?;
         let mut p = toward(m, d);
-        if outside(p) || not_stable(srv, p) { return None; }
+        if outside(p) || !goals::stable_for(srv, m, p) { return None; }
         if srv.bf(p).solid { p[1] += 1; while p[1] < crate::tile::MINY + crate::tile::HEIGHT && srv.bf(p).solid { p[1] += 1; } }
         if srv.bf(p).fluid == 1 || has_malus(srv, m, p) { None } else { Some(p) }
     })
@@ -76,7 +75,7 @@ pub fn default_pos_towards(srv: &mut Server, m: &mut Mob, i: i32, j: i32, to: [f
     generate(srv, m, &mut |srv: &mut Server, m: &mut Mob| {
         let d = dir_within_radians(m, i, j, 0, v[0], v[2], f)?;
         let p = toward(m, d);
-        if outside(p) || not_stable(srv, p) || has_malus(srv, m, p) { None } else { Some(p) }
+        if outside(p) || !goals::stable_for(srv, m, p) || has_malus(srv, m, p) { None } else { Some(p) }
     })
 }
 

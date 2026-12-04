@@ -67,6 +67,7 @@ impl Server {
                 Kind::Skeleton => out.extend(self.u1_meta(m, all)),
                 k if super::undead::mine(k) => out.extend(self.u1_meta(m, all)),
                 k if super::cave::mine(k) => out.extend(self.cave_meta(m, all)),
+                k if super::amphib::mine(k) && k != Kind::Tadpole => out.extend(self.amph_meta(m, all)),
                 k if super::water::mine(k) => out.extend(self.water_meta(m, all)),
                 k if super::nether::mine(k) => out.extend(self.neth_meta(m, all)),
                 // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
