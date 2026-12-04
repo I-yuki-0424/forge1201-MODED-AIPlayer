@@ -74,6 +74,8 @@ impl Server {
     /// 20, a food point every 10, on the player's tickCount, not the server's), Player.tick -> FoodData.tick, and last the health packet.
     pub fn food_phase(&mut self, pi: usize) {
         self.players[pi].tick_count += 1;
+        // ServerPlayer.tick's wardenSpawnTracker.tick (mob/boss/shrieker.rs)
+        self.warden_tracker_tick(pi);
         // Entity.baseTick (LivingEntity.tick -> super.tick()): updateSwimming, then checkBelowWorld -> onBelowWorld: 4 damage every tick below the
         // world in every game mode (out_of_world bypasses the creative player's invulnerability)
         if !self.players[pi].dead {
@@ -131,6 +133,8 @@ impl Server {
         if it.id == "milk_bucket" { return self.milk_done(pi, slot, it); }
         self.send(pi, "entity_status", J::o(vec![("entityId", J::n(eid)), ("entityStatus", J::n(9))]));
         let (n, sat) = self.d.foods.get(it.id.as_str()).copied().unwrap_or((0.0, 0.0));
+        // LivingEntity.eat: GameEvent.EAT (mob/boss/vibration.rs)
+        { let l = self.player_liv(pi); self.game_event(super::mob::boss::vibration::Ge::Eat, l.pos, Some(&l), None); }
         let p = &mut self.players[pi];
         p.food = (p.food + n as i32).clamp(0, 20);
         p.sat = (p.sat + sat).clamp(0.0, p.food as f64);

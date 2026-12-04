@@ -46,6 +46,7 @@ pub(super) fn signal(s: &Sim, q: P, st: u16, _dir: usize) -> i32 {
         _ if plate(n) => plate_signal(d, st),
         "detector_rail" | "tripwire_hook" | "lectern" | "lightning_rod" => lit("powered"),
         "target" | "daylight_detector" | "sculk_sensor" => power(d, st),
+        "calibrated_sculk_sensor" => if _dir != facing(d, st) { power(d, st) } else { 0 },   // CalibratedSculkSensorBlock.getSignal
         "trapped_chest" => s.rs.openers.get(&q).copied().unwrap_or(0).clamp(0, 15),   // TrappedChestBlock: ChestBlockEntity.getOpenCount
         _ => 0,                                                                           // jukebox: a record playing (none in serve)
     }
@@ -56,7 +57,7 @@ pub(super) fn direct(s: &Sim, q: P, st: u16, dir: usize) -> i32 {
     let n = nm(d, st);
     match n {
         _ if plate(n) => if dir == UP { plate_signal(d, st) } else { 0 },
-        "detector_rail" | "lectern" | "trapped_chest" | "sculk_sensor" => if dir == UP { signal(s, q, st, dir) } else { 0 },
+        "detector_rail" | "lectern" | "trapped_chest" | "sculk_sensor" | "calibrated_sculk_sensor" => if dir == UP { signal(s, q, st, dir) } else { 0 },
         "tripwire_hook" | "lightning_rod" => if on(d, st, "powered") && facing(d, st) == dir { 15 } else { 0 },
         _ => 0,
     }
@@ -234,7 +235,7 @@ pub(super) fn tick(s: &mut Sim, p: P, st: u16) {
         "crafter" => s.rs.out.push(Effect::Craft(p)),
         "chest" | "trapped_chest" | "barrel" => openers_recheck(s, p, st),
         // SculkSensorBlock.tick: ACTIVE -> deactivate (COOLDOWN, power 0, 10 ticks, the neighbours and below); COOLDOWN -> INACTIVE
-        "sculk_sensor" => match pr(&d, st, "sculk_sensor_phase") {
+        "sculk_sensor" | "calibrated_sculk_sensor" => match pr(&d, st, "sculk_sensor_phase") {
             "active" => {
                 let u = with(&d, with(&d, st, "sculk_sensor_phase", "cooldown"), "power", "0");
                 set_block(s, p, u, 3, REC);
@@ -244,6 +245,8 @@ pub(super) fn tick(s: &mut Sim, p: P, st: u16) {
             "cooldown" => { set_block(s, p, with(&d, st, "sculk_sensor_phase", "inactive"), 3, REC); }
             _ => {}
         },
+        // SculkShriekerBlock.tick: SHRIEKING off, then tryRespond (serve/mob/boss/shrieker.rs)
+        "sculk_shrieker" => if on(&d, st, "shrieking") { set_block(s, p, with(&d, st, "shrieking", "false"), 3, REC); s.rs.out.push(Effect::Shriek(p)); },
         // ScaffoldingBlock.tick: distance and bottom again; at 7 it falls (FallingBlockEntity.fall) when it was 7 already, else breaks with drops
         "scaffolding" => {
             let i = scaffold_distance(s, p);
@@ -685,7 +688,7 @@ fn instrument_at(s: &Sim, p: P) -> &'static str {
     if above_only(b) { "harp" } else { b }
 }
 /// NoteBlock.playNote: the block event (and the NOTE_BLOCK_PLAY game event: no listeners in serve) when a head is on it or the cell above is air.
-fn play_note(s: &mut Sim, p: P, st: u16) { if above_only(pr(&s.d, st, "instrument")) || air(&s.d, get(s, off(p, UP))) { block_event(s, p, st, 0, 0); } }
+fn play_note(s: &mut Sim, p: P, st: u16) { if above_only(pr(&s.d, st, "instrument")) || air(&s.d, get(s, off(p, UP))) { block_event(s, p, st, 0, 0); s.rs.out.push(Effect::Note(p)); } }
 /// CopperBulbBlock.checkAndFlip: LIT toggles on a rising edge; POWERED follows, flags 3.
 fn bulb_flip(s: &mut Sim, p: P, st: u16) {
     let d = s.d.clone();

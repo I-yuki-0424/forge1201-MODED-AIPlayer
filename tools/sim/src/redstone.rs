@@ -67,7 +67,11 @@ const EXTREMELY_HIGH: i8 = -3; const VERY_HIGH: i8 = -2; const HIGH: i8 = -1; co
 /// a crafter's tick (CrafterBlock.dispenseFrom), a level event (ServerLevel.levelEvent: type, cell, data), an iron golem made by a carved
 /// pumpkin (CarvedPumpkinBlock.spawnGolemInWorld: the server adds it at the cell, serve/mob/golem.rs).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Golem(P), SnowGolem(P), Wither(P) }
+pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Golem(P), SnowGolem(P), Wither(P),
+    /// SculkShriekerBlockEntity.tryRespond after the shrieker's tick (serve/mob/boss/shrieker.rs).
+    Shriek(P),
+    /// NoteBlock.playNote's GameEvent.NOTE_BLOCK_PLAY (serve/mob/boss/vibration.rs).
+    Note(P) }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]
@@ -652,7 +656,7 @@ fn diode_input(s: &Sim, p: P, st: u16) -> i32 {
     if nm(d, st) == "comparator" {
         let qs = get(s, q);
         // getAnalogOutputSignal: the state-based blocks here, the containers through the server (a blocked chest reads 0)
-        let read = |c: P| if nm(d, get(s, c)) == "detector_rail" { components::detector_analog(s, c) } else if nm(d, get(s, c)) == "sculk_sensor" { if pr(d, get(s, c), "sculk_sensor_phase") == "active" { s.rs.sculk_freq.get(&c).copied().unwrap_or(0) } else { 0 } } else { match components::analog_of(d, get(s, c)) { Some(v) => v, None => if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) } } };
+        let read = |c: P| if nm(d, get(s, c)) == "detector_rail" { components::detector_analog(s, c) } else if matches!(nm(d, get(s, c)), "sculk_sensor" | "calibrated_sculk_sensor") { if pr(d, get(s, c), "sculk_sensor_phase") == "active" { s.rs.sculk_freq.get(&c).copied().unwrap_or(0) } else { 0 } } else { match components::analog_of(d, get(s, c)) { Some(v) => v, None => if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) } } };
         if analog(d, qs) { i = read(q); } else if i < 15 && conductor(d, qs) { let q2 = off(q, f); if analog(d, get(s, q2)) { i = read(q2); } }
     }
     i
@@ -1097,17 +1101,22 @@ pub fn use_block_facing(s: &mut Sim, p: P, look: Option<&str>) -> bool {
 pub fn sculk_activate(s: &mut Sim, p: P, power: i32, freq: i32) -> bool {
     let d = s.d.clone();
     let st = get(s, p);
-    if nm(&d, st) != "sculk_sensor" || pr(&d, st, "sculk_sensor_phase") != "inactive" { return false; }
+    let n = nm(&d, st);
+    if !(n == "sculk_sensor" || n == "calibrated_sculk_sensor") || pr(&d, st, "sculk_sensor_phase") != "inactive" { return false; }
+    // getActiveTicks: CalibratedSculkSensorBlock 10, SculkSensorBlock 30
+    let active = if n == "calibrated_sculk_sensor" { 10 } else { 30 };
     s.rs.time = s.rs.time.max(s.tick);
     s.rs.sculk_freq.insert(p, freq);
     let u = with(&d, with(&d, st, "sculk_sensor_phase", "active"), "power", POW[power.clamp(0, 15) as usize]);
     set_block(s, p, u, 3, REC);
-    schedule(s, p, u, 30, NORMAL);
+    schedule(s, p, u, active, NORMAL);
     let t = ty(&d, u); update_neighbors_at(s, p, t); update_neighbors_at(s, off(p, DOWN), t);
-    // UNIT U11: tryResonateVibration (amethyst resonators) and SCULK_SENSOR_TENDRILS_CLICKING (shriekers) are not modelled
+    // tryResonateVibration and SCULK_SENSOR_TENDRILS_CLICKING follow at the server (serve/mob/boss/vibration.rs)
     if !on(&d, st, "waterlogged") { let _ = s.rt.random.next_float(); }
     true
 }
+/// CalibratedSculkSensorBlockEntity.VibrationUser.getBackSignal: Level.getSignal of the cell behind (FACING's opposite).
+pub fn calibrated_back_signal(s: &Sim, p: P) -> i32 { let dir = opp(facing(&s.d, get(s, p))); signal(s, off(p, dir), dir) }
 /// Block.onExplosionHit under Explosion.BlockInteraction.TRIGGER_BLOCK (the wind charges, serve/mob/boss/wind.rs) when the explosion can
 /// trigger blocks: LeverBlock.pull, ButtonBlock.press (not powered), DoorBlock.setOpen of the lower half (not iron, not powered: flags 10),
 /// TrapDoorBlock.toggle (not iron, not powered), FenceGateBlock (not powered: OPEN flipped with setBlockAndUpdate, the sound's pitch on the

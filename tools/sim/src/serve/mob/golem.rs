@@ -140,6 +140,8 @@ impl Server {
         if self.amph_interact(pi, target, slot) || self.water_interact(pi, target, slot) { return; }
         // Piglin.mobInteract (mob/piglin.rs)
         if self.neth_interact(pi, target, slot) { return; }
+        // Allay.mobInteract (mob/boss/allay.rs)
+        if self.boss_interact(pi, target, slot) { return; }
         let p = &self.players[pi];
         // Villager.mobInteract
         if mb_kind == Kind::Villager { let held = p.inv[slot].as_ref().map(|i| i.id.clone()).unwrap_or_default(); self.villager_interact(pi, target, hand, &held); return; }

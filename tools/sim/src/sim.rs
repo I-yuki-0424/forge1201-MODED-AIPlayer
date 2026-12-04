@@ -173,7 +173,7 @@ impl Sim {
         let old = if self.journal.is_some() || rules || self.rt.on || self.rt.poi.built { self.blk(x, y, z).unwrap_or(self.d.air) } else { 0 };
         if let Some(j) = self.journal.as_mut() { j.push(((x, y, z), old)); }
         self.edits.insert((x, y, z), b); self.reach = None;
-        if self.d.block(b).name == "sculk_sensor" { self.sculk.insert((x, y, z)); } else if !self.sculk.is_empty() { self.sculk.remove(&(x, y, z)); }
+        if matches!(self.d.block(b).name.as_str(), "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker") { self.sculk.insert((x, y, z)); } else if !self.sculk.is_empty() { self.sculk.remove(&(x, y, z)); }
         self.cols.get_mut().remove(&(x, z));
         if self.rt.on { crate::ticking::changed(self, [x, y, z], old, b); }
         // the level's rules (redstone.rs: Level.setBlock with its neighbour and shape updates, which also schedule the fluid ticks)

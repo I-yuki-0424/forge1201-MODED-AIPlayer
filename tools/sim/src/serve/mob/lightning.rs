@@ -156,6 +156,8 @@ impl Server {
             // powerLightningRod
             if self.name_at(sp) == "lightning_rod" { crate::redstone::lightning_strike(&mut self.s, sp); }
             self.clear_copper(sp);
+            // GameEvent.LIGHTNING_STRIKE (mob/boss/vibration.rs)
+            self.game_event(super::boss::vibration::Ge::LightningStrike, b.pos, None, None);
         }
         b.life -= 1;
         if b.life < 0 {

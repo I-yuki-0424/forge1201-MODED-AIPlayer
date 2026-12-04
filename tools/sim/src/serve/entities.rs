@@ -204,6 +204,8 @@ impl Server {
                 Effect::SnowGolem(c) => { self.spawn_snow_golem(c); }
                 // WitherSkullBlock.checkSpawn (mob/boss/wither.rs)
                 Effect::Wither(c) => { self.wither_check_spawn(c); }
+                Effect::Shriek(c) => { self.shrieker_respond(c); }
+                Effect::Note(c) => { self.game_event(super::mob::boss::vibration::Ge::NoteBlockPlay, super::mob::boss::vibration::center(c), None, None); }
             }
         }
     }

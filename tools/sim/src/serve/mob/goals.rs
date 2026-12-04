@@ -1107,6 +1107,8 @@ impl Server {
         if let Some(r) = self.neth_hurt_target(m, t) { return r; }
         // Ravager.doHurtTarget: attackTick, event 4 (mob/illager/)
         if m.kind == Kind::Ravager { self.ill_hurt_target(m); }
+        // Warden.doHurtTarget: event 4, the impact sound's pitch (mob/boss/warden.rs)
+        if m.kind == Kind::Warden { self.warden_hurt_target_pre(m); }
         let weapon = m.equip[0].as_ref().map(|i| weapon_damage(&i.id)).unwrap_or(0.0);
         // EnchantmentHelper.modifyDamage of the weapon against the target (mob/enchant.rs)
         let f = (m.a.damage.value() + weapon) as f32 + super::enchant::damage_bonus(m.equip[0].as_ref(), Some(t.kind.map_or("player", |k| k.name())), false);

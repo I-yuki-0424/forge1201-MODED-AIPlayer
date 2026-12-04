@@ -306,6 +306,8 @@ impl Kind {
             Kind::Wither | Kind::Breeze => true,
             // unit U10 (mob/pet/: bee.rs, fly.rs)
             Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda | Kind::Sniffer => true,
+            // unit U12 (mob/boss/: warden.rs, allay.rs)
+            Kind::Warden | Kind::Allay => true,
             _ => false,
         }
     }
@@ -942,6 +944,8 @@ impl Server {
         if nether::mine(m.kind) { self.neth_finalize_pre(m, reason, group); }
         if amphib::mine(m.kind) && self.amph_finalize_pre(m, reason, group) { return; }
         if m.kind == Kind::Shulker { shulker::finalize(m); }
+        // Warden.finalizeSpawn before Mob's (mob/boss/warden.rs)
+        if boss::mine(m.kind) { self.boss_finalize_pre(m, reason); }
         let (_, special) = self.local_difficulty();
         // Sheep and AgeableMob roll before Mob.finalizeSpawn (they call super last)
         match m.kind {
@@ -1215,6 +1219,7 @@ impl Server {
         // Vex.tick's limited life (mob/illager/)
         if m.kind == Kind::Vex { self.ill_tick_end(m); }
         if pet::mine(m.kind) && !m.removed { self.pet_tick_post(m); }
+        if boss::mine(m.kind) && !m.removed { self.boss_tick_post(m); }
         if m.kind == Kind::Shulker { self.shulker_tick_post(m); }
         self.refile(m);
     }
@@ -1503,6 +1508,8 @@ impl Server {
         // the vex: noPhysics, no gravity (mob/illager/spell.rs)
         if m.kind == Kind::Vex { self.vex_travel(m, input); return; }
         if self.amph_travel(m, input) { return; }
+        // Allay.travel (mob/boss/allay.rs)
+        if self.boss_travel(m, input) { return; }
         // Shulker: getDeltaMovement is always zero (shulker.rs)
         if m.kind == Kind::Shulker { m.vel = [0.0; 3]; return; }
         // Entity.isNoGravity: the flying parrot (pet/parrot.rs)
@@ -1724,6 +1731,8 @@ impl Server {
         match self.d.block(st).name.as_str() {
             "magma_block" => if !m.kind.fire_immune() { self.mob_hurt(m, 1.0, Src::env("hot_floor")); },
             "slime_block" => { let d = m.vel[1].abs(); if d < 0.1 { let e = 0.4 + d * 0.2; m.vel = [m.vel[0] * e, m.vel[1], m.vel[2] * e]; } }
+            // SculkSensorBlock.stepOn (mob/boss/vibration.rs)
+            "sculk_sensor" | "calibrated_sculk_sensor" => self.vibration_step_on(m, _bp),
             _ => {}
         }
     }
@@ -1758,6 +1767,8 @@ impl Server {
         for l in list {
             // IronGolem.doPush: an Enemy that is not a creeper becomes the target 1 in 20
             if m.kind == Kind::IronGolem && l.kind.map_or(false, |k| k.monster() && k != Kind::Creeper) && m.rng.next_int_b(20) == 0 { m.target = Some(l.id); }
+            // Warden.doPush (mob/boss/warden.rs)
+            if m.kind == Kind::Warden { self.warden_do_push(m, &l); }
             // Entity.push: not between passengers of the same vehicle
             if self.root_vehicle(l.id) == root { continue; }
             // entity2.push(mob): both move apart by 0.05 x (1 / sqrt(absMax)) along the larger axis distance
@@ -1891,7 +1902,8 @@ impl Server {
         if m.kind == Kind::Witch { f = witch::magic_absorb(m, src, f); }
         let ma = m.a.max_absorption.value() as f32;
         f = m.fx.absorb(f, ma);
-        if f != 0.0 { let h = m.hp - f; m.set_hp(h); }
+        // the damage taken posts ENTITY_DAMAGE (mob/boss/vibration.rs)
+        if f != 0.0 { let h = m.hp - f; m.set_hp(h); let l = m.liv(); self.game_event(boss::vibration::Ge::EntityDamage, m.pos, Some(&l), None); }
         // Armadillo.actuallyHurt after LivingEntity's (pet/armadillo.rs)
         if m.kind == Kind::Armadillo { self.armadillo_actually_hurt(m, src); }
     }
@@ -1904,6 +1916,8 @@ impl Server {
         if m.ill.is_some() { self.ill_die(m, &src); }
         m.dead = true;
         if pet::mine(m.kind) { self.pet_die(m); }
+        // GameEvent.ENTITY_DIE before the loot (mob/boss/vibration.rs)
+        { let l = m.liv(); self.game_event(boss::vibration::Ge::EntityDie, m.pos, Some(&l), None); }
         // dropAllDeathLoot: the table, then Mob.dropCustomDeathLoot (the equipment), when loot is on (Monster: always; Animal: not a baby)
         if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); self.cave_death_loot(m); self.neth_death_loot(m); self.boss_death_loot(m); }
         // LivingEntity.dropEquipment: Pig's saddle, AbstractHorse's inventory and chest (mob/breed.rs)

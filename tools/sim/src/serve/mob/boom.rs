@@ -102,6 +102,8 @@ impl Server {
     /// Level.explode with an ExplosionDamageCalculator (the wither skull's resistance, the wind charges' SimpleExplosionDamageCalculator:
     /// mob/boss/mod.rs `Calc`).
     pub fn explode_with(&mut self, source: Option<i32>, c: [f64; 3], radius: f32, inter: Interaction, owner: Option<i32>, calc: &super::boss::Calc) -> Vec<[i32; 3]> {
+        // Explosion.explode: GameEvent.EXPLODE from the source (mob/boss/vibration.rs)
+        self.game_event_by(super::boss::vibration::Ge::Explode, c, source);
         // explode(): the rays
         let mut set: std::collections::HashSet<[i32; 3]> = Default::default();
         let mut order: Vec<[i32; 3]> = vec![];

@@ -2,14 +2,20 @@
 //! breeze (breeze.rs) and the wind charges (wind.rs). This file holds the family's state, the goal dispatch, the hurting projectiles they
 //! shoot (WitherSkull, BreezeWindCharge and WindCharge as AbstractHurtingProjectile) and the ExplosionDamageCalculator their explosions use
 //! (boom.rs `explode_with`), the GameEvent / vibration core with the sculk sensor (vibration.rs) and the warden's AngerManagement
-//! (anger.rs). The warden itself and the ender dragon are open (unit-U11.md).
+//! (anger.rs); unit U12 added the calibrated sensor and the shrieker (shrieker.rs), the warden (warden.rs) and the allay (allay.rs: a
+//! Fam::Pet kind on this family's hooks, the other vibration listener). The ender dragon is open (unit-U11.md, unit-U12.md).
+pub mod allay;
 pub mod anger;
 pub mod breeze;
+pub mod shrieker;
 pub mod vibration;
+pub mod warden;
 pub mod wind;
 pub mod wither;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod u12_tests;
 
 use super::goals::Tgt;
 use super::{meets, Kind, Mob, Server, Src};
@@ -33,6 +39,10 @@ pub struct Boss {
     pub pose: u8,
     /// LivingEntity.discardFriction (the breeze's long jump), Breeze.soundTick.
     pub discard_friction: bool, pub sound_tick: i32,
+    /// The warden's AngerManagement, CLIENT_ANGER_LEVEL and the guard of its hurt around LivingEntity.hurt (warden.rs).
+    pub anger: anger::Anger, pub client_anger: i32, pub in_hurt: bool,
+    /// The allay's DATA_DANCING, DATA_CAN_DUPLICATE, duplicationCooldown, jukeboxPos and its one-slot inventory (allay.rs).
+    pub dancing: bool, pub can_dup: bool, pub dup_cooldown: i64, pub jukebox: Option<[i32; 3]>, pub bag: Option<crate::serve::items::Item>,
 }
 /// The level's state of the family: the hurting projectiles in flight, the last bar progress sent per (boss, player).
 #[derive(Clone, Debug, Default)]
@@ -116,23 +126,25 @@ impl GB {
     pub fn every_tick(&self) -> bool { matches!(self, GB::Ranged { .. }) }
 }
 /// The kinds of this file's family that are implemented.
-pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wither | Kind::Breeze) }
+pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wither | Kind::Breeze | Kind::Warden | Kind::Allay) }
 pub fn sv(m: &Mob) -> &Boss { static D: std::sync::OnceLock<Boss> = std::sync::OnceLock::new(); m.boss.as_deref().unwrap_or_else(|| D.get_or_init(Boss::default)) }
 pub fn st(m: &mut Mob) -> &mut Boss { m.boss.get_or_insert_with(Box::default) }
 /// Entity.isNoGravity (FlyingMoveControl of the wither).
 pub fn no_gravity(m: &Mob) -> bool { m.boss.as_ref().map_or(false, |b| b.no_gravity) }
 /// checkDespawn: the wither never despawns but on peaceful (noActionTime 0).
-pub fn never_despawn(m: &Mob) -> bool { m.kind == Kind::Wither }
+pub fn never_despawn(m: &Mob) -> bool { matches!(m.kind, Kind::Wither | Kind::Warden | Kind::Allay) }
 /// xpReward: the wither 50, the breeze 10.
-pub fn xp_reward(k: Kind) -> Option<i32> { match k { Kind::Wither => Some(50), Kind::Breeze => Some(10), _ => None } }
+pub fn xp_reward(k: Kind) -> Option<i32> { match k { Kind::Wither => Some(50), Kind::Breeze => Some(10), Kind::Warden => Some(5), _ => None } }
 /// The effects the kind refuses (WitherBoss.addEffect: all).
 pub fn refuses_effects(k: Kind) -> bool { k == Kind::Wither }
 /// The family's move control instead of MoveControl.tick (FlyingMoveControl of the wither). True when it ran.
-pub fn move_control(m: &mut Mob) -> bool { if m.kind == Kind::Wither { wither::fly_move_control(m); true } else { false } }
+pub fn move_control(m: &mut Mob) -> bool {
+    match m.kind { Kind::Wither => { wither::fly_move_control(m); true } Kind::Allay => { super::pet::fly::fly_move_control(m, 20.0, true); true } _ => false }
+}
 
 pub fn register(srv: &mut Server, m: &mut Mob) {
     m.boss = Some(Box::default());
-    match m.kind { Kind::Wither => wither::register(srv, m), Kind::Breeze => breeze::init(srv, m), _ => {} }
+    match m.kind { Kind::Wither => wither::register(srv, m), Kind::Breeze => breeze::init(srv, m), Kind::Warden => warden::init(srv, m), Kind::Allay => allay::init(srv, m), _ => {} }
 }
 /// Mob.canAttackType: the breeze attacks players and iron golems only.
 pub fn can_attack_type(m: &Mob, t: &super::Liv) -> bool { m.kind != Kind::Breeze || t.player.is_some() || t.kind == Some(Kind::IronGolem) }
@@ -148,7 +160,7 @@ impl Server {
     /// The family's aiStep before LivingEntity's (WitherBoss.aiStep's motion; Breeze's none).
     pub fn boss_ai_step_pre(&mut self, m: &mut Mob) { if m.kind == Kind::Wither { self.wither_ai_step_pre(m); } }
     /// The family's aiStep after LivingEntity's (the wither's heads and particle draws).
-    pub fn boss_ai_step_post(&mut self, m: &mut Mob) { if m.kind == Kind::Wither { self.wither_ai_step_post(m); } }
+    pub fn boss_ai_step_post(&mut self, m: &mut Mob) { if m.kind == Kind::Wither { self.wither_ai_step_post(m); } if m.kind == Kind::Allay { self.allay_ai_step_post(m); } }
     /// customServerAiStep of the family.
     pub fn boss_custom_step(&mut self, m: &mut Mob) { if m.kind == Kind::Wither { self.wither_custom_step(m); } }
     /// The family's navigation instead of PathNavigation.tick (the wither's straight-line FlyingPathNavigation). True when it ran.
@@ -158,20 +170,44 @@ impl Server {
         match m.kind {
             Kind::Wither => self.wither_hurt(m, f, src),
             Kind::Breeze => if src.attacker.and_then(|a| self.ents.get(a)).map_or(false, |o| o.kind == Kind::Breeze) { Some(false) } else { None },
+            Kind::Warden => self.warden_hurt(m, f, src),
+            Kind::Allay => self.allay_hurt(m, &src),
             _ => None,
         }
     }
     /// The family's tick before LivingEntity.tick (Breeze.tick's sound clock).
-    pub fn boss_tick_pre(&mut self, m: &mut Mob) { if m.kind == Kind::Breeze { breeze::tick_pre(m); } }
+    pub fn boss_tick_pre(&mut self, m: &mut Mob) { if m.kind == Kind::Breeze { breeze::tick_pre(m); } if m.kind == Kind::Warden { self.warden_tick_pre(m); } }
+    /// The family's tick after Entity.tick (Allay.tick: the vibration ticker, no dancing while panicking).
+    pub fn boss_tick_post(&mut self, m: &mut Mob) {
+        if m.kind == Kind::Allay { self.tick_entity_vibration(m); if m.brain.as_ref().map_or(false, |b| b.has(super::brain::Mem::IsPanicking)) { allay::set_dancing(m, false); } }
+    }
+    /// Mob.finalizeSpawn's family part (Warden.finalizeSpawn).
+    pub fn boss_finalize_pre(&mut self, m: &mut Mob, reason: &str) { if m.kind == Kind::Warden { self.warden_finalize(m, reason); } }
+    /// The family's travel instead of LivingEntity.travel (Allay.travel). True when it ran.
+    pub fn boss_travel(&mut self, m: &mut Mob, input: [f64; 3]) -> bool { if m.kind == Kind::Allay { self.allay_travel(m, input); true } else { false } }
+    /// The family's mobInteract (Allay.mobInteract). True when it handled the interaction.
+    pub fn boss_interact(&mut self, pi: usize, target: i32, slot: usize) -> bool {
+        if self.ents.get(target).map_or(true, |m| m.kind != Kind::Allay || !m.alive()) { return false; }
+        let Some(&i) = self.ents.ix.get(&target) else { return false };
+        let Some(mut m) = self.ents.mobs[i].take() else { return false };
+        let r = self.allay_interact(pi, &mut m, slot);
+        self.ents.mobs[i] = Some(m);
+        self.sync(pi);
+        r
+    }
     /// dropCustomDeathLoot of the family (the wither's nether star).
-    pub fn boss_death_loot(&mut self, m: &mut Mob) { if m.kind == Kind::Wither { self.spawn_at(m, "nether_star", 1, 0.0); } }
+    pub fn boss_death_loot(&mut self, m: &mut Mob) { if m.kind == Kind::Wither { self.spawn_at(m, "nether_star", 1, 0.0); } if m.kind == Kind::Allay { self.allay_drop(m); } }
     /// The family's entity data.
     pub fn boss_meta(&self, m: &Mob, all: bool) -> Vec<J> {
-        match m.kind { Kind::Wither => wither::meta(m, all), Kind::Breeze => breeze::meta(m, all), _ => vec![] }
+        match m.kind { Kind::Wither => wither::meta(m, all), Kind::Breeze => breeze::meta(m, all), Kind::Warden => warden::meta(m, all), Kind::Allay => allay::meta(m, all), _ => vec![] }
     }
     /// readAdditionalSaveData of the family.
     pub fn boss_read(&mut self, m: &mut Mob, t: &crate::nbt::N) {
         if m.kind == Kind::Wither { let i = t.get("Invul").map_or(0, |v| v.int() as i32); wither::set_inv(m, i); }
+        if m.kind == Kind::Allay {
+            st(m).dup_cooldown = t.get("DuplicationCooldown").map_or(0, |v| v.int() as i32 as i64);
+            st(m).can_dup = t.get("CanDuplicate").map_or(false, |v| v.int() != 0);
+        }
     }
 
     // ---- the hurting projectiles ----
