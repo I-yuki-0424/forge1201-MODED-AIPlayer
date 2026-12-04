@@ -54,7 +54,7 @@ pub struct Store { pub hurt_by: HashMap<i32, (i32, i32)>, pub hurt: HashMap<i32,
 
 /// What a family avoid / target goal looks at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum PW { Llama, Player, Wolf, Monster, Prey, Rabbit, Chicken, Skeleton, AngryPlayer, FoxPrey, FoxFish, Creeper, Turtle, Fox, Ocelot, Cat }
+pub enum PW { Llama, Player, Wolf, Monster, Prey, Rabbit, Chicken, Skeleton, AngryPlayer, FoxPrey, FoxFish, Creeper, Turtle, Fox, Ocelot, Cat, WildWolf }
 
 /// The family's goals (goals.rs `G::Pet`).
 #[derive(Clone, Debug)]
@@ -483,6 +483,8 @@ pub(crate) fn tg(see: bool) -> Tgt { Tgt { must_see: see, unseen_memory: 60, ..T
 pub(crate) fn panic(speed: f64, env: bool) -> GP { GP::Panic { env, rabbit: false, g: Box::new(G::Panic { speed, pos: [0.0; 3] }) } }
 pub(crate) fn follow(speed: f64, start: f32, stop: f32) -> GP { GP::Follow { speed, start, stop, recalc: 0, old_water: None, owner: None } }
 pub(crate) fn target(want: PW, see: bool, interval: i32, non_tame: bool) -> GP { GP::Target { t: tg(see), want, interval: reduced(interval), non_tame, target: None } }
+/// Llama.LlamaAttackWolfGoal: NearestAttackableTargetGoal<Wolf>(16, mustSee false, mustReach true: not modelled) for wild wolves.
+pub fn llama_attack_wolf() -> GP { target(PW::WildWolf, false, 16, false) }
 pub(crate) fn avoid(who: PW, dist: f32, walk: f64, sprint: f64) -> GP { GP::Avoid { who, dist, walk, sprint, to_avoid: None, path: None } }
 
 /// DamageTypeTags.PANIC_ENVIRONMENTAL_CAUSES.
@@ -510,6 +512,7 @@ fn wanted(srv: &Server, m: &Mob, w: PW, l: &Liv) -> bool {
         PW::Fox => k == Some(Kind::Fox),
         PW::Ocelot => k == Some(Kind::Ocelot),
         PW::Cat => k == Some(Kind::Cat),
+        PW::WildWolf => k == Some(Kind::Wolf) && !srv.ents.get(l.id).map_or(false, is_tame),
     }
 }
 /// EntityGetter.getNearestEntity over the box inflated by (follow, 4, follow) for the goal's class and selector (players by Level.getNearestPlayer).
@@ -604,7 +607,8 @@ pub fn can_use(srv: &mut Server, m: &mut Mob, g: &mut GP) -> bool {
         GP::Target { t, want, interval, non_tame, target } => {
             if *non_tame && is_tame(m) { return false; }
             if *interval > 0 && m.rng.next_int_b(*interval) != 0 { return false; }
-            let f = m.a.follow.value();
+            // LlamaAttackWolfGoal.getFollowDistance: a quarter
+            let f = m.a.follow.value() * if *want == PW::WildWolf { 0.25 } else { 1.0 };
             let c = if t.must_see { Cond::combat(f) } else { Cond { los: false, ..Cond::combat(f) } };
             *target = nearest(srv, m, *want, &c);
             target.is_some()

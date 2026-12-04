@@ -55,16 +55,17 @@ makes 51 implemented kinds in all (43 before, `mob/tests.rs kinds_registry_cover
   cannot absorb; Unbreaking is not drawn for it.
 - Fox: StalkPreyGoal, FoxPounceGoal, SeekShelterGoal, FaceplantGoal, FoxSearchForItemsGoal, PerchAndSearchGoal, the village stroll,
   DefendTrustedTargetGoal and the polar bear avoid goal are open; eating does not apply the food's effects.
-- PolarBearAttackPlayersGoal's mustReach check; the llama's LlamaAttackWolfGoal still only draws (horse/mod.rs: // UNIT pets).
+- The mustReach path checks of PolarBearAttackPlayersGoal and LlamaAttackWolfGoal (llamas now target wild wolves within 10; their
+  canContinueToUse uses the full follow range).
 - Mooshroom lightning conversion (// UNIT lightning) and the suspicious stew's effects component.
 - Not implemented (declared only, `Kind::implemented` false): goat (brain: ramming, long jumps, screaming, horns, milking), bee (hives,
   pollination, flying, stinging), armadillo, panda, sniffer, allay. Snow golem and wandering trader belong to the illager unit.
 
 ## Tests
 
-`cargo test u7fam` (18 tests in `pet/tests.rs`): kinds and tags; wolf variants by biome; taming with bones (the wolf's own nextInt(3) draw
+`cargo test u7fam` (19 tests in `pet/tests.rs`): kinds and tags; wolf variants by biome; taming with bones (the wolf's own nextInt(3) draw
 checked per try), sitting, collar, feeding; wolf armour absorbing damage and shears; FollowOwnerGoal's teleport; OwnerHurtTargetGoal;
 tame wolves breeding tame cubs; cat variants, taming and despawn rule; ocelot trust and its goal reassessment; parrot seeds (the draws
 after the two pitch draws), the cookie, the shoulder and its return; rabbit variants, the killer bunny and hopping; fox types, target
-goals, flags and trust; mooshroom bowl / bucket / shears / flower; the polar bear cub alert; creepers fleeing cats; the entity data.
+goals, flags and trust; mooshroom bowl / bucket / shears / flower; the polar bear cub alert; creepers fleeing cats; llamas targeting wild wolves; the entity data.
 `scripts/pc/gate.sh u7fam 12` passes (no warnings, all tools/sim tests, rust/aipbot builds).

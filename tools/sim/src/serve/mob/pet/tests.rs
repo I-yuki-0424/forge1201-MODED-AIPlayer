@@ -373,3 +373,22 @@ fn u7fam_creepers_flee_cats() {
     for _ in 0..20 { tick(&mut s); if get(&s, cr).goals.list.iter().any(|w| w.running && matches!(w.g, G::Pet(GP::Avoid { who: PW::Cat, .. }))) { ran = true; break; } }
     assert!(ran);
 }
+
+/// Llama.LlamaAttackWolfGoal: a llama targets a wild wolf within a quarter of its follow range (40 / 4), never a tame one.
+#[test]
+fn u7fam_llamas_target_wild_wolves() {
+    let mut s = world();
+    put_player(&mut s, 0, 30.5, 64.0, 30.5);
+    let l = spawn::summon(&mut s, Kind::Llama, [0.5, 64.0, 0.5]);
+    let w = spawn::summon(&mut s, Kind::Wolf, [4.5, 64.0, 0.5]);
+    let mut hit = false;
+    for _ in 0..80 { tick(&mut s); if get(&s, l).target == Some(w) { hit = true; break; } }
+    assert!(hit);
+    let mut m = get(&s, l); m.target = None; set(&mut s, m);
+    let mut wm = get(&s, w); super::tame(&mut wm, 999); set(&mut s, wm);
+    let mut m = get(&s, l);
+    for wg in m.targets.list.iter_mut() { if let G::Pet(GP::Target { want: PW::WildWolf, interval, .. }) = &mut wg.g { *interval = 0; } }
+    let mut g = super::llama_attack_wolf();
+    if let GP::Target { interval, .. } = &mut g { *interval = 0; }
+    assert!(!super::can_use(&mut s, &mut m, &mut g));
+}

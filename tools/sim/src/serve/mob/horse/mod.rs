@@ -137,7 +137,8 @@ pub enum HG {
     Ranged { speed: f64, min: i32, max: i32, radius: f32, target: Option<i32>, see: i32, attack: i32 },
     /// Llama.LlamaHurtByTargetGoal: HurtByTargetGoal that stops after a spit.
     LlamaHurtBy(Box<G>),
-    /// Llama.LlamaAttackWolfGoal: NearestAttackableTargetGoal<Wolf> (interval 16): no wolves yet (// UNIT pets), only its draw.
+    /// Llama.LlamaAttackWolfGoal: NearestAttackableTargetGoal<Wolf> (interval 16); the llama registers the pet family's goal now (pet/mod.rs
+    /// llama_attack_wolf), this one is kept for its draw only.
     AttackWolf,
     /// TraderLlama.TraderLlamaDefendWanderingTraderGoal: needs a lead to a wandering trader (// UNIT leads).
     DefendTrader,
@@ -231,7 +232,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
             g.add(3, G::Horse(HG::Ranged { speed: 1.25, min: 40, max: 40, radius: 20.0, target: None, see: 0, attack: -1 })); g.add(3, G::Panic { speed: 1.2, pos: [0.0; 3] });
             g.add(4, breed()); g.add(5, tempt(1.25, &["hay_block"])); g.add(6, parent(1.0)); g.add(7, stroll(0.7)); g.add(8, look()); g.add(9, rl());
             let hurt = G::HurtBy { t: goals::Tgt { must_see: true, unseen_memory: 60, ..goals::Tgt::default() }, ts: 0, alert: false };
-            m.targets.add(1, G::Horse(HG::LlamaHurtBy(Box::new(hurt)))); m.targets.add(2, G::Horse(HG::AttackWolf));
+            m.targets.add(1, G::Horse(HG::LlamaHurtBy(Box::new(hurt)))); m.targets.add(2, G::Pet(super::pet::llama_attack_wolf()));
             if m.kind == Kind::TraderLlama { m.goals.add(1, G::Panic { speed: 2.0, pos: [0.0; 3] }); m.targets.add(1, G::Horse(HG::DefendTrader)); if let Some(h) = m.hb.as_mut() { h.despawn_delay = 47999; } }
         }
         k => {
