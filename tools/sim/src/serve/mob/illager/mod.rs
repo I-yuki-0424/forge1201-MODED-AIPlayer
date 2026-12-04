@@ -14,6 +14,7 @@
 //! Files: mod.rs (state, registration, spawn, hooks), goals.rs (the goals), raid.rs (Raids, Raid, omens, the hero), spell.rs (fangs, vexes,
 //! spells, snowballs, the ravager).
 pub mod goals;
+pub mod patrol;
 pub mod raid;
 pub mod spell;
 #[cfg(test)]
@@ -32,6 +33,8 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Default)]
 pub struct Store {
     pub raids: BTreeMap<i32, raid::Raid>, pub next_id: i32, pub tick: i64, pub ticked: i64,
+    /// PatrolSpawner.nextTick.
+    pub patrol_next: i32,
     pub omen_pos: HashMap<i32, [i32; 3]>,
     pub fangs: Vec<spell::Fangs>, pub snowballs: Vec<spell::Snowball>,
     pub statuses: Vec<(i32, i8)>, pub takes: Vec<(u32, i32, i32)>, pub break_progress: Vec<(i32, [i32; 3], i32)>,

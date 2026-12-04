@@ -231,7 +231,7 @@ impl Server {
                     crate::level::Step::SpawnState => { self.raids_tick_once(); if self.ents.on { self.spawn_state(); } }
                     crate::level::Step::Spawn(cx, cz) => if self.ents.on { self.spawn_for_chunk(cx, cz); },
                     // the entity phase's mobs, arrows and primed TNT (mob/mod.rs tick_mobs)
-                    crate::level::Step::Mobs => { self.raids_tick_once(); self.tick_mobs() }
+                    crate::level::Step::Mobs => { self.raids_tick_once(); if self.ents.on { self.patrol_tick(); } self.tick_mobs() }
                 }
                 self.lit_tnt();
                 self.effects();

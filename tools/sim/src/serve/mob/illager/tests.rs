@@ -207,3 +207,41 @@ fn a_raid_starts_and_spawns_its_first_wave_u4fam() {
     let m = s.ents.get(ids[0]).unwrap();
     assert!(crate::poi::dist_sqr(m.cell(), [3, 64, 3]) > 50.0 * 50.0);
 }
+/// PatrolSpawner: from day 5 in daylight a patrol appears 24 to 47 blocks from the player on each axis: a leader with the ominous banner
+/// and a patrol target, the others patrolling with it.
+#[test]
+fn a_patrol_spawns_away_from_villages_u4fam() {
+    let mut s = flat(8);
+    s.day = 5 * 24000 + 1000;
+    let mut n = 0;
+    for _ in 0..200 { s.ents.ill.patrol_next = 1; n = s.patrol_tick(); if n > 0 { break; } }
+    assert!(n > 0);
+    let ps: Vec<&Mob> = s.ents.live().filter(|m| m.kind == Kind::Pillager).collect();
+    assert!(!ps.is_empty() && ps.len() as i32 <= n);
+    assert!(ps.iter().all(|m| m.ill.as_ref().unwrap().patrolling));
+    let lead = ps[0];
+    assert!(is_captain(lead) && lead.ill.as_ref().unwrap().patrol_target.is_some());
+    let (dx, dz) = (lead.pos[0].abs(), lead.pos[2].abs());
+    assert!((24.0..=48.0).contains(&dx) && (24.0..=48.0).contains(&dz), "{:?}", lead.pos);
+    // never before day 5
+    let mut t = flat(8);
+    for _ in 0..50 { t.ents.ill.patrol_next = 1; assert_eq!(t.patrol_tick(), 0); }
+}
+/// Raider.aiStep: a raider in a village with a raid joins it on a game time multiple of 20; Raider.die by a player makes the player a hero
+/// of the village and takes the raider out of the raid.
+#[test]
+fn a_raider_joins_the_raid_and_its_killer_becomes_a_hero_u4fam() {
+    let mut s = flat(3);
+    cmd(&mut s, "gamemode creative A");
+    village_bed(&mut s, [3, 64, 3]);
+    let rid = s.create_or_extend_raid(0, [0, 64, 0]).unwrap();
+    let p = spawn::summon(&mut s, Kind::Pillager, [4.5, 64.0, 6.5]);
+    tick(&mut s, 21);
+    assert_eq!(s.ents.get(p).unwrap().ill.as_ref().unwrap().raid, Some(rid));
+    assert!(s.ents.ill.raids[&rid].groups.values().any(|v| v.contains(&p)));
+    let eid = s.players[0].eid;
+    let src = Src { ty: "player_attack", attacker: Some(eid), direct: Some(eid), pos: None, direct_vel: None };
+    s.hurt_mob_id(p, 100.0, src);
+    let r = &s.ents.ill.raids[&rid];
+    assert!(r.heroes.contains(&eid) && r.alive() == 0);
+}

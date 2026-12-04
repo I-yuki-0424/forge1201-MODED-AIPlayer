@@ -973,11 +973,13 @@ impl Server {
         self.send_offers(pi, win, m);
     }
     /// Villager.updateSpecialPrices: every offer's special price lowered by floor(reputation x priceMultiplier) (getPlayerReputation over all
-    /// gossip types). The hero of the village effect is not modelled (no effects on players).
+    /// gossip types); HERO_OF_THE_VILLAGE takes max(1, floor((0.3 + 0.0625 x amplifier) x the base cost's count)) off each (unit U4).
     fn update_special_prices(&mut self, pi: usize, m: &mut Mob) {
         let u = super::uuid_of(self, self.players[pi].eid);
         let rep = m.vil.as_ref().map_or(0, |v| v.gossips.reputation(u, &|_| true));
         if rep != 0 { if let Some(o) = get_offers(m) { for x in o.iter_mut() { x.special += -((rep as f32 * x.pm).floor() as i32); } } }
+        let hero = self.players[pi].fx.get(crate::serve::effect::Eff::HeroOfTheVillage).map(|i| i.amp);
+        if let Some(j) = hero { if let Some(o) = get_offers(m) { for x in o.iter_mut() { let d = 0.3 + 0.0625 * j as f64; let k = (d * x.a.n as f64).floor() as i32; x.special += -k.max(1); } } }
     }
     /// ServerPlayer.sendMerchantOffers (ClientboundMerchantOffersPacket): the window, the offers, the villager's level and xp, showProgress and
     /// canRestock (both true for a villager); nothing when there are no offers.

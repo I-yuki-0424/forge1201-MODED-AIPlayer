@@ -119,7 +119,8 @@ fn natural_spawning_at_night() {
     assert!(!mobs.is_empty(), "nothing spawned");
     assert!(mobs.iter().all(|m| m.0.monster()), "{:?}", mobs);
     for (_, p) in &mobs { assert!(p[1] >= 64.0); }
-    assert!(mobs.len() <= 70);
+    // the cap is checked once per chunk: its pack (up to 4) may go past it (spawnCategoryForPosition counts up to maxSpawnClusterSize)
+    assert!(mobs.len() <= 73, "{}", mobs.len());
     // the spawn state: one player, 17 x 17 chunks
     s.spawn_state();
     assert_eq!(s.ents.spawning.as_ref().unwrap().chunks, 289);
