@@ -32,7 +32,9 @@ pub struct Info { pub ev: Ge, pub distance: f32, pub pos: [f64; 3], pub source: 
 pub struct Data { pub candidate: Option<(Info, i64)>, pub current: Option<Info>, pub travel: i32 }
 /// The listeners' data by cell.
 #[derive(Clone, Debug, Default)]
-pub struct Store { pub sensors: HashMap<[i32; 3], Data> }
+pub struct Store { pub sensors: HashMap<[i32; 3], Data>,
+    /// The sculk sensors of the loaded tile per section (the tile never changes; `Sim.sculk` holds the ones set since).
+    pub tile_secs: HashMap<[i32; 3], Vec<[i32; 3]>> }
 
 /// BlockTags.OCCLUDES_VIBRATION_SIGNALS (#wool).
 fn occludes(n: &str) -> bool { n.ends_with("_wool") }
@@ -89,8 +91,8 @@ impl Server {
         let ec = cell(pos);
         let now = self.game_time();
         let r = 8;
-        for y in ec[1] - r..=ec[1] + r { for z in ec[2] - r..=ec[2] + r { for x in ec[0] - r..=ec[0] + r {
-            let c = [x, y, z];
+        for c in self.sensors_near(ec, r) {
+            let [x, y, z] = c;
             if self.s.name(x, y, z) != "sculk_sensor" || dist_sqr(c, ec) > (r * r) as f64 { continue; }
             if self.ents.boss.vib.sensors.get(&c).map_or(false, |d| d.current.is_some()) { continue; }
             // canReceiveVibration: not its own placing or breaking, INACTIVE
@@ -107,7 +109,28 @@ impl Server {
                 Some((o, t)) => *t == now && (info.distance < o.distance || !(info.distance > o.distance) && ev.frequency() > o.ev.frequency()),
             };
             if replace { data.candidate = Some((info, now)); }
+        }
+    }
+    /// The sculk sensor cells that may lie within `r` of `ec` (the tile's, by section and cached, and `Sim.sculk`), in cell order.
+    fn sensors_near(&mut self, ec: [i32; 3], r: i32) -> Vec<[i32; 3]> {
+        let mut out: Vec<[i32; 3]> = vec![];
+        let sec = |v: i32| v.div_euclid(16);
+        for sy in sec(ec[1] - r)..=sec(ec[1] + r) { for sz in sec(ec[2] - r)..=sec(ec[2] + r) { for sx in sec(ec[0] - r)..=sec(ec[0] + r) {
+            let k = [sx, sy, sz];
+            if !self.ents.boss.vib.tile_secs.contains_key(&k) {
+                let mut v = vec![];
+                for y in 0..16 { for z in 0..16 { for x in 0..16 {
+                    let c = [sx * 16 + x, sy * 16 + y, sz * 16 + z];
+                    if let Some(b) = self.s.tile.get(c[0], c[1], c[2]) { if self.d.block(b).name == "sculk_sensor" { v.push(c); } }
+                } } }
+                self.ents.boss.vib.tile_secs.insert(k, v);
+            }
+            if let Some(v) = self.ents.boss.vib.tile_secs.get(&k) { out.extend(v.iter().filter(|c| (c[0] - ec[0]).abs() <= r && (c[1] - ec[1]).abs() <= r && (c[2] - ec[2]).abs() <= r)); }
         } } }
+        out.extend(self.s.sculk.iter().map(|&(x, y, z)| [x, y, z]).filter(|c| (c[0] - ec[0]).abs() <= r && (c[1] - ec[1]).abs() <= r && (c[2] - ec[2]).abs() <= r));
+        out.sort_by_key(|c| (c[1], c[2], c[0]));
+        out.dedup();
+        out
     }
     /// VibrationSystem.Ticker.tick of every sculk sensor that has data (the block entities' ticks, in cell order).
     pub fn tick_vibrations(&mut self) {
