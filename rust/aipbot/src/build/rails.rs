@@ -450,52 +450,81 @@ pub fn plan(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Vec<Grou
         .iter()
         .map(|(p, n, s)| (*p, (n.clone(), s.clone())))
         .collect();
+    // rails that touch (RailState reads a neighbour one up or down too) are one group
+    let touch = |p: P| -> Vec<P> {
+        let mut v = Vec::new();
+        for q in n4(p) {
+            for dy in -1..=1 {
+                v.push([q[0], q[1] + dy, q[2]]);
+            }
+        }
+        v.push([p[0], p[1] + 1, p[2]]);
+        v.push([p[0], p[1] - 1, p[2]]);
+        v
+    };
     let mut seen: HashSet<P> = HashSet::new();
     let mut keys: Vec<P> = all.keys().copied().collect();
     keys.sort();
-    let mut out = Vec::new();
+    let mut groups: Vec<Vec<P>> = Vec::new();
     for k in keys {
-        if seen.contains(&k) {
+        if !seen.insert(k) {
             continue;
         }
         let mut comp = vec![k];
-        seen.insert(k);
         let mut i = 0;
         while i < comp.len() {
             let p = comp[i];
             i += 1;
-            // two cells apart count too: a temporary rail between them touches both
-            for dx in -2i32..=2 {
-                for dz in -2i32..=2 {
-                    if dx.abs() + dz.abs() > 2 {
-                        continue;
-                    }
-                    for dy in -1..=1 {
-                        let r = [p[0] + dx, p[1] + dy, p[2] + dz];
-                        if all.contains_key(&r) && seen.insert(r) {
-                            comp.push(r);
-                        }
-                    }
+            for r in touch(p) {
+                if all.contains_key(&r) && seen.insert(r) {
+                    comp.push(r);
                 }
             }
         }
+        comp.sort();
+        groups.push(comp);
+    }
+    // each group on its own, its temporary rails touching no rail of another group (so groups are built side by side); a group with no
+    // plan that way takes in the groups within two cells and tries again
+    let mut out = Vec::new();
+    while let Some(comp) = groups.pop() {
+        let mine: HashSet<P> = comp.iter().copied().collect();
+        let others: HashSet<P> = groups
+            .iter()
+            .flatten()
+            .copied()
+            .chain(out.iter().flat_map(|g: &Group| g.steps.iter().map(|s| s.c)))
+            .filter(|p| !mine.contains(p))
+            .collect();
+        let alone = |p: P| {
+            free(p)
+                && !others.contains(&p)
+                && touch(p).iter().all(|q| !others.contains(q) || mine.contains(q))
+        };
         let tg: HashMap<P, (String, String)> = comp.iter().map(|p| (*p, all[p].clone())).collect();
-        let mut placed = Vec::new();
-        let mut steps = Vec::new();
-        let mut budget = 200_000usize;
-        if search(
-            &HashMap::new(),
-            &tg,
-            &mut placed,
-            &mut steps,
-            free,
-            &mut budget,
-        ) {
-            if steps.iter().all(|s| s.temps.is_empty()) && tg.len() == 1 {
-                continue;
+        let (mut placed, mut steps) = (Vec::new(), Vec::new());
+        let mut budget = 100_000usize;
+        if search(&HashMap::new(), &tg, &mut placed, &mut steps, &alone, &mut budget) {
+            // a group that needs no temporary rail is left to the normal order (the click model keeps each rail's own shape)
+            if steps.iter().any(|s| !s.temps.is_empty()) {
+                out.push(Group { steps });
             }
-            out.push(Group { steps });
+            continue;
         }
+        let near = |a: &P, b: &P| (a[0] - b[0]).abs() + (a[2] - b[2]).abs() <= 2 && (a[1] - b[1]).abs() <= 1;
+        let (with, rest): (Vec<Vec<P>>, Vec<Vec<P>>) = groups
+            .drain(..)
+            .partition(|g| g.iter().any(|q| comp.iter().any(|p| near(p, q))));
+        groups = rest;
+        if with.is_empty() {
+            continue;
+        }
+        let mut merged = comp;
+        for g in with {
+            merged.extend(g);
+        }
+        merged.sort();
+        groups.push(merged);
     }
     out
 }
@@ -586,6 +615,14 @@ mod tests {
                 done.push(s.c);
             }
             m.retain(|p, _| tg.contains_key(p) && done.contains(p));
+        }
+        // the rails of no group: in any order (here: sorted), each with the look that gives its own shape
+        let mut rest: Vec<&P> = tg.keys().filter(|p| !g.iter().any(|gr| gr.steps.iter().any(|s| s.c == **p))).collect();
+        rest.sort();
+        for p in rest {
+            let (n, sh) = &tg[p];
+            let h = if sh == "east_west" { "east" } else { "north" };
+            place(&mut m, *p, n, h, false);
         }
         for (p, v) in &tg {
             assert_eq!(m.get(p), Some(v), "{p:?}");
@@ -717,8 +754,7 @@ mod tests {
                 && (!used.contains(&(p[0], p[2])) || (p[0], p[2]) == (8, 5))
         };
         let g = plan(&rails, &free);
-        let n: usize = g.iter().map(|g| g.steps.len()).sum();
-        assert!(n >= 24, "{g:?}");
+        assert!(g.len() >= 2, "{g:?}");
         replay(&rails, &g, false);
         replay(&rails, &g, true);
     }
@@ -749,6 +785,7 @@ mod tests {
         let g = plan(&rails, &|_| false);
         assert_eq!(g.len(), 1);
         assert_eq!(g[0].steps.len(), 10);
+        assert!(g[0].steps.iter().any(|s| !s.temps.is_empty()));
         replay(&rails, &g, false);
     }
 }
