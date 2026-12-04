@@ -205,7 +205,11 @@ fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) 
             }
             for dy in -1..=1 {
                 let q = [p[0], p[1] + dy, p[2]];
-                if rail_at(q) != Some(false) && !done.contains(&q) && !st.temps.contains(&q) && q != st.c {
+                if rail_at(q) != Some(false)
+                    && !done.contains(&q)
+                    && !st.temps.contains(&q)
+                    && q != st.c
+                {
                     ready = false;
                     why.push(format!("rail {q:?} {:?}", rail_at(q)));
                 }
@@ -214,7 +218,17 @@ fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) 
         {
             use std::sync::Mutex;
             static LAST: Mutex<String> = Mutex::new(String::new());
-            let m = format!("rail step {j}/{} at {:?} temps {:?}: {}", g.steps.len(), st.c, st.temps, if ready { "ready".to_string() } else { why.join(", ") });
+            let m = format!(
+                "rail step {j}/{} at {:?} temps {:?}: {}",
+                g.steps.len(),
+                st.c,
+                st.temps,
+                if ready {
+                    "ready".to_string()
+                } else {
+                    why.join(", ")
+                }
+            );
             if let Ok(mut l) = LAST.lock() {
                 if *l != m {
                     eprintln!("[rails] {m}");
