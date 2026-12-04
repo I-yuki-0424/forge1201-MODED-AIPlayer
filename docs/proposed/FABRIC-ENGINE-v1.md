@@ -403,7 +403,7 @@ Approximations (each a later step or a known gap):
   not sent. The pathfinder keys nodes by position (vanilla's Node hash collides only 128+ blocks apart).
 - isSolidRender is a full collision cube that blocks all light; isSuffocating excludes glass and leaves by name.
 
-Status of the families and systems (2026-12-04 night; 78 of 81 kinds implemented: warden, ender dragon and allay open). Each unit has its own page in `docs/proposed/fabric-engine/unit-<id>.md`
+Status of the families and systems (2026-12-05; all 81 kinds implemented). Each unit has its own page in `docs/proposed/fabric-engine/unit-<id>.md`
 with what matches vanilla, the differences and the tests; "open" there lists what each unit left.
 
 | family / system | unit (page) | state |
@@ -422,7 +422,10 @@ with what matches vanilla, the differences and the tests; "open" there lists wha
 | Amphibious navigation, axolotl, turtle, frog, tadpole, shulker | U8 | done |
 | Weather, lightning, enchantments, wandering trader, bells | U9 | done |
 | Bees and hives, flying navigation, goat, armadillo, panda, sniffer | U10 | done (allay and sniffer egg hatching open) |
-| Wither, breeze and wind charges, sculk sensors and vibrations | U11 | done (warden, shrieker, ender dragon open) |
+| Wither, breeze and wind charges, sculk sensors and vibrations | U11 | done |
+| Vibration events, calibrated sensor, sculk shrieker, warden, allay | U12 | done (sculk catalyst open) |
+| Ender dragon, end crystals, the dragon fight (in the one level the server runs; no End dimension) | U13 | done |
+| Leads, entity containers, burning players, player UUIDs, remaining enchantments, egg hatching, sculk catalyst | U14 | in progress |
 
 Tests (`cargo test serve::mob`, 11): a path around a wall, path types and jumps, a zombie reaching and hitting a player (3 per hit, the
 20-tick cooldown, the goal restarting after its path ends, the player's 10-tick hurt cooldown), despawn distances, natural spawning at night on
