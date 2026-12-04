@@ -13,7 +13,9 @@ use crate::jrand::JRandom;
 pub struct Tnt { pub id: i32, pub pos: [f64; 3], pub vel: [f64; 3], pub fuse: i32, pub ground: bool, pub removed: bool, pub owner: Option<i32>, pub rng: JRandom, pub first: bool, pub in_water: bool, pub sent: bool }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Interaction { Keep, Destroy, DestroyWithDecay }
+pub enum Interaction { Keep, Destroy, DestroyWithDecay,
+    /// Explosion.BlockInteraction.TRIGGER_BLOCK (the wind charges: mob/boss/breeze.rs).
+    Trigger }
 
 impl Server {
     /// PrimedTnt(level, x, y, z, owner): Level.random's direction for the little hop, fuse 80.
@@ -95,6 +97,11 @@ impl Server {
     }
     /// Level.explode -> ServerLevel.explode: Explosion.explode, finalizeExplosion, the packets.
     pub fn explode(&mut self, source: Option<i32>, c: [f64; 3], radius: f32, inter: Interaction, owner: Option<i32>) -> Vec<[i32; 3]> {
+        self.explode_with(source, c, radius, inter, owner, &super::boss::Calc::default())
+    }
+    /// Level.explode with an ExplosionDamageCalculator (the wither skull's resistance, the wind charges' SimpleExplosionDamageCalculator:
+    /// mob/boss/mod.rs `Calc`).
+    pub fn explode_with(&mut self, source: Option<i32>, c: [f64; 3], radius: f32, inter: Interaction, owner: Option<i32>, calc: &super::boss::Calc) -> Vec<[i32; 3]> {
         // explode(): the rays
         let mut set: std::collections::HashSet<[i32; 3]> = Default::default();
         let mut order: Vec<[i32; 3]> = vec![];
@@ -113,6 +120,7 @@ impl Server {
                     let name = &self.d.block(id).name;
                     let r = self.ents.data.resist.get(name.as_str()).copied().unwrap_or(0.0);
                     let r = if bf.fluid != 0 { r.max(100.0) } else { r };
+                    let r = calc.resistance(name, r);
                     h -= (r + 0.3) * 0.3;
                 }
                 if h > 0.0 && set.insert(p) { order.push(p); }
@@ -139,8 +147,8 @@ impl Server {
             let seen = self.seen_percent(c, l.bb()) as f64;
             let e = (1.0 - dist) * seen;
             let dmg = ((e * e + e) / 2.0 * 7.0 * q as f64 + 1.0) as f32;
-            match l.player { Some(pi) => { self.player_hurt(pi, dmg, src); } None => { self.hurt_mob_id(l.id, dmg, src); } }
-            let aa = (1.0 - dist) * self.seen_percent(c, l.bb()) as f64;
+            if calc.damages { match l.player { Some(pi) => { self.player_hurt(pi, dmg, src); } None => { self.hurt_mob_id(l.id, dmg, src); } } }
+            let aa = (1.0 - dist) * self.seen_percent(c, l.bb()) as f64 * calc.knockback(self, &l) as f64;
             let kb = [w * aa, x * aa, y * aa];
             match l.player {
                 Some(pi) => { let p = &self.players[pi]; if !(p.gm == 3 || p.gm == 1) { hits.push((pi, kb)); } }
@@ -165,7 +173,12 @@ impl Server {
         let mut idx: Vec<(usize, usize, [i32; 3])> = order.iter().enumerate().map(|(i, p)| (bucket(p), i, *p)).collect();
         idx.sort();
         let mut blow: Vec<[i32; 3]> = idx.into_iter().map(|e| e.2).collect();
-        if inter != Interaction::Keep {
+        if inter == Interaction::Trigger {
+            // finalizeExplosion: the cells shuffled, then each block's onExplosionHit under TRIGGER_BLOCK (mob/boss/breeze.rs)
+            crate::jrand::shuffle(&mut blow, &mut self.s.rt.random);
+            let trig = calc.can_trigger(self);
+            for &p in &blow { self.wind_explosion_hit(p, trig); }
+        } else if inter != Interaction::Keep {
             crate::jrand::shuffle(&mut blow, &mut self.s.rt.random);
             let mut drops: Vec<(super::super::items::Item, [i32; 3])> = vec![];
             for &p in &blow {

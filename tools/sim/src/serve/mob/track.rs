@@ -72,6 +72,7 @@ impl Server {
                 k if super::cave::mine(k) => out.extend(self.cave_meta(m, all)),
                 k if super::amphib::mine(k) && k != Kind::Tadpole => out.extend(self.amph_meta(m, all)),
                 Kind::Shulker => out.extend(self.shulker_meta(m, all)),
+                k if super::boss::mine(k) => out.extend(self.boss_meta(m, all)),
                 k if super::water::mine(k) => out.extend(self.water_meta(m, all)),
                 k if super::nether::mine(k) => out.extend(self.neth_meta(m, all)),
                 k if super::pet::mine(k) => out.extend(self.pet_meta(m, all)),
@@ -137,7 +138,7 @@ impl Server {
                 Ev::Explode(pi, c, r, blocks, kb, inter) => {
                     let (fx, fy, fz) = (c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32);
                     let off: Vec<J> = blocks.iter().map(|b| J::o(vec![("x", J::n((b[0] - fx) as f64)), ("y", J::n((b[1] - fy) as f64)), ("z", J::n((b[2] - fz) as f64))])).collect();
-                    let bi = match inter { super::boom::Interaction::Keep => 0, super::boom::Interaction::Destroy => 1, super::boom::Interaction::DestroyWithDecay => 2 };
+                    let bi = match inter { super::boom::Interaction::Keep => 0, super::boom::Interaction::Destroy => 1, super::boom::Interaction::DestroyWithDecay => 2, super::boom::Interaction::Trigger => 3 };
                     self.send(pi, "explosion", J::o(vec![("x", J::n(c[0])), ("y", J::n(c[1])), ("z", J::n(c[2])), ("radius", J::n(r as f64)), ("affectedBlockOffsets", J::Arr(off)),
                         ("playerMotionX", J::n(kb[0] as f32 as f64)), ("playerMotionY", J::n(kb[1] as f32 as f64)), ("playerMotionZ", J::n(kb[2] as f32 as f64)), ("block_interaction_type", J::n(bi as f64))]));
                 }
@@ -178,6 +179,8 @@ impl Server {
         // evoker fangs, snowballs, door breaking, banners taken (mob/illager/spell.rs)
         self.track_ill();
         self.track_bullets();
+        // wither skulls and wind charges (mob/boss/)
+        self.track_boss();
     }
     fn send_mob_changes(&mut self, id: i32) {
         // a passenger sends only its look (ServerEntity.sendChanges' isPassenger branch); the first move after riding is a teleport
