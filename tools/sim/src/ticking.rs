@@ -226,6 +226,8 @@ pub fn tick(s: &mut Sim, p: P, st: u16) -> bool {
     // FrogspawnBlock.tick, SnifferEggBlock.tick (serve/mob/hatch.rs)
     if n == "frogspawn" { crate::serve::mob::hatch::frogspawn_tick(s, p, st); return true; }
     if n == "sniffer_egg" { crate::serve::mob::hatch::sniffer_egg_tick(s, p, st); return true; }
+    // SculkCatalystBlock.tick: the bloom ends (serve/mob/sculk.rs)
+    if n == "sculk_catalyst" { crate::serve::mob::sculk::catalyst_tick(s, p, st); return true; }
     if crate::gravity::is_fallable(&n) { crate::gravity::tick(s, p, st, &n); return true; }
     crate::plants::tick(s, p, st, &n)
 }

@@ -52,6 +52,7 @@ pub mod boss;
 pub mod leash;
 pub mod enchant_more;
 pub mod hatch;
+pub mod sculk;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -622,11 +623,13 @@ pub struct Ents {
     pub boss: boss::Store,
     /// The leash knots (leash.rs).
     pub leash: leash::Store,
+    /// The sculk catalysts' spreaders (sculk.rs).
+    pub sculk: sculk::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -1948,6 +1951,8 @@ impl Server {
         if pet::mine(m.kind) { self.pet_die(m); }
         // GameEvent.ENTITY_DIE before the loot (mob/boss/vibration.rs)
         { let l = m.liv(); self.game_event(boss::vibration::Ge::EntityDie, m.pos, Some(&l), None); }
+        // the sculk catalysts' listeners (BY_DISTANCE, after the others): sculk.rs
+        self.sculk_catalyst_death(m);
         // dropAllDeathLoot: the table, then Mob.dropCustomDeathLoot (the equipment), when loot is on (Monster: always; Animal: not a baby)
         if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); self.cave_death_loot(m); self.neth_death_loot(m); self.boss_death_loot(m); }
         // LivingEntity.dropEquipment: Pig's saddle, AbstractHorse's inventory and chest (mob/breed.rs)
