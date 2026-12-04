@@ -587,7 +587,7 @@ mod tests {
         assert_eq!(cmd(&mut s, "scoreboard players get A t26deaths"), "A has 0 [t26deaths]");
         assert_eq!(cmd(&mut s, "execute in minecraft:overworld run tp A 3.5 64 3.5"), "Teleported A to 3.500000, 64.000000, 3.500000");
         assert_eq!(cmd(&mut s, "summon minecraft:zombie 0 64 0"), "Summoned new Zombie");
-        assert!(cmd(&mut s, "summon minecraft:pillager 0 64 0").starts_with("Unable"));
+        assert!(cmd(&mut s, "summon minecraft:blaze 0 64 0").starts_with("Unable"));
         let _ = q;
     }
     /// The kit's tools keep their components; `clear` with an item tag; a shulker box filled by `item replace`, mined by `loot`, keeps its contents.
