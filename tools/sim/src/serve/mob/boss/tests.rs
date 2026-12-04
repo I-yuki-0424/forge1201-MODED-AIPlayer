@@ -499,3 +499,41 @@ fn u11fam_vibration_selector() {
     let d = &s.ents.boss.vib.sensors[&[0, 64, 0]];
     assert_eq!(d.candidate.map(|c| c.0.ev), Some(Ge::BlockDestroy));
 }
+
+// ---- the warden's AngerManagement ----
+use super::anger::{Anger, Level, Suspect};
+
+/// AngerLevel thresholds; increaseAnger caps at 150; the sort puts angry suspects first, then players, then by anger; highestAnger.
+#[test]
+fn u11fam_anger_management_sort_and_cap() {
+    assert_eq!((Level::by_anger(39), Level::by_anger(40), Level::by_anger(79), Level::by_anger(80)), (Level::Calm, Level::Agitated, Level::Agitated, Level::Angry));
+    let (a, b, p) = (Suspect { id: 1, uuid: 11, player: false }, Suspect { id: 2, uuid: 12, player: false }, Suspect { id: 3, uuid: 13, player: true });
+    let mut g = Anger::new(2, vec![]);
+    assert_eq!(g.increase(a, 100), 100);
+    assert_eq!(g.active_anger(None), 100);
+    g.increase(b, 30); g.increase(p, 20);
+    assert_eq!(g.suspects.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 3, 2]);
+    assert_eq!(g.increase(b, 200), 150);
+    assert_eq!(g.suspects.iter().map(|s| s.id).collect::<Vec<_>>(), vec![2, 1, 3]);
+    assert_eq!((g.active_anger(None), g.active_entity(&|s| s.player)), (150, Some(3)));
+    g.clear(2);
+    assert_eq!((g.active_anger(Some(2)), g.suspects.len()), (0, 2));
+}
+
+/// tick: anger decays by one, a suspect at 1 (or no longer targetable) leaves; an unloaded one keeps its anger by UUID and comes back.
+#[test]
+fn u11fam_anger_management_tick() {
+    let (a, b) = (Suspect { id: 1, uuid: 11, player: false }, Suspect { id: 2, uuid: 12, player: false });
+    let mut g = Anger::new(2, vec![]);
+    g.increase(a, 2); g.increase(b, 50);
+    g.tick(&|_| None, &|_| true, &|_| None);
+    assert_eq!((g.active_anger(Some(1)), g.active_anger(Some(2))), (1, 49));
+    g.tick(&|_| None, &|_| true, &|s| if s.id == 2 { Some(true) } else { None });
+    assert_eq!((g.suspects.len(), g.by_uuid.clone()), (0, vec![(12, 48)]));
+    // the conversion runs every second tick: first the kept anger decays, then the entity is found again
+    let find = |u: u128| if u == 12 { Some(b) } else { None };
+    g.tick(&find, &|_| true, &|_| None);
+    assert_eq!((g.suspects.len(), g.by_uuid.clone()), (0, vec![(12, 47)]));
+    g.tick(&find, &|_| true, &|_| None);
+    assert_eq!((g.active_anger(Some(2)), g.by_uuid.len()), (46, 0));
+}

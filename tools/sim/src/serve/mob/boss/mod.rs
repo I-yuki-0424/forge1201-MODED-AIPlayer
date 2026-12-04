@@ -1,8 +1,9 @@
 //! The bosses and the rest of Fam::End of vanilla 1.21.1 (unit U11, docs/proposed/fabric-engine/unit-U11.md): the wither (wither.rs), the
 //! breeze (breeze.rs) and the wind charges (wind.rs). This file holds the family's state, the goal dispatch, the hurting projectiles they
 //! shoot (WitherSkull, BreezeWindCharge and WindCharge as AbstractHurtingProjectile) and the ExplosionDamageCalculator their explosions use
-//! (boom.rs `explode_with`), and the GameEvent / vibration core with the sculk sensor (vibration.rs). The warden and the ender dragon are
-//! open (unit-U11.md).
+//! (boom.rs `explode_with`), the GameEvent / vibration core with the sculk sensor (vibration.rs) and the warden's AngerManagement
+//! (anger.rs). The warden itself and the ender dragon are open (unit-U11.md).
+pub mod anger;
 pub mod breeze;
 pub mod vibration;
 pub mod wind;
