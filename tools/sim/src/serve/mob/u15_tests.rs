@@ -110,4 +110,16 @@ fn u15fam_knots_reach_the_clients() {
     s.track_knots();
     assert!(s.out.iter().any(|p| p.at(1).s() == "entity_destroy" && p.at(2).get("entityIds").at(0).i() == id as i64));
 }
+/// Projectile.tick: PROJECTILE_SHOOT once per projectile (hasBeenShot) at its position, heard by a sculk sensor.
+#[test]
+fn u15fam_a_projectile_is_shot_once() {
+    let mut s = flat(3);
+    put_state(&mut s, [4, 64, 0], "sculk_sensor", &[]);
+    let sk = { let m = s.new_mob(Kind::Skeleton, [8.5, 64.0, 0.5], 0.0); s.add_mob(m) };
+    s.projectile_shot(9999, [1.5, 65.0, 0.5], Some(sk));
+    assert!(s.ents.boss.vib.sensors.contains_key(&[4, 64, 0]));
+    s.ents.boss.vib.sensors.clear();
+    s.projectile_shot(9999, [1.5, 65.0, 0.5], Some(sk));
+    assert!(s.ents.boss.vib.sensors.is_empty(), "hasBeenShot");
+}
 use crate::json::J;

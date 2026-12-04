@@ -8,7 +8,7 @@
 //!   SnifferEggBlock: onPlace (every state change) schedules 24000 / 3 (12000 / 3 on #sniffer_egg_hatch_boost: moss, levelEvent 3009) +
 //!     nextInt(300); tick: HATCH + 1 with the crack sound's draw, at HATCH 2 the hatch sound's draw, destroyBlock and a baby Sniffer at
 //!     the cell's centre with yaw wrapDegrees(nextFloat x 360).
-//! The mobs come out as Effect::Hatch for the server (entities.rs). Not modelled: trampling turtle eggs (stepOn / fallOn's destroyEgg),
+//! The mobs come out as Effect::Hatch for the server (entities.rs). Trampling (stepOn / fallOn's destroyEgg) is in u15.rs. Not modelled:
 //! the game events of the blocks (BLOCK_CHANGE, BLOCK_DESTROY, BLOCK_PLACE).
 use super::{Kind, Server};
 use crate::redstone::{self as rs, Effect};

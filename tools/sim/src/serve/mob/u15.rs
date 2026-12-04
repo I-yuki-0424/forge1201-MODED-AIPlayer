@@ -6,6 +6,7 @@
 //!     or below, each with the sound's pitch draw (not for spectators);
 //!   AbstractArrow.doKnockback with punch on a player: Entity.push(d x 0.6 x (1 - knockback resistance) along the arrow's horizontal motion,
 //!     0.1 up) joins the hurt's velocity packet (hurtMarked);
+//!   Projectile.tick's PROJECTILE_SHOOT (hasBeenShot) of arrows, tridents and thrown potions;
 //!   LeashFenceKnotEntity's ClientboundAddEntityPacket (the block position, data 0) to the players within its tracking range (10 chunks)
 //!     and its removal.
 //! Not modelled: the block event 1 of the shulker box (the lid's animation), the sounds themselves.
@@ -18,7 +19,7 @@ type P = [i32; 3];
 
 /// The shulker boxes' open counts and the knots the clients were sent.
 #[derive(Default)]
-pub struct Store { pub shulker_opens: HashMap<P, i32>, pub knots_sent: HashSet<i32> }
+pub struct Store { pub shulker_opens: HashMap<P, i32>, pub knots_sent: HashSet<i32>, pub shot: HashSet<i32> }
 
 /// Who steps or falls on a block: a player (sneaking or not) or a mob of a kind.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,6 +57,16 @@ impl Server {
             self.game_event(super::boss::vibration::Ge::BlockDestroy, centre, None, Some(st));
             self.s.rs.out.push(Effect::LevelEvent(2001, c, st));
         }
+    }
+
+    /// Projectile.tick, first of all: PROJECTILE_SHOOT at the projectile with its owner as the source, once (hasBeenShot).
+    pub fn projectile_shot(&mut self, id: i32, pos: [f64; 3], owner: Option<i32>) {
+        if self.ents.u15.shot.len() > 4096 {
+            let live: HashSet<i32> = self.ents.arrows.iter().map(|a| a.id).chain(self.ents.thrown.potions.iter().map(|p| p.id)).collect();
+            self.ents.u15.shot.retain(|i| live.contains(i));
+        }
+        if !self.ents.u15.shot.insert(id) { return; }
+        self.game_event_by(super::boss::vibration::Ge::ProjectileShoot, pos, owner);
     }
 
     /// ShulkerBoxBlockEntity.startOpen (`open`) / stopOpen by a player who is not a spectator.
