@@ -1340,7 +1340,10 @@ impl<H: MoverHooks> Mover<H> {
                     } else {
                         StepResult::no("climb in")
                     }
-                } else if self.climb_to(s.y, 2000.0 + 400.0 * f64::from((s.y - prev.y).abs())).await {
+                } else if self
+                    .climb_to(s.y, 2000.0 + 400.0 * f64::from((s.y - prev.y).abs()))
+                    .await
+                {
                     StepResult::ok()
                 } else {
                     StepResult::no(format!("climb to {}", s.y))

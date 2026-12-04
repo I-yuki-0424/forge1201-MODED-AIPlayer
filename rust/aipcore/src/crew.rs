@@ -1147,10 +1147,14 @@ impl<W: World, R: Rules> Search<W, R> {
     fn climb_moves(&mut self, ci: u32, c: &Node) {
         let (cx, cy, cz) = (c.x, c.y, c.z);
         let v = &mut self.view;
-        let head_ok = |v: &mut View<W, R>, x: i32, y: i32, z: i32| v.scaf(x, y, z) || v.free(x, y, z);
+        let head_ok =
+            |v: &mut View<W, R>, x: i32, y: i32, z: i32| v.scaf(x, y, z) || v.free(x, y, z);
         let inside = v.scaf(cx, cy, cz);
         // up: to the next cell of the column, or out of its top onto it
-        if inside && (v.scaf(cx, cy + 1, cz) || v.free(cx, cy + 1, cz)) && head_ok(v, cx, cy + 2, cz) {
+        if inside
+            && (v.scaf(cx, cy + 1, cz) || v.free(cx, cy + 1, cz))
+            && head_ok(v, cx, cy + 2, cz)
+        {
             self.add(ci, c, cx, cy + 1, cz, CLIMB, Move::Climb, None, None, None);
         }
         let v = &mut self.view;
@@ -1162,7 +1166,10 @@ impl<W: World, R: Rules> Search<W, R> {
         for &(dx, dz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
             let (x, z) = (cx + dx, cz + dz);
             let v = &mut self.view;
-            if v.scaf(x, cy, z) && head_ok(v, x, cy + 1, z) && (v.stands(x, cy - 1, z) || v.scaf(x, cy - 1, z)) {
+            if v.scaf(x, cy, z)
+                && head_ok(v, x, cy + 1, z)
+                && (v.stands(x, cy - 1, z) || v.scaf(x, cy - 1, z))
+            {
                 self.add(ci, c, x, cy, z, WALK + 2.0, Move::Climb, None, None, None);
             }
         }
