@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "wgoracle",
+  "version": "${version}",
+  "name": "wgoracle",
+  "description": "World generation oracle: with -Dwgoracle.request=FILE it dumps density samples, staged chunks and structure starts, then stops the server. Server-only.",
+  "license": "MIT",
+  "environment": "server",
+  "entrypoints": { "main": ["ai.forgeaip.wgoracle.WgOracle"] },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.1", "fabric-lifecycle-events-v1": "*" },
+  "mixins": ["wgoracle.mixins.json"]
+}
