@@ -103,6 +103,7 @@ impl Server {
         if super::mob::cave::mine(m.kind) { self.cave_read(m, t); }
         if super::mob::water::mine(m.kind) { self.water_read(m, t); }
         if super::mob::nether::mine(m.kind) { self.neth_read(m, t); }
+        if super::mob::pet::mine(m.kind) { self.pet_read(m, t); }
         // LivingEntity
         if let Some(h) = f(t.get("Health")) { m.hp = (h as f32).clamp(0.0, m.max_hp()); }
         m.hurt_time = t.get("HurtTime").map_or(0, |v| v.int() as i32);

@@ -258,6 +258,7 @@ impl Server {
             self.cave_player_tick(pi);
             // Player.touch of pufferfish (mob/water/)
             self.water_player_tick(pi);
+            self.pet_player_tick(pi, false);
             if self.players[pi].dead { continue; }
             self.delayed_destroy(pi);
             self.check_menu(pi);
