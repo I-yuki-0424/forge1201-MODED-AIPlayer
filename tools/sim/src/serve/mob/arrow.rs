@@ -64,7 +64,7 @@ impl Server {
         let mut a = Arrow { id, pos, vel: v, yaw, pitch, yaw_o: yaw, pitch_o: pitch, owner: Some(m.id), left_owner: false, damage, in_ground: false, last_state: None, life: 0, shake: 0, removed: false, rng, in_water: false, first: true, fire: 0, hit_ground_sent: false, fx: vec![], trident: false, dealt: false };
         self.u1_arrow(m, &mut a);
         // the bow's enchantments (mob/enchant.rs): power's damage effect (target-independent: added to the base damage the hit reads),
-        // flame's projectile_spawned ignite (100 ticks); punch needs the weapon at the hit (// UNIT later)
+        // flame's projectile_spawned ignite (100 ticks); punch at the hit (enchant_more.rs)
         let bow = if m.equip[0].as_ref().map_or(false, |i| i.id == "bow") { m.equip[0].as_ref() } else { m.equip[1].as_ref() };
         a.damage += super::enchant::damage_bonus(bow, None, true) as f64;
         if bow.map_or(0, |b| b.level("flame")) > 0 && a.fire < 100 { a.fire = 100; }
@@ -177,6 +177,8 @@ impl Server {
         let ok = match l.player { Some(pi) => self.player_hurt(pi, i as f32, src), None => self.hurt_mob_id(l.id, i as f32, src) };
         if ok && ender { return; }
         if ok {
+            // doKnockback: punch (enchant_more.rs)
+            if l.player.is_none() { self.arrow_punch(a.owner, a.vel, l.id); }
             // Arrow.doPostHurtEffects: the custom effects in full
             for e in a.fx.clone() { self.liv_effect(l.id, e); }
             let _ = a.rng.next_float();

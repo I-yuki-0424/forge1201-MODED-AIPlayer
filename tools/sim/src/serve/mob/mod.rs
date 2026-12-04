@@ -50,6 +50,7 @@ pub mod trader;
 pub mod bell;
 pub mod boss;
 pub mod leash;
+pub mod enchant_more;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -1285,7 +1286,8 @@ impl Server {
             let eye_cell = [m.pos[0].floor() as i32, m.eye_y().floor() as i32, m.pos[2].floor() as i32];
             if m.eye_water && !self.bf(eye_cell).bubble {
                 if !m.kind.breathes_water() && !m.kind.keeps_air() {
-                    m.air -= 1;
+                    // decreaseAirSupply with respiration's oxygen bonus (enchant_more.rs)
+                    m.air = enchant_more::decrease_air(m.air, enchant_more::oxygen_bonus(m.equip[5].as_ref()), &mut m.rng);
                     if m.air == -20 {
                         m.air = 0;
                         for _ in 0..8 { for _ in 0..6 { m.rng.next_double(); } }
@@ -1533,6 +1535,8 @@ impl Server {
             // PolarBear.getWaterSlowDown 0.98 (pet/bear.rs)
             let f = if m.kind == Kind::PolarBear { 0.98f32 } else { 0.8f32 };
             let g = 0.02f32;
+            // depth strider's water_movement_efficiency (enchant_more.rs)
+            let (f, g) = enchant_more::water_travel(f, g, enchant_more::water_efficiency(m.equip[2].as_ref()), m.ground, m.speed);
             self.move_relative(m, g, input);
             let v = m.vel; self.do_move(m, v);
             let mut v = m.vel;
@@ -2142,6 +2146,8 @@ impl Server {
                     if it.c.damage >= max { self.players[pi].inv[slot] = None; }
                 }
             }
+            // EnchantmentHelper.doPostAttackEffects: the victim's thorns (enchant_more.rs)
+            self.thorns_vs_player(target, pi);
             self.exhaust(pi, 0.1);
         }
     }

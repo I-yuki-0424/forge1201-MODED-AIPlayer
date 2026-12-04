@@ -284,3 +284,65 @@ fn the_horse_menu_closes_out_of_reach_u14fam() {
     s.check_menu(0);
     assert!(s.players[0].open.is_none());
 }
+
+/// LivingEntity.decreaseAirSupply: without an oxygen bonus one air goes and nothing is drawn; respiration I keeps it when nextDouble >= 1/2.
+#[test]
+fn respiration_keeps_air_on_a_roll_u14fam() {
+    let mut r = crate::jrand::JRandom::new(5);
+    let mut c = r.clone();
+    assert_eq!(enchant_more::decrease_air(300, 0.0, &mut r), 299);
+    assert_eq!(r.next_int_b(1000), c.next_int_b(1000), "no draw");
+    let mut r = crate::jrand::JRandom::new(9);
+    let mut c = r.clone();
+    let keep = c.next_double() >= 0.5;
+    assert_eq!(enchant_more::decrease_air(300, 1.0, &mut r), if keep { 300 } else { 299 });
+    let mut helmet = Item::new("iron_helmet", 1); helmet.c.ench = vec![("respiration".into(), 3)];
+    assert_eq!(enchant_more::oxygen_bonus(Some(&helmet)), 3.0);
+}
+/// Depth strider III in water on the ground: the slow-down becomes 0.54600006 and the acceleration the speed; off the ground halfway.
+#[test]
+fn depth_strider_water_travel_u14fam() {
+    let mut boots = Item::new("iron_boots", 1); boots.c.ench = vec![("depth_strider".into(), 3)];
+    let h = enchant_more::water_efficiency(Some(&boots));
+    assert_eq!(h, 3.0 * 0.33333334f32);
+    let (f, g) = enchant_more::water_travel(0.8, 0.02, h, true, 0.25);
+    assert!((f - 0.54600006).abs() < 1e-6 && (g - 0.25).abs() < 1e-6, "{} {}", f, g);
+    let (f, _) = enchant_more::water_travel(0.8, 0.02, h, false, 0.25);
+    assert!((f - (0.8 + (0.54600006 - 0.8) * h * 0.5)).abs() < 1e-6);
+    assert_eq!(enchant_more::water_travel(0.8, 0.02, 0.0, true, 0.25), (0.8, 0.02));
+}
+/// Thorns III on a player's chestplate: the level's random decides (0.45), the attacker's random gives 1 .. 5 thorns damage, the piece
+/// loses 2.
+#[test]
+fn thorns_hurts_the_attacker_u14fam() {
+    let mut s = flat(3);
+    let mut chest = Item::new("iron_chestplate", 1); chest.c.ench = vec![("thorns".into(), 3)];
+    s.players[0].inv[6] = Some(chest);
+    // a cow (no natural armour) stands in for the attacker
+    let z = add(&mut s, Kind::Cow, 1.5, 0.5);
+    let eid = s.players[0].eid;
+    for _ in 0..20 {
+        let mut m = s.ents.get(z).unwrap().clone();
+        m.invul = 0; m.hp = 10.0;
+        let (mut lr, mut mr) = (s.s.rt.random.clone(), m.rng.clone());
+        let hit = lr.next_float() < 0.45;
+        let dmg = if hit { enchant_more::thorns_damage(mr.next_float()) } else { 0.0 };
+        let before = s.players[0].inv[6].as_ref().unwrap().c.damage;
+        s.thorns_vs_mob(eid, &mut m);
+        assert!((m.hp - (10.0 - dmg)).abs() < 1e-4, "{} {}", m.hp, dmg);
+        assert_eq!(s.players[0].inv[6].as_ref().unwrap().c.damage, before + if hit { 2 } else { 0 });
+        *s.ents.get_mut(z).unwrap() = m;
+    }
+}
+/// AbstractArrow.doKnockback with punch II from the skeleton's bow: 2 x 0.6 along the arrow's horizontal motion, 0.1 up.
+#[test]
+fn punch_pushes_the_mob_hit_u14fam() {
+    let mut s = flat(3);
+    let sk = add(&mut s, Kind::Skeleton, 1.5, 0.5);
+    let mut bow = Item::new("bow", 1); bow.c.ench = vec![("punch".into(), 2)];
+    s.ents.get_mut(sk).unwrap().equip[0] = Some(bow);
+    let c = add(&mut s, Kind::Cow, 4.5, 0.5);
+    s.arrow_punch(Some(sk), [2.0, -0.5, 0.0], c);
+    let v = s.ents.get(c).unwrap().vel;
+    assert!((v[0] - 1.2).abs() < 1e-9 && (v[1] - 0.1).abs() < 1e-9 && v[2] == 0.0, "{:?}", v);
+}

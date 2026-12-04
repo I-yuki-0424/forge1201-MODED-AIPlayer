@@ -1122,7 +1122,8 @@ impl Server {
                 match t.player { Some(pi) => self.player_knockback(pi, (g * 0.5) as f64, s, c), None => if let Some(o) = self.ents.get_mut(t.id) { super::knockback(o, (g * 0.5) as f64, s, c); } }
                 m.vel = [m.vel[0] * 0.6, m.vel[1], m.vel[2] * 0.6];
             }
-            // EnchantmentHelper.doPostAttackEffects: fire aspect (a player: serve/burn.rs)
+            // EnchantmentHelper.doPostAttackEffects: the victim's thorns first (enchant_more.rs), then fire aspect (a player: serve/burn.rs)
+            self.thorns_vs_mob(t.id, m);
             let ft = super::enchant::fire_aspect_ticks(m.equip[0].as_ref());
             if ft > 0 { if let Some(pi) = t.player { self.ignite_player(pi, ft); } else if let Some(o) = self.ents.get_mut(t.id) { if o.fire < ft { o.fire = ft; o.dirty.flags = true; } } }
             m.last_hurt_mob = Some(t.id);
