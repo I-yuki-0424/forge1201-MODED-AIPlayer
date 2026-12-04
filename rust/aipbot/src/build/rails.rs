@@ -568,7 +568,11 @@ mod tests {
                     done.push(s.c);
                     continue;
                 }
-                m.retain(|p, _| done.contains(p) || s.temps.contains(p) || !tg.contains_key(p) && !gr.steps.iter().any(|q| q.temps.contains(p)));
+                m.retain(|p, _| {
+                    done.contains(p)
+                        || s.temps.contains(p)
+                        || !tg.contains_key(p) && !gr.steps.iter().any(|q| q.temps.contains(p))
+                });
                 let mut ts = s.temps.clone();
                 if rev {
                     ts.reverse();
@@ -591,32 +595,127 @@ mod tests {
     #[test]
     fn the_ci_build_ground_rails_get_a_plan() {
         let rails: Vec<(P, String, String)> = [
-            ([3, 1, 4], "rail", "south_east"), ([7, 1, 4], "rail", "south_west"), ([3, 1, 5], "rail", "south_east"),
-            ([7, 1, 5], "rail", "south_east"), ([3, 1, 6], "rail", "south_east"), ([7, 1, 6], "rail", "south_west"),
-            ([3, 1, 8], "rail", "north_south"), ([5, 1, 8], "powered_rail", "north_south"), ([7, 1, 8], "rail", "south_east"),
-            ([8, 1, 8], "rail", "south_west"), ([3, 1, 9], "rail", "north_south"), ([5, 1, 9], "powered_rail", "north_south"),
-            ([7, 1, 9], "powered_rail", "north_south"), ([8, 1, 9], "powered_rail", "north_south"), ([3, 1, 10], "rail", "north_south"),
-            ([5, 1, 10], "powered_rail", "north_south"), ([7, 1, 10], "powered_rail", "north_south"), ([8, 1, 10], "powered_rail", "north_south"),
-            ([3, 1, 11], "rail", "north_south"), ([5, 1, 11], "powered_rail", "north_south"), ([7, 1, 11], "powered_rail", "north_south"),
-            ([8, 1, 11], "powered_rail", "north_south"), ([3, 1, 12], "rail", "north_south"), ([5, 1, 12], "powered_rail", "north_south"),
-            ([7, 1, 12], "rail", "north_east"), ([8, 1, 12], "rail", "north_west"),
+            ([3, 1, 4], "rail", "south_east"),
+            ([7, 1, 4], "rail", "south_west"),
+            ([3, 1, 5], "rail", "south_east"),
+            ([7, 1, 5], "rail", "south_east"),
+            ([3, 1, 6], "rail", "south_east"),
+            ([7, 1, 6], "rail", "south_west"),
+            ([3, 1, 8], "rail", "north_south"),
+            ([5, 1, 8], "powered_rail", "north_south"),
+            ([7, 1, 8], "rail", "south_east"),
+            ([8, 1, 8], "rail", "south_west"),
+            ([3, 1, 9], "rail", "north_south"),
+            ([5, 1, 9], "powered_rail", "north_south"),
+            ([7, 1, 9], "powered_rail", "north_south"),
+            ([8, 1, 9], "powered_rail", "north_south"),
+            ([3, 1, 10], "rail", "north_south"),
+            ([5, 1, 10], "powered_rail", "north_south"),
+            ([7, 1, 10], "powered_rail", "north_south"),
+            ([8, 1, 10], "powered_rail", "north_south"),
+            ([3, 1, 11], "rail", "north_south"),
+            ([5, 1, 11], "powered_rail", "north_south"),
+            ([7, 1, 11], "powered_rail", "north_south"),
+            ([8, 1, 11], "powered_rail", "north_south"),
+            ([3, 1, 12], "rail", "north_south"),
+            ([5, 1, 12], "powered_rail", "north_south"),
+            ([7, 1, 12], "rail", "north_east"),
+            ([8, 1, 12], "rail", "north_west"),
         ]
         .iter()
         .map(|(p, n, s)| (*p, n.to_string(), s.to_string()))
         .collect();
         let used: HashSet<(i32, i32)> = [
-            [1, 0], [2, 0], [4, 0], [6, 0], [10, 0], [1, 1], [2, 1], [14, 1], [1, 2], [5, 2], [10, 2], [1, 3], [7, 3], [14, 3], [3, 4],
-            [5, 4], [7, 4], [10, 4], [1, 5], [3, 5], [5, 5], [7, 5], [14, 5], [3, 6], [5, 6], [7, 6], [8, 6], [10, 6], [1, 7],
-            [8, 7], [9, 7], [10, 7], [14, 7], [1, 8], [3, 8], [5, 8], [7, 8], [8, 8], [10, 8], [3, 9], [5, 9], [7, 9], [8, 9], [10, 9],
-            [11, 9], [12, 9], [13, 9], [14, 9], [1, 10], [3, 10], [5, 10], [7, 10], [8, 10], [10, 10], [14, 10], [1, 11], [3, 11],
-            [5, 11], [7, 11], [8, 11], [10, 11], [14, 11], [3, 12], [5, 12], [7, 12], [8, 12], [10, 12], [14, 12], [10, 13], [14, 13],
-            [1, 14], [5, 14], [7, 14], [9, 14], [10, 14], [11, 14], [12, 14], [13, 14], [14, 14],
+            [1, 0],
+            [2, 0],
+            [4, 0],
+            [6, 0],
+            [10, 0],
+            [1, 1],
+            [2, 1],
+            [14, 1],
+            [1, 2],
+            [5, 2],
+            [10, 2],
+            [1, 3],
+            [7, 3],
+            [14, 3],
+            [3, 4],
+            [5, 4],
+            [7, 4],
+            [10, 4],
+            [1, 5],
+            [3, 5],
+            [5, 5],
+            [7, 5],
+            [14, 5],
+            [3, 6],
+            [5, 6],
+            [7, 6],
+            [8, 6],
+            [10, 6],
+            [1, 7],
+            [8, 7],
+            [9, 7],
+            [10, 7],
+            [14, 7],
+            [1, 8],
+            [3, 8],
+            [5, 8],
+            [7, 8],
+            [8, 8],
+            [10, 8],
+            [3, 9],
+            [5, 9],
+            [7, 9],
+            [8, 9],
+            [10, 9],
+            [11, 9],
+            [12, 9],
+            [13, 9],
+            [14, 9],
+            [1, 10],
+            [3, 10],
+            [5, 10],
+            [7, 10],
+            [8, 10],
+            [10, 10],
+            [14, 10],
+            [1, 11],
+            [3, 11],
+            [5, 11],
+            [7, 11],
+            [8, 11],
+            [10, 11],
+            [14, 11],
+            [3, 12],
+            [5, 12],
+            [7, 12],
+            [8, 12],
+            [10, 12],
+            [14, 12],
+            [10, 13],
+            [14, 13],
+            [1, 14],
+            [5, 14],
+            [7, 14],
+            [9, 14],
+            [10, 14],
+            [11, 14],
+            [12, 14],
+            [13, 14],
+            [14, 14],
         ]
         .iter()
         .map(|a| (a[0], a[1]))
         .collect();
         // the sign at 8,1,5 may make way for a temporary rail
-        let free = |p: P| p[1] == 1 && (0..16).contains(&p[0]) && (0..16).contains(&p[2]) && (!used.contains(&(p[0], p[2])) || (p[0], p[2]) == (8, 5));
+        let free = |p: P| {
+            p[1] == 1
+                && (0..16).contains(&p[0])
+                && (0..16).contains(&p[2])
+                && (!used.contains(&(p[0], p[2])) || (p[0], p[2]) == (8, 5))
+        };
         let g = plan(&rails, &free);
         let n: usize = g.iter().map(|g| g.steps.len()).sum();
         assert!(n >= 24, "{g:?}");
