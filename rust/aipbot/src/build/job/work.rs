@@ -551,7 +551,15 @@ impl BuildJob {
             return false;
         }
         let Some(p) = tk.portal.and_then(|p| self.t.portals.get(p)) else {
-            return false;
+            // a fire of the blueprint (not a portal's): lit as soon as the block it burns on stands right
+            if tk.i < 0 || !S::bare(&self.want(tk).name).ends_with("fire") {
+                return false;
+            }
+            let (x, y, z) = (tk.x, tk.y - 1, tk.z);
+            return match (self.t.at(x, y, z), bot.seen(x, y, z)) {
+                (Some(w), Some(h)) => !S::is_air(&w.name) && S::matches(w, &h),
+                _ => false,
+            };
         };
         let t = &self.t;
         let own: HashSet<usize> = p.cells.iter().copied().collect();
