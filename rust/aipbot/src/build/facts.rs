@@ -483,6 +483,14 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
             return f64::INFINITY;
         }
         let t = self.job.t.clone();
+        // never beside a cactus, standing or still to come (CactusBlock.canSurvive: no solid block beside it; it pops)
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (a, c) = (x + dx, z + dz);
+            let planned = t.inside(a, y, c) && S::bare(&t.state_of(t.idx(a, y, c)).name) == "cactus";
+            if planned || self.name_at(a, y, c).as_deref() == Some("cactus") {
+                return f64::INFINITY;
+            }
+        }
         let mut planned = |a: i32, b: i32, c: i32| {
             if t.inside(a, b, c) {
                 Some(S::bare(&t.state_of(t.idx(a, b, c)).name).to_string())
