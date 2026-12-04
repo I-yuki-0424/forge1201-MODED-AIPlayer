@@ -205,13 +205,15 @@ impl Server {
         if f > dd * dd && !m.kind.animal() { return false; }
         if super::goals::walk_target(self, m, m.cell()) < 0.0 { return false; }
         let b = m.bb();
-        if self.box_liquid(&b) { return false; }
+        // Drowned.checkSpawnObstruction: liquid allowed
+        if self.box_liquid(&b) && m.kind != Kind::Drowned { return false; }
         !self.entities_in(b, None).iter().any(|l| l.alive && meets(&l.bb(), &b))
     }
 }
 /// SpawnPlacementTypes.ON_GROUND.isSpawnPositionOk: the block below allows spawning (isValidSpawn), the cell and the one above are valid
 /// empty spawn blocks (NaturalSpawner.isValidEmptySpawnBlock: no full collision cube, no signal source, no fluid, no rail, not dangerous).
 pub fn placement_ok(srv: &Server, kind: Kind, p: [i32; 3]) -> bool {
+    if let Some(r) = super::undead::placement(srv, kind, p) { return r; }
     use super::blocks::SpawnRule::*;
     let below = srv.bf([p[0], p[1] - 1, p[2]]);
     let ok = match below.spawn { Never | OcelotParrot | PolarBear => false, Always => true, FireImmune => kind.fire_immune(), Default => below.sturdy_up && below.light < 14 };
@@ -221,6 +223,7 @@ pub fn placement_ok(srv: &Server, kind: Kind, p: [i32; 3]) -> bool {
 }
 /// SpawnPlacements.checkSpawnRules for the modelled types: Monster.checkMonsterSpawnRules or Animal.checkAnimalSpawnRules.
 pub fn spawn_rules(srv: &mut Server, kind: Kind, p: [i32; 3], reason: &str) -> bool {
+    if let Some(r) = super::undead::spawn_rules(srv, kind, p, reason) { return r; }
     if kind.monster() {
         if srv.difficulty == 0 { return false; }
         if !(reason == "spawner" || reason == "trial_spawner") && !dark_enough(srv, p) { return false; }

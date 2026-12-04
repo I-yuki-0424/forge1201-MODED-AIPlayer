@@ -87,6 +87,8 @@ impl Server {
         let Some(it) = p.inv[slot].clone() else { return };
         let (eye, yaw, pitch, creative) = (p.eye(), p.yaw, p.pitch, p.creative());
         if self.start_eating(pi, slot, &it) { return; }
+        // potions: drinking, throwing splash and lingering ones (mob/thrown.rs)
+        if self.use_potion(pi, slot, &it) { return; }
         if !matches!(it.id.as_str(), "bucket" | "water_bucket" | "lava_bucket" | "powder_snow_bucket") { return; }
         let Some(u) = crate::fluid::use_bucket(&mut self.s, eye, yaw, pitch, &it.id) else { return };
         if creative {

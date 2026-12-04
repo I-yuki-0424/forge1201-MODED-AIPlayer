@@ -30,7 +30,7 @@ fn damage_type_id(t: &str) -> i32 {
 
 impl Server {
     fn view_r(&self) -> i32 { std::env::var("SIM_VIEW").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32 }
-    fn watches(&self, v: usize, pos: [f64; 3], range_chunks: i32) -> bool {
+    pub(super) fn watches(&self, v: usize, pos: [f64; 3], range_chunks: i32) -> bool {
         let view = self.view_r();
         let p = &self.players[v];
         if p.dead { return false; }
@@ -61,7 +61,8 @@ impl Server {
                 Kind::Spider => { if !all || m.own.climbing { out.push(e(16, "byte", J::n(m.own.climbing as i64 as f64))); } }
                 Kind::Sheep => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } let w = m.own.color as i64 | if m.own.sheared { 16 } else { 0 }; if !all || w != 0 { out.push(e(17, "byte", J::n(w as f64))); } }
                 Kind::Cow | Kind::Pig | Kind::Chicken => { if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); } }
-                Kind::Skeleton => {}
+                Kind::Skeleton => out.extend(self.u1_meta(m, all)),
+                k if super::undead::mine(k) => out.extend(self.u1_meta(m, all)),
                 // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
                 Kind::IronGolem => { if !all || m.own.player_created { out.push(e(16, "byte", J::n(m.own.player_created as i64 as f64))); } }
                 // AgeableMob.DATA_BABY_ID 16, AbstractVillager.DATA_UNHAPPY_COUNTER 17, Villager.DATA_VILLAGER_DATA 18; Entity.DATA_POSE 6 and
@@ -97,12 +98,12 @@ impl Server {
         self.send(v, "entity_head_rotation", J::o(vec![("entityId", J::n(id)), ("headYaw", J::n(angle_i(head) as i8 as f64))]));
         self.players[v].tracking.insert(id);
     }
-    fn spawn_object_to(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64) {
+    pub(super) fn spawn_object_to(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64) {
         self.send(v, "mob_spawn", J::o(vec![("entityId", J::n(id)), ("type", J::st(kind)), ("uuid", J::st(&format!("{:032x}", (id as u128) << 64 | 0x4000_8000_0000_0000_0000u128))), ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])),
             ("yaw", J::n(angle_i(yaw) as i8 as f64)), ("pitch", J::n(angle_i(pitch) as i8 as f64)), ("headPitch", J::n(0.0)), ("velocity", vel_json(vel)), ("data", J::n(data as f64))]));
         self.players[v].tracking.insert(id);
     }
-    fn destroy_for(&mut self, v: usize, id: i32) { if self.players[v].tracking.remove(&id) { self.send(v, "entity_destroy", J::o(vec![("entityIds", J::Arr(vec![J::n(id)]))])); } }
+    pub(super) fn destroy_for(&mut self, v: usize, id: i32) { if self.players[v].tracking.remove(&id) { self.send(v, "entity_destroy", J::o(vec![("entityIds", J::Arr(vec![J::n(id)]))])); } }
     /// The events of the entity phase and ServerEntity.sendChanges of every mob, arrow and primed TNT; then the pairing changes.
     pub fn track_mobs(&mut self) {
         for ev in std::mem::take(&mut self.ents.ev) {
@@ -143,7 +144,7 @@ impl Server {
             }
             for &(id, pos, vel, yaw, pitch, owner) in &arrows {
                 let w = self.watches(v, pos, 4); let has = self.players[v].tracking.contains(&id);
-                if w && !has { self.spawn_object_to(v, id, "arrow", pos, vel, yaw, pitch, owner.map_or(0, |o| o as i64 + 1)); } else if !w && has { self.destroy_for(v, id); }
+                if w && !has { let ty = if self.ents.arrows.iter().any(|a| a.id == id && a.trident) { "trident" } else { "arrow" }; self.spawn_object_to(v, id, ty, pos, vel, yaw, pitch, owner.map_or(0, |o| o as i64 + 1)); } else if !w && has { self.destroy_for(v, id); }
             }
             for &(id, pos, vel, fuse) in &tnt {
                 let w = self.watches(v, pos, 10); let has = self.players[v].tracking.contains(&id);
@@ -158,6 +159,8 @@ impl Server {
         for id in ids { self.send_mob_changes(id); }
         for (id, pos, vel, _, _, _) in arrows { self.send_object_changes(id, pos, vel, 20, true); }
         for (id, pos, vel, _) in tnt { self.send_object_changes(id, pos, vel, 10, false); }
+        // thrown potions, clouds and experience orbs (thrown.rs)
+        self.track_thrown();
     }
     fn send_mob_changes(&mut self, id: i32) {
         let Some(m) = self.ents.get(id) else { return };
@@ -220,7 +223,7 @@ impl Server {
         if let Some(j) = hurt_pk { self.to_watchers(id, "entity_velocity", j); }
     }
     /// sendChanges for an arrow or primed TNT: a teleport when it moved (arrows: always position and look together), the motion.
-    fn send_object_changes(&mut self, id: i32, pos: [f64; 3], vel: [f64; 3], interval: i64, _arrow: bool) {
+    pub(super) fn send_object_changes(&mut self, id: i32, pos: [f64; 3], vel: [f64; 3], interval: i64, _arrow: bool) {
         let key = id;
         let st = self.obj_sent.entry(key).or_insert((pos, vel, 0));
         let tick = st.2;

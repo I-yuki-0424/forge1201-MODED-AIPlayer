@@ -122,6 +122,8 @@ impl Server {
         let Some(it) = self.players[pi].inv[slot].clone() else { self.players[pi].using = None; return };
         if left > 1 { self.players[pi].using = Some((slot, left - 1)); return; }
         self.players[pi].using = None;
+        // PotionItem.finishUsingItem (mob/thrown.rs)
+        if self.finish_potion(pi, slot, &it) { return; }
         let eid = self.players[pi].eid;
         self.send(pi, "entity_status", J::o(vec![("entityId", J::n(eid)), ("entityStatus", J::n(9))]));
         let (n, sat) = self.d.foods.get(it.id.as_str()).copied().unwrap_or((0.0, 0.0));
