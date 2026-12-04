@@ -285,3 +285,98 @@ fn ride9k_mobs_board_an_empty_boat_and_moving_carts() {
     tick(&mut s, 1);
     assert_eq!(s.vehicle_id(golem), None);
 }
+
+#[test]
+fn ride9k_tnt_minecart_primes_on_a_powered_activator_rail() {
+    let mut s = world();
+    cmd(&mut s, "setblock 0 64 6 activator_rail[shape=east_west]");
+    let id = s.add_vehicle(VKind::TntMinecart, 0, [0.5, 64.0625, 6.5], 0.0);
+    tick(&mut s, 1);
+    assert_eq!(s.vehicle(id).unwrap().fuse, -1);
+    cmd(&mut s, "setblock 0 64 7 redstone_block");
+    assert_eq!(s.prop([0, 64, 6], "powered"), "true");
+    let out = tick(&mut s, 1);
+    // activateMinecart -> primeFuse (80, entity event 10), then MinecartTNT.tick counts down
+    assert_eq!(s.vehicle(id).unwrap().fuse, 79);
+    assert!(sent(&out[0], "entity_status").iter().any(|p| p.get("entityId").i() == id as i64 && p.get("entityStatus").i() == 10));
+    tick(&mut s, 80);
+    assert!(s.vehicle(id).is_none(), "the fuse ran out: exploded and gone");
+}
+
+#[test]
+fn ride9k_furnace_minecart_takes_coal_and_pushes_away_from_the_player() {
+    let mut s = world();
+    rails(&mut s, -2, 4, 0, "rail");
+    let id = s.add_vehicle(VKind::FurnaceMinecart, 0, [2.5, 64.0625, 0.5], 0.0);
+    s.players[0].inv[36] = Some(Item::new("coal", 2));
+    s.players[0].held = 0;
+    q(&mut s, &format!(r#"{{"op":"interact","p":"A","target":{},"hand":0}}"#, id));
+    let v = s.vehicle(id).unwrap().clone();
+    assert_eq!(v.fuel, 3600);
+    assert!(near(v.push[0], 2.0) && near(v.push[1], 0.0), "{:?}", v.push);
+    assert_eq!(s.players[0].inv[36].as_ref().map_or(0, |i| i.n), 1);
+    tick(&mut s, 1);
+    let v = s.vehicle(id).unwrap();
+    // applyNaturalSlowdown: the push normalised (1, 0) added to 0.8 x the motion, then x 0.96 (no passenger)
+    // the first tick moves with the old (zero) motion; the push comes in the slowdown after the move
+    assert!(near(v.pos[0], 2.5) && v.fuel == 3599, "{:?} {:?}", v.pos, v.vel);
+    assert!(near(v.vel[0], 1.0 * 0.96), "{:?}", v.vel);
+    tick(&mut s, 1);
+    // MinecartFurnace.getMaxSpeed: 4 / 20 a tick
+    assert!(near(s.vehicle(id).unwrap().pos[0], 2.7), "{:?}", s.vehicle(id).unwrap().pos);
+}
+
+#[test]
+fn ride9k_spider_jockey_skeleton_joins_after_its_spider() {
+    let mut s = world();
+    let mut sp = s.new_mob(Kind::Spider, [5.5, 64.0, 5.5], 0.0);
+    s.spider_jockey(&mut sp, "command");
+    let spid = sp.id;
+    s.add_mob(sp);
+    let order: Vec<i32> = s.ents.order.iter().filter_map(|e| if let super::super::Ent::Mob(i) = e { Some(*i) } else { None }).collect();
+    assert_eq!(order.len(), 2);
+    assert_eq!(order[0], spid);
+    let sk = order[1];
+    assert_eq!(s.ents.get(sk).map(|m| m.kind), Some(Kind::Skeleton));
+    assert_eq!(s.vehicle_id(sk), Some(spid));
+    tick(&mut s, 1);
+    // Spider passengerAttachments 0.765 less the skeleton's ridingOffset(-0.7)
+    let (p, q2) = (s.ents.get(spid).unwrap().pos, s.ents.get(sk).unwrap().pos);
+    assert!(near(q2[1], p[1] + 0.765f32 as f64 - 0.7f32 as f64), "{:?} {:?}", p, q2);
+}
+
+#[test]
+fn ride9k_dispenser_puts_a_minecart_on_the_rail_in_front() {
+    let mut s = world();
+    cmd(&mut s, "setblock 0 64 3 dispenser[facing=east]");
+    cmd(&mut s, "setblock 1 64 3 rail[shape=east_west]");
+    s.be([0, 64, 3]).unwrap()[0] = Some(Item::new("minecart", 1));
+    cmd(&mut s, "setblock 0 65 3 redstone_block");
+    tick(&mut s, 6);
+    let v = s.ents.ride.vehicles.iter().flatten().next().expect("a minecart").clone();
+    assert_eq!(v.kind, VKind::Minecart);
+    assert!(near(v.pos[2], 3.5) && v.pos[0] > 1.0 && v.pos[0] < 2.0, "{:?}", v.pos);
+    assert!(s.be([0, 64, 3]).unwrap()[0].is_none());
+}
+
+#[test]
+fn ride9k_a_hopper_under_the_rail_empties_a_chest_minecart() {
+    let mut s = world();
+    cmd(&mut s, "setblock 0 63 9 hopper");
+    cmd(&mut s, "setblock 0 64 9 rail[shape=east_west]");
+    let id = s.add_vehicle(VKind::ChestMinecart, 0, [0.5, 64.0625, 9.5], 0.0);
+    s.bes.get_mut(&vcell(id)).unwrap()[3] = Some(Item::new("dirt", 2));
+    tick(&mut s, 20);
+    let n: u32 = s.bes.get(&[0, 63, 9]).map_or(0, |v| v.iter().flatten().map(|i| i.n).sum());
+    assert_eq!(n, 2);
+    assert!(s.bes.get(&vcell(id)).unwrap().iter().all(|x| x.is_none()));
+}
+
+#[test]
+fn ride9k_an_explosion_breaks_a_boat_into_its_item() {
+    let mut s = world();
+    let id = s.add_vehicle(VKind::Boat, 0, [8.5, 64.0, 8.5], 0.0);
+    cmd(&mut s, "summon tnt 8 64 10");
+    tick(&mut s, 85);
+    assert!(s.vehicle(id).is_none());
+}

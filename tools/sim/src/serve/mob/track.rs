@@ -159,6 +159,8 @@ impl Server {
         self.track_vehicles();
     }
     fn send_mob_changes(&mut self, id: i32) {
+        // a passenger sends only its look (ServerEntity.sendChanges' isPassenger branch); the first move after riding is a teleport
+        let (riding, was_riding) = (self.vehicle_id(id).is_some(), self.ents.ride.was_riding.contains(&id));
         let Some(m) = self.ents.get(id) else { return };
         let (pos, yaw, pitch, head, ground, vel, impulse, hurt) = (m.pos, m.yaw, m.pitch, m.head, m.ground, m.vel, m.impulse, m.hurt_marked);
         let dirty = { let d = m.dirty; d.flags || d.health || d.mob_flags || d.own || d.living_flags };
@@ -170,7 +172,7 @@ impl Server {
         let mut sent_vel = m.sent_vel;
         let mut pk: Vec<(&str, J)> = vec![];
         if tick % 3 == 0 || impulse || dirty {
-            delay += 1;
+            if !riding { delay += 1; }
             let (i, j) = (angle_i(yaw), angle_i(pitch));
             let moved = (0..3).map(|k| (pos[k] - base[k]).powi(2)).sum::<f64>() >= 7.6293945E-6f32 as f64;
             let bl3 = moved || tick % 60 == 0;
@@ -181,7 +183,8 @@ impl Server {
             let (ya, xa) = (i as i8 as f64, j as i8 as f64);
             let (mut sp, mut sl) = (false, false);
             let mut mv: Option<(&str, J)> = None;
-            if far || delay > 400 || tg != ground {
+            if riding { if bl4 { mv = Some(("entity_look", J::o(vec![idj.clone(), ("yaw", J::n(ya)), ("pitch", J::n(xa)), ("onGround", J::Bool(ground))]))); sl = true; } sp = true; }
+            else if far || delay > 400 || tg != ground || was_riding {
                 tg = ground; delay = 0;
                 mv = Some(("entity_teleport", J::o(vec![idj, ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])), ("yaw", J::n(ya)), ("pitch", J::n(xa)), ("onGround", J::Bool(ground))])));
                 sp = true; sl = true;
@@ -192,7 +195,7 @@ impl Server {
                 mv = Some(("entity_move_look", J::o(vec![idj, ("dX", J::n(enc[0] as f64)), ("dY", J::n(enc[1] as f64)), ("dZ", J::n(enc[2] as f64)), ("yaw", J::n(ya)), ("pitch", J::n(xa)), ("onGround", J::Bool(ground))])));
                 sp = true; sl = true;
             }
-            if tick > 0 {
+            if tick > 0 && !riding {
                 let d: f64 = (0..3).map(|k| (vel[k] - sent_vel[k]).powi(2)).sum();
                 let l: f64 = vel.iter().map(|x| x * x).sum();
                 if d > 1.0E-7 || d > 0.0 && l == 0.0 { sent_vel = vel; pk.push(("entity_velocity", J::o(vec![("entityId", J::n(id)), ("velocity", vel_json(vel))]))); }
@@ -215,6 +218,7 @@ impl Server {
             m.dirty.equip = false;
             m.sent = Some((base, y0, x0, h0)); m.track_ticks = tick + 1; m.track_delay = delay; m.track_ground = tg; m.sent_vel = sent_vel; m.hurt_marked = false;
         }
+        if tick % 3 == 0 || impulse || dirty { if riding { self.ents.ride.was_riding.insert(id); } else { self.ents.ride.was_riding.remove(&id); } }
         for (n, j) in pk { self.to_watchers(id, n, j); }
         if let Some(j) = hurt_pk { self.to_watchers(id, "entity_velocity", j); }
     }

@@ -228,6 +228,8 @@ impl Server {
                 return;
             }
         }
+        // BoatDispenseItemBehavior, MinecartItem's DISPENSE_ITEM_BEHAVIOR (mob/ride)
+        if name == "dispenser" && self.dispense_vehicle(c, f, &one.id) { take(self); self.container_touched(c); return; }
         if name == "dispenser" && matches!(one.id.as_str(), "water_bucket" | "lava_bucket" | "bucket") {
             // DispenseItemBehavior of the buckets: BucketItem.emptyContents / BucketPickup.pickupBlock at the cell in front, the stack
             // consumed with the remainder (consumeWithRemainder: the slot itself when it held one, else the dispenser's first free or

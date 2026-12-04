@@ -81,7 +81,7 @@ impl Server {
         m.removed = true;
     }
     /// Explosion.getSeenPercent: the share of a grid over the entity's box with a clear COLLIDER ray to the centre.
-    fn seen_percent(&self, c: [f64; 3], b: [f64; 6]) -> f32 {
+    pub(super) fn seen_percent(&self, c: [f64; 3], b: [f64; 6]) -> f32 {
         let d = 1.0 / ((b[3] - b[0]) * 2.0 + 1.0); let e = 1.0 / ((b[4] - b[1]) * 2.0 + 1.0); let f = 1.0 / ((b[5] - b[2]) * 2.0 + 1.0);
         let g = (1.0 - (1.0 / d).floor() * d) / 2.0; let h = (1.0 - (1.0 / f).floor() * f) / 2.0;
         if d < 0.0 || e < 0.0 || f < 0.0 { return 0.0; }
@@ -157,6 +157,7 @@ impl Server {
             let aa = (1.0 - dist) * self.seen_percent(c, bb_of(tp, 0.98, 0.98)) as f64;
             if let Some(t) = self.ents.tnt.iter_mut().find(|t| t.id == tid) { t.vel = [t.vel[0] + w * aa, t.vel[1] + x * aa, t.vel[2] + y * aa]; }
         }
+        self.explode_vehicles(c, q, source, src, bx);
         // toBlow.addAll(set): the HashSet<BlockPos>'s iteration order (Vec3i.hashCode spread by HashMap.hash into the final table size,
         // insertion order within a bucket), then finalizeExplosion(false)
         let mut cap = 16usize; while order.len() > cap * 3 / 4 { cap *= 2; }

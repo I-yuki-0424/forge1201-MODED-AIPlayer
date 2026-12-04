@@ -154,6 +154,8 @@ pub struct Rides {
     pub lava_pending: Vec<i32>, pub eject_after: Vec<i32>,
     /// Detector rails a cart's checkInsideBlocks touched; MinecartTNT explosions due (cart, speed squared).
     pub detectors: Vec<[i32; 3]>, pub explode: Vec<(i32, f64)>,
+    /// ServerEntity.wasRiding of the mobs.
+    pub was_riding: HashSet<i32>,
 }
 
 fn dist2(a: [f64; 3], b: [f64; 3]) -> f64 { (0..3).map(|k| (a[k] - b[k]).powi(2)).sum() }
@@ -970,5 +972,54 @@ impl Server {
         let k = self.s.rt.random.next_int_b(list.len() as i32) as usize;
         let (id, n) = list[k];
         Some((vcell(id), n))
+    }
+}
+
+impl Server {
+    /// Explosion.explode's entity loop for the vehicles in `bx` (the source left out): the damage by distance and exposure
+    /// (getSeenPercent) to VehicleEntity.hurt, then the push (no knockback resistance), from the eyes' height.
+    pub fn explode_vehicles(&mut self, c: [f64; 3], q: f32, source: Option<i32>, src: Src, bx: [f64; 6]) {
+        let list: Vec<(i32, [f64; 3], [f64; 6], f64)> = self.ents.ride.vehicles.iter().flatten().filter(|v| !v.removed && Some(v.id) != source && meets(&v.bb(), &bx))
+            .map(|v| (v.id, v.pos, v.bb(), if v.kind.boat() { 0.5625 } else { (0.7f32 * 0.85f32) as f64 })).collect();
+        for (id, p, bb, eye) in list {
+            let dist = dist2(p, c).sqrt() / q as f64;
+            if dist > 1.0 { continue; }
+            let (mut w, mut x, mut y) = (p[0] - c[0], p[1] + eye - c[1], p[2] - c[2]);
+            let z = (w * w + x * x + y * y).sqrt();
+            if z == 0.0 { continue; }
+            w /= z; x /= z; y /= z;
+            let e = (1.0 - dist) * self.seen_percent(c, bb) as f64;
+            let dmg = ((e * e + e) / 2.0 * 7.0 * q as f64 + 1.0) as f32;
+            self.vehicle_hurt(id, dmg, src, false);
+            let aa = (1.0 - dist) * self.seen_percent(c, bb) as f64;
+            if let Some(v) = self.vehicle_mut(id) { v.vel = [v.vel[0] + w * aa, v.vel[1] + x * aa, v.vel[2] + y * aa]; v.impulse = true; }
+        }
+    }
+    /// The dispenser's behaviour for boats (BoatDispenseItemBehavior: on or over water 1.25 out of the centre, the dispenser's facing as
+    /// the yaw) and minecarts (on a rail in front, or on one below the empty cell in front). False: the default throw.
+    pub fn dispense_vehicle(&mut self, c: [i32; 3], f: [i32; 3], item: &str) -> bool {
+        let Some((k, wood)) = vehicle_of_item(item) else { return false };
+        let ctr = [c[0] as f64 + 0.5, c[1] as f64 + 0.5, c[2] as f64 + 0.5];
+        let front = [c[0] + f[0], c[1] + f[1], c[2] + f[2]];
+        let below = [front[0], front[1] - 1, front[2]];
+        if k.boat() {
+            let d = 0.5625 + 1.375f32 as f64 / 2.0;
+            let h = if self.water_height(front).is_some() { 1.0 }
+                else if !self.name_at(front).ends_with("air") || self.water_height(below).is_none() { return false; } else { 0.0 };
+            // Direction.toYRot: south 0, west 90, north 180, east 270 (up and down: 270)
+            let yaw = match f { [0, 0, 1] => 0.0, [-1, 0, 0] => 90.0, [0, 0, -1] => 180.0, _ => 270.0 };
+            let p = [ctr[0] + f[0] as f64 * d, ctr[1] + (f[1] as f32 * 1.125f32) as f64 + h, ctr[2] + f[2] as f64 * d];
+            self.add_vehicle(k, wood, p, yaw);
+            return true;
+        }
+        let rail = |n: &str| matches!(n, "rail" | "powered_rail" | "detector_rail" | "activator_rail");
+        let g = if rail(&self.name_at(front)) { if self.prop(front, "shape").starts_with("ascending") { 0.6 } else { 0.1 } }
+            else {
+                if !self.name_at(front).ends_with("air") || !rail(&self.name_at(below)) { return false; }
+                if f != [0, -1, 0] && self.prop(below, "shape").starts_with("ascending") { -0.4 } else { -0.9 }
+            };
+        let p = [ctr[0] + f[0] as f64 * 1.125, ctr[1].floor() + f[1] as f64 + g, ctr[2] + f[2] as f64 * 1.125];
+        self.add_vehicle(k, 0, p, 0.0);
+        true
     }
 }
