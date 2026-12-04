@@ -366,7 +366,7 @@ impl Kind {
             | Kind::Parrot | Kind::Turtle | Kind::Panda | Kind::PolarBear | Kind::Mooshroom | Kind::Sniffer | Kind::Axolotl | Kind::Hoglin | Kind::Strider)
     }
     /// The type's createAttributes (DefaultAttributes).
-    fn attrs(self) -> Attrs {
+    pub fn attrs(self) -> Attrs {
         let mut a = Attrs::living();
         a.follow.base = 16.0;
         let f = |x: f32| x as f64;

@@ -694,6 +694,8 @@ impl Server {
         if let Some(ms) = o.merchant { return self.ents.get(ms.villager).and_then(|m| m.vil.as_ref()).map_or(false, |v| v.trading == Some(self.players[pi].eid)); }
         if o.cells.is_empty() { return true; }
         if let Some(v) = self.vehicle_menu_valid(pi, &o.cells) { return v; }
+        // PlayerEnderChestContainer.stillValid (mob/mech.rs)
+        if let Some(v) = self.mech_ender_menu_valid(pi, &o.cells) { return v; }
         if let Kind::Horse { cols, .. } = o.kind { return self.horse_menu_valid(pi, o.cells[0], cols); }
         let p = &self.players[pi];
         if o.kind == Kind::Crafting { return o.cells.iter().all(|c| self.name_at(*c) == "crafting_table" && p.can_reach(*c, 4.0)); }

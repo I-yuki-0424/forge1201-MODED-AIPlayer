@@ -31,6 +31,19 @@ pub struct FallingEnt {
     pub id: u32, pub state: u16, pub pos: [f64; 3], pub vel: [f64; 3], pub ground: bool, pub time: i32,
     pub fall: f32, pub drop: bool, pub cancel: bool, hurt: Option<(f32, i32)>, rng: JRandom, pub gone: bool,
 }
+impl FallingEnt {
+    /// FallingBlockEntity's hurtEntities: (fallDamagePerDistance, fallDamageMax) when it hurts.
+    pub fn hurt(&self) -> Option<(f32, i32)> { self.hurt }
+    /// A falling block read from a saved world (EntityType.loadEntityRecursive; its own random seeded like a new one's).
+    #[allow(clippy::too_many_arguments)]
+    pub fn saved(s: &mut Sim, state: u16, pos: [f64; 3], vel: [f64; 3], ground: bool, time: i32, fall: f32, drop: bool, cancel: bool, hurt: Option<(f32, i32)>) -> u32 {
+        s.rt.entity_seed = s.rt.entity_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let id = s.next_id; s.next_id += 1;
+        s.rt.falling.push(FallingEnt { id, state, pos, vel, ground, time, fall, drop, cancel, hurt, rng: JRandom::new(s.rt.entity_seed), gone: false });
+        s.rt.fev.push(FallEv::Spawn(id));
+        id
+    }
+}
 /// What the server tells the clients: a falling block appeared or went (landed, broke, despawned).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FallEv { Spawn(u32), Gone(u32) }

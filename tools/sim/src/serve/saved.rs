@@ -63,7 +63,7 @@ impl Server {
         }
         if let Some(t) = crate::rsupport::read_gz_nbt(&format!("{}/data/random_sequences.dat", dir)) { self.saved.seqs = Seqs::load(self.saved.seqs.world_seed, &t); }
         // Raids (data/raids.dat) before the raiders that name them (mob/illager/raid.rs)
-        if let Some(t) = crate::rsupport::read_gz_nbt(&format!("{}/data/raids.dat", dir)) { self.load_raids(&t); }
+        if let Some(t) = crate::rsupport::read_gz_nbt(&format!("{}/data/{}", dir, if end { "raids_end.dat" } else { "raids.dat" })) { self.load_raids(&t); }
         self.load_entities(&format!("{}/entities", dir), cx, cz, r);
     }
     /// EntityStorage.loadEntities of every chunk within `r` of (cx, cz), in chunk order, each chunk's list in order.
@@ -83,6 +83,8 @@ impl Server {
     /// EntityType.loadEntityRecursive for a modelled type (no passengers): create, load, add. The new entity id, None when skipped.
     pub fn load_entity(&mut self, t: &N) -> Option<i32> {
         if t.get("id")?.str() == "minecraft:end_crystal" { return self.load_crystal(t); }
+        // arrows, primed TNT, falling blocks, knots, vehicles with their passengers (save_more.rs)
+        if let Some(r) = self.load_more_entity(t) { return r; }
         let kind = Kind::of(t.get("id")?.str())?;
         let pos = list3(t.get("Pos"))?;
         if pos.iter().any(|v| !v.is_finite()) { return None; }
@@ -90,7 +92,10 @@ impl Server {
         let yaw = f(rot.get(0)).unwrap_or(0.0) as f32;
         let mut m = self.new_mob(kind, pos, yaw);
         self.read_entity(&mut m, t);
-        Some(self.add_mob(m))
+        let id = self.add_mob(m);
+        // loadEntityRecursive's Passengers (save_more.rs)
+        self.load_passengers(id, t);
+        Some(id)
     }
     /// Entity.load and the readAdditionalSaveData chain of the modelled types.
     pub fn read_entity(&mut self, m: &mut Mob, t: &N) {
@@ -114,7 +119,8 @@ impl Server {
         if super::mob::amphib::mine(m.kind) { self.amph_read(m, t); }
         if m.kind == super::mob::Kind::Shulker { self.shulker_read(m, t); }
         if super::mob::boss::mine(m.kind) { self.boss_read(m, t); }
-        // LivingEntity
+        // LivingEntity: AttributeMap.load before the health (save_more.rs)
+        if let Some(a) = t.get("attributes") { super::save_more::attrs_read(&mut m.a, a); }
         if let Some(h) = f(t.get("Health")) { m.hp = (h as f32).clamp(0.0, m.max_hp()); }
         m.hurt_time = t.get("HurtTime").map_or(0, |v| v.int() as i32);
         m.death_time = t.get("DeathTime").map_or(0, |v| v.int() as i32);

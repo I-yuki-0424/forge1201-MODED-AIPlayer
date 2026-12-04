@@ -54,7 +54,13 @@ pub struct Per {
 }
 /// The level's unit M state.
 #[derive(Clone, Debug, Default)]
-pub struct Store { pub per: HashMap<i32, Per> }
+pub struct Store { pub per: HashMap<i32, Per>,
+    /// PlayerEnderChestContainer.activeChest of the players with the ender chest menu open (by entity id).
+    pub ender_at: HashMap<i32, P>,
+    /// Players whose saved data is of another level: (level, position, yaw, pitch), applied once they joined.
+    pub pending_dim: HashMap<i32, (u8, [f64; 3], f64, f64)> }
+/// The cell the ender chest menu of a player keeps its slots under in `Server.bes` (no block: a virtual cell, as the vehicles').
+pub fn ender_cell(eid: i32) -> P { [eid, -(1 << 29), 0xEC] }
 
 /// BlockTags.SOUL_SPEED_BLOCKS.
 pub fn soul_block(n: &str) -> bool { matches!(n, "soul_sand" | "soul_soil") }
@@ -286,9 +292,33 @@ impl Server {
         let (e, pos) = (self.players[pi].eid, self.players[pi].pos);
         self.per(e).prev = Some(pos);
     }
+    /// A player saved in another level: changeDimension to it with the saved position (after PlayerList.placeNewPlayer).
+    pub fn mech_join_dimension(&mut self, eid: i32) {
+        let Some((d, p, yaw, pitch)) = self.ents.mech.pending_dim.remove(&eid) else { return };
+        let Some(pi) = self.players.iter().position(|x| x.eid == eid) else { return };
+        self.change_dimension(pi, d, p, yaw, pitch, false);
+    }
+    /// EnderChestBlock.useWithoutItem: the player's ender chest (27 slots) in a 9 x 3 menu, the chest its active one.
+    pub fn mech_open_ender(&mut self, pi: usize, c: P) {
+        let eid = self.players[pi].eid;
+        let cell = ender_cell(eid);
+        let inv = self.players[pi].ender.clone();
+        self.bes.insert(cell, inv);
+        self.ents.mech.ender_at.insert(eid, c);
+        self.open_menu_as(pi, crate::serve::containers::Kind::Chest(3), vec![cell], Some("Ender Chest".into()), None);
+    }
+    /// PlayerEnderChestContainer.stillValid: the active chest is still there and within reach (4); None for other menus.
+    pub fn mech_ender_menu_valid(&self, pi: usize, cells: &[P]) -> Option<bool> {
+        let eid = self.players[pi].eid;
+        if cells.first() != Some(&ender_cell(eid)) { return None; }
+        let c = self.ents.mech.ender_at.get(&eid)?;
+        Some(self.s.name(c[0], c[1], c[2]) == "ender_chest" && self.players[pi].can_reach(*c, 4.0))
+    }
     /// LivingEntity.baseTick's lastPos check of a player and its armour's onEquipItem (ArmorSlot.setByPlayer, setItemSlot).
     pub fn mech_player_tick(&mut self, pi: usize) {
         let eid = self.players[pi].eid;
+        // the ender chest menu's slots are the player's own
+        if let Some(v) = self.bes.get(&ender_cell(eid)) { if v.len() == 27 { self.players[pi].ender = v.clone(); } }
         let now: Vec<Slot> = self.players[pi].inv[5..9].to_vec();
         if let Some(old) = self.per(eid).equip.replace(now.clone()) {
             if self.players[pi].gm != 3 {

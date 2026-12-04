@@ -172,6 +172,8 @@ impl Server {
         let old = self.s.blk(c[0], c[1], c[2]).unwrap_or(self.d.air);
         match name.as_str() {
             "crafting_table" => self.open_menu(pi, Menu::Crafting, vec![c]),
+            // EnderChestBlock.useWithoutItem: no menu under a conductor (mob/mech.rs)
+            "ender_chest" => if !self.conductor([c[0], c[1] + 1, c[2]]) { self.mech_open_ender(pi, c); self.anger_nearby_piglins(pi, true); },
             // RepeaterBlock (delay 1 -> 4 -> 1), ComparatorBlock (compare <-> subtract), LeverBlock.pull, ButtonBlock.press, DaylightDetectorBlock
             // (inverted), NoteBlock (note + 1 of 25, the note played), DoorBlock / TrapDoorBlock (not iron: BlockSetType.canOpenByHand; a door's
             // other half follows by its shape update), FenceGateBlock (opening turns it to the player's facing when it faced the player):

@@ -134,7 +134,8 @@ impl Server {
         })?;
         // entities/: the loaded chunks and every chunk holding a modelled entity
         let mut ent_chunks: HashMap<(i32, i32), Vec<N>> = loaded.iter().map(|&c| (c, vec![])).collect();
-        for m in self.ents.live() { if m.dead || m.hp <= 0.0 { continue; } let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4); let t = self.mob_tag(m); ent_chunks.entry(c).or_default().push(t); }
+        // the mobs and vehicles with their passengers, arrows, primed TNT, falling blocks, knots (save_more.rs)
+        for (c, t) in self.more_entity_tags() { ent_chunks.entry(c).or_default().push(t); }
         for c in self.ents.boss.dragon.crystals.iter().filter(|c| !c.removed) { if let Some(t) = self.save_crystal(c.id) { let mut t = t; t.put("UUID", nuuid(c.uuid)); ent_chunks.entry(((c.pos[0].floor() as i32) >> 4, (c.pos[2].floor() as i32) >> 4)).or_default().push(t); } }
         for e in self.s.fl.items.iter().filter(|e| e.n > 0) { let t = self.item_ent_tag(e); ent_chunks.entry(((e.pos[0].floor() as i32) >> 4, (e.pos[2].floor() as i32) >> 4)).or_default().push(t); }
         let regs: BTreeSet<(i32, i32)> = ent_chunks.keys().map(|&(x, z)| reg_of(x, z)).collect();
@@ -142,7 +143,7 @@ impl Server {
             let mine = ent_chunks.get(&(cx, cz))?;
             // the stored entities the server did not load stay (all of them outside the loaded window)
             let kept: Vec<N> = old.and_then(|r| av::decompress(&r.0)).map(|t| t.get("Entities").map_or(vec![], |l| l.list().to_vec())).unwrap_or_default().into_iter()
-                .filter(|e| !loaded_set.contains(&(cx, cz)) || { let id = e.get("id").map_or("", |x| x.str()); id != "minecraft:end_crystal" && super::mob::Kind::of(id).is_none() }).collect();
+                .filter(|e| !loaded_set.contains(&(cx, cz)) || { let id = e.get("id").map_or("", |x| x.str()); id != "minecraft:end_crystal" && super::mob::Kind::of(id).is_none() && !super::save_more::modelled(id) }).collect();
             let all: Vec<N> = kept.into_iter().chain(mine.iter().cloned()).collect();
             if all.is_empty() { return Some(None); }
             Some(Some(comp(vec![("DataVersion", N::Int(DATA_VERSION)), ("Position", N::Ints(vec![cx, cz])), ("Entities", N::List(all))])))
@@ -398,7 +399,7 @@ impl Server {
         for d in self.level_dims() {
             let root = self.dims.root.clone();
             if root.is_empty() { return; }
-            self.with_level(d, |s| s.load_chunk_extra(&format!("{}/region", level_dir(&root, d))));
+            self.with_level(d, |s| { s.load_chunk_extra(&format!("{}/region", level_dir(&root, d))); s.load_poi_tickets(&format!("{}/poi", level_dir(&root, d))); });
         }
     }
     fn load_chunk_extra(&mut self, dir: &str) {
@@ -460,17 +461,22 @@ impl Server {
             ("recipeBook", comp(vec![("recipes", N::List(vec![])), ("toBeDisplayed", N::List(vec![]))])), ("Dimension", N::Str(super::dims::KEYS[d as usize].into())), ("spawn_extra_particles_on_fall", N::Byte(0))];
         if !p.fx.list.is_empty() { v.push(("active_effects", N::List(p.fx.list.iter().map(effect_tag).collect()))); }
         if let Some((c, a, forced)) = p.spawn { v.extend([("SpawnX", N::Int(c[0])), ("SpawnY", N::Int(c[1])), ("SpawnZ", N::Int(c[2])), ("SpawnAngle", N::Float(a as f32)), ("SpawnForced", N::Byte(forced as i8)), ("SpawnDimension", N::Str(super::dims::KEYS[0].into()))]); }
-        dv(comp(v))
+        // the experience, ender chest, attributes and RootVehicle (save_more.rs)
+        let mut t = dv(comp(v));
+        self.player_more(p, &mut t);
+        t
     }
     /// PlayerDataStorage.load into the player at `pi` (only with a save directory): health, food, the inventory, the selected slot, the game
     /// mode, the effects, fire, the fall, the respawn point; the saved position and look when the save is of the player's level. None
     /// without a file.
-    pub fn load_player(&mut self, pi: usize) -> Option<([f64; 3], f64, f64)> {
+    pub fn load_player(&mut self, pi: usize) -> Option<(u8, [f64; 3], f64, f64, Option<N>)> {
         let dir = self.save.dir.clone()?;
         let name = self.players.get(pi)?.name.clone();
         let t = crate::rsupport::read_gz_nbt(&format!("{}/playerdata/{}.dat", dir, uuid_str(super::players::offline_uuid(&name))))?;
         let d = self.d.clone();
         let f = |k: &str| t.get(k).map(|v| match v { N::Float(x) => *x as f64, N::Double(x) => *x, x => x.int() as f64 });
+        // the experience, ender chest and attributes (save_more.rs)
+        self.load_player_more(pi, &t);
         let p = &mut self.players[pi];
         if let Some(h) = f("Health") { p.hp = h; }
         if let Some(x) = t.get("foodLevel") { p.food = x.int() as i32; }
@@ -494,11 +500,12 @@ impl Server {
         p.fx.dirty = true;
         if let (Some(x), Some(y), Some(z)) = (t.get("SpawnX"), t.get("SpawnY"), t.get("SpawnZ")) { p.spawn = Some(([x.int() as i32, y.int() as i32, z.int() as i32], f("SpawnAngle").unwrap_or(0.0), t.get("SpawnForced").map_or(false, |v| v.int() != 0))); }
         let dim = t.get("Dimension").map_or("minecraft:overworld", |v| v.str());
-        if super::dims::parse(dim) != Some(self.player_dim(pi)) { return None; }
+        // a player saved in another level goes there after joining (mob/mech.rs `mech_join_dimension`)
+        let dim = super::dims::parse(dim).unwrap_or(self.player_dim(pi));
         let pos = t.get("Pos").map(|l| l.list().iter().map(|v| match v { N::Double(x) => *x, N::Float(x) => *x as f64, x => x.int() as f64 }).collect::<Vec<f64>>())?;
         if pos.len() != 3 || pos.iter().any(|v| !v.is_finite()) { return None; }
         let rot = t.get("Rotation").map_or(vec![], |l| l.list().iter().map(|v| match v { N::Float(x) => *x as f64, x => x.int() as f64 }).collect());
-        Some(([pos[0], pos[1], pos[2]], rot.first().copied().unwrap_or(0.0), rot.get(1).copied().unwrap_or(0.0)))
+        Some((dim, [pos[0], pos[1], pos[2]], rot.first().copied().unwrap_or(0.0), rot.get(1).copied().unwrap_or(0.0), t.get("RootVehicle").cloned()))
     }
 }
 
