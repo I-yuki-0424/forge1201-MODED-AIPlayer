@@ -51,7 +51,12 @@ pub fn columns(t: &Target) -> Vec<Column> {
                     y += 1;
                 }
                 if y - y0 >= MIN_RUN {
-                    out.push(Column { x, z, y0, y1: y - 1 });
+                    out.push(Column {
+                        x,
+                        z,
+                        y0,
+                        y1: y - 1,
+                    });
                 }
             }
         }
@@ -61,7 +66,8 @@ pub fn columns(t: &Target) -> Vec<Column> {
 }
 
 fn scaf_at(dx: &Dx, x: i32, y: i32, z: i32) -> bool {
-    B::name_at(&dx.io.bot(), (x, y, z)).is_some_and(|n| crate::build::state::bare(&n) == "scaffolding")
+    B::name_at(&dx.io.bot(), (x, y, z))
+        .is_some_and(|n| crate::build::state::bare(&n) == "scaffolding")
 }
 
 /// The column's top standing now (contiguous scaffolding from its foot), None when the foot is not placed yet.
@@ -92,7 +98,15 @@ pub fn due(dx: &Dx) -> Option<Column> {
     };
     let now = dx.now();
     for c in cols {
-        if dx.crew.ds().column_fail.get(&key(c.x, c.y0, c.z)).copied().unwrap_or(0.0) > now {
+        if dx
+            .crew
+            .ds()
+            .column_fail
+            .get(&key(c.x, c.y0, c.z))
+            .copied()
+            .unwrap_or(0.0)
+            > now
+        {
             continue;
         }
         if top_now(dx, &c).is_some_and(|t| t < c.y1) {
@@ -117,7 +131,9 @@ pub async fn raise(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok)
 
 async fn raise_in(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok) -> usize {
     let name = dx.name.clone();
-    let Some(mut top) = top_now(dx, &c) else { return 0 };
+    let Some(mut top) = top_now(dx, &c) else {
+        return 0;
+    };
     let start = top;
     let mut misses = 0;
     while top < c.y1 && !dx.is(cancel) {
@@ -127,7 +143,10 @@ async fn raise_in(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok) 
             crate::work::ordmap::bump(&mut need, "scaffolding", f64::from((c.y1 - top).min(128)));
             let t = dx.within(cancel, 180000.0);
             if !supply_trip(dx, mv, &need, &t).await {
-                dx.say(&format!("{name}: column {},{}: no scaffolding to raise it", c.x, c.z));
+                dx.say(&format!(
+                    "{name}: column {},{}: no scaffolding to raise it",
+                    c.x, c.z
+                ));
                 break;
             }
             continue;
