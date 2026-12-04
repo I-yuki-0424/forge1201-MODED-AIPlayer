@@ -276,7 +276,7 @@ impl Kind {
             // unit U6 (mob/water/)
             Kind::Guardian | Kind::ElderGuardian | Kind::Squid | Kind::GlowSquid | Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish | Kind::Dolphin => true,
             // unit U7 (mob/pet/)
-            Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox => true,
+            Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom => true,
             _ => false,
         }
     }
@@ -1393,7 +1393,8 @@ impl Server {
         let bl = m.vel[1] <= 0.0;
         if m.in_water {
             let e = m.pos[1];
-            let f = 0.8f32;
+            // PolarBear.getWaterSlowDown 0.98 (pet/bear.rs)
+            let f = if m.kind == Kind::PolarBear { 0.98f32 } else { 0.8f32 };
             let g = 0.02f32;
             self.move_relative(m, g, input);
             let v = m.vel; self.do_move(m, v);

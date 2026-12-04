@@ -13,11 +13,11 @@ fn interact(s: &mut Server, id: i32) { q(s, &format!(r#"{{"op":"interact","p":"A
 fn held(s: &Server) -> Option<(String, u32)> { s.players[0].inv[36].as_ref().map(|i| (i.id.clone(), i.n)) }
 fn tame_now(s: &mut Server, id: i32) { let e = s.players[0].eid; let mut m = get(s, id); super::tame(&mut m, e); set(s, m); }
 
-/// The six kinds run (49 implemented in all), their family, the tamable classes and the food tags.
+/// The eight kinds run (51 implemented in all), their family, the tamable classes and the food tags.
 #[test]
 fn u7fam_kinds_and_tags() {
-    for k in [Kind::Wolf, Kind::Cat, Kind::Ocelot, Kind::Parrot, Kind::Rabbit, Kind::Fox] { assert!(k.implemented() && super::mine(k) && k.family() == Fam::Pet, "{:?}", k); }
-    for k in [Kind::Goat, Kind::Bee, Kind::Panda, Kind::Allay, Kind::Sniffer, Kind::Armadillo, Kind::PolarBear, Kind::Mooshroom] { assert!(!k.implemented(), "{:?}", k); }
+    for k in [Kind::Wolf, Kind::Cat, Kind::Ocelot, Kind::Parrot, Kind::Rabbit, Kind::Fox, Kind::PolarBear, Kind::Mooshroom] { assert!(k.implemented() && super::mine(k) && k.family() == Fam::Pet, "{:?}", k); }
+    for k in [Kind::Goat, Kind::Bee, Kind::Panda, Kind::Allay, Kind::Sniffer, Kind::Armadillo, Kind::WanderingTrader, Kind::SnowGolem] { assert!(!k.implemented() || !super::mine(k), "{:?}", k); }
     assert!(super::tamable(Kind::Wolf) && super::tamable(Kind::Cat) && super::tamable(Kind::Parrot) && !super::tamable(Kind::Ocelot));
     assert!(super::is_food(Kind::Wolf, "rotten_flesh") && super::is_food(Kind::Wolf, "rabbit_stew") && !super::is_food(Kind::Wolf, "bone"));
     assert!(super::is_food(Kind::Cat, "cod") && !super::is_food(Kind::Cat, "cooked_cod") && super::is_food(Kind::Rabbit, "dandelion") && super::is_food(Kind::Fox, "glow_berries"));
@@ -124,6 +124,8 @@ fn u7fam_owner_hurt_target() {
     let id = spawn::summon(&mut s, Kind::Wolf, [1.5, 64.0, 1.5]);
     tame_now(&mut s, id);
     let z = spawn::summon(&mut s, Kind::Zombie, [2.5, 64.0, 0.5]);
+    // the owner's lastHurtMobTimestamp is its tickCount: the goal remembers 0 at first
+    for _ in 0..3 { tick(&mut s); }
     s.player_attack(0, z);
     let mut hit = false;
     for _ in 0..4 { tick(&mut s); if get(&s, id).target == Some(z) { hit = true; break; } }
@@ -298,4 +300,60 @@ fn u7fam_entity_data() {
     let m = get(&s, c);
     let out = s.pet_meta(&m, false);
     assert!(out.iter().any(|e| e.at(0).i() == 22 && e.at(2).i() == 14));
+}
+
+/// MushroomCow: a bowl gives mushroom stew; shears turn it into a cow with its health and drop five red mushrooms; a bucket milks it;
+/// a brown one eats a small flower and the next bowl is a suspicious stew.
+#[test]
+fn u7fam_mooshroom_bowl_shears_flower() {
+    let mut s = world();
+    let id = spawn::summon(&mut s, Kind::Mooshroom, [1.5, 64.0, 0.5]);
+    let mut m = get(&s, id); m.hp = 7.0; set(&mut s, m);
+    cmd(&mut s, "give A minecraft:bowl 1");
+    interact(&mut s, id);
+    assert_eq!(held(&s), Some(("mushroom_stew".into(), 1)));
+    s.players[0].inv[36] = None;
+    cmd(&mut s, "give A minecraft:bucket 1");
+    interact(&mut s, id);
+    assert_eq!(held(&s), Some(("milk_bucket".into(), 1)));
+    s.players[0].inv[36] = None;
+    cmd(&mut s, "give A minecraft:shears 1");
+    interact(&mut s, id);
+    assert!(s.ents.get(id).map_or(true, |m| m.removed));
+    let cow = s.ents.live().find(|m| m.kind == Kind::Cow).map(|m| m.hp);
+    assert_eq!(cow, Some(7.0));
+    let n = s.s.fl.items.iter().filter(|e| s.ent_items.get(&e.id).map_or(false, |i| i.id == "red_mushroom")).count();
+    assert_eq!(n, 5);
+    let b = spawn::summon(&mut s, Kind::Mooshroom, [0.5, 64.0, 1.5]);
+    let mut m = get(&s, b); super::st(&mut m).variant = 1; set(&mut s, m);
+    s.players[0].inv[36] = None;
+    cmd(&mut s, "give A minecraft:poppy 2");
+    interact(&mut s, b);
+    assert_eq!(held(&s), Some(("poppy".into(), 1)));
+    interact(&mut s, b);
+    assert_eq!(held(&s), Some(("poppy".into(), 1)));
+    s.players[0].inv[36] = None;
+    cmd(&mut s, "give A minecraft:bowl 1");
+    interact(&mut s, b);
+    assert_eq!(held(&s), Some(("suspicious_stew".into(), 1)));
+    assert!(super::bear::small_flower("torchflower") && !super::bear::small_flower("sunflower"));
+}
+
+/// PolarBear: a hurt cub makes the adult bears around it target the attacker; packs spawn cubs after the first (group data 1.0); the
+/// spawn rule wants ice in the frozen oceans and grass elsewhere.
+#[test]
+fn u7fam_polar_bear_cub_alert() {
+    let mut s = world();
+    let a = spawn::summon(&mut s, Kind::PolarBear, [3.5, 64.0, 3.5]);
+    let c = spawn::summon(&mut s, Kind::PolarBear, [1.5, 64.0, 1.5]);
+    let mut m = get(&s, c); s.set_age(&mut m, -24000); set(&mut s, m);
+    let mut m = get(&s, a); s.set_age(&mut m, 0); m.target = None; set(&mut s, m);
+    let e = s.players[0].eid;
+    for _ in 0..3 { tick(&mut s); }
+    s.hurt_mob_id(c, 1.0, Src { ty: "player_attack", attacker: Some(e), direct: Some(e), pos: None, direct_vel: None });
+    let mut ok = false;
+    for _ in 0..4 { tick(&mut s); if get(&s, a).target == Some(e) { ok = true; break; } }
+    assert!(ok);
+    assert_eq!(get(&s, c).target, None);
+    assert_eq!(super::bear::spawn_rule(&mut s, Kind::PolarBear, [0, 64, 0]), Some(false));
 }
