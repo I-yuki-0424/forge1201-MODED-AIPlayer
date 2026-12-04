@@ -36,6 +36,12 @@ struct Best<W, C> {
 const EVAL: usize = 4;
 
 /// `w.replace(/ \d.*$/, '')`.
+/// BUILD_CLIMB (default on): scaffolding is climbed (mover/plan.rs PlanOpts.climb reads the same switch).
+fn climb_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BUILD_CLIMB").map_or(true, |v| v != "0"))
+}
+
 fn cut_space_digit(s: &str) -> String {
     let b = s.as_bytes();
     for i in 0..b.len().saturating_sub(1) {
@@ -961,7 +967,16 @@ impl BuildJob {
                         bump(&mut rej, "lava", 1.0);
                         continue;
                     }
-                    let dug = !view.fits(f.0, f.1, f.2);
+                    // (TASK-090) with climbing on, a body may stand inside a scaffolding column (feet in it, head in it or free): the cap
+                    // around the CI sample's 319-high column is clicked from there
+                    let scaf = |y: i32, view: &mut dyn StanceView| {
+                        view.raw_name(f.0, y, f.2)
+                            .is_some_and(|n| S::bare(&n) == "scaffolding")
+                    };
+                    let in_scaf = climb_on()
+                        && scaf(f.1, view)
+                        && (scaf(f.1 + 1, view) || view.free(f.0, f.1 + 1, f.2));
+                    let dug = !in_scaf && !view.fits(f.0, f.1, f.2);
                     if dug {
                         let diggable_at = |y: i32, view: &mut dyn StanceView| -> bool {
                             if view.free(f.0, y, f.2) {
@@ -991,7 +1006,7 @@ impl BuildJob {
                         }
                     }
                     let wet_f = view.kind(f.0, f.1, f.2) == VKind::Water;
-                    let standing = wet_f || dug || view.stands(f.0, f.1 - 1, f.2);
+                    let standing = wet_f || dug || in_scaf || view.stands(f.0, f.1 - 1, f.2);
                     let mut h: i32 = 0;
                     let mut own_col = false;
                     if !standing && self.own_block {
