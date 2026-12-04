@@ -14,7 +14,8 @@
 //! Differences: Collections.shuffle of the jump angles draws from the goat's random (vanilla: an unseeded shared Random); the horn item has no
 //! instrument component; shields do not halve the ram's knockback (isDamageSourceBlocked); calculateFallDamage's -10 is not applied here
 //! (// UNIT fall damage).
-use super::super::brain::behavior::{Ctl, Task, Trigger};
+use super::super::amphib::axolotl::{countdown, panic_ctl, BabyFollowAdult, FollowTemptation, MakeLove, Tempting};
+use super::super::brain::behavior::{Ctl, Task};
 use super::super::brain::behaviors::{LookAtTargetSink, MoveToTargetSink, RandomStroll, SetEntityLookTargetSometimes, Speed, Swim, WalkFromLook};
 use super::super::brain::sensor::{self, SensorImpl};
 use super::super::brain::{Act, Brain, Mem, MemSt, MemVal, Tracker, WalkTarget};
@@ -46,16 +47,15 @@ fn rams(m: &Mob) -> (i32, i32) { if screaming(m) { (100, 300) } else { (600, 600
 pub fn init(srv: &mut Server, m: &mut Mob) {
     use super::super::blocks::Pt;
     m.malus[Pt::PowderSnow as usize] = Some(-1.0); m.malus[Pt::DangerPowderSnow as usize] = Some(-1.0);
-    let sensors: Vec<Box<dyn SensorImpl>> = vec![Box::new(sensor::NearestLiving::default()), Box::new(sensor::Players), Box::new(sensor::NearestItems), Box::new(sensor::Adult), Box::new(sensor::HurtBy), Box::new(Tempting)];
+    let sensors: Vec<Box<dyn SensorImpl>> = vec![Box::new(sensor::NearestLiving::default()), Box::new(sensor::Players), Box::new(sensor::NearestItems), Box::new(sensor::Adult), Box::new(sensor::HurtBy), Box::new(Tempting { item: "wheat", name: "goat_temptations" })];
     let mut br = Brain::new(srv, &MEMS, sensors);
-    br.add_activity(Act::Core, 0, vec![Swim::new(0.8), Ctl::beh(vec![(Mem::IsPanicking, Registered), (Mem::HurtBy, Registered)], 100, 120, Panic { speed: 2.0 }),
+    br.add_activity(Act::Core, 0, vec![Swim::new(0.8), panic_ctl(2.0),
         LookAtTargetSink::new(45, 90), MoveToTargetSink::new(150, 250), countdown(Mem::TemptationCooldownTicks), countdown(Mem::LongJumpCooldownTicks), countdown(Mem::RamCooldownTicks)]);
-    let follow = Ctl::beh(vec![(Mem::LookTarget, Registered), (Mem::WalkTarget, Registered), (Mem::TemptationCooldownTicks, Absent), (Mem::IsTempted, Registered),
-        (Mem::TemptingPlayer, Present), (Mem::BreedTarget, Absent), (Mem::IsPanicking, Absent)], 60, 60, FollowTemptation { speed: 1.25, close: 2.5 });
-    let love = Ctl::beh(vec![(Mem::NearestVisibleLivingEntities, Present), (Mem::BreedTarget, Absent), (Mem::WalkTarget, Registered), (Mem::LookTarget, Registered), (Mem::IsPanicking, Registered)], 350, 350, MakeLove { at: 0 });
+    let follow = FollowTemptation::ctl(Speed::Const(1.25), 2.5);
+    let love = MakeLove::ctl(Kind::Goat, 1.0, 2);
     let run = Ctl::run_one(srv, vec![], vec![(RandomStroll::new(1.0, true), 2), (Ctl::shot(WalkFromLook { pred: |_| true, speed: Speed::Const(1.0), close: 3 }), 2), (Ctl::nothing(30, 60), 1)]);
     br.add_activity_with_conditions(Act::Idle, vec![(0, SetEntityLookTargetSometimes::new(|l: &Liv| l.player.is_some(), 6.0, 30, 60)), (0, love), (1, follow),
-        (2, Ctl::shot(BabyFollowAdult { speed: 1.25, min: 5, max: 16 })), (3, run)], vec![(Mem::RamTarget, Absent), (Mem::LongJumpMidJump, Absent)]);
+        (2, Ctl::shot(BabyFollowAdult { speed: Speed::Const(1.25) })), (3, run)], vec![(Mem::RamTarget, Absent), (Mem::LongJumpMidJump, Absent)]);
     br.add_activity_with_conditions(Act::LongJump, vec![(0, Ctl::beh(vec![(Mem::LookTarget, Registered), (Mem::LongJumpMidJump, Present)], 100, 100, MidJump)),
         (1, Ctl::beh(vec![(Mem::LookTarget, Registered), (Mem::LongJumpCooldownTicks, Absent), (Mem::LongJumpMidJump, Absent)], 200, 200, LongJump::default()))],
         vec![(Mem::TemptingPlayer, Absent), (Mem::BreedTarget, Absent), (Mem::WalkTarget, Absent), (Mem::LongJumpCooldownTicks, Absent)]);
@@ -69,7 +69,6 @@ pub fn init(srv: &mut Server, m: &mut Mob) {
     br.after_tick = Some(|_srv, _m, br| br.set_active_activity_to_first_valid(&[Act::Ram, Act::LongJump, Act::Idle]));
     m.brain = Some(Box::new(br));
 }
-fn countdown(mem: Mem) -> Ctl { Ctl::beh(vec![(mem, Present)], 60, 60, CountDown { mem }) }
 /// GoatAi.initMemories.
 fn init_memories(srv: &mut Server, m: &mut Mob) {
     let a = sample(srv, 600, 1200); let b = sample(srv, 600, 6000);
@@ -108,7 +107,8 @@ impl Server {
         let left = if !l { false } else if !r { true } else { m.rng.next_bool() };
         if left { gm(m).no_left = true; } else { gm(m).no_right = true; }
         m.dirty.own = true;
-        let d = m.rng.next_float() * 0.4 - 0.2; let e = m.rng.next_float() * 0.4 + 0.3; let f = m.rng.next_float() * 0.4 - 0.2;
+        let rb = |m: &mut Mob, a: f32, b: f32| m.rng.next_float() * (b - a) + a;
+        let d = rb(m, -0.2, 0.2); let e = rb(m, 0.3, 0.7); let f = rb(m, -0.2, 0.2);
         let id = crate::fluid::spawn(&mut self.s, "goat_horn", 1, m.pos, [d as f64, e as f64, f as f64], 0);
         self.ent_items.insert(id, super::super::super::items::Item::new("goat_horn", 1));
         true
@@ -123,127 +123,6 @@ fn set_long_jumping(m: &mut Mob, b: bool) {
     let (w, h, e) = Kind::Goat.dims();
     let k = if m.baby { 0.5 } else { 1.0 };
     if b { m.w = 0.9 * 0.7 * k; m.h = 1.3 * 0.7 * k; m.eye = m.h * 0.85; } else { m.w = w * k; m.h = h * k; m.eye = e * k; }
-}
-
-/// CountDownCooldownTicks.
-#[derive(Clone, Debug)]
-struct CountDown { mem: Mem }
-impl Task for CountDown {
-    fn name(&self) -> &'static str { "CountDownCooldownTicks" }
-    fn still(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) -> bool { matches!(br.get(self.mem), Some(MemVal::Int(i)) if *i > 0) }
-    fn tick(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { if let Some(MemVal::Int(i)) = br.get(self.mem).cloned() { br.put(self.mem, MemVal::Int(i - 1)); } }
-    fn stop(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { br.erase(self.mem); }
-}
-/// AnimalPanic(speed) with PANIC_CAUSES: LandRandomPos 5 / 4 (water first when burning).
-#[derive(Clone, Debug)]
-struct Panic { speed: f32 }
-impl Task for Panic {
-    fn name(&self) -> &'static str { "AnimalPanic" }
-    fn extra(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain) -> bool { matches!(br.get(Mem::HurtBy), Some(MemVal::Damage { ty, .. }) if Src::env(ty).panic()) || br.has(Mem::IsPanicking) }
-    fn still(&mut self, _: &mut Server, _: &mut Mob, _: &mut Brain, _: i64) -> bool { true }
-    fn start(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { br.put(Mem::IsPanicking, MemVal::Bool(true)); br.erase(Mem::WalkTarget); }
-    fn stop(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { br.erase(Mem::IsPanicking); }
-    fn tick(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) {
-        if !m.nav.is_done() { return; }
-        if let Some(v) = super::super::goals::land_random_pos(srv, m, 5, 4) { br.put(Mem::WalkTarget, MemVal::Walk(WalkTarget::vec(v, self.speed, 0))); }
-    }
-}
-/// FollowTemptation(speed, closeEnough).
-#[derive(Clone, Debug)]
-struct FollowTemptation { speed: f32, close: f64 }
-impl Task for FollowTemptation {
-    fn name(&self) -> &'static str { "FollowTemptation" }
-    fn timed_out(&mut self, _: i64, _: i64) -> bool { false }
-    fn still(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) -> bool { br.has(Mem::TemptingPlayer) && !br.has(Mem::BreedTarget) && !br.has(Mem::IsPanicking) }
-    fn start(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { br.put(Mem::IsTempted, MemVal::Bool(true)); }
-    fn stop(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) {
-        br.put(Mem::TemptationCooldownTicks, MemVal::Int(100)); br.put(Mem::IsTempted, MemVal::Bool(false)); br.erase(Mem::WalkTarget); br.erase(Mem::LookTarget);
-    }
-    fn tick(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) {
-        let Some(p) = br.get_entity(Mem::TemptingPlayer).and_then(|p| srv.liv(p)) else { return };
-        br.put(Mem::LookTarget, MemVal::Look(Tracker::Entity { id: p.id, eye: true }));
-        if super::super::dist2(m.pos, p.pos) < self.close * self.close { br.erase(Mem::WalkTarget); }
-        else { br.put(Mem::WalkTarget, MemVal::Walk(WalkTarget::entity(p.id, self.speed, 2))); }
-    }
-}
-/// BabyFollowAdult.create(UniformInt(min, max), speed).
-#[derive(Clone, Debug)]
-struct BabyFollowAdult { speed: f32, min: i32, max: i32 }
-impl Trigger for BabyFollowAdult {
-    fn name(&self) -> &'static str { "BabyFollowAdult" }
-    fn trigger(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) -> bool {
-        if !br.cond(&[(Mem::NearestVisibleAdult, Present), (Mem::LookTarget, Registered), (Mem::WalkTarget, Absent)]) || !m.baby { return false; }
-        let Some(a) = br.get_entity(Mem::NearestVisibleAdult).and_then(|a| srv.liv(a)) else { return false };
-        let d = super::super::dist2(m.pos, a.pos);
-        let (lo, hi) = (self.min as f64, (self.max + 1) as f64);
-        if d < hi * hi && !(d < lo * lo) {
-            br.put(Mem::LookTarget, MemVal::Look(Tracker::Entity { id: a.id, eye: true }));
-            br.put(Mem::WalkTarget, MemVal::Walk(WalkTarget::entity(a.id, self.speed, self.min - 1)));
-            return true;
-        }
-        false
-    }
-}
-/// AnimalMakeLove(GOAT): speed 1, close enough 2, the kid 60 + nextInt(50) ticks after the start.
-#[derive(Clone, Debug)]
-struct MakeLove { at: i64 }
-fn lock_gaze(srv: &mut Server, br: &mut Brain, me: i32, other: i32) {
-    br.put(Mem::LookTarget, MemVal::Look(Tracker::Entity { id: other, eye: true }));
-    br.put(Mem::WalkTarget, MemVal::Walk(WalkTarget::entity(other, 1.0, 2)));
-    if let Some(ob) = srv.ents.get_mut(other).and_then(|o| o.brain.as_mut()) {
-        ob.put(Mem::LookTarget, MemVal::Look(Tracker::Entity { id: me, eye: true }));
-        ob.put(Mem::WalkTarget, MemVal::Walk(WalkTarget::entity(me, 1.0, 2)));
-    }
-}
-fn partner(srv: &Server, m: &mut Mob, br: &mut Brain) -> Option<i32> {
-    sensor::visible_find_closest(srv, m, br, &mut |s, me, l| l.kind == Some(me.kind) && s.ents.get(l.id).map_or(false, |o| s.can_mate(me, o) && !s.is_panicking(o)))
-}
-impl Task for MakeLove {
-    fn name(&self) -> &'static str { "AnimalMakeLove" }
-    fn extra(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain) -> bool { m.own.in_love > 0 && partner(srv, m, br).is_some() }
-    fn start(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, t: i64) {
-        let Some(o) = partner(srv, m, br) else { return };
-        br.put(Mem::BreedTarget, MemVal::Entity(o));
-        let me = m.id;
-        if let Some(ob) = srv.ents.get_mut(o).and_then(|x| x.brain.as_mut()) { ob.put(Mem::BreedTarget, MemVal::Entity(me)); }
-        lock_gaze(srv, br, me, o);
-        self.at = t + (60 + m.rng.next_int_b(50)) as i64;
-    }
-    fn still(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, t: i64) -> bool {
-        let Some(o) = br.get_entity(Mem::BreedTarget) else { return false };
-        let Some(om) = srv.ents.get(o) else { return false };
-        if om.kind != m.kind || !om.alive() || !srv.can_mate(m, om) || srv.is_panicking(om) || srv.is_panicking(m) { return false; }
-        sensor::visible_contains(srv, m, br, o) && t <= self.at
-    }
-    fn tick(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, t: i64) {
-        let Some(o) = br.get_entity(Mem::BreedTarget) else { return };
-        lock_gaze(srv, br, m.id, o);
-        let Some(p) = srv.ent_pos(o) else { return };
-        if super::super::dist2(m.pos, p) < 9.0 && t >= self.at {
-            srv.spawn_child_from_breeding(m, o);
-            br.erase(Mem::BreedTarget);
-            if let Some(ob) = srv.ents.get_mut(o).and_then(|x| x.brain.as_mut()) { ob.erase(Mem::BreedTarget); }
-        }
-    }
-    fn stop(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { br.erase(Mem::BreedTarget); br.erase(Mem::WalkTarget); br.erase(Mem::LookTarget); self.at = 0; }
-}
-/// TemptingSensor(GoatAi.getTemptations): the nearest player within 10 (non-combat, sight ignored) holding wheat.
-#[derive(Clone, Debug)]
-struct Tempting;
-impl SensorImpl for Tempting {
-    fn name(&self) -> &'static str { "goat_temptations" }
-    fn requires(&self) -> Vec<Mem> { vec![Mem::TemptingPlayer] }
-    fn do_tick(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain) {
-        let c = Cond { los: false, ..Cond::non_combat(10.0) };
-        let mut list: Vec<Liv> = (0..srv.players.len()).map(|pi| srv.player_liv(pi)).filter(|l| !l.spectator).collect();
-        list.retain(|l| {
-            let p = &srv.players[l.player.unwrap_or(0)];
-            let food = |s: &super::super::super::items::Slot| s.as_ref().map_or(false, |i| i.id == "wheat");
-            srv.cond_test(m, &c, l) && super::super::dist2(l.pos, m.pos) < 100.0 && (food(p.held_item()) || food(&p.inv[45]))
-        });
-        list.sort_by(|a, b| super::super::dist2(a.pos, m.pos).total_cmp(&super::super::dist2(b.pos, m.pos)));
-        br.set(Mem::TemptingPlayer, list.first().map(|l| MemVal::Entity(l.id)));
-    }
 }
 
 /// LongJumpMidJump(TIME_BETWEEN_LONG_JUMPS).
@@ -453,10 +332,12 @@ struct PrepareRam { cand: Option<([i32; 3], [i32; 3], i32)>, reached: Option<i64
 impl PrepareRam {
     fn choose(&mut self, srv: &mut Server, m: &mut Mob, t: &Liv) {
         self.reached = None;
-        let tp = t.cell();
+        let tp = lcell(t);
         self.cand = start_position(srv, m, tp).map(|s| (s, tp, t.id));
     }
 }
+/// Entity.blockPosition of a living entity.
+fn lcell(l: &Liv) -> [i32; 3] { [l.pos[0].floor() as i32, l.pos[1].floor() as i32, l.pos[2].floor() as i32] }
 /// isWalkableBlock: the ground navigation's stable destination and no malus.
 fn walkable(srv: &Server, m: &Mob, p: [i32; 3]) -> bool { srv.bf([p[0], p[1] - 1, p[2]]).solid_render && !super::super::goals::has_malus(srv, m, p) }
 /// calculateRammingStartPosition: from the target's cell along north, east, south, west up to 7 walkable cells, at least 4 away, sorted by
@@ -488,7 +369,7 @@ impl Task for PrepareRam {
         br.put(Mem::WalkTarget, MemVal::Walk(WalkTarget::pos(start, 1.25, 0)));
         br.put(Mem::LookTarget, MemVal::Look(Tracker::Entity { id, eye: true }));
         let Some(l) = srv.liv(id) else { return };
-        if l.cell() != tp {
+        if lcell(&l) != tp {
             event(srv, m, 59);
             m.nav.stop();
             self.choose(srv, m, &l);

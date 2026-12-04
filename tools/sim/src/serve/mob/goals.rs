@@ -859,7 +859,7 @@ pub fn look_control(_srv: &mut Server, m: &mut Mob) {
             m.pitch = rot_towards(m.pitch, x, m.look.x_max);
         }
     } else { m.head = rot_towards(m.head, m.body, 10.0); }
-    if !m.nav.is_done() { m.head = rotate_if_necessary(m.head, m.body, 75.0); }
+    if !m.nav.is_done() { m.head = rotate_if_necessary(m.head, m.body, super::pet::max_head_y_rot(m)); }
 }
 fn rot_towards(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f); f + i.clamp(-h, h) }
 /// MoveControl.tick.

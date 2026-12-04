@@ -302,7 +302,7 @@ impl Kind {
             // unit U8 (mob/amphib/, mob/shulker.rs)
             Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
             // unit U10 (mob/pet/: bee.rs, fly.rs)
-            Kind::Bee => true,
+            Kind::Bee | Kind::Goat => true,
             _ => false,
         }
     }
@@ -1025,6 +1025,8 @@ impl Server {
         if b && m.kind.animal() { breed::scale_baby(m); }
         // Hoglin.ageBoundaryReached (mob/hoglin.rs)
         if m.kind == Kind::Hoglin { hoglin::age_boundary(m); }
+        // Goat.ageBoundaryReached (mob/pet/goat.rs)
+        if m.kind == Kind::Goat { pet::goat::age_boundary(m); }
     }
     /// Zombie.handleAttributes.
     fn zombie_attributes(&mut self, m: &mut Mob, special: f32) {
@@ -1209,7 +1211,7 @@ impl Server {
     fn body_rotation(&mut self, m: &mut Mob) {
         if phantom::body_rotation(m) { return; }
         let (d, e) = (m.pos[0] - m.old[0], m.pos[2] - m.old[2]);
-        let max = 75.0f32;
+        let max = pet::max_head_y_rot(m);
         if d * d + e * e > 2.5000003E-7f32 as f64 {
             m.body = m.yaw;
             m.head = rotate_if_necessary(m.head, m.body, max);
@@ -1526,7 +1528,8 @@ impl Server {
             let mut v = m.vel;
             if (m.hcoll || m.jumping) && self.on_climbable(m) { v[1] = 0.2; }
             let q = v[1] - d;
-            m.vel = [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64];
+            // Entity.shouldDiscardFriction (pet::discard_friction)
+            m.vel = if pet::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64] };
         }
     }
     /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).
@@ -1685,7 +1688,7 @@ impl Server {
         let h = m.a.safe_fall.value() as f32;
         let i = (((f - h) * g) as f64 * m.a.fall_mult.value()).ceil() as i32;
         // Frog.calculateFallDamage: 5 less (mob/amphib/)
-        let i = if m.kind == Kind::Frog { i - 5 } else { i };
+        let i = (if m.kind == Kind::Frog { i - 5 } else { i }) - pet::fall_reduction(m.kind);
         if i > 0 { self.mob_hurt(m, i as f32, Src::env("fall")); }
         if m.kind == Kind::Creeper { m.own.swell += (f * 1.5) as i32; if m.own.swell > 25 { m.own.swell = 25; } }
     }

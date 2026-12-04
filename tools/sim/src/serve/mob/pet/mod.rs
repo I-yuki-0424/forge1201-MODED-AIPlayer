@@ -9,13 +9,14 @@
 //!   The family's spawn rules (checkWolfSpawnRules, Ocelot's, Parrot's, Rabbit's, Fox's, Goat's, Armadillo's, Mooshroom's, PolarBear's: the
 //!     block below in the type's tag and isBrightEnoughToSpawn) and their SpawnGroupData.
 //!   PolarBear and MushroomCow (bear.rs).
-//! Unit U10 adds Bee and its hives (bee.rs), FlyingPathNavigation for the flying kinds (fly.rs).
-//! Not here (// UNIT pets-2): Goat, Armadillo, Panda, Sniffer, Allay (declared, not implemented).
+//! Unit U10 adds Bee and its hives (bee.rs), FlyingPathNavigation for the flying kinds (fly.rs), Goat and GoatAi (goat.rs).
+//! Not here (unit U10, open): Armadillo, Panda, Sniffer, Allay (declared, not implemented).
 pub mod bear;
 pub mod bee;
 pub mod fly;
 pub mod cat;
 pub mod fox;
+pub mod goat;
 pub mod parrot;
 pub mod rabbit;
 pub mod wolf;
@@ -23,6 +24,8 @@ pub mod wolf;
 mod tests;
 #[cfg(test)]
 mod u10_tests;
+#[cfg(test)]
+mod goat_tests;
 
 use super::super::items::Slot;
 use super::blocks::Pt;
@@ -51,6 +54,8 @@ pub struct Pet {
     pub fox_flags: u8, pub trusted: [Option<i32>; 2], pub eaten: i32,
     /// Bee's own state (bee.rs, unit U10).
     pub bee: bee::BeeSt,
+    /// Goat's own state (goat.rs, unit U10).
+    pub goat: goat::GoatSt,
 }
 
 /// The players' combat memory the owner goals read (LivingEntity.lastHurtByMob, lastHurtByMobTimestamp, lastHurtMob, lastHurtMobTimestamp).
@@ -124,7 +129,7 @@ impl GP {
 }
 
 /// The kinds this unit runs.
-pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom | Kind::Bee) }
+pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom | Kind::Bee | Kind::Goat) }
 /// The type's class extends TamableAnimal.
 pub fn tamable(k: Kind) -> bool { matches!(k, Kind::Wolf | Kind::Cat | Kind::Parrot) }
 /// ItemTags.*_FOOD of the family (Animal.isFood); Parrot's isFood is false.
@@ -136,6 +141,7 @@ pub fn is_food(k: Kind, id: &str) -> bool {
         Kind::Fox => matches!(id, "sweet_berries" | "glow_berries"),
         Kind::Mooshroom => id == "wheat",
         Kind::Bee => bee::BEE_FOOD.contains(&id),
+        Kind::Goat => id == "wheat",
         _ => false,
     }
 }
@@ -244,6 +250,7 @@ impl Server {
                 rabbit::set_variant(m, v);
             }
             Kind::Fox => { self.fox_finalize(m, reason, group); return; }
+            Kind::Goat => self.goat_finalize(m),
             Kind::Parrot => {
                 // Util.getRandom(Variant.values(), level random), AgeableMobGroupData(false)
                 let v = self.s.rt.random.next_int_b(5);
@@ -272,7 +279,7 @@ impl Server {
         match m.kind { Kind::Wolf => self.wolf_tick(m), Kind::Fox => self.fox_tick(m), Kind::PolarBear => self.bear_tick(m), Kind::Bee => self.bee_tick(m), _ => {} }
     }
     /// The family's aiStep before LivingEntity.aiStep (Parrot: the jukebox and the imitation draw).
-    pub fn pet_ai_step_pre(&mut self, m: &mut Mob) { if m.kind == Kind::Parrot { self.parrot_ai_step_pre(m); } if m.kind == Kind::Fox { self.fox_ai_step_pre(m); } }
+    pub fn pet_ai_step_pre(&mut self, m: &mut Mob) { if m.kind == Kind::Parrot { self.parrot_ai_step_pre(m); } if m.kind == Kind::Fox { self.fox_ai_step_pre(m); } if m.kind == Kind::Goat { self.goat_ai_step_pre(m); } }
     /// The family's aiStep after LivingEntity.aiStep (Wolf's shake and anger, Parrot's flapping, Rabbit's jump clock, Fox's eating).
     pub fn pet_ai_step_post(&mut self, m: &mut Mob) {
         match m.kind {
@@ -319,6 +326,7 @@ impl Server {
                 Kind::Ocelot => self.ocelot_interact(pi, &mut m, slot, &held),
                 Kind::Parrot => self.parrot_interact(pi, &mut m, slot, &held),
                 Kind::Mooshroom => self.mooshroom_interact(pi, &mut m, slot, &held),
+                Kind::Goat => self.goat_interact(pi, &mut m, slot, &held),
                 _ => self.animal_mob_interact(pi, &mut m, slot, &held),
             }
         };
@@ -355,6 +363,7 @@ impl Server {
             Kind::Fox => { self.fox_offspring(m, o, &mut c); }
             Kind::Ocelot | Kind::PolarBear | Kind::Bee => {}
             Kind::Mooshroom => { let v = self.mooshroom_offspring(m, o); st(&mut c).variant = v; }
+            Kind::Goat => self.goat_offspring(m, o, &mut c),
             _ => return None,
         }
         Some(c)
@@ -388,6 +397,7 @@ impl Server {
             Kind::Mooshroom => { if p.variant != 0 || !all { out.push(e(17, "string", J::st(if p.variant == 1 { "brown" } else { "red" }))); } }
             Kind::Rabbit => { if p.variant != 0 || !all { out.push(e(17, "int", J::n(p.variant as f64))); } }
             Kind::Bee => bee::meta(m, all, &mut out),
+            Kind::Goat => goat::meta(m, all, &mut out),
             Kind::Fox => {
                 if p.variant != 0 || !all { out.push(e(17, "int", J::n(p.variant as f64))); }
                 if p.fox_flags != 0 || !all { out.push(e(18, "byte", J::n(p.fox_flags as f64))); }
@@ -427,6 +437,7 @@ impl Server {
             Kind::Mooshroom => st(m).variant = if s("Type").as_deref() == Some("brown") { 1 } else { 0 },
             Kind::PolarBear => m.own.anger_time = int("AngerTime").unwrap_or(0),
             Kind::Bee => bee::read(m, t),
+            Kind::Goat => goat::read(m, t),
             _ => {}
         }
         m.dirty.own = true;
@@ -440,6 +451,12 @@ fn saved_uuid(n: &crate::nbt::N) -> Option<u128> {
 pub fn walk_target(srv: &Server, m: &Mob, p: [i32; 3]) -> Option<f32> { if m.kind == Kind::Bee { Some(bee::walk_target(srv, p)) } else { None } }
 /// Mob.removeWhenFarAway of the kinds that override it (Cat, Ocelot).
 pub fn remove_when_far(m: &Mob) -> Option<bool> { if matches!(m.kind, Kind::Cat | Kind::Ocelot) { Some(cat::remove_when_far(m)) } else { None } }
+/// Mob.getMaxHeadYRot of the kinds that override it (Goat 15; LookControl.clampHeadRotationToBody, BodyRotationControl).
+pub fn max_head_y_rot(m: &Mob) -> f32 { match m.kind { Kind::Goat => 15.0, _ => 75.0 } }
+/// Entity.discardFriction (Goat's long jump).
+pub fn discard_friction(m: &Mob) -> bool { m.kind == Kind::Goat && goat::discard_friction(m) }
+/// The type's calculateFallDamage reduction (Goat: 10).
+pub fn fall_reduction(k: Kind) -> i32 { if k == Kind::Goat { 10 } else { 0 } }
 /// Entity.isNoGravity (the parrot's FlyingMoveControl sets it).
 pub fn no_gravity(m: &Mob) -> bool { m.pet.as_ref().map_or(false, |p| p.no_gravity) }
 /// The family's move controls before MoveControl.tick: RabbitMoveControl's speed (then the base runs), FlyingMoveControl (instead of it).
@@ -462,6 +479,8 @@ pub fn spawn_rules(srv: &mut Server, kind: Kind, p: [i32; 3], _reason: &str) -> 
         Kind::Wolf => on(&["grass_block", "snow", "snow_block", "coarse_dirt", "podzol"]),
         Kind::Fox => on(&["grass_block", "snow", "snow_block", "podzol", "coarse_dirt"]),
         Kind::Rabbit => on(&["grass_block", "snow", "snow_block", "sand"]),
+        // Goat.checkGoatSpawnRules: GOATS_SPAWNABLE_ON
+        Kind::Goat => on(&["grass_block", "stone", "snow", "snow_block", "packed_ice", "gravel"]),
         Kind::Parrot => on(&["grass_block", "air"]) || below.ends_with("_leaves") || is_log(&below),
         // Ocelot.checkOcelotSpawnRules: nextInt(3) != 0 (the block test is checkSpawnObstruction's: ocelot_obstruction)
         Kind::Ocelot => return Some(srv.s.rt.random.next_int_b(3) != 0),
@@ -494,6 +513,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         Kind::Fox => fox::register(srv, m),
         Kind::PolarBear | Kind::Mooshroom => bear::register(srv, m),
         Kind::Bee => bee::register(srv, m),
+        Kind::Goat => goat::init(srv, m),
         _ => {}
     }
 }

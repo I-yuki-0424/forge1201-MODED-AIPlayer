@@ -304,3 +304,38 @@ fn u10fam_parrot_tree_pos_and_flight() {
     assert!(p.reached && p.target == [0, 68, 0]);
 }
 
+
+/// Level.isRaining (unit U9's weather): no pollination search in the rain, and a hive keeps its bees (releaseOccupant) unless in an emergency.
+#[test]
+fn u10fam_bee_rain() {
+    let mut s = world();
+    s.s.rt.wx.load(0, 100000, true, 100000, false);
+    assert!(bee::raining(&s));
+    let h = [3, 64, 0];
+    hive_at(&mut s, h, "south", 0);
+    let id = spawn::summon(&mut s, Kind::Bee, [3.5, 64.6, 1.5]);
+    let mut m = get(&s, id);
+    cmd(&mut s, "setblock 3 63 2 minecraft:dandelion");
+    let mut g = GB::Pollinate { ok: 0, sound: 0, hover: None, ticks: 0 };
+    assert!(!bee::can_use(&mut s, &mut m, &mut g));
+    s.hive_add_occupant(h, &mut m);
+    s.ents.get_mut(id).unwrap().removed = true;
+    q(&mut s, r#"{"op":"tick"}"#);
+    s.ents.pet.hives.get_mut(&h).unwrap().stored[0].1 = 700;
+    s.bee_hive_tick(h);
+    assert!(bees(&s).is_empty() && s.ents.pet.hives[&h].stored.len() == 1);
+    s.hive_empty(h, None, bee::Release::Emergency);
+    assert_eq!(bees(&s).len(), 1);
+}
+/// BaseBeeGoal.canUse runs canBeeUse first: an angry bee still draws its flower cooldown (Mth.nextInt(20, 60)) when no flower is near.
+#[test]
+fn u10fam_bee_base_goal_order() {
+    let mut s = world();
+    let id = spawn::summon(&mut s, Kind::Bee, [0.5, 66.0, 0.5]);
+    let mut m = get(&s, id);
+    m.own.anger_time = 400;
+    super::st(&mut m).bee.cd_flower = 0;
+    let mut g = GB::Pollinate { ok: 0, sound: 0, hover: None, ticks: 0 };
+    assert!(!bee::can_use(&mut s, &mut m, &mut g));
+    assert!((20..=60).contains(&super::st(&mut m).bee.cd_flower));
+}

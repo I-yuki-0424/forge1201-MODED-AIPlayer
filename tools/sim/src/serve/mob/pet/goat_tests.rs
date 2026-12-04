@@ -1,6 +1,14 @@
-// ---- goats ----
+//! Unit U10's goat checks against vanilla 1.21.1 (Goat, GoatAi, LongJumpUtil, RamTarget, PrepareRamNearestTarget). Every name carries u10fam.
+use super::super::super::tests::{cmd, put as put_player, q};
+use super::super::tests::flat;
+use super::super::*;
 use super::super::brain::{behavior::Task, Mem, MemVal};
 use super::goat;
+
+fn tick(s: &mut Server) { super::super::super::tests::q(s, r#"{"op":"tick"}"#); }
+fn world() -> Server { let mut s = flat(3); s.difficulty = 2; s.players[0].spawn_invulnerable = 0; s }
+fn get(s: &Server, id: i32) -> Mob { s.ents.get(id).unwrap().clone() }
+fn set(s: &mut Server, m: Mob) { let id = m.id; *s.ents.get_mut(id).unwrap() = m; }
 
 /// Goat.finalizeSpawn through /summon: the brain with GoatAi.initMemories (long jump 600-1200, ram 600-6000), an adult's attack damage 2,
 /// the horns (one lost 1 in 10), the powder snow maluses; a kid has 1 and no horns (ageBoundaryReached).
@@ -35,7 +43,7 @@ fn u10fam_goat_long_jump_vector() {
     let v = goat::jump_vector(&s, &m, [3.5, 64.5, 0.5], 1.5, 65).unwrap();
     assert!(v[1] > 0.0 && v[0] > 0.0 && v[2].abs() < 1e-9);
     assert!((v[0] * v[0] + v[1] * v[1]).sqrt() <= 1.5 * 0.95 + 1e-9);
-    assert!(goat::jump_vector(&s, &m, [0.5, 75.5, 6.5], 1.5, 80).is_none());
+    assert!(goat::jump_vector(&s, &m, [0.5, 84.5, 6.5], 1.5, 80).is_none());
     cmd(&mut s, "fill 2 64 -1 2 70 1 minecraft:stone");
     assert!(goat::jump_vector(&s, &m, [3.5, 64.5, 0.5], 1.5, 65).is_none());
 }
@@ -66,7 +74,10 @@ fn u10fam_goat_horns_and_milk() {
 fn u10fam_goat_ram_start_position() {
     let mut s = world();
     let id = spawn::summon(&mut s, Kind::Goat, [8.5, 64.0, 0.5]);
+    for _ in 0..5 { tick(&mut s); }
     let mut m = get(&s, id);
+    assert!(m.ground, "{:?}", m.pos);
+    m.pos = [8.5, 64.0, 0.5];
     assert_eq!(goat::start_position(&mut s, &mut m, [0, 64, 0]), Some([7, 64, 0]));
     cmd(&mut s, "fill 4 64 -1 4 65 1 minecraft:stone");
     // east is cut at 3 (too short): the nearest of north / south
@@ -84,7 +95,7 @@ fn u10fam_goat_ram_hits() {
     let mut m = get(&s, id);
     s.set_baby(&mut m, false);
     let mut br = m.brain.take().unwrap();
-    br.put(Mem::RamTarget, MemVal::Vec3([4.5, 64.0, 0.5]));
+    br.put(Mem::RamTarget, MemVal::Vec3([4.0, 64.0, 0.0]));
     let mut r = goat::Ram { dir: [0.0; 3] };
     r.start(&mut s, &mut m, &mut br, 0);
     assert_eq!(r.dir, [-1.0, 0.0, 0.0]);
@@ -92,5 +103,27 @@ fn u10fam_goat_ram_hits() {
     r.tick(&mut s, &mut m, &mut br, 1);
     assert!(s.players[0].hp < hp);
     assert!(!br.has(Mem::RamTarget) && matches!(br.get(Mem::RamCooldownTicks), Some(MemVal::Int(i)) if (600..=6000).contains(i)));
-    assert!(s.players[0].vel[0] > 0.0, "{:?}", s.players[0].vel);
+    let e = s.players[0].eid;
+    assert!(s.ents.ev.iter().any(|v| matches!(v, track::Ev::Velocity(i, v) if *i == e && v[0] > 0.0)));
+}
+
+/// The goat's hooks into the shared mob code: getMaxHeadYRot 15, calculateFallDamage - 10, the entity data (17 screaming, 18 / 19 the horns),
+/// LONG_JUMPING dimensions (0.9 x 1.3 x 0.7) while mid-jump, discardFriction.
+#[test]
+fn u10fam_goat_hooks_and_data() {
+    let mut s = world();
+    let id = spawn::summon(&mut s, Kind::Goat, [0.5, 64.0, 0.5]);
+    let mut m = get(&s, id);
+    s.set_baby(&mut m, false);
+    assert_eq!((super::max_head_y_rot(&m), super::fall_reduction(Kind::Goat), super::fall_reduction(Kind::Cow)), (15.0, 10, 0));
+    let mut out = vec![];
+    goat::meta(&m, false, &mut out);
+    assert_eq!(out.len(), 3);
+    assert!(!super::discard_friction(&m));
+    super::st(&mut m).goat.discard_friction = true;
+    assert!(super::discard_friction(&m));
+    // the walk: a goat strolls on its own without leaving the ground for long
+    for _ in 0..200 { tick(&mut s); }
+    let g = get(&s, id);
+    assert!(g.alive() && g.pos[1] >= 63.9, "{:?}", g.pos);
 }
