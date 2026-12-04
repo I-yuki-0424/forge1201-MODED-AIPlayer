@@ -52,9 +52,14 @@ impl Server {
     pub fn open_saved(&mut self, regions: &str, cx: i32, cz: i32, r: i32) {
         let dir = std::path::Path::new(regions).parent().map(|p| p.display().to_string()).unwrap_or_default();
         if dir.is_empty() { return; }
-        if let Some(l) = crate::rsupport::read_gz_nbt(&format!("{}/level.dat", dir)) {
+        // level.dat sits in the world's root; an End or Nether level's regions are under DIM1 / DIM-1. Data.DragonFight is in every
+        // level.dat but only the End makes an EndDragonFight from it (ServerLevel's constructor: dimension() == Level.END and the END
+        // dimension type), so the overworld never has one.
+        let end = dir.ends_with("DIM1");
+        let root = if end || dir.ends_with("DIM-1") { std::path::Path::new(&dir).parent().map(|p| p.display().to_string()).unwrap_or_default() } else { dir.clone() };
+        if let Some(l) = crate::rsupport::read_gz_nbt(&format!("{}/level.dat", root)) {
             if let Some(s) = l.get("Data").and_then(|d| d.get("WorldGenSettings")).and_then(|w| w.get("seed")) { self.set_world_seed(s.int()); }
-            if let Some(d) = l.get("Data") { self.load_weather(d); self.load_trader_spawner(d); self.load_dragon_fight(d); }
+            if let Some(d) = l.get("Data") { self.load_weather(d); self.load_trader_spawner(d); if end { self.load_dragon_fight(d); } }
         }
         if let Some(t) = crate::rsupport::read_gz_nbt(&format!("{}/data/random_sequences.dat", dir)) { self.saved.seqs = Seqs::load(self.saved.seqs.world_seed, &t); }
         // Raids (data/raids.dat) before the raiders that name them (mob/illager/raid.rs)
