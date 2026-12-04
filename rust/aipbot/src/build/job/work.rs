@@ -156,14 +156,16 @@ impl BuildJob {
             }
             let r = self.recipe(&tk);
             if tk.kind == Kind::Place {
+                // a block that falls (sand, an anvil) waits for its support even when that cell is parked: it would drop into it
+                let falls = super::super::rules::gravity(S::bare(&self.want(&tk).name));
                 if let Some(r) = r {
                     for d in &r.deps {
                         let (x, y, z) = (tk.x + d[0], tk.y + d[1], tk.z + d[2]);
                         let k = key(x, y, z);
-                        if pending.is_some_and(|p| p.contains(&k)) {
+                        if pending.is_some_and(|p| p.contains(&k)) && !falls {
                             continue;
                         }
-                        if self.parked.has(&k) {
+                        if self.parked.has(&k) && !falls {
                             continue;
                         }
                         let want = self.t.at(x, y, z).cloned();
