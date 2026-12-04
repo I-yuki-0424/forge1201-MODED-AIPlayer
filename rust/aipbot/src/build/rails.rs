@@ -8,7 +8,10 @@ use std::collections::{HashMap, HashSet};
 pub type P = [i32; 3];
 
 pub fn is_rail(n: &str) -> bool {
-    matches!(n, "rail" | "powered_rail" | "detector_rail" | "activator_rail")
+    matches!(
+        n,
+        "rail" | "powered_rail" | "detector_rail" | "activator_rail"
+    )
 }
 
 /// `RailState.updateConnections`: the cells a shape connects to.
@@ -128,7 +131,12 @@ fn connect_to(m: &mut dyn RailMap, r: &mut Rs, o: &Rs) {
     r.conns.push(o.pos);
     let [x, y, z] = r.pos;
     let (n, s, w, e) = ([x, y, z - 1], [x, y, z + 1], [x - 1, y, z], [x + 1, y, z]);
-    let (bn, bs, bw, be) = (has_conn(r, n), has_conn(r, s), has_conn(r, w), has_conn(r, e));
+    let (bn, bs, bw, be) = (
+        has_conn(r, n),
+        has_conn(r, s),
+        has_conn(r, w),
+        has_conn(r, e),
+    );
     let mut sh: Option<&str> = None;
     if bn || bs {
         sh = Some("north_south");
@@ -305,53 +313,50 @@ fn n4(p: P) -> [P; 4] {
 
 type W = HashMap<P, (String, String)>;
 
-/// Puts the step's temporary rails in (in every order: the outcome on the placed targets must not depend on it), places target `c` with
-/// look `h`; Some(world) when every placed target and `c` end with their shapes.
+/// The world after the targets `placed` are built (their own shapes; every temporary rail is gone between steps).
+fn base_of(tg: &HashMap<P, (String, String)>, placed: &[P]) -> W {
+    placed.iter().map(|p| (*p, tg[p].clone())).collect()
+}
+
+/// Puts the step's temporary rails in (in every order, all with either look: the bots' order is not fixed), then target `c`: true when
+/// in each case some look gives `c` its shape and every placed target keeps its own.
 fn try_step(
-    w: &W,
     tg: &HashMap<P, (String, String)>,
     placed: &[P],
     temps: &[P],
     c: P,
-    h: &str,
-) -> Option<W> {
-    let mut base = w.clone();
-    base.retain(|p, _| placed.contains(p) || temps.contains(p));
-    let right = |m: &W| {
-        placed
-            .iter()
-            .all(|p| m.get(p).is_some_and(|v| tg.get(p).is_some_and(|t| t == v)))
-    };
-    let mut out: Option<W> = None;
-    let mut order: Vec<P> = temps.iter().copied().filter(|p| !base.contains_key(p)).collect();
-    let n = order.len();
-    // every permutation (at most 4! = 24)
+    sims: &mut usize,
+) -> bool {
+    let base = base_of(tg, placed);
+    let right = |m: &W| placed.iter().all(|p| m.get(p) == tg.get(p));
+    let mut order: Vec<P> = temps.to_vec();
     let mut perms: Vec<Vec<P>> = Vec::new();
     permute(&mut order, 0, &mut perms);
-    if n == 0 {
+    if temps.is_empty() {
         perms.push(Vec::new());
     }
-    for (pm, look) in perms
-        .iter()
-        .flat_map(|pm| [(pm, "north"), (pm, "east")])
-    {
-        let mut m = base.clone();
-        for p in pm {
-            place(&mut m, *p, TEMP, look, false);
-        }
-        if !right(&m) {
-            return None;
-        }
-        let (tn, ts) = &tg[&c];
-        let got = place(&mut m, c, tn, h, false);
-        if &got != ts || !right(&m) {
-            return None;
-        }
-        if out.is_none() {
-            out = Some(m);
+    let (tn, ts) = &tg[&c];
+    for pm in &perms {
+        for look in ["north", "east"] {
+            let mut m = base.clone();
+            for p in pm {
+                *sims += 1;
+                place(&mut m, *p, TEMP, look, false);
+            }
+            if !right(&m) {
+                return false;
+            }
+            let ok = ["north", "east"].iter().any(|h| {
+                *sims += 1;
+                let mut m2 = m.clone();
+                &place(&mut m2, c, tn, h, false) == ts && right(&m2)
+            });
+            if !ok {
+                return false;
+            }
         }
     }
-    out
+    true
 }
 
 fn permute(v: &mut Vec<P>, k: usize, out: &mut Vec<Vec<P>>) {
@@ -369,58 +374,97 @@ fn permute(v: &mut Vec<P>, k: usize, out: &mut Vec<Vec<P>>) {
     }
 }
 
-fn search(
-    w: &W,
+/// The largest set of temporary rails one step may use.
+const MAX_TEMPS: usize = 4;
+
+/// The temporary rails that make target `c` come out right on top of `placed` (fewest first), None when no set does. Candidates: the
+/// cells beside `c`, and the cells beside a placed neighbour of `c` (a rail that would otherwise bend towards `c` is held by them).
+fn temps_for(
     tg: &HashMap<P, (String, String)>,
-    placed: &mut Vec<P>,
-    steps: &mut Vec<Step>,
+    placed: &[P],
+    c: P,
     free: &dyn Fn(P) -> bool,
-    budget: &mut usize,
-) -> bool {
-    if placed.len() == tg.len() {
-        return true;
+    sims: &mut usize,
+) -> Option<Vec<P>> {
+    let mut cand: Vec<P> = Vec::new();
+    let add = |p: P, cand: &mut Vec<P>| {
+        if p != c && !placed.contains(&p) && !cand.contains(&p) && (tg.contains_key(&p) || free(p))
+        {
+            cand.push(p);
+        }
+    };
+    for q in n4(c) {
+        add(q, &mut cand);
     }
-    let mut todo: Vec<P> = tg.keys().copied().filter(|p| !placed.contains(p)).collect();
-    todo.sort();
-    for c in todo {
-        let cand: Vec<P> = n4(c)
-            .into_iter()
-            .filter(|p| !placed.contains(p) && (tg.contains_key(p) || free(*p)))
-            .collect();
-        let mut subsets: Vec<Vec<P>> = (0..(1u32 << cand.len()))
-            .map(|b| {
-                cand.iter()
-                    .enumerate()
-                    .filter(|(i, _)| b & (1 << i) != 0)
-                    .map(|(_, p)| *p)
-                    .collect()
-            })
-            .collect();
-        subsets.sort_by_key(|s: &Vec<P>| s.len());
-        for temps in subsets {
-            for h in ["north", "east"] {
-                if *budget == 0 {
-                    return false;
-                }
-                *budget -= 1;
-                let Some(m) = try_step(w, tg, placed, &temps, c, h) else {
-                    continue;
-                };
-                placed.push(c);
-                steps.push(Step {
-                    c,
-                    temps: temps.clone(),
-                });
-                if search(&m, tg, placed, steps, free, budget) {
-                    return true;
-                }
-                placed.pop();
-                steps.pop();
+    for q in n4(c) {
+        if placed.contains(&q) {
+            for r in n4(q) {
+                add(r, &mut cand);
             }
         }
     }
+    let n = cand.len().min(12);
+    let mut subsets: Vec<Vec<P>> = (0..(1u32 << n))
+        .filter(|b| (b.count_ones() as usize) <= MAX_TEMPS)
+        .map(|b| {
+            (0..n)
+                .filter(|i| b & (1 << i) != 0)
+                .map(|i| cand[i])
+                .collect()
+        })
+        .collect();
+    subsets.sort_by_key(|s: &Vec<P>| s.len());
+    subsets
+        .into_iter()
+        .find(|t| try_step(tg, placed, t, c, sims))
+}
+
+/// Depth-first over the order of the targets. The world between steps is fixed by the set of targets placed, so a set that led nowhere
+/// once is not tried again (`dead`), and one working set of temporary rails per target is enough.
+fn search(
+    tg: &HashMap<P, (String, String)>,
+    keys: &[P],
+    placed: &mut Vec<P>,
+    steps: &mut Vec<Step>,
+    free: &dyn Fn(P) -> bool,
+    dead: &mut HashSet<u64>,
+    sims: &mut usize,
+) -> bool {
+    if placed.len() == keys.len() {
+        return true;
+    }
+    let mask: u64 = keys
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| placed.contains(p))
+        .fold(0, |m, (i, _)| m | (1u64 << i));
+    if dead.contains(&mask) || *sims > SIMS {
+        return false;
+    }
+    for &c in keys {
+        if placed.contains(&c) {
+            continue;
+        }
+        let Some(temps) = temps_for(tg, placed, c, free, sims) else {
+            continue;
+        };
+        placed.push(c);
+        steps.push(Step { c, temps });
+        if search(tg, keys, placed, steps, free, dead, sims) {
+            return true;
+        }
+        placed.pop();
+        steps.pop();
+        if *sims > SIMS {
+            return false;
+        }
+    }
+    dead.insert(mask);
     false
 }
+
+/// The work the planner may spend on one group (single rail placements simulated).
+const SIMS: usize = 3_000_000;
 
 /// The plan for a blueprint's rails: `rails` (cell, name, shape), `free(cell)`: a temporary rail may stand there (a cell the blueprint
 /// leaves empty or fills later, with a floor under it). Rails are grouped by touch (horizontal neighbours, one up or down); a group whose
@@ -460,10 +504,22 @@ pub fn plan(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Vec<Grou
             }
         }
         let tg: HashMap<P, (String, String)> = comp.iter().map(|p| (*p, all[p].clone())).collect();
+        if comp.len() > 64 {
+            continue;
+        }
+        comp.sort();
         let mut placed = Vec::new();
         let mut steps = Vec::new();
-        let mut budget = 200_000usize;
-        if search(&HashMap::new(), &tg, &mut placed, &mut steps, free, &mut budget) {
+        let (mut dead, mut sims) = (HashSet::new(), 0usize);
+        if search(
+            &tg,
+            &comp,
+            &mut placed,
+            &mut steps,
+            free,
+            &mut dead,
+            &mut sims,
+        ) {
             if steps.iter().all(|s| s.temps.is_empty()) && tg.len() == 1 {
                 continue;
             }
@@ -486,7 +542,10 @@ mod tests {
         let mut m = w();
         assert_eq!(place(&mut m, [0, 0, 0], "rail", "east", false), "east_west");
         let mut m = w();
-        assert_eq!(place(&mut m, [0, 0, 0], "rail", "south", false), "north_south");
+        assert_eq!(
+            place(&mut m, [0, 0, 0], "rail", "south", false),
+            "north_south"
+        );
     }
 
     #[test]
@@ -494,7 +553,10 @@ mod tests {
         let mut m = w();
         place(&mut m, [0, 0, 1], "rail", "north", false);
         place(&mut m, [1, 0, 0], "rail", "north", false);
-        assert_eq!(place(&mut m, [0, 0, 0], "rail", "north", false), "south_east");
+        assert_eq!(
+            place(&mut m, [0, 0, 0], "rail", "north", false),
+            "south_east"
+        );
         assert_eq!(m[&[1, 0, 0]].1, "east_west");
         assert_eq!(m[&[0, 0, 1]].1, "north_south");
     }
@@ -506,12 +568,18 @@ mod tests {
             m.insert(p, ("rail".into(), "north_south".into()));
         }
         // the north and south rails point at the cell, the east one does not (its links are soft: no rails there)
-        assert_eq!(place(&mut m, [0, 0, 0], "rail", "north", false), "south_east");
+        assert_eq!(
+            place(&mut m, [0, 0, 0], "rail", "north", false),
+            "south_east"
+        );
         let mut m2 = w();
         for p in [[0, 0, -1], [0, 0, 1], [1, 0, 0]] {
             m2.insert(p, ("rail".into(), "north_south".into()));
         }
-        assert_eq!(place(&mut m2, [0, 0, 0], "rail", "north", true), "north_east");
+        assert_eq!(
+            place(&mut m2, [0, 0, 0], "rail", "north", true),
+            "north_east"
+        );
     }
 
     #[test]
@@ -522,28 +590,11 @@ mod tests {
         let free = |p: P| p[1] == 1 && (0..16).contains(&p[0]) && (0..16).contains(&p[2]);
         let g = plan(&rails, &free);
         assert_eq!(g.len(), 1);
-        // replay: temporary rails as the steps say, then all removed
-        let mut m = w();
-        let tg: HashMap<P, String> = rails.iter().map(|(p, _, s)| (*p, s.clone())).collect();
-        let mut done: Vec<P> = Vec::new();
-        for s in &g[0].steps {
-            m.retain(|p, _| done.contains(p) || s.temps.contains(p));
-            for t in &s.temps {
-                if !m.contains_key(t) {
-                    place(&mut m, *t, TEMP, "north", false);
-                }
-            }
-            place(&mut m, s.c, "rail", "north", false);
-            done.push(s.c);
-        }
-        m.retain(|p, _| done.contains(p));
-        for (p, s) in &tg {
-            assert_eq!(&m[p].1, s, "{p:?}");
-        }
+        replay(&rails, &g);
     }
 
     #[test]
-    fn a_loop_of_two_columns_needs_no_temporary_rails() {
+    fn a_loop_of_two_columns_gets_a_plan_on_its_own_cells() {
         let mut rails: Vec<(P, String, String)> = Vec::new();
         rails.push(([7, 1, 8], "rail".into(), "south_east".into()));
         rails.push(([8, 1, 8], "rail".into(), "south_west".into()));
@@ -555,6 +606,129 @@ mod tests {
         rails.push(([8, 1, 12], "rail".into(), "north_west".into()));
         let g = plan(&rails, &|_| false);
         assert_eq!(g.len(), 1);
-        assert!(g[0].steps.iter().all(|s| s.temps.is_empty()));
+        replay(&rails, &g);
+    }
+
+    /// Replays a plan as the job runs it: per step the last step's temporary rails go, this step's go in (forwards and backwards, both
+    /// looks), then the target with whichever look gives its shape; at the end every target has its shape and no temporary rail is left.
+    fn replay(rails: &[(P, String, String)], groups: &[Group]) {
+        let tg: HashMap<P, (String, String)> = rails
+            .iter()
+            .map(|(p, n, s)| (*p, (n.clone(), s.clone())))
+            .collect();
+        for rev in [false, true] {
+            for look in ["north", "east"] {
+                let mut m = w();
+                for g in groups {
+                    let mut done: Vec<P> = Vec::new();
+                    for s in &g.steps {
+                        m.retain(|p, _| {
+                            !g.steps.iter().any(|q| q.temps.contains(p)) || done.contains(p)
+                        });
+                        let mut ts = s.temps.clone();
+                        if rev {
+                            ts.reverse();
+                        }
+                        for t in &ts {
+                            place(&mut m, *t, TEMP, look, false);
+                        }
+                        let (n, want) = &tg[&s.c];
+                        let ok = ["north", "east"].iter().any(|h| {
+                            let mut m2 = m.clone();
+                            let got = place(&mut m2, s.c, n, h, false);
+                            if &got == want {
+                                m = m2;
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                        assert!(ok, "step {:?}: no look gives {want}", s.c);
+                        done.push(s.c);
+                        for d in &done {
+                            assert_eq!(m[d], tg[d], "{d:?} bent at step {:?}", s.c);
+                        }
+                    }
+                    m.retain(|p, _| tg.contains_key(p));
+                }
+            }
+        }
+    }
+
+    fn ci_rails() -> Vec<(P, String, String)> {
+        let mut r: Vec<(P, String, String)> = Vec::new();
+        let mut add =
+            |x: i32, z: i32, n: &str, s: &str| r.push(([x, 1, z], n.to_string(), s.to_string()));
+        for z in 4..=6 {
+            add(3, z, "rail", "south_east");
+        }
+        add(7, 4, "rail", "south_west");
+        add(7, 5, "rail", "south_east");
+        add(7, 6, "rail", "south_west");
+        add(7, 8, "rail", "south_east");
+        add(8, 8, "rail", "south_west");
+        add(7, 12, "rail", "north_east");
+        add(8, 12, "rail", "north_west");
+        for z in 8..=12 {
+            add(3, z, "rail", "north_south");
+            add(5, z, "powered_rail", "north_south");
+        }
+        for z in 9..=11 {
+            add(7, z, "powered_rail", "north_south");
+            add(8, z, "powered_rail", "north_south");
+        }
+        r
+    }
+
+    #[test]
+    fn the_ci_sample_s_ground_rails_get_an_exact_plan() {
+        let rails = ci_rails();
+        // the CI sample's layer y1 around the rails: what stands there (the oak sign at 8,5 may make way for a temporary rail)
+        let taken: Vec<[i32; 2]> = vec![
+            [1, 2],
+            [5, 2],
+            [10, 2],
+            [1, 3],
+            [7, 3],
+            [5, 4],
+            [10, 4],
+            [1, 5],
+            [5, 5],
+            [5, 6],
+            [8, 6],
+            [10, 6],
+            [1, 7],
+            [8, 7],
+            [9, 7],
+            [10, 7],
+            [1, 8],
+            [10, 8],
+            [10, 9],
+            [11, 9],
+            [1, 10],
+            [10, 10],
+            [1, 11],
+            [10, 11],
+            [10, 12],
+            [10, 13],
+        ];
+        let free = |p: P| {
+            p[1] == 1
+                && (0..16).contains(&p[0])
+                && (0..16).contains(&p[2])
+                && !taken.contains(&[p[0], p[2]])
+        };
+        let t0 = std::time::Instant::now();
+        let g = plan(&rails, &free);
+        for (i, gr) in g.iter().enumerate() {
+            eprintln!("group {i}: {} steps", gr.steps.len());
+            for s in &gr.steps {
+                eprintln!("  {:?} temps {:?}", s.c, s.temps);
+            }
+        }
+        eprintln!("planned in {:?}", t0.elapsed());
+        let covered: usize = g.iter().map(|gr| gr.steps.len()).sum();
+        assert_eq!(covered, rails.len(), "every rail is in a plan");
+        replay(&rails, &g);
     }
 }

@@ -197,13 +197,18 @@ fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) 
                 continue;
             }
             for dy in -1..=1 {
-                if rail_at([p[0], p[1] + dy, p[2]]) != Some(false) && !done.contains(&[p[0], p[1] + dy, p[2]]) {
+                if rail_at([p[0], p[1] + dy, p[2]]) != Some(false)
+                    && !done.contains(&[p[0], p[1] + dy, p[2]])
+                {
                     ready = false;
                 }
             }
         }
         if !ready {
-            over.insert(t.idx(st.c[0], st.c[1], st.c[2]), Over::State(St::new("air", Vec::new())));
+            over.insert(
+                t.idx(st.c[0], st.c[1], st.c[2]),
+                Over::State(St::new("air", Vec::new())),
+            );
         }
     }
 }
