@@ -601,6 +601,7 @@ mod tests {
             .map(|(p, n, s)| (*p, (n.clone(), s.clone())))
             .collect();
         let mut m = w();
+        let mut finished: Vec<P> = Vec::new();
         for gr in g {
             let mut done: Vec<P> = Vec::new();
             for s in &gr.steps {
@@ -625,7 +626,8 @@ mod tests {
                 place(&mut m, s.c, &tg[&s.c].0, "north", false);
                 done.push(s.c);
             }
-            m.retain(|p, _| tg.contains_key(p) && done.contains(p));
+            finished.extend(done.iter().copied());
+            m.retain(|p, _| tg.contains_key(p) && finished.contains(p));
         }
         // the rails of no group: in any order (here: sorted), each with the look that gives its own shape
         let mut rest: Vec<&P> = tg
