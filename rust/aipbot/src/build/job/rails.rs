@@ -112,7 +112,7 @@ impl BuildJob {
             }
             let clear = ph.clear;
             let strays = strays(clear);
-            let temps_up = temps.iter().all(|p| rail_at(p));
+            let temps_up = temps.iter().all(&rail_at);
             // this step's rail and the later ones: their own state, waiting for their turn
             for (k, s) in g.steps.iter().enumerate().skip(n) {
                 let kk = key(s.c[0], s.c[1], s.c[2]);
