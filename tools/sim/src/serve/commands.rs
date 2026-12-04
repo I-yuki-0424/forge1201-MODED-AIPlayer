@@ -272,6 +272,8 @@ impl Server {
                     None => "Unable to summon entity".into(),
                 }
             }
+            // saving with a save directory (save.rs); without one nothing is saved, as before
+            "save-all" | "save-on" | "save-off" | "stop" if self.save.dir.is_some() => self.save_command(w),
             "reload" | "save-all" | "save-on" | "save-off" => String::new(),
             _ => UNKNOWN.into(),
         }

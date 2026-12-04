@@ -48,6 +48,8 @@ mod world;
 pub mod mob;
 pub mod loot; pub mod saved; pub mod structs;
 pub mod dims; pub mod portal;
+pub mod save; pub mod save_ents;
+#[cfg(test)] mod save_tests;
 #[cfg(test)] mod dims_tests;
 pub use dig::break_progress;
 pub use place::placement;
@@ -151,6 +153,8 @@ pub struct Server {
     pub player_sections: HashMap<i32, ((i32, i32, i32), u64)>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
     /// The other levels and the players' travel (dims.rs, unit U16).
     pub dims: dims::Dims,
+    /// Saving (save.rs, unit SV): off unless a save directory is set.
+    pub save: save::SaveCfg,
 }
 
 impl Server {
@@ -171,7 +175,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new(), dims: Default::default() }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -213,6 +217,7 @@ impl Server {
         if !self.dims.parked.is_empty() { self.tick_levels(); } else { self.tick_level(true); }
         // the mobs that went through a portal arrive (portal.rs)
         if !self.dims.mob_moves.is_empty() { self.dims_transfers(); }
+        if self.save.auto { self.autosave_tick(); }
     }
     /// One level's part of the tick; `first`: the level that runs the clock (tickTime) and sends its own time (dims.rs for the others).
     pub(super) fn tick_level(&mut self, first: bool) {
@@ -296,6 +301,8 @@ impl Server {
         let eid = self.next_eid; self.next_eid += 1;
         self.players.push(Player::new(name, eid));
         let pi = self.players.len() - 1;
+        // the player's saved data (save.rs, only with a save directory)
+        let saved = if self.save.dir.is_some() { self.load_player(pi) } else { None };
         let sp = self.world_spawn();
         self.send(pi, "spawn_position", J::o(vec![("location", J::o(vec![("x", J::n(sp[0].floor())), ("y", J::n(sp[1].floor())), ("z", J::n(sp[2].floor()))])), ("angle", J::n(0))]));
         self.send(pi, "difficulty", J::o(vec![("difficulty", J::n(self.difficulty as f64)), ("difficultyLocked", J::Bool(false))]));
@@ -304,7 +311,7 @@ impl Server {
         self.send(pi, "held_item_slot", J::o(vec![("slot", J::n(held as f64))]));
         self.info_join(pi);
         self.full_state(pi);
-        self.teleport(pi, sp[0], sp[1], sp[2], Some(0.0), Some(0.0));
+        match saved { Some((p, yaw, pitch)) => self.teleport(pi, p[0], p[1], p[2], Some(yaw), Some(pitch)), None => self.teleport(pi, sp[0], sp[1], sp[2], Some(0.0), Some(0.0)) }
         self.pair_items(pi);
         let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]);
         self.send(pi, "update_time", t);
@@ -489,15 +496,17 @@ impl Server {
 /// `forgeaip-sim serve (--regions DIR --cx N --cz N [--r 16] | --trace DIR) [--data data-1.21.1.json]`
 pub fn run(args: &[String]) -> Result<(), String> {
     let (mut regions, mut cx, mut cz, mut r, mut data, mut trace) = (String::new(), 0, 0, 16, format!("{}/data/data-1.21.1.json", env!("CARGO_MANIFEST_DIR")), String::new());
+    let mut save = String::new();
     let mut i = 0;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
-        match args[i].as_str() { "--regions" => regions = v, "--trace" => trace = v, "--cx" => cx = v.parse().unwrap_or(0), "--cz" => cz = v.parse().unwrap_or(0), "--r" => r = v.parse().unwrap_or(16), "--data" => data = v, _ => {} }
+        match args[i].as_str() { "--regions" => regions = v, "--trace" => trace = v, "--cx" => cx = v.parse().unwrap_or(0), "--cz" => cz = v.parse().unwrap_or(0), "--r" => r = v.parse().unwrap_or(16), "--data" => data = v, "--save" => save = v, _ => {} }
         i += 2;
     }
     if !std::path::Path::new(&data).exists() { data = "tools/sim/data/data-1.21.1.json".into(); }
     let d = Rc::new(Data::from_file(&data)?);
-    let srv = open(d, &regions, &trace, cx, cz, r)?;
+    let mut srv = open(d, &regions, &trace, cx, cz, r)?;
+    if !save.is_empty() && srv.save.dir.is_none() { srv.save.dir = Some(save); if !srv.dims.root.is_empty() { let root = srv.dims.root.clone(); srv.load_level_extra(&root); srv.load_saved_chunks(); } }
     let loaded = srv.s.tile.chunks.iter().filter(|c| c.is_some()).count();
     let out = std::io::stdout();
     let mut o = std::io::BufWriter::new(out.lock());
@@ -537,6 +546,9 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
     srv.ents.biomes = biomes;
     srv.saved.structs = structs;
     if trace.is_empty() { srv.open_saved(regions, cx, cz, r); srv.dims_open(regions, cx, cz, r); }
+    // saving (save.rs): only with SIM_SAVE; then level.dat's times, rules, difficulty and spawn are read too
+    srv.save = save::SaveCfg::from_env();
+    if srv.save.dir.is_some() && !srv.dims.root.is_empty() { let root = srv.dims.root.clone(); srv.load_level_extra(&root); srv.load_saved_chunks(); }
     Ok(srv)
 }
 
