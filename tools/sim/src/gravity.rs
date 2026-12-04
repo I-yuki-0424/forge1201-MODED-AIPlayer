@@ -75,9 +75,14 @@ pub fn update_shape(s: &mut Sim, p: P, st: u16, n: &str) -> u16 {
 /// FallingBlock.onPlace / BrushableBlock.onPlace.
 pub fn on_place(s: &mut Sim, p: P, n: &str) { let id = s.d.bid(n); rs::schedule_block(s, p, id, delay(n)); }
 /// FallingBlock.tick / BrushableBlock.tick -> FallingBlockEntity.fall.
-pub fn tick(s: &mut Sim, p: P, st: u16, n: &str) {
+pub fn tick(s: &mut Sim, p: P, st: u16, _n: &str) {
     let b = rs::get(s, [p[0], p[1] - 1, p[2]]);
     if !(is_free(s, b) && p[1] >= MINY) { return; }
+    fall(s, p, st);
+}
+/// FallingBlockEntity.fall: the cell turns into its fluid (or air) and the entity starts with the state (waterlogged dropped).
+pub fn fall(s: &mut Sim, p: P, st: u16) {
+    let n = s.d.block(st).name.clone();
     let state = if s.d.prop_any(st, "waterlogged").is_some() { rs::with(&s.d, st, "waterlogged", "false") } else { st };
     let f = crate::fluid::legacy_block(s, p);
     rs::set_flags(s, p, f, 3);
@@ -204,7 +209,8 @@ fn tick_one(s: &mut Sim, e: &mut FallingEnt) {
                 let replace = s.d.fact(here).replaceable || crate::sim::replaceable(&s.d.block(here).name);
                 let below = rs::get(s, [bp[0], bp[1] - 1, bp[2]]);
                 let free = is_free(s, below) && (!concrete || !in_water);
-                let survive = !free;                                               // canSurvive of every falling block is true
+                // canSurvive: true for the FallingBlock subclasses; ScaffoldingBlock: getDistance < 7
+                let survive = !free && (n != "scaffolding" || rs::scaffold_distance(s, bp) < 7);
                 if replace && survive {
                     let src_water = crate::fluid::fluid_at(s, bp).map_or(false, |f| f.f == crate::fluid::Fl::Water && f.source);
                     if s.d.prop_any(e.state, "waterlogged").is_some() && src_water { e.state = rs::with(&s.d, e.state, "waterlogged", "true"); }

@@ -151,6 +151,8 @@ pub(super) fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, np:
         "tripwire_hook" => if dir == opp(facing(&d, st)) && !sturdy(&d, nst, facing(&d, st), false) { d.air } else { st },
         // NoteBlock.updateShape: the instrument again from above and below
         "note_block" => if dir >> 1 == 0 { with(&d, st, "instrument", instrument_at(s, p)) } else { st },
+        // ScaffoldingBlock.updateShape: a tick in 1 (the water part ran before), the state as it is
+        "scaffolding" => { schedule_block(s, p, st, 1); st }
         // PointedDripstoneBlock.updateShape for a neighbour above or below: the thickness again (calculateDripstoneThickness with merge = the
         // state is TIP_MERGE). Not modelled: the branch where it no longer survives (the 1- or 2-tick scheduled tick that drops a stalactite or
         // breaks a stalagmite) and the early return while a stalactite's tick is waiting; the state is kept then.
@@ -179,6 +181,7 @@ pub(super) fn on_place(s: &mut Sim, p: P, st: u16, old: u16, moving: bool) {
             if n == "detector_rail" { detector_check(s, p, u); }
         },
         "tripwire" => if !same { string_update_source(s, p, st); },                                 // TripWireBlock.onPlace
+        "scaffolding" => schedule_block(s, p, st, 1),                                                // ScaffoldingBlock.onPlace
         "target" | "lightning_rod" => if !same {
             // TargetBlock / LightningRodBlock.onPlace: a powered state with no tick waiting turns off (flags 18)
             let pw = if n == "target" { power(&d, st) > 0 } else { on(&d, st, "powered") };
@@ -230,6 +233,13 @@ pub(super) fn tick(s: &mut Sim, p: P, st: u16) {
         // CrafterBlock.tick -> dispenseFrom: the server crafts (it keeps no crafter Items yet: nothing to craft)
         "crafter" => s.rs.out.push(Effect::Craft(p)),
         "chest" | "trapped_chest" | "barrel" => openers_recheck(s, p, st),
+        // ScaffoldingBlock.tick: distance and bottom again; at 7 it falls (FallingBlockEntity.fall) when it was 7 already, else breaks with drops
+        "scaffolding" => {
+            let i = scaffold_distance(s, p);
+            let st2 = with(&d, with(&d, st, "distance", &i.to_string()), "bottom", tf(scaffold_bottom(s, p, i)));
+            if i == 7 { if pr(&d, st, "distance") == "7" { crate::gravity::fall(s, p, st2); } else { destroy_block(s, p, true, REC); } }
+            else if st != st2 { set_block(s, p, st2, 3, REC); }
+        }
         _ => {}
     }
 }

@@ -215,7 +215,31 @@ impl Server {
         // SnowLayerBlock.canBeReplaced: a snow layer only when it is a single one (stacking more of the same is `stack_here`); else
         // BlockBehaviour.canBeReplaced(BlockPlaceContext): the state's replaceable flag (the game's table), not for the block's own item
         let repl = |s: &Server, b: u16| { let n = &s.d.block(b).name; if n == "snow" { return s.d.prop_any(b, "layers").as_deref() == Some("1"); } s.d.fact(b).replaceable && *n != item };
-        let t = if repl(self, cb) || slab_here(self, cb, true) || stack_here(self, cb, true) { c } else { let n = DIRS[face].1; [c[0] + n[0], c[1] + n[1], c[2] + n[2]] };
+        // ScaffoldingBlockItem.updatePlacementContext: a click on scaffolding goes along it (sneaking: the clicked face's way (isInside: the
+        // opposite; the client's insideBlock flag is not passed, so false); else up, or the player's horizontal direction for a click on the
+        // top) to the first cell that is not scaffolding, which must be replaceable; at most 7 horizontal steps, up to the world's top
+        let scaffold = item == "scaffolding";
+        let t = if scaffold && self.d.block(cb).name == "scaffolding" {
+            let dir = if sneak { clicked } else if clicked == "up" { dir_of_yrot(yaw) } else { "up" };
+            let v = DIRS.iter().find(|d| d.0 == dir).map(|d| d.1).unwrap_or([0, 1, 0]);
+            let (mut m, mut i, mut found) = (c, 0, None);
+            m = [m[0] + v[0], m[1] + v[1], m[2] + v[2]];
+            while i < 7 {
+                if !(crate::tile::MINY..crate::tile::MINY + crate::tile::HEIGHT).contains(&m[1]) {
+                    let top = crate::tile::MINY + crate::tile::HEIGHT;
+                    if m[1] >= top { self.say(pi, "build.tooHigh", &format!("Height limit for building is {}", top - 1), true); }
+                    break;
+                }
+                let Some(b) = self.s.blk(m[0], m[1], m[2]) else { break };
+                if self.d.block(b).name != "scaffolding" { if repl(self, b) { found = Some(m); } break; }
+                m = [m[0] + v[0], m[1] + v[1], m[2] + v[2]];
+                if horiz(dir) { i += 1; }
+            }
+            let Some(m) = found else { return false };
+            m
+        } else if repl(self, cb) || slab_here(self, cb, true) || stack_here(self, cb, true) { c } else { let n = DIRS[face].1; [c[0] + n[0], c[1] + n[1], c[2] + n[2]] };
+        // ScaffoldingBlockItem.updatePlacementContext on anything else: nothing where getDistance is 7
+        if scaffold && self.d.block(cb).name != "scaffolding" && crate::redstone::scaffold_distance(&self.s, t) == 7 { return false; }
         let replacing = t == c;
         let Some(tb) = self.s.blk(t[0], t[1], t[2]) else { return false };
         let merge = slab_here(self, tb, replacing);
@@ -238,6 +262,8 @@ impl Server {
             props.push(("facing".into(), opp(dir_of_yrot(yaw)).into())); props.push(("half".into(), if clicked == "up" { "bottom" } else { "top" }.into()));
         }
         for (k, v) in &props { if let Some(e) = kv.iter_mut().find(|e| &e.0 == k) { e.1 = v.clone(); } }
+        // ScaffoldingBlock.getStateForPlacement: DISTANCE = getDistance, BOTTOM = isBottom (WATERLOGGED below)
+        if scaffold && !grow { let i = crate::redstone::scaffold_distance(&self.s, t); set0(&mut kv, "distance", &i.to_string()); set0(&mut kv, "bottom", if crate::redstone::scaffold_bottom(&self.s, t, i) { "true" } else { "false" }); }
         // CrafterBlock.getStateForPlacement: TRIGGERED = level.hasNeighborSignal(clickedPos)
         if name == "crafter" && !grow { let on = crate::redstone::neighbor_signal(&self.s, t); if let Some(e) = kv.iter_mut().find(|e| e.0 == "triggered") { e.1 = on.to_string(); } }
         // PointedDripstoneBlock.getStateForPlacement: the tip points opposite to the nearest looking vertical direction (Direction.getFacingAxis Y:
@@ -642,6 +668,51 @@ mod tests {
         cmd(&mut s, "fill 1 64 0 1 67 0 minecraft:air");
         cmd(&mut s, "setblock 1 63 0 minecraft:oak_slab[type=bottom]");
         assert!(place_looking(&mut s, "pointed_dripstone", [1, 63, 0], 0.0, 80.0, false).starts_with("air"));
+    }
+    /// A click with scaffolding in hand on face `face` (DIRS index) of c, A looking with (yaw, pitch), sneaking or not.
+    fn click_scaffold(s: &mut Server, c: [i32; 3], face: usize, yaw: f64, sneak: bool) {
+        cmd(s, "clear A");
+        cmd(s, "give A minecraft:scaffolding 64");
+        s.players[0].yaw = yaw; s.players[0].pitch = 0.0; s.players[0].sneak = sneak;
+        let n = DIRS[face].1;
+        let cur = [0.5 + 0.5 * n[0] as f64, 0.5 + 0.5 * n[1] as f64, 0.5 + 0.5 * n[2] as f64];
+        q(s, &format!(r#"{{"op":"use_on","p":"A","hand":0,"x":{},"y":{},"z":{},"face":{},"cx":{},"cy":{},"cz":{},"seq":1}}"#, c[0], c[1], c[2], face, cur[0], cur[1], cur[2]));
+    }
+    fn scaf(s: &Server, c: [i32; 3]) -> Option<(String, String)> { (s.name_at(c) == "scaffolding").then(|| (s.prop(c, "distance"), s.prop(c, "bottom"))) }
+    /// ScaffoldingBlockItem.updatePlacementContext + ScaffoldingBlock (reported by TASK-090: a click on a column's foot placed nothing above):
+    /// a side click on scaffolding goes up the column to its first free cell, a top click goes the player's way, a sneaking click the clicked
+    /// face's way; distance and bottom from getDistance; at distance 7 it falls, and a column without its base breaks.
+    #[test]
+    fn scaffolding_rises_spreads_and_falls_as_vanilla() {
+        let mut s = world();
+        cmd(&mut s, "gamerule doTileDrops false");
+        cmd(&mut s, "setblock 3 64 0 minecraft:scaffolding[distance=0,bottom=false]");
+        // three clicks on the east face of the foot: the column grows to y 67, every cell distance 0
+        for _ in 0..3 { click_scaffold(&mut s, [3, 64, 0], 5, 270.0, false); }
+        for y in 64..=67 { assert_eq!(scaf(&s, [3, y, 0]), Some(("0".into(), "false".into())), "y {}", y); }
+        assert!(scaf(&s, [3, 68, 0]).is_none());
+        // a click on the top of the column's top cell while facing east: the cell east of it, distance 1, bottom (nothing below it)
+        click_scaffold(&mut s, [3, 67, 0], 1, 270.0, false);
+        assert_eq!(scaf(&s, [4, 67, 0]), Some(("1".into(), "true".into())));
+        // sneaking clicks on the arm's east face: the arm grows east, one more each time, up to distance 6
+        for k in 2..=6 { click_scaffold(&mut s, [4, 67, 0], 5, 270.0, true); assert_eq!(scaf(&s, [3 + k, 67, 0]), Some((k.to_string(), "true".into())), "k {}", k); }
+        // the seventh: placed at distance 7 (no survival check for scaffolding), then it falls at its first tick
+        click_scaffold(&mut s, [4, 67, 0], 5, 270.0, true);
+        assert_eq!(scaf(&s, [10, 67, 0]).map(|v| v.0), Some("7".into()));
+        for _ in 0..3 { q(&mut s, r#"{"op":"tick"}"#); }
+        assert!(scaf(&s, [10, 67, 0]).is_none(), "fell");
+        // on air far from any scaffolding (getDistance 7): nothing placed
+        click_scaffold(&mut s, [-3, 63, 3], 1, 0.0, false);
+        assert_eq!(s.name_at([-3, 64, 3]), "scaffolding", "on stone: distance 0");
+        cmd(&mut s, "setblock -3 64 3 minecraft:air");
+        cmd(&mut s, "setblock -3 66 3 minecraft:glass");
+        click_scaffold(&mut s, [-3, 66, 3], 0, 0.0, false);
+        assert_eq!(s.name_at([-3, 65, 3]), "air", "under glass, nothing near: getDistance 7");
+        // the column loses its base: the cells above break one after another (each tick 1 after its neighbour changed)
+        cmd(&mut s, "setblock 3 64 0 minecraft:air");
+        for _ in 0..40 { q(&mut s, r#"{"op":"tick"}"#); }
+        for y in 65..=67 { assert!(scaf(&s, [3, y, 0]).is_none(), "y {} broke", y); }
+        assert!((4..=9).all(|x| scaf(&s, [x, 67, 0]).is_none()), "the arm went with it");
     }
     /// BlockItem.canPlace -> canSurvive: a rail needs a sturdy top below, a flower soil, a carpet something below, a door a sturdy top, a crop farmland.
     #[test]

@@ -161,6 +161,22 @@ pub(crate) fn dripstone_thickness(s: &Sim, p: P, tip: &str, merge: bool) -> &'st
     else if !is_pd(f, t) { "tip" }
     else { let th = pr(d, get(s, f), "thickness"); if th != "tip" && th != "tip_merge" { if !is_pd(off(p, o), t) { "base" } else { "middle" } } else { "frustum" } }
 }
+/// ScaffoldingBlock.getDistance: 0 on a sturdy top, else the scaffolding below's distance, or one more than the nearest horizontal neighbour's
+/// (Direction.Plane.HORIZONTAL order: north, east, south, west; stops at 1), at most 7.
+pub(crate) fn scaffold_distance(s: &Sim, p: P) -> i32 {
+    let d = &s.d;
+    let below = get(s, off(p, DOWN));
+    let mut i = 7;
+    if nm(d, below) == "scaffolding" { i = pr(d, below, "distance").parse().unwrap_or(7); }
+    else if sturdy(d, below, UP, false) { return 0; }
+    for dir in [NORTH, EAST, SOUTH, WEST] {
+        let b = get(s, off(p, dir));
+        if nm(d, b) == "scaffolding" { i = i.min(pr(d, b, "distance").parse::<i32>().unwrap_or(7) + 1); if i == 1 { break; } }
+    }
+    i
+}
+/// ScaffoldingBlock.isBottom.
+pub(crate) fn scaffold_bottom(s: &Sim, p: P, i: i32) -> bool { i > 0 && nm(&s.d, get(s, off(p, DOWN))) != "scaffolding" }
 pub(crate) fn get(s: &Sim, p: P) -> u16 { s.blk(p[0], p[1], p[2]).unwrap_or(s.d.air) }
 fn nm(d: &Data, id: u16) -> &str { &d.block(id).name }
 /// Property k of state id, decoded from the state id (Block.props holds only what the movement reads).
