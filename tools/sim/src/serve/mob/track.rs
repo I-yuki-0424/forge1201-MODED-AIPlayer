@@ -30,7 +30,7 @@ fn damage_type_id(t: &str) -> i32 {
 
 impl Server {
     fn view_r(&self) -> i32 { std::env::var("SIM_VIEW").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32 }
-    fn watches(&self, v: usize, pos: [f64; 3], range_chunks: i32) -> bool {
+    pub(super) fn watches(&self, v: usize, pos: [f64; 3], range_chunks: i32) -> bool {
         let view = self.view_r();
         let p = &self.players[v];
         if p.dead { return false; }
@@ -38,7 +38,7 @@ impl Server {
         let (dx, dz) = (pos[0] - p.pos[0], pos[2] - p.pos[2]);
         dx * dx + dz * dz <= r * r && super::super::tracking::chunk_tracked([(p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4], view, [(pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4])
     }
-    fn to_watchers(&mut self, id: i32, name: &str, j: J) {
+    pub(super) fn to_watchers(&mut self, id: i32, name: &str, j: J) {
         for v in 0..self.players.len() { if self.players[v].tracking.contains(&id) { self.send(v, name, j.clone()); } }
     }
     /// The entity data of a mob as (index, type, value): all of it at pairing, the dirty parts afterwards.
@@ -95,12 +95,12 @@ impl Server {
         self.send(v, "entity_head_rotation", J::o(vec![("entityId", J::n(id)), ("headYaw", J::n(angle_i(head) as i8 as f64))]));
         self.players[v].tracking.insert(id);
     }
-    fn spawn_object_to(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64) {
+    pub(super) fn spawn_object_to(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64) {
         self.send(v, "mob_spawn", J::o(vec![("entityId", J::n(id)), ("type", J::st(kind)), ("uuid", J::st(&format!("{:032x}", (id as u128) << 64 | 0x4000_8000_0000_0000_0000u128))), ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])),
             ("yaw", J::n(angle_i(yaw) as i8 as f64)), ("pitch", J::n(angle_i(pitch) as i8 as f64)), ("headPitch", J::n(0.0)), ("velocity", vel_json(vel)), ("data", J::n(data as f64))]));
         self.players[v].tracking.insert(id);
     }
-    fn destroy_for(&mut self, v: usize, id: i32) { if self.players[v].tracking.remove(&id) { self.send(v, "entity_destroy", J::o(vec![("entityIds", J::Arr(vec![J::n(id)]))])); } }
+    pub(super) fn destroy_for(&mut self, v: usize, id: i32) { if self.players[v].tracking.remove(&id) { self.send(v, "entity_destroy", J::o(vec![("entityIds", J::Arr(vec![J::n(id)]))])); } }
     /// The events of the entity phase and ServerEntity.sendChanges of every mob, arrow and primed TNT; then the pairing changes.
     pub fn track_mobs(&mut self) {
         for ev in std::mem::take(&mut self.ents.ev) {
@@ -156,6 +156,7 @@ impl Server {
         for id in ids { self.send_mob_changes(id); }
         for (id, pos, vel, _, _, _) in arrows { self.send_object_changes(id, pos, vel, 20, true); }
         for (id, pos, vel, _) in tnt { self.send_object_changes(id, pos, vel, 10, false); }
+        self.track_vehicles();
     }
     fn send_mob_changes(&mut self, id: i32) {
         let Some(m) = self.ents.get(id) else { return };

@@ -116,6 +116,8 @@ pub struct Rs {
     pub skipped: u64,
     /// The players' boxes (entity id, AABB) pressure plates and tripwire see; the server keeps them current (spectators and the dead left out).
     pub bodies: Vec<(u32, [f64; 6])>,
+    /// The minecarts' boxes with their container reading (-1: no container) for detector rails (ride/cart.rs keeps them current).
+    pub carts: Vec<([f64; 6], i32)>,
     /// ContainerOpenersCounter.openCount of chests, trapped chests and barrels; the players with each one's menu open (the server's, for
     /// recheckOpeners).
     pub openers: HashMap<P, i32>, pub viewers: HashMap<P, i32>,
@@ -128,7 +130,7 @@ impl Default for Rs {
     fn default() -> Rs {
         Rs { time: 0, ticks: LevelTicks::default(), sub: 0, events: VecDeque::new(), count_events: 0, movers: HashMap::new(), tickers: Tickers::default(), output: HashMap::new(), toggles: VecDeque::new(),
             stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0,
-            bodies: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false }
+            bodies: vec![], carts: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false }
     }
 }
 impl Rs {
@@ -646,7 +648,7 @@ fn diode_input(s: &Sim, p: P, st: u16) -> i32 {
     if nm(d, st) == "comparator" {
         let qs = get(s, q);
         // getAnalogOutputSignal: the state-based blocks here, the containers through the server (a blocked chest reads 0)
-        let read = |c: P| match components::analog_of(d, get(s, c)) { Some(v) => v, None => if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) } };
+        let read = |c: P| if nm(d, get(s, c)) == "detector_rail" { components::detector_analog(s, c) } else { match components::analog_of(d, get(s, c)) { Some(v) => v, None => if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) } } };
         if analog(d, qs) { i = read(q); } else if i < 15 && conductor(d, qs) { let q2 = off(q, f); if analog(d, get(s, q2)) { i = read(q2); } }
     }
     i
@@ -1549,3 +1551,5 @@ mod tests {
         eprintln!("iron farm: {} pistons, {} in the saved phase; {} wires with the saved shapes", total, same, wires.len());
     }
 }
+/// DetectorRailBlock.getAnalogOutputSignal at `p` (the comparator's reading of a container minecart on it).
+pub fn detector_reading(s: &Sim, p: P) -> i32 { components::detector_analog(s, p) }

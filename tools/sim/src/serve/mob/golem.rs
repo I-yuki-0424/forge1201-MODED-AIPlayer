@@ -126,6 +126,7 @@ impl Server {
     pub fn interact_entity(&mut self, pi: usize, target: i32, hand: usize) {
         let p = &self.players[pi];
         if p.dead || p.gm == 3 { return; }
+        if self.vehicle(target).is_some() { return self.interact_vehicle(pi, target, hand); }
         let Some(mb) = self.ents.get(target) else { return };
         let (b, e) = (mb.bb(), p.eye());
         let r = if p.creative() { 5.0 } else { 3.0 } + 1.0;

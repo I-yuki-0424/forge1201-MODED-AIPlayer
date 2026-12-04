@@ -201,6 +201,7 @@ impl Server {
         if x.is_nan() || y.is_nan() || z.is_nan() || !(yaw as f32).is_finite() || !(pitch as f32).is_finite() { return self.kick(pi, "multiplayer.disconnect.invalid_player_movement"); }
         if self.players[pi].conn.tick == 0 { self.reset_position(pi); }
         if self.updating_teleport(pi) { return; }
+        if self.ride_look(pi, yaw, pitch) { return; }
         let (d, e, f) = (x.clamp(-3.0e7, 3.0e7), y.clamp(-2.0e7, 2.0e7), z.clamp(-3.0e7, 3.0e7));
         let (g, h) = (wrap_degrees(yaw as f32) as f64, wrap_degrees(pitch as f32) as f64);
         let [i, j, k] = self.players[pi].pos;

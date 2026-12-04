@@ -56,7 +56,8 @@ impl Server {
     /// CompoundContainer, the right half (DoubleBlockCombiner.BlockType.FIRST) first (ChestBlock.getContainer(..., true)).
     pub fn cont_at(&mut self, p: P) -> Option<Cont> {
         let name = self.name_at(p);
-        let (_, n) = container_of(&name)?;
+        // getEntityContainer: a container minecart or chest boat about the cell, one of them at random (Level.random)
+        let Some((_, n)) = container_of(&name) else { return self.vehicle_container_at(p).map(|(c, n)| Cont { cells: vec![c], size: n, ck: Ck::Plain }) };
         let ck = match name.as_str() { "hopper" => Ck::Hopper, "furnace" | "blast_furnace" | "smoker" => Ck::Furnace, b if is_shulker(b) => Ck::Shulker, _ => Ck::Plain };
         let mut cells = vec![p];
         if let Some(o) = self.chest_partner(p) { if self.prop(p, "type") == "right" { cells.push(o); } else { cells.insert(0, o); } }
@@ -200,6 +201,30 @@ impl Server {
             }
         }
     }
+}
+
+/// The hopper minecart's side of HopperBlockEntity (ride/cart.rs): its Items are a container at a cell of their own.
+impl Server {
+    /// HopperBlockEntity.suckInItems for a hopper that is not grid aligned: from the container at `above` through its down face (one item
+    /// of the first slot that gives), else the item entities in `bx`. True when something moved.
+    pub fn suck_into_cell(&mut self, above: P, cell: P, n: usize, bx: [f64; 6]) -> bool {
+        let me = Cont { cells: vec![cell], size: n, ck: Ck::Plain };
+        self.items_at(cell, n);
+        if let Some(from) = self.cont_at(above) {
+            for i in self.slots(&from, DOWN) {
+                let Some(it) = self.slot(&from, i) else { continue };
+                if !self.can_take(&from, i, &it) { continue; }
+                self.put(&from, i, Some(it.with(it.n - 1)));
+                if self.add_item(Some(&from), &me, it.with(1), None).is_none() { self.changed(&from); return true; }
+                self.put(&from, i, Some(it));
+            }
+            return false;
+        }
+        let ids: Vec<u32> = self.s.fl.items.iter().filter(|e| e.n > 0 && crate::fluid::meets(&crate::fluid::bbox(e.pos), &bx)).map(|e| e.id).collect();
+        ids.into_iter().any(|id| self.absorb(&me, id))
+    }
+    /// HopperBlockEntity.addItem(container, itemEntity) into the container at `cell`.
+    pub fn absorb_into_cell(&mut self, cell: P, n: usize, id: u32) -> bool { self.items_at(cell, n); let me = Cont { cells: vec![cell], size: n, ck: Ck::Plain }; self.absorb(&me, id) }
 }
 
 #[cfg(test)]

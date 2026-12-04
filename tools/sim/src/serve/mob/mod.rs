@@ -23,6 +23,7 @@ pub mod track;
 pub mod brain;
 pub mod golem;
 pub mod villager;
+pub mod ride;
 #[cfg(test)]
 mod tests;
 
@@ -183,7 +184,7 @@ impl Src {
 
 /// One entity in the phase list (EntityTickList, in spawn order).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Ent { Mob(i32), Arrow(i32), Tnt(i32) }
+pub enum Ent { Mob(i32), Arrow(i32), Tnt(i32), Vehicle(i32) }
 
 /// The level's entity world for mobs: the mobs, arrows and primed TNT, the block table, the section index, the spawner's tables.
 pub struct Ents {
@@ -196,11 +197,13 @@ pub struct Ents {
     pub ev: Vec<track::Ev>,
     /// Sensor.RANDOM: the one random all sensors draw their initial offset from (vanilla: a static thread-safe RandomSource).
     pub sensor_rng: JRandom,
+    /// Vehicles and who rides what (ride/).
+    pub ride: ride::Rides,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125) }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -476,6 +479,7 @@ impl Server {
         self.ents.mobs.push(Some(Box::new(m)));
         self.ents.ix.insert(id, self.ents.mobs.len() - 1);
         self.ents.ev.push(track::Ev::Spawn(id));
+        self.add_pending_passengers(id);
         id
     }
     /// The mob's section follows its position (Entity.setPos -> EntityInLevelCallback.onMove): at the end of the new section.
@@ -534,8 +538,8 @@ impl Server {
                     if baby {
                         self.set_baby(m, true);
                         if jockey {
-                            // chicken jockeys: the draws (no chicken is mounted: riding is not modelled)
-                            if (self.s.rt.random.next_float() as f64) < 0.05 {} else if (self.s.rt.random.next_float() as f64) < 0.05 {}
+                            // chicken jockeys (ride/)
+                            self.chicken_jockey_roll(m, reason);
                         }
                     }
                     let bd = self.s.rt.random.next_float() < special * 0.1;
@@ -556,7 +560,7 @@ impl Server {
             }
             Kind::Spider => {
                 // Spider.finalizeSpawn: a skeleton jockey 1 in 100 (the skeleton's own rolls are made; riding is not modelled), the hard effect roll
-                if self.s.rt.random.next_int_b(100) == 0 { let mut sk = self.new_mob(Kind::Skeleton, m.pos, m.yaw); let mut g = None; self.finalize_spawn(&mut sk, reason, &mut g); }
+                if self.s.rt.random.next_int_b(100) == 0 { self.spider_jockey(m, reason); }
                 if group.is_none() {
                     *group = Some(spawn::Group::Spider);
                     if self.difficulty == 3 && self.s.rt.random.next_float() < 0.1 * special { let _ = self.s.rt.random.next_int_b(5); }
@@ -630,11 +634,15 @@ impl Server {
     /// tickCount + 1, tick). Then the gone ones leave the list.
     pub fn tick_mobs(&mut self) {
         let order = self.ents.order.clone();
+        self.ride_cooldowns();
         for e in order {
             match e {
                 Ent::Mob(id) => {
+                    // a passenger ticks inside its vehicle's tick (ride/)
+                    if self.ride_skip(id) { continue; }
                     let Some(&i) = self.ents.ix.get(&id) else { continue };
                     let Some(mut m) = self.ents.mobs[i].take() else { continue };
+                    let mut ticked = false;
                     if !m.removed {
                         if self.difficulty == 0 && m.kind.monster() { m.removed = true; }
                         else { self.check_despawn(&mut m); }
@@ -642,12 +650,15 @@ impl Server {
                             m.old = m.pos; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
                             m.tick_count += 1;
                             self.mob_tick(&mut m);
+                            ticked = true;
                         }
                     }
                     self.ents.mobs[i] = Some(m);
+                    if ticked { self.tick_passengers(id); }
                 }
                 Ent::Arrow(id) => self.arrow_tick(id),
                 Ent::Tnt(id) => self.tnt_tick(id),
+                Ent::Vehicle(id) => self.vehicle_tick_root(id),
             }
         }
         self.sweep_ents();
@@ -655,6 +666,7 @@ impl Server {
     fn chunk_loaded(&self, p: [f64; 3]) -> bool { self.s.blk(p[0].floor() as i32, 0, p[2].floor() as i32).is_some() }
     /// Removed entities leave the list, the index and their section (Entity.setRemoved).
     pub fn sweep_ents(&mut self) {
+        self.ride_sweep();
         let gone: Vec<i32> = self.ents.mobs.iter().flatten().filter(|m| m.removed).map(|m| m.id).collect();
         if gone.is_empty() && !self.ents.arrows.iter().any(|a| a.removed) && !self.ents.tnt.iter().any(|t| t.removed) { return; }
         for id in &gone { if let Some(m) = self.ents.get(*id) { let s = m.section; self.ents.unfile(*id, s); } self.ents.ev.push(track::Ev::Gone(*id)); }
@@ -665,7 +677,7 @@ impl Server {
         self.ents.tnt.retain(|t| !t.removed);
         self.ents.ix = self.ents.mobs.iter().enumerate().filter_map(|(i, m)| m.as_ref().map(|m| (m.id, i))).collect();
         let (ix, arrows, tnt) = (&self.ents.ix, &self.ents.arrows, &self.ents.tnt);
-        self.ents.order.retain(|e| match e { Ent::Mob(id) => ix.contains_key(id), Ent::Arrow(id) => arrows.iter().any(|a| a.id == *id), Ent::Tnt(id) => tnt.iter().any(|t| t.id == *id) });
+        self.ents.order.retain(|e| match e { Ent::Mob(id) => ix.contains_key(id), Ent::Arrow(id) => arrows.iter().any(|a| a.id == *id), Ent::Tnt(id) => tnt.iter().any(|t| t.id == *id), Ent::Vehicle(_) => true });
     }
     /// Mob.checkDespawn.
     fn check_despawn(&mut self, m: &mut Mob) {
@@ -684,7 +696,7 @@ impl Server {
         else if d < l { m.no_action = 0; }
     }
     /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey), AbstractGolem never.
-    fn remove_when_far(&self, m: &Mob) -> bool { !m.kind.animal() && m.kind != Kind::IronGolem && m.kind != Kind::Villager }
+    fn remove_when_far(&self, m: &Mob) -> bool { (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Villager }
 
     /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
     fn mob_tick(&mut self, m: &mut Mob) {
@@ -931,7 +943,7 @@ impl Server {
     fn chicken_step(&mut self, m: &mut Mob) {
         if !m.ground && m.vel[1] < 0.0 { m.vel[1] *= 0.6; }
         // flap: oFlap / wing animations are client-side; the egg:
-        if m.alive() && !m.baby {
+        if m.alive() && !m.baby && !self.chicken_jockey(m.id) {
             m.own.egg_time -= 1;
             if m.own.egg_time <= 0 {
                 let _ = m.rng.next_float(); let _ = m.rng.next_float();
@@ -1183,6 +1195,7 @@ impl Server {
     }
     /// LivingEntity.pushEntities: the pushable entities meeting the box (cramming after 24), each pushed and pushing.
     fn push_entities(&mut self, m: &mut Mob) {
+        self.vehicles_pushed_by(m);
         let list: Vec<Liv> = self.entities_in(m.bb(), Some(m.id)).into_iter().filter(|l| l.alive && !l.spectator).collect();
         if list.is_empty() { return; }
         let i = 24;
@@ -1457,6 +1470,7 @@ impl Server {
     /// Player.attack on a mob (ServerGamePacketListenerImpl.handleInteract ATTACK): the attack strength scale, the sprint knockback, the
     /// critical hit, the sword sweep, the weapon's wear and the exhaustion. Enchantments are not modelled.
     pub fn player_attack(&mut self, pi: usize, target: i32) {
+        if self.vehicle(target).is_some() { return self.attack_vehicle(pi, target); }
         let Some(t) = self.ents.get(target).map(|m| m.liv()) else { return };
         if !t.alive || self.players[pi].dead || self.players[pi].gm == 3 { return; }
         let held = self.players[pi].held_item().as_ref().map(|i| i.id.clone()).unwrap_or_default();

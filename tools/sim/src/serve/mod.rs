@@ -11,7 +11,8 @@
 //!   {"op":"move","p","x","y","z","yaw","pitch","ground"}  {"op":"confirm","p","tp"}  {"op":"held","p","slot"}  {"op":"action","p","a"}
 //!   {"op":"dig","p","status","x","y","z","face","seq"}  {"op":"use_on","p","hand","x","y","z","face","cx","cy","cz","seq"}  {"op":"use","p","hand","seq"}
 //!   {"op":"click","p","win","state","slot","button","mode","changed":[[slot,item]],"carried"}  {"op":"close","p","win"}  {"op":"respawn","p"}
-//!   {"op":"creative","p","slot","item"}  {"op":"block","x","y","z"}
+//!   {"op":"creative","p","slot","item"}  {"op":"block","x","y","z"}  {"op":"steer","p","sideways","forward","jump","sneak"}
+//!   {"op":"move_vehicle","p","x","y","z","yaw","pitch"}  {"op":"paddle","p","left","right"}
 //!
 //! The world rules over time are on: fluids and item entities (fluid.rs) and redstone with pistons (redstone.rs); every cell they change goes
 //! to the clients on the tick it changes. One tick runs in vanilla's order (level.rs, `Server::tick`): block ticks, fluid ticks, random
@@ -340,7 +341,7 @@ impl Server {
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
             "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
             "join" => { let p = self.join(q.get("p").s()); extra.push(("eid", J::n(self.players[p].eid))); }
-            "leave" => if let Some(p) = pi { self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
+            "leave" => if let Some(p) = pi { self.ride_leave(p); self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
             op => {
                 let Some(p) = pi else { return J::o(vec![("error", J::st(&format!("{}: no player {}", op, q.get("p").s())))]) };
                 match op {
@@ -369,6 +370,10 @@ impl Server {
                     "close" => self.close_current(p),
                     // handleClientCommand(PERFORM_RESPAWN) -> PlayerList.respawn
                     "respawn" => self.respawn_player(p),
+                    // ServerboundPlayerInputPacket, ServerboundMoveVehiclePacket, ServerboundPaddleBoatPacket (mob/ride)
+                    "steer" => self.steer(p, q),
+                    "move_vehicle" => self.move_vehicle(p, q),
+                    "paddle" => self.paddle(p, q),
                     // handleSetCreativeModeSlot
                     "creative" => { let it = Item::from_json(q.get("item")); self.creative_slot(p, i("slot"), it) }
                     o => return J::o(vec![("error", J::st(&format!("unknown op {}", o)))]),

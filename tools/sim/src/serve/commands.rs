@@ -259,6 +259,7 @@ impl Server {
             "summon" => {
                 let t = a(1).trim_start_matches("minecraft:");
                 let pos = if w.len() >= 5 { match (coord(a(2), ctx.pos[0]), coord(a(3), ctx.pos[1]), coord(a(4), ctx.pos[2])) { (Some(x), Some(y), Some(z)) => [x, y, z], _ => return "Expected integer".into() } } else { ctx.pos };
+                if let Some(r) = self.summon_vehicle(t, pos) { return r; }
                 if t == "tnt" { self.prime_tnt([pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32], None, None); return "Summoned new Primed TNT".into(); }
                 match super::mob::Kind::of(t) {
                     Some(k) => { super::mob::spawn::summon(self, k, pos); let n = k.name(); format!("Summoned new {}{}", n[..1].to_uppercase(), &n[1..]) }
