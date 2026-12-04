@@ -53,7 +53,9 @@ impl Biomes {
 }
 /// SpawnGroupData carried between the mobs of a pack.
 #[derive(Clone, Copy, Debug)]
-pub enum Group { Zombie { baby: bool, jockey: bool }, Ageable { count: i32, baby_chance: f32, should_spawn_baby: bool }, Spider }
+pub enum Group { Zombie { baby: bool, jockey: bool }, Ageable { count: i32, baby_chance: f32, should_spawn_baby: bool }, Spider,
+    /// Horse.HorseGroupData / Llama.LlamaGroupData: AgeableMobGroupData with the herd's variant (mob/horse/).
+    Herd { count: i32, baby_chance: f32, should_spawn_baby: bool, variant: i32 } }
 /// NaturalSpawner.SpawnState: the spawnable chunk count, the counts per category, the per-player counts.
 pub struct State { pub chunks: i32, pub counts: HashMap<Cat, i32>, pub per_player: HashMap<i32, HashMap<Cat, i32>>, near: HashMap<(i32, i32), Vec<i32>> }
 
@@ -178,7 +180,7 @@ impl Server {
                 *st.counts.entry(cat).or_insert(0) += 1;
                 let (mx, mz) = ((mpos[0].floor() as i32) >> 4, (mpos[2].floor() as i32) >> 4);
                 for pid in self.players_near(st, mx, mz) { *st.per_player.entry(pid).or_default().entry(cat).or_insert(0) += 1; }
-                if j >= 4 { return; }
+                if j >= super::horse::max_spawn_cluster(kind) { return; }
             }
         }
     }

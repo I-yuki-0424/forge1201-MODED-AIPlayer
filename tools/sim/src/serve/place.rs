@@ -88,6 +88,8 @@ impl Server {
         let Some(it) = p.inv[slot].clone() else { return };
         let (eye, yaw, pitch, creative) = (p.eye(), p.yaw, p.pitch, p.creative());
         if self.start_eating(pi, slot, &it) { return; }
+        // MilkBucketItem and FoodOnAStickItem (mob/breed.rs)
+        if self.fam_use_item(pi, slot, &it) { return; }
         if self.boat_use(pi, slot, &it) { return; }
         // potions: drinking, throwing splash and lingering ones (mob/thrown.rs)
         if self.use_potion(pi, slot, &it) { return; }

@@ -127,6 +127,8 @@ impl Server {
             "villager" => self.read_villager(m, t),
             _ => {}
         }
+        // Animal's InLove, AgeableMob's ForcedAge, Pig's Saddle, AbstractHorse and its kinds (mob/breed.rs, mob/horse/)
+        if m.kind.animal() { self.read_family(m, t); }
         // CustomName: the mobs keep no name here (UNIT names): name_text reads it for when they do
         let _ = t.get("CustomName").map(|n| name_text(n.str()));
     }
