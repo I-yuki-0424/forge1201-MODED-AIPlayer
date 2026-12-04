@@ -498,9 +498,18 @@ pub fn plan(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Vec<Grou
         let tg: HashMap<P, (String, String)> = comp.iter().map(|p| (*p, all[p].clone())).collect();
         let (mut placed, mut steps) = (Vec::new(), Vec::new());
         let mut budget = 100_000usize;
-        search(&HashMap::new(), &tg, &mut placed, &mut steps, &alone, &mut budget).then_some(steps)
+        search(
+            &HashMap::new(),
+            &tg,
+            &mut placed,
+            &mut steps,
+            &alone,
+            &mut budget,
+        )
+        .then_some(steps)
     };
-    let near = |a: &P, b: &P| (a[0] - b[0]).abs() + (a[2] - b[2]).abs() <= 2 && (a[1] - b[1]).abs() <= 1;
+    let near =
+        |a: &P, b: &P| (a[0] - b[0]).abs() + (a[2] - b[2]).abs() <= 2 && (a[1] - b[1]).abs() <= 1;
     let mut plans: Vec<Option<Vec<Step>>> = groups.iter().map(|g| try_plan(g)).collect();
     while let Some(i) = plans.iter().position(|p| p.is_none()) {
         let comp = groups[i].clone();
