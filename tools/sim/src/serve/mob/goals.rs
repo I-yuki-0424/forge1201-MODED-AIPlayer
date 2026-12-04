@@ -32,7 +32,9 @@ pub enum Want { Player, Golem, Villager, Turtle,
     /// IronGolem's NearestAttackableTargetGoal<Player> with the selector isAngryAt, and its <Mob> one with `instanceof Enemy && !Creeper`.
     AngryPlayer, Enemy,
     /// Any of these kinds (the illagers' AbstractVillager targets: mob/illager/).
-    Kinds(&'static [Kind]) }
+    Kinds(&'static [Kind]),
+    /// Every Enemy (the snow golem's target: mob/illager/).
+    Monster }
 
 #[derive(Clone, Debug)]
 pub enum G {
@@ -123,7 +125,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
     match m.kind {
         Kind::Zombie => {
             g.add(4, G::TurtleEgg { next_start: 0 }); g.add(8, look(8.0)); g.add(8, rl());
-            g.add(2, melee(1.0, false, true, false, false)); g.add(6, G::Village); g.add(7, stroll(1.0));
+            g.add(2, melee(1.0, false, true, false, false)); g.add(6, super::illager::goals::zombie_village_goal()); g.add(7, stroll(1.0));
             t.add(1, hurt(true)); t.add(2, near(Want::Player, true, fol, false)); t.add(3, near(Want::Villager, false, fol, false)); t.add(3, near(Want::Golem, true, fol, false));
             t.add(5, G::Nearest { t: tg(true), want: Want::Turtle, interval: reduced(10), cond: Cond::combat(fol), target: None, spider: false });
         }
@@ -302,6 +304,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
                 Want::Enemy => srv.nearest_mob(m, cond, eye, &|k| k.monster() && k != Kind::Creeper),
                 Want::Villager => srv.nearest_mob(m, cond, eye, &|k| k == Kind::Villager),
                 Want::Kinds(ks) => srv.nearest_mob(m, cond, eye, &|k| ks.contains(&k)),
+                Want::Monster => srv.nearest_mob(m, cond, eye, &|k| k.monster()),
                 _ => None,   // turtles are not modelled
             };
             let _ = t;

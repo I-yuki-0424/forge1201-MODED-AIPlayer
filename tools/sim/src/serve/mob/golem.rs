@@ -488,6 +488,9 @@ impl BlockPattern {
         None
     }
 }
+/// CarvedPumpkinBlock.getOrCreateSnowGolemFull.
+pub fn snow_golem_full() -> BlockPattern { Builder::start().aisle(&["^", "#", "#"]).where_('^', pumpkin).where_('#', snow_block).build() }
+pub fn snow_block(s: &Sim, st: Option<u16>) -> bool { named(s, st, |n| n == "snow_block") }
 /// CarvedPumpkinBlock.getOrCreateIronGolemFull.
 pub fn iron_golem_full() -> BlockPattern { Builder::start().aisle(&["~^~", "###", "~#~"]).where_('^', pumpkin).where_('#', iron_block).where_('~', is_air).build() }
 /// CarvedPumpkinBlock.getOrCreateIronGolemBase (canSpawnGolem: dispensers placing a pumpkin).
@@ -498,14 +501,15 @@ pub fn iron_golem_base() -> BlockPattern { Builder::start().aisle(&["~ ~", "###"
 /// the server (Effect::Golem, after the level events), then updatePatternBlocks (Level.blockUpdated with AIR). The golem joins the level
 /// once the block step returns (vanilla adds it between the two loops).
 pub fn try_spawn_golem(s: &mut Sim, p: P) {
-    let Some(mt) = iron_golem_full().find(s, p) else { return };
+    // the snow golem's pattern first (unit U4): the golem at getBlock(0, 2, 0)
+    let (mt, snow) = match snow_golem_full().find(s, p) { Some(mt) => (mt, true), None => match iron_golem_full().find(s, p) { Some(mt) => (mt, false), None => return } };
     let air = s.d.air;
     for i in 0..mt.width { for j in 0..mt.height {
         let (q, st) = (mt.pos(i, j, 0), mt.state(s, i, j, 0).unwrap_or(air));
         crate::redstone::level_set(s, q, air, 2);
         s.rs.out.push(Effect::LevelEvent(2001, q, st));
     } }
-    s.rs.out.push(Effect::Golem(mt.pos(1, 2, 0)));
+    s.rs.out.push(if snow { Effect::SnowGolem(mt.pos(0, 2, 0)) } else { Effect::Golem(mt.pos(1, 2, 0)) });
     for i in 0..mt.width { for j in 0..mt.height { crate::redstone::update_neighbors(s, mt.pos(i, j, 0)); } }
 }
 

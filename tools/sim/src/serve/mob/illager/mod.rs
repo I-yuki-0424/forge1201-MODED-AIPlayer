@@ -16,6 +16,7 @@
 pub mod goals;
 pub mod patrol;
 pub mod raid;
+pub mod snow;
 pub mod spell;
 #[cfg(test)]
 mod tests;
@@ -45,11 +46,11 @@ pub const ABSTRACT_VILLAGER: &[Kind] = &[Kind::Villager, Kind::WanderingTrader];
 /// The kinds that are Raider subclasses (EntityTypeTags.RAIDERS).
 pub fn raider(k: Kind) -> bool { k.illager() || matches!(k, Kind::Ravager | Kind::Witch) }
 /// The kinds this unit runs.
-pub fn mine(k: Kind) -> bool { k.family() == Fam::Illager }
+pub fn mine(k: Kind) -> bool { k.family() == Fam::Illager || k == Kind::SnowGolem }
 /// The kinds that carry `Mob::ill` (the raiders with the witch, and the vex).
-pub fn has_state(k: Kind) -> bool { raider(k) || k == Kind::Vex }
+pub fn has_state(k: Kind) -> bool { raider(k) || matches!(k, Kind::Vex | Kind::SnowGolem) }
 /// The state of a new mob of such a kind (before registerGoals).
-pub fn init(m: &mut Mob) { if has_state(m.kind) { m.ill = Some(Box::new(Ill { can_attack: true, ..Ill::default() })); } }
+pub fn init(m: &mut Mob) { if has_state(m.kind) { m.ill = Some(Box::new(Ill { can_attack: true, pumpkin: m.kind == Kind::SnowGolem, ..Ill::default() })); } }
 /// The spellcasters (SpellcasterIllager).
 pub fn caster(k: Kind) -> bool { matches!(k, Kind::Evoker | Kind::Illusioner) }
 
@@ -144,6 +145,13 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
             g.add(0, G::Float); g.add(4, G::Ill(IG::VexCharge)); g.add(8, G::Ill(IG::VexRandom)); g.add(9, look(3.0, 1.0)); g.add(10, look(8.0, 0.02));
             t.add(1, hurt()); t.add(2, G::Ill(IG::CopyOwnerTarget { t: tg(false, 60) })); t.add(3, near(Want::Player, true, 60));
         }
+        // SnowGolem.registerGoals: RangedAttackGoal(1.25, 20, 10), WaterAvoidingRandomStrollGoal(1.0, 1.0000001E-5), LookAtPlayerGoal(6),
+        // RandomLookAroundGoal, NearestAttackableTargetGoal<Mob>(10, true, false, Enemy)
+        Kind::SnowGolem => {
+            g.add(1, G::U1(super::undead::G1::Ranged { speed: 1.25, min: 20, max: 20, radius: 10.0, target: None, see: 0, attack: -1, trident: false }));
+            g.add(2, G::Stroll { speed: 1.0, interval: 120, prob: 1.0000001E-5, want: [0.0; 3], force: false }); g.add(3, look(6.0, 0.02)); g.add(4, G::RandomLook { rx: 0.0, rz: 0.0, time: 0 });
+            t.add(1, G::Nearest { t: tg(true, 60), want: Want::Monster, interval: reduced(10), cond: Cond::combat(fol), target: None, spider: false });
+        }
         _ => {}
     }
     let _ = srv;
@@ -232,6 +240,7 @@ impl Server {
     /// The kinds' aiStep after LivingEntity.aiStep: Ravager's (speed, leaves, roar, attack and stun clocks).
     pub fn ill_ai_step_post(&mut self, m: &mut Mob) {
         if m.kind == Kind::Ravager { self.ravager_ai_step(m); }
+        if m.kind == Kind::SnowGolem { self.snow_golem_water(m); self.snow_golem_ai_step(m); }
     }
     /// customServerAiStep: SpellcasterIllager's spellCastingTickCount (Vindicator's setCanOpenDoors has no effect: // UNIT doors).
     pub fn ill_custom_step(&mut self, m: &mut Mob) {

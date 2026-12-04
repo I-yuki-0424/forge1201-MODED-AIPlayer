@@ -127,7 +127,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         // Zombie.registerGoals + addBehaviourGoals (Husk and ZombieVillager inherit them)
         Kind::Husk | Kind::ZombieVillager => {
             g.add(4, G::TurtleEgg { next_start: 0 }); g.add(8, look(8.0)); g.add(8, rl());
-            g.add(2, melee(true, false, 1.0)); g.add(6, G::Village); g.add(7, stroll(1.0));
+            g.add(2, melee(true, false, 1.0)); g.add(6, super::illager::goals::zombie_village_goal()); g.add(7, stroll(1.0));
             t.add(1, hurt(true)); t.add(2, near(Want::Player, true)); t.add(3, near(Want::Villager, false)); t.add(3, near(Want::Golem, true));
             // the turtle target (Turtle.BABY_ON_LAND_SELECTOR): turtles are not modelled, the goal draws its interval and finds none
             t.add(5, near(Want::Turtle, true));
@@ -682,7 +682,7 @@ pub fn tick(srv: &mut Server, m: &mut Mob, g: &mut G1) {
                 if !bl { return; }
                 let f = d.sqrt() as f32 / *radius;
                 let gg = f.clamp(0.1, 1.0);
-                if *trident { srv.drowned_throw(m, &t); } else { srv.witch_throw(m, &t, gg); }
+                if *trident { srv.drowned_throw(m, &t); } else if m.kind == Kind::SnowGolem { srv.snow_golem_throw(m, &t); } else { srv.witch_throw(m, &t, gg); }
                 *attack = (f * (*max - *min) as f32 + *min as f32).floor() as i32;
             } else if *attack < 0 {
                 let x = d.sqrt() / *radius as f64;

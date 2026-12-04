@@ -200,6 +200,8 @@ impl Server {
                 Effect::Craft(_) => {}
                 Effect::LevelEvent(ty, c, data) => self.level_event(ty, c, data as i32),
                 Effect::Golem(c) => { self.spawn_player_golem(c); }
+                // the snow golem's pattern (mob/illager/snow.rs)
+                Effect::SnowGolem(c) => { self.spawn_snow_golem(c); }
             }
         }
     }

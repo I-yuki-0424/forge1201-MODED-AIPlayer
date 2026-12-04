@@ -285,3 +285,26 @@ fn an_ominous_bottle_gives_bad_omen_u4fam() {
     assert!(s.players[0].inv[36].is_none());
     assert!(!s.finish_ominous(0, 36, &Item::new("potion", 1)));
 }
+/// CarvedPumpkinBlock: a carved pumpkin on two snow blocks makes a snow golem at the bottom block (the blocks become air); SnowGolem.aiStep
+/// leaves snow layers where it stands; shears take its pumpkin (a carved pumpkin item drops); its goals and its target (any Enemy).
+#[test]
+fn a_snow_golem_is_built_leaves_snow_and_is_sheared_u4fam() {
+    let mut s = flat(3);
+    cmd(&mut s, "setblock 4 64 4 minecraft:snow_block");
+    cmd(&mut s, "setblock 4 65 4 minecraft:snow_block");
+    cmd(&mut s, "setblock 4 66 4 minecraft:carved_pumpkin");
+    tick(&mut s, 1);
+    let g = s.ents.live().find(|m| m.kind == Kind::SnowGolem).map(|m| (m.id, m.pos)).expect("a snow golem");
+    assert_eq!(g.1, [4.5, 64.05, 4.5]);
+    assert_eq!((s.s.name(4, 65, 4), s.s.name(4, 66, 4)), ("air", "air"));
+    tick(&mut s, 5);
+    let p = s.ents.get(g.0).unwrap().cell();
+    assert_eq!(s.s.name(p[0], p[1], p[2]), "snow");
+    let m = s.ents.get(g.0).unwrap();
+    assert!(snow::ready_for_shearing(m));
+    assert_eq!((prios(&m.goals), prios(&m.targets), m.max_hp()), (vec![1, 2, 3, 4], vec![1], 4.0));
+    let mut m = s.ents.get(g.0).unwrap().clone();
+    s.snow_golem_shear(&mut m);
+    assert!(!snow::ready_for_shearing(&m));
+    assert!(s.ill_meta(&m, false).iter().any(|e| e.at(0).f() == 16.0 && e.at(2).f() == 0.0));
+}

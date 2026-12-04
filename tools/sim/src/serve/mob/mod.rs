@@ -267,7 +267,7 @@ impl Kind {
             // unit U2 (mob/horse/)
             Kind::Horse | Kind::Donkey | Kind::Mule | Kind::SkeletonHorse | Kind::ZombieHorse | Kind::Llama | Kind::TraderLlama | Kind::Camel => true,
             // unit U4 (mob/illager/)
-            Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner | Kind::Ravager | Kind::Vex => true,
+            Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner | Kind::Ravager | Kind::Vex | Kind::SnowGolem => true,
             _ => false,
         }
     }
@@ -1272,7 +1272,7 @@ impl Server {
         // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
         if m.kind.animal() { self.animal_step(m); }
         if m.hb.is_some() { self.horse_ai_step_post(m); }
-        if m.kind == Kind::Ravager { self.ill_ai_step_post(m); }
+        if matches!(m.kind, Kind::Ravager | Kind::SnowGolem) { self.ill_ai_step_post(m); }
         if m.kind == Kind::Chicken { self.chicken_step(m); }
         if m.kind == Kind::IronGolem { self.golem_ai_step(m); }
         // Mob.aiStep's pickup (the villager picks up what it wants), then AgeableMob.aiStep's age

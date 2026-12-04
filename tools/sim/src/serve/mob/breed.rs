@@ -132,6 +132,8 @@ impl Server {
         let held = self.players[pi].inv[slot].as_ref().map(|i| i.id.clone()).unwrap_or_default();
         match m.kind {
             k if k.family() == super::Fam::Horse => return self.horse_interact(pi, m, slot, &held),
+            // SnowGolem.mobInteract (mob/illager/snow.rs)
+            Kind::SnowGolem if held == "shears" && super::illager::snow::ready_for_shearing(m) => { self.snow_golem_shear(m); self.hurt_hand(pi, slot, 1); return true; }
             Kind::Cow if held == "bucket" && !m.baby => { self.fill_hand(pi, slot, "milk_bucket"); return true; }
             Kind::Sheep if held == "shears" => {
                 if m.alive() && !m.own.sheared && !m.baby { self.shear(m); self.hurt_hand(pi, slot, 1); }

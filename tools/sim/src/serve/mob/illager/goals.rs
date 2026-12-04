@@ -3,7 +3,7 @@
 //! Vindicator.VindicatorBreakDoorGoal (BreakDoorGoal / DoorInteractGoal), Vindicator.VindicatorJohnnyAttackGoal, the spellcasters'
 //! SpellcasterCastingSpellGoal and SpellcasterUseSpellGoal (spell.rs performs them), AvoidEntityGoal (the evoker from players), the vex's
 //! VexChargeAttackGoal, VexRandomMoveGoal and VexCopyOwnerTargetGoal, the witch's NearestHealableRaiderTargetGoal and
-//! NearestAttackableWitchTargetGoal, MoveThroughVillageGoal (zombies: not wired yet).
+//! NearestAttackableWitchTargetGoal, MoveThroughVillageGoal (the zombies).
 use super::super::goals::{self, reduced, set_look_at, Cond, Tgt, Want, G, LOOK, MOVE, TARGET};
 use super::super::golem::default_random_pos_towards;
 use super::super::path::Path;
@@ -451,7 +451,8 @@ pub fn witch_targets(t: &mut super::super::goals::Sel, fol: f64) {
     t.add(2, G::Ill(IG::HealRaider(Box::new(G::Nearest { t: tg.clone(), want: Want::Kinds(&[]), interval: reduced(500), cond: Cond::combat(fol), target: None, spider: false }))));
     t.add(3, G::Ill(IG::WitchAttack(Box::new(G::Nearest { t: tg, want: Want::Player, interval: reduced(10), cond: Cond::combat(fol), target: None, spider: false }))));
 }
-/// MoveThroughVillageGoal for the zombies (Zombie.addBehaviourGoals: speed 1, only at night, 4, canBreakDoors).
+/// MoveThroughVillageGoal for the zombies (Zombie.addBehaviourGoals: speed 1, only at night, 4, canBreakDoors), wired in goals.rs and
+/// undead.rs (Zombie, Husk, ZombieVillager).
 pub fn zombie_village_goal() -> G { G::Ill(IG::Village { speed: 1.0, night: true, dist: 4, path: None, poi: [0; 3], visited: vec![] }) }
 /// MoveThroughVillageGoal.canUse.
 fn village_can_use(srv: &mut Server, m: &mut Mob, g: &mut IG) -> bool {
@@ -470,7 +471,8 @@ fn village_can_use(srv: &mut Server, m: &mut Mob, g: &mut IG) -> bool {
         let e = if !srv.s.rt.poi.is_village(p) { f64::NEG_INFINITY } else {
             srv.s.rt.poi.find(&villages, |q| !seen.contains(&q), p, 10, Occupancy::IsOccupied).map_or(f64::NEG_INFINITY, |q| -crate::poi::dist_sqr(q, c))
         };
-        if best.map_or(true, |b| e > b.0) { best = Some((e, p)); }
+        // RandomPos.generateRandomPos: strictly better than the best so far, which starts at -infinity (a -infinity score never wins)
+        if e > best.map_or(f64::NEG_INFINITY, |b| b.0) { best = Some((e, p)); }
     }
     let Some((_, v)) = best else { return false };
     let Some(q) = srv.s.rt.poi.find(&villages, |q| !seen.contains(&q), v, 10, Occupancy::IsOccupied) else { return false };

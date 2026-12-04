@@ -66,6 +66,7 @@ impl Server {
                 k if k.family() == super::Fam::Horse => out.extend(super::horse::meta(m, all)),
                 k if k.family() == super::Fam::Illager => out.extend(self.ill_meta(m, all)),
                 Kind::Witch => { out.extend(self.ill_meta(m, all)); out.extend(self.u1_meta(m, all)); }
+                Kind::SnowGolem => out.extend(self.ill_meta(m, all)),
                 Kind::Skeleton => out.extend(self.u1_meta(m, all)),
                 k if super::undead::mine(k) => out.extend(self.u1_meta(m, all)),
                 // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
