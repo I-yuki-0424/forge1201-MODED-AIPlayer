@@ -151,6 +151,7 @@ impl Server {
         let (cx0, cz0, r) = self.dims.center;
         let first = self.level_dims().first().copied().unwrap_or(OVERWORLD);
         let k = teleportation_scale(first, d);
+        let r = if d == END { r.max(7) } else { r };
         let (cx, cz) = if d == END { (0, 0) } else { (((cx0 * 16 + 8) as f64 * k).floor() as i32 >> 4, ((cz0 * 16 + 8) as f64 * k).floor() as i32 >> 4) };
         let dir = self.region_dir(d);
         let saved = has_regions(&dir);
@@ -282,6 +283,7 @@ impl Server {
         if from == to {
             let (pos, yaw, pitch) = dest(self, pi);
             self.conn_teleport(pi, pos[0], pos[1], pos[2], yaw, pitch);
+            self.reset_position(pi);
             if sound { self.portal_sound(pi); }
             return false;
         }
@@ -308,6 +310,7 @@ impl Server {
     /// The new level's side of changeDimension (after the respawn packet).
     fn arrive(&mut self, pi: usize, pos: [f64; 3], yaw: f64, pitch: f64, sound: bool) {
         self.conn_teleport(pi, pos[0], pos[1], pos[2], yaw, pitch);
+        self.reset_position(pi);
         let gm = self.players[pi].gm;
         let flags = match gm { 1 => 13, 3 => 7, _ => 0 };
         self.send(pi, "abilities", J::o(vec![("flags", J::n(flags)), ("flyingSpeed", J::n(0.05)), ("walkingSpeed", J::n(0.1))]));

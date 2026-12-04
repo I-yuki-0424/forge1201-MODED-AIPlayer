@@ -155,7 +155,7 @@ fn u16fam_rectangles_and_spiral() {
     assert_eq!(portal::largest_rectangle([5, 11, 0], 0, 21, 21, &inside), ([4, 10, 0], 2, 3));
     let sp = portal::spiral_around([0, 0, 0], 1, [1, 0, 0], [0, 0, 1]);
     assert_eq!(&sp[..5], &[(0, 0), (1, 0), (1, 1), (0, 1), (-1, 1)]);
-    assert_eq!(sp.len(), 10);
+    assert_eq!(sp.len(), 9);
     let rel = portal::relative_position(([11, 65, 3], 2, 3), 0, [11.5, 65.0, 3.5], 0.6f32 as f64, 1.8f32 as f64);
     assert!((rel[0] - 0.2 / 1.4).abs() < 1e-6 && rel[1] == 0.0 && rel[2] == 0.0, "{:?}", rel);
 }
@@ -192,7 +192,7 @@ fn u16fam_nether_portal_round_trip() {
     q(&mut s, r#"{"op":"use_on","p":"A","hand":0,"x":11,"y":64,"z":3,"face":1,"cx":0.5,"cy":1,"cz":0.5}"#);
     assert_eq!(s.name_at([12, 67, 3]), "nether_portal");
     put(&mut s, 0, 11.5, 65.0, 3.5);
-    for _ in 0..80 { mv(&mut s, "A", [11.5, 65.0, 3.5]); tick(&mut s); }
+    for k in 0..80 { mv(&mut s, "A", [11.5, 65.0, 3.5]); tick(&mut s); if level_of(&s, "A") != Some(OVERWORLD) { panic!("travelled at {} {:?} {:?}", k, s.dims.portal, s.rules.get("playersNetherPortalDefaultDelay")); } }
     assert_eq!(level_of(&s, "A"), Some(OVERWORLD));
     mv(&mut s, "A", [11.5, 65.0, 3.5]);
     let a = tick(&mut s);

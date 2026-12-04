@@ -136,7 +136,7 @@ impl Server {
 
     // ---- the connection ----
     /// ServerGamePacketListenerImpl.resetPosition: firstGood and lastGood are the player's position.
-    fn reset_position(&mut self, pi: usize) { let p = &mut self.players[pi]; p.conn.first_good = p.pos; p.conn.last_good = p.pos; }
+    pub(super) fn reset_position(&mut self, pi: usize) { let p = &mut self.players[pi]; p.conn.first_good = p.pos; p.conn.last_good = p.pos; }
     /// Entity.absRotateTo: the yaw modulo 360, the pitch clamped and modulo 360 (floats).
     fn abs_rotate(&mut self, pi: usize, yaw: f64, pitch: f64) { let p = &mut self.players[pi]; p.yaw = (yaw as f32 % 360.0) as f64; p.pitch = ((pitch.clamp(-90.0, 90.0) as f32) % 360.0) as f64; }
     /// ServerGamePacketListenerImpl.teleport (no relative flags): the player goes to the position (absMoveTo), the client is sent it with the next
