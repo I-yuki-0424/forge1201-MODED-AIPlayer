@@ -5,7 +5,9 @@
 //!
 //! Only on a loopback address (the test container has no network), only with a password, at most 4 clients, requests of at most 1446
 //! bytes (vanilla's limit); a malformed packet closes that client. The commands run on the simulation thread between ticks
-//! ([`start`]'s channel); a client waits at most 60 s for its answer.
+//! ([`start`]'s channel); a client waits at most 60 s for its answer. A connection has no idle limit (vanilla's RconClient: `setSoTimeout(0)`):
+//! the harness opens one at its start and may leave it idle for the whole build (TASK-090: a 600 s read timeout here closed it after ~45 game
+//! minutes at SIM_SPEED 20, and the judge's `forceload add`, written to the closed socket, was never answered).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -83,7 +85,8 @@ fn read_i32(s: &mut TcpStream) -> std::io::Result<i32> {
 }
 
 fn client(mut s: TcpStream, password: &str, to_sim: &Sender<SimReq>) -> std::io::Result<()> {
-    s.set_read_timeout(Some(Duration::from_secs(600)))?;
+    // no read timeout, as vanilla (RconClient: setSoTimeout(0)); the client ends when the harness closes the connection
+    s.set_read_timeout(None)?;
     let mut authed = false;
     loop {
         let len = read_i32(&mut s)?;
