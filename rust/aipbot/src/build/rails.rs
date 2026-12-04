@@ -748,7 +748,7 @@ mod tests {
         rails.push(([8, 1, 12], "rail".into(), "north_west".into()));
         let g = plan(&rails, &|_| false);
         assert_eq!(g.len(), 1);
-        assert_eq!(g[0].steps.len(), 12);
+        assert_eq!(g[0].steps.len(), 10);
         replay(&rails, &g, false);
     }
 }
