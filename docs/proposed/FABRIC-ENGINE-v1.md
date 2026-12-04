@@ -427,8 +427,9 @@ with what matches vanilla, the differences and the tests; "open" there lists wha
 | Ender dragon, end crystals, the dragon fight (in the one level the server runs; no End dimension) | U13 | done |
 | Leads, horse menu, burning players, player UUIDs, thorns / respiration / depth strider / punch, egg hatching, vibration events | U14 | done |
 | Sim front encodes every serve packet (boss_bar ...), sculk catalyst, smaller leftovers | U15 | done |
+| The Nether and the End as levels, nether / end portals, gateways, dimension change | U16 | done (no world generation: a level without saved regions is air) |
 
-Open across units (each unit page lists its own): other dimensions (the End and the Nether as levels, portal travel), frost walker, soul speed, leashed boats, item-drop / equip vibrations.
+Open across units (each unit page lists its own): world generation for levels without saved regions, frost walker, soul speed, leashed boats, item-drop / equip vibrations, saving.
 
 Tests (`cargo test serve::mob`, 11): a path around a wall, path types and jumps, a zombie reaching and hitting a player (3 per hit, the
 20-tick cooldown, the goal restarting after its path ends, the player's 10-tick hurt cooldown), despawn distances, natural spawning at night on
