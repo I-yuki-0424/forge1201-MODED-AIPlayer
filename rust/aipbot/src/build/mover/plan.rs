@@ -44,6 +44,8 @@ pub struct PlanOpts {
     pub max_drop: f64,
     pub flood: bool,
     pub lean_depth: f64,
+    /// climb scaffolding (aipcore crew Params.climb; TASK-090): on unless BUILD_CLIMB=0
+    pub climb: bool,
 }
 impl Default for PlanOpts {
     fn default() -> Self {
@@ -56,6 +58,7 @@ impl Default for PlanOpts {
             max_drop: 4.0,
             flood: false,
             lean_depth: super::LEAN_DEPTH,
+            climb: std::env::var("BUILD_CLIMB").map_or(true, |v| v != "0"),
         }
     }
 }
@@ -390,6 +393,7 @@ impl PlanRun {
                 max_drop: o.max_drop,
                 flood: o.flood,
                 lean_depth: o.lean_depth,
+                climb: o.climb,
             },
             mask: job_mask | (1 << rule::CAN_DIG) | PLANNER_KINDS,
             over: ov,

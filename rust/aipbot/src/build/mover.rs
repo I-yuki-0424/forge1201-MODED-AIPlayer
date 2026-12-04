@@ -93,6 +93,7 @@ pub fn move_name(m: Move) -> &'static str {
         Move::Pillar => "pillar",
         Move::Down => "down",
         Move::Sink => "sink",
+        Move::Climb => "climb",
     }
 }
 
