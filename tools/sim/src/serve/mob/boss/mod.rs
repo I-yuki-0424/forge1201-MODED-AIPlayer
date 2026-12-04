@@ -6,7 +6,7 @@ pub mod wither;
 #[cfg(test)]
 mod tests;
 
-use super::goals::{Tgt, G};
+use super::goals::Tgt;
 use super::{meets, Kind, Mob, Server, Src};
 use crate::jrand::JRandom;
 use crate::json::J;

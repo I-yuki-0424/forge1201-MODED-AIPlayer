@@ -14,7 +14,7 @@ pub struct Tnt { pub id: i32, pub pos: [f64; 3], pub vel: [f64; 3], pub fuse: i3
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Interaction { Keep, Destroy, DestroyWithDecay,
-    /// Explosion.BlockInteraction.TRIGGER_BLOCK (the wind charges: mob/boss/breeze.rs).
+    /// Explosion.BlockInteraction.TRIGGER_BLOCK (the wind charges: open, unit U11).
     Trigger }
 
 impl Server {
@@ -173,12 +173,8 @@ impl Server {
         let mut idx: Vec<(usize, usize, [i32; 3])> = order.iter().enumerate().map(|(i, p)| (bucket(p), i, *p)).collect();
         idx.sort();
         let mut blow: Vec<[i32; 3]> = idx.into_iter().map(|e| e.2).collect();
-        if inter == Interaction::Trigger {
-            // finalizeExplosion: the cells shuffled, then each block's onExplosionHit under TRIGGER_BLOCK (mob/boss/breeze.rs)
-            crate::jrand::shuffle(&mut blow, &mut self.s.rt.random);
-            let trig = calc.can_trigger(self);
-            for &p in &blow { self.wind_explosion_hit(p, trig); }
-        } else if inter != Interaction::Keep {
+        // UNIT U11 wind charges: TRIGGER_BLOCK's onExplosionHit (buttons, levers, doors, trapdoors, fence gates, bells, candles) is open
+        if inter != Interaction::Keep && inter != Interaction::Trigger {
             crate::jrand::shuffle(&mut blow, &mut self.s.rt.random);
             let mut drops: Vec<(super::super::items::Item, [i32; 3])> = vec![];
             for &p in &blow {

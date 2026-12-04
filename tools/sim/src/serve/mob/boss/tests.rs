@@ -34,7 +34,7 @@ fn u11fam_wither_kind_and_attributes() {
 }
 
 /// WitherSkullBlock.checkSpawn: the full T with the third skull makes a wither at the bottom block + (0.5, 0.55, 0.5), the nine cells
-/// cleared, 220 ticks invulnerable with a third of its health; facing 0 for a T along x, 90 along z.
+/// cleared, 220 ticks invulnerable with a third of its health; facing 90 for a T along x (forwards on the z axis), 0 along z.
 #[test]
 fn u11fam_wither_summoned_by_the_pattern() {
     let mut s = world();
@@ -43,16 +43,16 @@ fn u11fam_wither_summoned_by_the_pattern() {
     let id = s.wither_check_spawn([4, 66, 0]).expect("a wither");
     for x in 3..=5 { for y in 64..=66 { assert_eq!(s.s.name(x, y, 0), "air", "{} {}", x, y); } }
     let m = s.ents.get(id).unwrap();
-    assert_eq!((m.kind, m.pos, m.yaw, m.body), (Kind::Wither, [4.5, 64.55, 0.5], 0.0, 0.0));
+    assert_eq!((m.kind, m.pos, m.yaw, m.body), (Kind::Wither, [4.5, 64.55, 0.5], 90.0, 90.0));
     assert_eq!((sv(m).inv, m.hp), (220, 100.0));
-    // soul soil along z: yaw 90
+    // soul soil along z: the forwards axis is x, yaw 0
     s.s.rt.on = false;
     set(&mut s, [-4, 64, 0], "soul_soil");
     for dz in -1..=1 { set(&mut s, [-4, 65, dz], "soul_soil"); set(&mut s, [-4, 66, dz], "wither_skeleton_skull"); }
     s.s.rt.on = true;
     let id = s.wither_check_spawn([-4, 66, 1]).expect("a second wither");
     let m = s.ents.get(id).unwrap();
-    assert_eq!((m.pos, m.yaw), ([-3.5, 64.55, 0.5], 90.0));
+    assert_eq!((m.pos, m.yaw), ([-3.5, 64.55, 0.5], 0.0));
 }
 
 /// No wither on peaceful, from an incomplete T, with a block in a lower corner, or from a plain skeleton skull.
