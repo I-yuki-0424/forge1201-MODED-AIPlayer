@@ -223,7 +223,10 @@ fn climb_a_scaffolding_column_on_the_simulator() {
     let (cx, cz) = (bx + 3, bz);
     let walks = vec![
         ("up the column onto its top".to_string(), [cx, y + 13, cz]),
-        ("down to the shelf beside it".to_string(), [cx + 1, y + 9, cz]),
+        (
+            "down to the shelf beside it".to_string(),
+            [cx + 1, y + 9, cz],
+        ),
         ("back to the floor".to_string(), [bx + 1, y, bz]),
     ];
     let go = Arc::new(AtomicBool::new(false));
@@ -250,12 +253,35 @@ fn climb_a_scaffolding_column_on_the_simulator() {
     assert_eq!(ls.front.players(), 1, "the bot joined");
     let r = |ls: &mut Lockstep, c: String| ls.front.rcon(&c);
     for c in [
-        format!("fill {} {} {} {} {} {} minecraft:air", bx - 2, y - 1, bz - 4, bx + 8, y + 16, bz + 4),
-        format!("fill {} {} {} {} {} {} minecraft:stone", bx, y - 1, bz - 2, bx + 4, y - 1, bz + 2),
-        format!("fill {cx} {y} {cz} {cx} {} {cz} minecraft:scaffolding", y + 12),
+        format!(
+            "fill {} {} {} {} {} {} minecraft:air",
+            bx - 2,
+            y - 1,
+            bz - 4,
+            bx + 8,
+            y + 16,
+            bz + 4
+        ),
+        format!(
+            "fill {} {} {} {} {} {} minecraft:stone",
+            bx,
+            y - 1,
+            bz - 2,
+            bx + 4,
+            y - 1,
+            bz + 2
+        ),
+        format!(
+            "fill {cx} {y} {cz} {cx} {} {cz} minecraft:scaffolding",
+            y + 12
+        ),
         format!("setblock {} {} {cz} minecraft:stone", cx + 1, y + 8),
         format!("gamemode survival {name}"),
-        format!("tp {name} {} {y} {}", f64::from(bx) + 0.5, f64::from(bz) + 0.5),
+        format!(
+            "tp {name} {} {y} {}",
+            f64::from(bx) + 0.5,
+            f64::from(bz) + 0.5
+        ),
     ] {
         let a = r(&mut ls, c.clone());
         eprintln!("rcon {c}: {a}");
@@ -274,12 +300,18 @@ fn climb_a_scaffolding_column_on_the_simulator() {
         eprintln!("log: {l}");
     }
     for (n, g, f, p, trace) in &res {
-        eprintln!("{n}: ok {} steps {} why {:?} feet {f:?} pos {p:?}", g.ok, g.steps, g.why);
+        eprintln!(
+            "{n}: ok {} steps {} why {:?} feet {f:?} pos {p:?}",
+            g.ok, g.steps, g.why
+        );
         for l in trace {
             eprintln!("    {l}");
         }
     }
-    assert!(done.load(Ordering::SeqCst), "the walks ended within {t} ticks");
+    assert!(
+        done.load(Ordering::SeqCst),
+        "the walks ended within {t} ticks"
+    );
     for ((n, to), (_, g, f, _, _)) in walks.iter().zip(&res) {
         assert!(g.ok, "{n}: {:?}", g.why);
         assert_eq!(f, to, "{n}: ends on its target");
@@ -295,12 +327,17 @@ fn climb_a_scaffolding_column_on_the_simulator() {
         .collect();
     assert_eq!(nums.len(), 3, "server position: {pos}");
     for k in 0..3 {
-        assert!((nums[k] - last[k]).abs() < 0.01, "server {nums:?} vs client {last:?}");
+        assert!(
+            (nums[k] - last[k]).abs() < 0.01,
+            "server {nums:?} vs client {last:?}"
+        );
     }
     for yy in y..=y + 12 {
         assert!(
             ls.front
-                .rcon(&format!("execute if block {cx} {yy} {cz} minecraft:scaffolding"))
+                .rcon(&format!(
+                    "execute if block {cx} {yy} {cz} minecraft:scaffolding"
+                ))
                 .starts_with("Test passed"),
             "the column stands at {yy}"
         );
