@@ -486,52 +486,54 @@ pub fn plan(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Vec<Grou
     }
     // each group on its own, its temporary rails touching no rail of another group (so groups are built side by side); a group with no
     // plan that way takes in the groups within two cells and tries again
-    let mut out = Vec::new();
-    while let Some(comp) = groups.pop() {
+    let try_plan = |comp: &[P]| -> Option<Vec<Step>> {
         let mine: HashSet<P> = comp.iter().copied().collect();
-        let others: HashSet<P> = all.keys().copied().filter(|p| !mine.contains(p)).collect();
         let alone = |p: P| {
             free(p)
-                && !others.contains(&p)
+                && !(all.contains_key(&p) && !mine.contains(&p))
                 && touch(p)
                     .iter()
-                    .all(|q| !others.contains(q) || mine.contains(q))
+                    .all(|q| !all.contains_key(q) || mine.contains(q))
         };
         let tg: HashMap<P, (String, String)> = comp.iter().map(|p| (*p, all[p].clone())).collect();
         let (mut placed, mut steps) = (Vec::new(), Vec::new());
         let mut budget = 100_000usize;
-        if search(
-            &HashMap::new(),
-            &tg,
-            &mut placed,
-            &mut steps,
-            &alone,
-            &mut budget,
-        ) {
-            // a group that needs no temporary rail is left to the normal order (the click model keeps each rail's own shape)
-            if steps.iter().any(|s| !s.temps.is_empty()) {
-                out.push(Group { steps });
-            }
-            continue;
-        }
-        let near = |a: &P, b: &P| {
-            (a[0] - b[0]).abs() + (a[2] - b[2]).abs() <= 2 && (a[1] - b[1]).abs() <= 1
-        };
-        let (with, rest): (Vec<Vec<P>>, Vec<Vec<P>>) = groups
-            .drain(..)
-            .partition(|g| g.iter().any(|q| comp.iter().any(|p| near(p, q))));
-        groups = rest;
+        search(&HashMap::new(), &tg, &mut placed, &mut steps, &alone, &mut budget).then_some(steps)
+    };
+    let near = |a: &P, b: &P| (a[0] - b[0]).abs() + (a[2] - b[2]).abs() <= 2 && (a[1] - b[1]).abs() <= 1;
+    let mut plans: Vec<Option<Vec<Step>>> = groups.iter().map(|g| try_plan(g)).collect();
+    while let Some(i) = plans.iter().position(|p| p.is_none()) {
+        let comp = groups[i].clone();
+        let with: Vec<usize> = (0..groups.len())
+            .filter(|&j| j != i && groups[j].iter().any(|q| comp.iter().any(|p| near(p, q))))
+            .collect();
         if with.is_empty() {
+            // no plan and nothing to join: left to the normal order
+            plans[i] = Some(Vec::new());
             continue;
         }
         let mut merged = comp;
-        for g in with {
-            merged.extend(g);
+        for &j in &with {
+            merged.extend(groups[j].iter().copied());
         }
         merged.sort();
-        groups.push(merged);
+        let mut keep: Vec<Vec<P>> = Vec::new();
+        for (j, g) in groups.drain(..).enumerate() {
+            if j != i && !with.contains(&j) {
+                keep.push(g);
+            }
+        }
+        keep.push(merged);
+        groups = keep;
+        plans = groups.iter().map(|g| try_plan(g)).collect();
     }
-    out
+    // a group that needs no temporary rail is left to the normal order (the click model keeps each rail's own shape)
+    plans
+        .into_iter()
+        .flatten()
+        .filter(|steps| steps.iter().any(|s| !s.temps.is_empty()))
+        .map(|steps| Group { steps })
+        .collect()
 }
 
 #[cfg(test)]
