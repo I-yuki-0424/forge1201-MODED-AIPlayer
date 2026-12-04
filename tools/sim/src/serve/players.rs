@@ -247,13 +247,8 @@ impl Server {
                 if ((self.rand() >> 40) as f32 / 16777216.0) < f - 0.5 { let dirt = self.d.bid("dirt"); self.s.set(cell[0], cell[1], cell[2], dirt); }
                 (f, 1.0, "fall")
             }
-            "turtle_egg" => {
-                if self.rand() % 3 == 0 {
-                    let eggs = self.prop(cell, "eggs").parse::<i32>().unwrap_or(1);
-                    if eggs > 1 { self.set_props(cell, &[("eggs", (eggs - 1).to_string())]); } else { let air = self.d.air; self.s.set(cell[0], cell[1], cell[2], air); }
-                }
-                (f, 1.0, "fall")
-            }
+            // TurtleEggBlock.fallOn: destroyEgg 1 in 3 on the level's random (mob/u15.rs)
+            "turtle_egg" => { self.turtle_egg_fall_on(super::mob::u15::Who::Player { sneak }, cell); (f, 1.0, "fall") }
             _ => (f, 1.0, "fall"),
         };
         ((((f - 3.0) * mult) as f64).ceil().max(0.0), cause)

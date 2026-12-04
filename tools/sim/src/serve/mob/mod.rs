@@ -53,6 +53,7 @@ pub mod leash;
 pub mod enchant_more;
 pub mod hatch;
 pub mod sculk;
+pub mod u15;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -625,11 +626,13 @@ pub struct Ents {
     pub leash: leash::Store,
     /// The sculk catalysts' spreaders (sculk.rs).
     pub sculk: sculk::Store,
+    /// Unit U15's leftovers: shulker box openers, the knots the clients have (u15.rs).
+    pub u15: u15::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -1735,6 +1738,8 @@ impl Server {
         let n = self.d.block(st).name.clone();
         let f = m.fall;
         let mult = match n.as_str() { "hay_block" => 0.2, "slime_block" => 0.0, _ if n.ends_with("_bed") => 0.5, _ => 1.0 };
+        // TurtleEggBlock.fallOn (u15.rs)
+        if n == "turtle_egg" { self.turtle_egg_fall_on(u15::Who::Mob(m.kind), bp); }
         if n == "farmland" && self.rule("mobGriefing") && self.s.rt.random.next_float() < f - 0.5 && m.w * m.w * m.h > 0.512 {
             let dirt = self.d.bid("dirt");
             crate::redstone::level_set(&mut self.s, bp, dirt, 3);
@@ -1766,6 +1771,8 @@ impl Server {
             "slime_block" => { let d = m.vel[1].abs(); if d < 0.1 { let e = 0.4 + d * 0.2; m.vel = [m.vel[0] * e, m.vel[1], m.vel[2] * e]; } }
             // SculkSensorBlock.stepOn (mob/boss/vibration.rs)
             "sculk_sensor" | "calibrated_sculk_sensor" => self.vibration_step_on(m, _bp),
+            // TurtleEggBlock.stepOn (u15.rs)
+            "turtle_egg" => self.turtle_egg_step_on(u15::Who::Mob(m.kind), _bp),
             _ => {}
         }
     }

@@ -180,7 +180,7 @@ impl Server {
         if ok && ender { return; }
         if ok {
             // doKnockback: punch (enchant_more.rs)
-            if l.player.is_none() { self.arrow_punch(a.owner, a.vel, l.id); }
+            match l.player { None => self.arrow_punch(a.owner, a.vel, l.id), Some(pi) => self.arrow_punch_player(a.owner, a.vel, pi) }
             // Arrow.doPostHurtEffects: the custom effects in full
             for e in a.fx.clone() { self.liv_effect(l.id, e); }
             let _ = a.rng.next_float();
