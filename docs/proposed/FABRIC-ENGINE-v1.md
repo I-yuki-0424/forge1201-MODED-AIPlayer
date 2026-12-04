@@ -407,7 +407,7 @@ Remaining families and systems (rough Rust lines, audit 5's scale):
 
 | family / system | what is missing | lines |
 |---|---|---|
-| Iron golem + villagers | Villager brain (sensors, memories, schedules, POI manager and job sites, gossip, trading, sleeping), golem summoning by panicking villagers (GolemSensor, VillagerMakeLove, SpawnUtil), IronGolem goals (defend village, offer flower, attack), village detection for MoveThroughVillageGoal | 3,500 |
+| ~~Iron golem + villagers~~ | done in units 8a-8f (2026-12-04, subsections below); still open there: villagers from region-file entities, raids and bells, zombie villagers and witches, treasure maps, experience orbs, the hero effect, MoveThroughVillageGoal (zombies) | (~300) |
 | Zombie variants | husk, drowned (conversion target, trident AI, swimming navigation), zombie villager (cure), zombified piglin (anger), babies' jockeys | 900 |
 | Skeleton variants | stray, wither skeleton, bogged, conversion in powder snow | 300 |
 | Endermen, slimes, witches, cave spiders, phantoms, silverfish | their AI, spawn rules (slime chunks: the seed's chunk random) and special behaviour | 2,800 |
