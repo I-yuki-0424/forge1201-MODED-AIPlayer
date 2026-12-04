@@ -361,6 +361,8 @@ impl Server {
                         self.use_item(p, q.get("hand").i() as usize); self.ack(p, q);
                     }
                     "click" => self.click(p, q),
+                    // ServerboundSelectTradePacket -> handleSelectTrade (containers.rs)
+                    "select_trade" => self.select_trade(p, i("slot")),
                     // handleContainerClose -> ServerPlayer.doCloseContainer: whatever menu is current, no window id check
                     "close" => self.close_current(p),
                     // handleClientCommand(PERFORM_RESPAWN) -> PlayerList.respawn

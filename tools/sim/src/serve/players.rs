@@ -7,7 +7,7 @@ use super::items::{Item, Slot};
 use crate::data::Data;
 
 /// A menu the player has open (ServerPlayer.containerMenu when it is not the inventory menu).
-pub struct Open { pub id: u8, pub kind: Kind, pub cells: Vec<[i32; 3]>, pub grid: Vec<Slot>, pub state: i32, pub remote: Vec<Slot>, pub rcarried: Slot, pub carried: Slot, pub qc: (u8, u8, Vec<usize>) }
+pub struct Open { pub id: u8, pub kind: Kind, pub cells: Vec<[i32; 3]>, pub grid: Vec<Slot>, pub state: i32, pub remote: Vec<Slot>, pub rcarried: Slot, pub carried: Slot, pub qc: (u8, u8, Vec<usize>), pub merchant: Option<super::containers::MState> }
 
 /// The connection's state of ServerGamePacketListenerImpl that movement validation keeps (moving.rs): its tickCount, the move packets received
 /// and the count at the last tick, firstGood / lastGood (the position at the start of the tick and after the last accepted move), the teleport
@@ -123,7 +123,7 @@ impl Player {
     }
     /// The inventory menu as a click sees it.
     pub fn inv_menu<'a>(&mut self, d: &'a Data) -> Menu<'a> {
-        Menu { kind: Kind::Inventory, items: std::mem::take(&mut self.inv), carried: self.carried.take(), offhand: None, selected: self.held, creative: self.creative(), drops: vec![], qc: std::mem::take(&mut self.inv_qc), d }
+        Menu { kind: Kind::Inventory, items: std::mem::take(&mut self.inv), carried: self.carried.take(), offhand: None, selected: self.held, creative: self.creative(), drops: vec![], qc: std::mem::take(&mut self.inv_qc), d, trade: None }
     }
     pub fn put_inv_menu(&mut self, m: Menu) -> Vec<Item> { self.inv = m.items; self.carried = m.carried; self.inv_qc = m.qc; m.drops }
     /// Inventory.add (give, pickups): returns what did not fit.

@@ -666,3 +666,68 @@ are not enough, 24000 ticks ago does not count, GOLEM_DETECTED_RECENTLY 599 afte
 add / decay / transfer with a seeded random; bread pickup and a farmer's half stack thrown to a neighbour; breeding a baby into a free
 bed (and none without one); a farmer harvesting and replanting wheat; the client view, unhappiness and reputation from a hit; a death
 telling the witnesses and releasing the POIs.
+
+### 8f. Trading (unit 8f, 2026-12-04)
+
+Villager trading on top of 8d: `tools/sim/src/serve/mob/villager/trades.rs` (the offers, the listings, enchanting, the villager's side),
+the merchant menu in `serve/containers.rs` (`Kind::Merchant`, `Menu::update_sell` ...), the packets in `rust/aipbot/src/host/sim_front.rs`.
+It replaces the first bullet of 8d's approximations (offers always empty, no xp, no restock, ShowTradesToPlayer's look only,
+LookAndFollowTradingPlayerSink never starting).
+
+Now as vanilla:
+
+- **VillagerTrades.TRADES**: every profession's level 1-5 listings of 1.21.1 (the default trades; TRADE_REBALANCE is off), generated from
+  the Java tables in their order, with the ItemListing kinds EmeraldForItems, ItemsForEmeralds, SuspiciousStewForEmerald,
+  ItemsAndEmeraldsToItems, EnchantedItemForEmeralds, EmeraldsForVillagerTypeItem, TippedArrowForItemsAndEmeralds (Util.getRandom over the
+  41 brewable potions with effects in registry order), EnchantBookForEmeralds (getRandomElementOf #tradeable in tag order, Mth.nextInt
+  for the level, 2 + nextInt(5 + 10 k) + 3 k, doubled for #treasure, at most 64), DyedArmorForEmeralds (nextInt(16) dyes with the 0.7 /
+  0.8 floats, DyedItemColor.applyDyes), TreasureMapForEmeralds and TypeSpecificTrade; their random draws on the villager's random.
+- **Enchanting** for EnchantedItemForEmeralds: EnchantmentHelper.enchantItem / selectEnchantment / getAvailableEnchantmentResults with the
+  42 Enchantments.bootstrap definitions (supported and primary item tags, weight, max level, min / max cost, exclusive sets) over
+  #on_traded_equipment (= #non_treasure in tag order), Item.getEnchantmentValue of the tool tiers and armour materials, WeightedRandom.
+- **MerchantOffer(s)**: uses, maxUses, rewardExp, xp, priceMultiplier, demand, specialPriceDiff, getCostA (count + max(0,
+  floor(count x demand x multiplier)) + special, clamped 1 .. max stack), getCostB, updateDemand, resetUses, isOutOfStock, needsRestock,
+  satisfiedBy / take (ItemCost.test with an empty component predicate: any components pay), getRecipeFor with the selection hint.
+- **Villager**: getOffers made lazily with updateTrades (addOffersFromItemListings: two listings removed at nextInt(size), a null offer
+  draws again; updateTrades on a villager without offers fills them twice, as the Java's re-entrant getOffers does); a new profession drops
+  the offers (setVillagerData); mobInteract (spawn egg, dead, trading, asleep: PASS; a baby is unhappy; no offers: unhappy on the main hand,
+  consumed; else startTrading: updateSpecialPrices from getPlayerReputation x priceMultiplier, setTradingPlayer, openTradingScreen);
+  setTradingPlayer(null) / stopTrading / resetSpecialPrices (on closing, death, and losing the profession); notifyTrade (uses, the
+  ambient clock -80, rewardTradeXp: the orb's 3 + nextInt(4), the xp, lastTradedPlayer, the 40-tick updateMerchantTimer at
+  VillagerData.NEXT_LEVEL_XP_THRESHOLDS 10 / 70 / 150 / 250); customServerAiStep's timer while not trading (increaseMerchantCareer: level + 1
+  and two offers of the new level) and the TRADE reputation event (TRADING gossip 2) with entity event 14; notifyTradeUpdated's
+  VILLAGER_YES / NO pitch draws when the ambient clock allows; WorkAtPoi.start's shouldRestock (12000-tick or new-day window,
+  resetNumberOfRestocks with catchUpDemand, allowedToRestock: 0 today or < 2 and 2400 ticks after, needsToRestock) and restock
+  (updateDemand, uses reset, the offers resent to the trading player); ShowTradesToPlayer in full (the offers whose costs match the
+  player's main hand shown in the villager's hand, cycling every 40 ticks, the 900-tick look).
+- **The menu**: MerchantMenu (3 slots + the player's 36: payment 0, 1, result 2), open_window `merchant` titled
+  `entity.minecraft.villager.<profession>`, then merchant_offers (window, offers, level, xp, showProgress, canRestock) when there are offers;
+  MerchantContainer.updateSellItem after every change of a payment slot (the swapped lookup, the out-of-stock active offer);
+  MerchantResultSlot (no placing; PICKUP either button and THROW take the whole result, SWAP into an empty hotbar slot / offhand, QUICK_MOVE
+  repeats while the result stays the same item; each take empties the slot, recomputes the result, then onTake pays with take(a, b) or
+  take(b, a) and notifies the trade); quickMoveStack of the other slots; canTakeItemForPickAll false; stillValid = the trader's trading
+  player; removed: the carried stack back, setTradingPlayer(null), the payments back (dropped for a dead player); handleSelectTrade
+  (setSelectionHint, tryMoveItems: the payments out into the player's slots from the end, then moveFromInventoryToPaymentSlot for costA and
+  costB), its slots sent with the tick's broadcastChanges. The front end sends `trade_list` (costs as ItemCost with no predicate) and
+  turns `select_trade` into `{"op":"select_trade","slot"}`; enchanted books carry `stored_enchantments` both ways.
+
+Approximated or missing:
+
+- TreasureMapForEmeralds returns null (ServerLevel.findNearestMapStructure finds nothing: the server generates no structures), so a
+  cartographer never offers explorer maps and its level 2 has no offer; the map item (MapItem.create, the decoration) is not modelled.
+- Enchanted items: the enchanting algorithm and its draws are exact for the definitions copied in; enchantments are not otherwise a system
+  of the server (no effects). Item components beyond the server's (potion_contents, dyed_color, suspicious_stew_effects) are kept as SNBT
+  strings (`Comps::extra`) and compared as written; the front end does not put them on the wire (the client sees a plain tipped arrow,
+  leather armour, stew).
+- Experience orbs are not modelled: rewardTradeXp's orb value is drawn and discarded. The hero of the village effect (updateSpecialPrices'
+  second part) and the regeneration effect after a level-up are not modelled (no mob or player effects). Sounds, particles (the happy
+  villager particles of entity event 14 are the client's), stats and advancement triggers are not sent; ItemStack.onCraftedBy is not called.
+- A player leaving with the menu open gets the payments back into the inventory that leaves with it (vanilla drops them for a
+  disconnected player). The offers are not saved (the region reader does not load entities).
+
+Tests (`cargo test --release trad` in tools/sim, 10): the tables (sizes, every item real), a farmer's and a librarian's level-1 offers
+against the Java draws written out with a seeded JRandom, the enchanted fishing rod's draws and applyDyes, getCostA with demand and special
+price, a full trade through the menu (select_trade, a click and a shift click on the result, closing, the TRADE gossip and entity event 14),
+maxUses locking an offer, xp and the level-up after the 40-tick timer with two new offers, restocking at the job site through WorkAtPoi
+(the 2400-tick gap, two a window, a new window after 12000 ticks), a major positive gossip lowering prices (and their reset), and the
+head shake without offers (unemployed, nitwit, baby).

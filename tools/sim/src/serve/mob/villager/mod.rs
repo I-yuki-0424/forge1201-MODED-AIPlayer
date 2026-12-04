@@ -10,13 +10,16 @@
 //!   gossip.rs:      GossipType, GossipContainer.
 //!   behaviors.rs:   VillagerGoalPackages and the behaviours its packages use.
 //!   sensors.rs:     VillagerHostilesSensor, SecondaryPoiSensor, GolemSensor, VillagerBabiesSensor, NearestBedSensor with POI queries.
-//! Trading (VillagerTrades, MerchantOffers, the merchant menu, restocking, the villager's xp and levels) is the next unit: the offers are
-//! always empty here. Raids, witches (lightning) and zombie villagers (the zombie conversion) are not modelled.
+//!   trades.rs:      trading (unit 8f): VillagerTrades, MerchantOffer(s), the offers, xp and levels, restocking, mobInteract's startTrading.
+//! Raids, witches (lightning) and zombie villagers (the zombie conversion) are not modelled.
 pub mod behaviors;
 pub mod gossip;
 pub mod sensors;
+pub mod trades;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trading_tests;
 
 use super::brain::{self, Brain, GPos, Mem, MemVal};
 use crate::serve::items::{Item, Slot};
@@ -98,8 +101,14 @@ pub struct Vil {
     /// LivingEntity.DATA_SLEEPING_POS_ID (the pose is SLEEPING while it is set).
     pub sleeping: Option<[i32; 3]>,
     pub assign_when_spawned: bool,
-    /// The trading player (the next unit opens the menu; nothing sets it here).
+    /// AbstractVillager.tradingPlayer (the player's entity id).
     pub trading: Option<i32>,
+    /// AbstractVillager.offers (None until getOffers makes them).
+    pub offers: Option<Vec<trades::Offer>>,
+    /// Villager.updateMerchantTimer, increaseProfessionLevelOnUpdate, lastTradedPlayer.
+    pub merchant_timer: i32, pub level_up: bool, pub last_traded: Option<i32>,
+    /// Villager.lastRestockGameTime, numberOfRestocksToday, lastRestockCheckDayTime.
+    pub last_restock: i64, pub restocks_today: i32, pub last_restock_check_day: i64,
     /// refreshBrain asked from inside the brain's tick: the memories copied then (Brain.copyWithoutBehaviors), applied after the tick.
     pub refresh: Option<Vec<Option<Option<brain::Exp>>>>,
     pub chasing: bool,
@@ -107,8 +116,11 @@ pub struct Vil {
 impl Vil {
     pub fn new(ty: VType) -> Vil {
         Vil { ty, prof: Prof::None, level: 1, xp: 0, food: 0, inv: Default::default(), gossips: Gossips::default(), last_gossip: 0, last_gossip_decay: 0,
-            unhappy: 0, sleeping: None, assign_when_spawned: false, trading: None, refresh: None, chasing: false }
+            unhappy: 0, sleeping: None, assign_when_spawned: false, trading: None, offers: None, merchant_timer: 0, level_up: false, last_traded: None,
+            last_restock: 0, restocks_today: 0, last_restock_check_day: 0, refresh: None, chasing: false }
     }
+    /// Villager.setVillagerData's profession part: a new profession drops the offers.
+    pub fn set_prof(&mut self, p: Prof) { if p != self.prof { self.offers = None; } self.prof = p; }
     // ---- SimpleContainer ----
     /// SimpleContainer.countItem.
     pub fn count(&self, item: &str) -> u32 { self.inv.iter().flatten().filter(|i| i.id == item).map(|i| i.n).sum() }
@@ -250,17 +262,6 @@ impl Server {
     }
     /// Villager.setUnhappy: the counter 40 and the VILLAGER_NO sound (its pitch's two draws).
     fn set_unhappy(&mut self, m: &mut Mob) { if let Some(v) = m.vil.as_mut() { v.unhappy = 40; } m.dirty.own = true; m.voice(); }
-    /// Villager.mobInteract for a player's right click: asleep, trading or dead: PASS; a baby gets unhappy; an adult without offers (always,
-    /// trading is the next unit) gets unhappy on the main hand and the interaction is consumed (Stats.TALKED_TO_VILLAGER not kept).
-    pub fn villager_interact(&mut self, target: i32, hand: usize, holding: &str) {
-        let Some(m) = self.ents.get(target) else { return };
-        let v = m.vil.as_ref();
-        if holding == "villager_spawn_egg" || !m.alive() || v.map_or(true, |v| v.trading.is_some() || v.sleeping.is_some()) { return; }
-        let Some(i) = self.ents.ix.get(&target).copied() else { return };
-        let Some(mut m) = self.ents.mobs[i].take() else { return };
-        if m.baby { self.set_unhappy(&mut m); } else if hand == 0 { self.set_unhappy(&mut m); }
-        self.ents.mobs[i] = Some(m);
-    }
     /// ServerLevel.onReputationEvent(type, entity, handler) -> Villager.onReputationEventFrom.
     pub fn reputation_event(&mut self, ty: Rep, from: i32, m: &mut Mob) {
         let u = uuid_of(self, from);
@@ -290,7 +291,7 @@ impl Server {
         }
         for mm in [Mem::Home, Mem::JobSite, Mem::PotentialJobSite, Mem::MeetingPoint] { self.release_poi(m, &mut br, mm); }
         m.brain = Some(br);
-        if let Some(v) = m.vil.as_mut() { v.trading = None; }
+        trades::stop_trading(m);
     }
     /// Villager.releasePoi: the memory's position released when the POI there still fits the memory (POI_MEMORIES).
     pub fn release_poi(&mut self, m: &Mob, br: &mut Brain, mm: Mem) {
@@ -461,7 +462,7 @@ impl Server {
         let d = m.rng.next_double();
         let ty = if d < 0.5 { VType::by_biome(self.ents.biomes.at(m.cell())) } else if d < 0.75 { m.vil.as_ref().map_or(VType::Plains, |v| v.ty) } else { other };
         let mut c = self.new_mob(Kind::Villager, m.pos, 0.0);
-        if let Some(v) = c.vil.as_mut() { v.ty = ty; v.prof = Prof::None; }
+        if let Some(v) = c.vil.as_mut() { v.ty = ty; v.set_prof(Prof::None); }
         let mut g = None;
         self.finalize_spawn(&mut c, "breeding", &mut g);
         c
@@ -471,7 +472,7 @@ impl Server {
     pub(super) fn villager_finalize(&mut self, m: &mut Mob, reason: &str) {
         let biome = self.ents.biomes.at(m.cell()).to_string();
         let Some(v) = m.vil.as_mut() else { return };
-        if reason == "breeding" { v.prof = Prof::None; }
+        if reason == "breeding" { v.set_prof(Prof::None); }
         if matches!(reason, "command" | "spawn_egg" | "spawner" | "trial_spawner" | "dispenser") { v.ty = VType::by_biome(&biome); }
         if reason == "structure" { v.assign_when_spawned = true; }
         m.dirty.own = true;
@@ -514,12 +515,14 @@ impl Server {
     pub fn villager_wants_golem(&self, villager: i32) -> bool { self.ents.get(villager).and_then(|m| m.brain.as_ref()).map_or(false, |b| self.wants_to_spawn_golem(b)) }
 }
 
-/// Villager.customServerAiStep after Brain.tick: assignProfessionWhenSpawned cleared, the raid particle roll (random.nextInt(100), no
-/// raids), trading stopped without a profession; a refresh asked during the tick replaces the brain now.
+/// Villager.customServerAiStep after Brain.tick: assignProfessionWhenSpawned cleared, the merchant timer and the trade's reputation event
+/// (trades::merchant_step), the raid particle roll (random.nextInt(100), no raids), trading stopped without a profession; a refresh asked
+/// during the tick replaces the brain now.
 fn villager_after_tick(srv: &mut Server, m: &mut Mob, br: &mut Brain) {
     if let Some(v) = m.vil.as_mut() { v.assign_when_spawned = false; }
+    trades::merchant_step(srv, m);
     let _ = m.rng.next_int_b(100) == 0;   // getRaidAt is always null: no entity event 42
-    if let Some(v) = m.vil.as_mut() { if v.prof == Prof::None && v.trading.is_some() { v.trading = None; } }
+    if m.vil.as_ref().map_or(false, |v| v.prof == Prof::None && v.trading.is_some()) { trades::stop_trading(m); }
     if let Some(mems) = m.vil.as_mut().and_then(|v| v.refresh.take()) { *br = srv.villager_brain(m, Some(mems)); }
 }
 /// Villager.refreshBrain asked from a behaviour running inside the brain's tick: stopAll now and the memories copied now; the new brain
