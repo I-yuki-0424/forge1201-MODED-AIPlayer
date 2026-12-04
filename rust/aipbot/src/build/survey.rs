@@ -181,7 +181,14 @@ fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) 
             let [x, y, z] = p;
             [[x, y, z - 1], [x, y, z + 1], [x - 1, y, z], [x + 1, y, z]]
         };
-        let mut ready = st.temps.iter().all(|p| rail_at(*p) == Some(true));
+        let mut why: Vec<String> = Vec::new();
+        let mut ready = true;
+        for p in &st.temps {
+            if rail_at(*p) != Some(true) {
+                ready = false;
+                why.push(format!("temp {p:?} {:?}", rail_at(*p)));
+            }
+        }
         let mut cells: Vec<[i32; 3]> = vec![st.c];
         for s in &g.steps {
             cells.push(s.c);
@@ -197,10 +204,21 @@ fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) 
                 continue;
             }
             for dy in -1..=1 {
-                if rail_at([p[0], p[1] + dy, p[2]]) != Some(false)
-                    && !done.contains(&[p[0], p[1] + dy, p[2]])
-                {
+                let q = [p[0], p[1] + dy, p[2]];
+                if rail_at(q) != Some(false) && !done.contains(&q) && !st.temps.contains(&q) && q != st.c {
                     ready = false;
+                    why.push(format!("rail {q:?} {:?}", rail_at(q)));
+                }
+            }
+        }
+        {
+            use std::sync::Mutex;
+            static LAST: Mutex<String> = Mutex::new(String::new());
+            let m = format!("rail step {j}/{} at {:?} temps {:?}: {}", g.steps.len(), st.c, st.temps, if ready { "ready".to_string() } else { why.join(", ") });
+            if let Ok(mut l) = LAST.lock() {
+                if *l != m {
+                    eprintln!("[rails] {m}");
+                    *l = m;
                 }
             }
         }
