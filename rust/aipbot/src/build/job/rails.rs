@@ -119,6 +119,14 @@ impl BuildJob {
                 if !(Some(k) == j && clear && temps_up) && !temps.contains(&s.c) {
                     hold.insert(kk.clone());
                 }
+                // a gravity block over it (the CI sample's anvils) waits until the rail's step is done: a temporary rail of an earlier
+                // step that stands there with the right shape by chance is bent later, and the column on it is dug out and lost
+                let up = [s.c[0], s.c[1] + 1, s.c[2]];
+                if t.at(up[0], up[1], up[2])
+                    .is_some_and(|w| crate::build::rules::gravity(S::bare(&w.name)))
+                {
+                    hold.insert(key(up[0], up[1], up[2]));
+                }
                 if temps.contains(&s.c) || strays.contains(&s.c) || self.claims.has(&kk) {
                     continue;
                 }

@@ -463,7 +463,8 @@ impl BuildJob {
         let mut work = vec![false; n];
         for tr in self.tasks.values() {
             let tk = tr.get();
-            if self.parked.has(&tk.k) {
+            // (a planned rail waiting for its step is built by its group's order, not by the layers: job/rails.rs)
+            if self.parked.has(&tk.k) || self.rail_hold.contains(&tk.k) {
                 continue;
             }
             let placing = tk.kind.placing();
