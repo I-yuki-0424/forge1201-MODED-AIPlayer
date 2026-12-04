@@ -753,6 +753,7 @@ pub fn walk_target(srv: &mut Server, m: &Mob, p: [i32; 3]) -> f32 {
     if let Some(v) = super::cave::walk_target(srv, m, p) { return v; }
     if let Some(v) = super::water::walk_target(srv, m, p) { return v; }
     if let Some(v) = super::nether::walk_target(srv, m, p) { return v; }
+    if let Some(v) = super::pet::walk_target(srv, m, p) { return v; }
     if m.kind == Kind::IronGolem || m.kind == Kind::Villager { return 0.0; }   // PathfinderMob's default
     if m.kind.monster() { return -(super::light_magic_at(srv, p) - 0.5); }
     if srv.s.name(p[0], p[1] - 1, p[2]) == "grass_block" { 10.0 } else { super::light_magic_at(srv, p) - 0.5 }
@@ -808,7 +809,9 @@ pub fn look_control(_srv: &mut Server, m: &mut Mob) {
     // PhantomLookControl.tick does nothing
     if m.kind == Kind::Phantom { return; }
     if _srv.water_look_control(m) { return; }
-    m.pitch = 0.0;
+    // BeeLookControl (pet/bee.rs)
+    if super::pet::bee::look_skip(m) { return; }
+    if !super::pet::bee::keeps_pitch(m) { m.pitch = 0.0; }
     if m.look.cooldown > 0 {
         m.look.cooldown -= 1;
         let (d, f) = (m.look.wanted[0] - m.pos[0], m.look.wanted[2] - m.pos[2]);
@@ -880,6 +883,7 @@ impl Server {
     pub fn create_path(&mut self, m: &mut Mob, mut p: [i32; 3], reach: i32) -> Option<Path> {
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) { m.nav_spider = Some(p); }
         if let Some(r) = self.water_create_path(m, p, reach) { return r; }
+        if let Some(r) = self.fly_create_path(m, p, reach) { return r; }
         if self.s.blk(p[0], p[1], p[2]).is_none() { return None; }
         let air = |srv: &Server, q: [i32; 3]| srv.bf(q).air;
         let miny = crate::tile::MINY; let maxy = miny + crate::tile::HEIGHT;
@@ -941,7 +945,7 @@ impl Server {
         p.is_some() && self.move_to_path(m, p, speed)
     }
     /// GroundPathNavigation.getTempMobPos: the feet + 0.5 floored.
-    fn temp_pos(&self, m: &Mob) -> [f64; 3] { [m.pos[0], (m.pos[1] + 0.5).floor(), m.pos[2]] }
+    fn temp_pos(&self, m: &Mob) -> [f64; 3] { if super::pet::fly::flies(m.kind) { return m.pos; } [m.pos[0], (m.pos[1] + 0.5).floor(), m.pos[2]] }
     /// PathNavigation.trimPath (cauldrons lift the node) and GroundPathNavigation's avoidSun truncation.
     fn trim_path(&mut self, m: &mut Mob) {
         let Some(path) = m.nav.path.as_mut() else { return };
@@ -962,7 +966,7 @@ impl Server {
     }
     /// PathNavigation.tick (WallClimberNavigation's for spiders).
     pub fn nav_tick(&mut self, m: &mut Mob) {
-        if self.water_nav_tick(m) { return; }
+        if self.water_nav_tick(m) || self.fly_nav_tick(m) { return; }
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.nav.is_done() {
             if let Some(p) = m.nav_spider {
                 let w = m.w as f64;
@@ -1053,6 +1057,7 @@ impl Server {
         if m.kind == Kind::Creeper { return true; }
         if m.kind == Kind::IronGolem { return self.golem_hurt_target(m, t); }
         if m.kind == Kind::Rabbit { return self.rabbit_hurt_target(m, t); }
+        if m.kind == Kind::Bee { return self.bee_hurt_target(m, t); }
         if let Some(r) = self.neth_hurt_target(m, t) { return r; }
         // Ravager.doHurtTarget: attackTick, event 4 (mob/illager/)
         if m.kind == Kind::Ravager { self.ill_hurt_target(m); }

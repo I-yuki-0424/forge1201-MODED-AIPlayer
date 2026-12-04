@@ -4,8 +4,8 @@
 //! player's shoulder data, Store.shoulders), Player.removeEntitiesOnShoulder (hurt, falling more than 0.5, in water: respawnEntityOnShoulder
 //! 0.7 above once 20 ticks passed), FollowMobGoal(1, 3, 7), aiStep's jukebox and imitateNearbyMobs draws (1 in 400, then 1 in 2, a mob of
 //! the sound map within 20, the pitch), calculateFlapping (the fall slowed to 0.6), FlyingMoveControl(10, false) with Entity.noGravity.
-//! Differences: FlyingPathNavigation / FlyNodeEvaluator and the wander goal's HoverRandomPos / tree search are not modelled: the parrot
-//! paths with the ground navigation and picks its wander position like WaterAvoidingRandomStrollGoal; the shoulder data is not sent to the
+//! FlyingPathNavigation / FlyNodeEvaluator and ParrotWanderGoal's positions (the tree search, HoverRandomPos) are unit U10's (fly.rs).
+//! Differences: the shoulder data is not sent to the
 //! clients (// UNIT tracking); the jukebox's setRecordPlayingNearby has no caller (// UNIT jukebox: pet_record_playing).
 use super::super::goals::{set_look_at, G};
 use super::super::{Kind, Mob, Server};
@@ -47,37 +47,33 @@ pub fn calculate_flapping(m: &mut Mob) {
     p.flap += p.flapping * 2.0;
     if !g && m.vel[1] < 0.0 { m.vel[1] *= 0.6; }
 }
-/// FlyingMoveControl(10, false).tick: towards the wanted position with noGravity on, the flying speed in the air, the pitch and yya.
-pub fn fly_move_control(m: &mut Mob) {
-    if m.mv.op == 1 {
-        m.mv.op = 0;
-        st(m).no_gravity = true;
-        let (d, e, f) = (m.mv.wanted[0] - m.pos[0], m.mv.wanted[1] - m.pos[1], m.mv.wanted[2] - m.pos[2]);
-        let g = d * d + e * e + f * f;
-        if g < 2.5000003E-7f32 as f64 { m.yya = 0.0; m.zza = 0.0; return; }
-        let h = (super::super::atan2(f, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
-        m.yaw = rotlerp(m.yaw, h, 90.0);
-        let i = if m.ground { (m.mv.speed * m.a.speed.value()) as f32 } else { (m.mv.speed * m.a.fly.value()) as f32 };
-        m.speed = i; m.zza = i;
-        let j = (d * d + f * f).sqrt();
-        if e.abs() > 1.0E-5 || j.abs() > 1.0E-5 {
-            let k = -((super::super::atan2(e, j) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32);
-            m.pitch = rotlerp(m.pitch, k, 10.0);
-            m.yya = if e > 0.0 { i } else { -i };
-        }
-    } else {
-        st(m).no_gravity = false;
-        m.yya = 0.0; m.zza = 0.0;
-    }
-}
-/// MoveControl.rotlerp.
-fn rotlerp(f: f32, g: f32, h: f32) -> f32 { let i = super::super::wrap(g - f).clamp(-h, h); let mut j = f + i; if j < 0.0 { j += 360.0; } else if j > 360.0 { j -= 360.0; } j }
-/// RandomStrollGoal.canUse of the wander goal (interval 120; LandRandomPos in water, else the stroll's position: see the module notes).
+/// RandomStrollGoal.canUse of Parrot.ParrotWanderGoal (interval 120, probability 0.001): in water LandRandomPos(15, 15); then, unless the
+/// draw is under the probability, getTreePos (leaves or a log below two empty cells within 3 / 6 / 3, BlockPos.betweenClosed order);
+/// else WaterAvoidingRandomFlyingGoal's HoverRandomPos(8, 7) along the view, then AirAndWaterRandomPos(8, 4, -2).
 pub fn wander_can_use(srv: &mut Server, m: &mut Mob, want: &mut [f64; 3]) -> bool {
     if m.no_action >= 100 || m.rng.next_int_b(super::super::goals::reduced(120)) != 0 { return false; }
-    let p = if m.in_water { super::super::goals::land_random_pos(srv, m, 15, 15) } else { None };
-    let p = p.or_else(|| { let _ = m.rng.next_float(); super::super::goals::land_random_pos(srv, m, 10, 7) });
+    let mut p = if m.in_water { super::super::goals::land_random_pos(srv, m, 15, 15) } else { None };
+    if m.rng.next_float() >= 0.001 { p = tree_pos(srv, m); }
+    let p = p.or_else(|| {
+        let v = super::fly::view_vector(m.pitch_o, m.head_o);
+        let half = (std::f64::consts::PI / 2.0) as f32;
+        super::fly::hover_pos(srv, m, 8, 7, v[0], v[2], half, 3, 1).or_else(|| super::fly::air_and_water_pos(srv, m, 8, 4, -2, v[0], v[2], half as f64))
+    });
     match p { Some(p) => { *want = p; true } None => false }
+}
+/// ParrotWanderGoal.getTreePos.
+fn tree_pos(srv: &Server, m: &Mob) -> Option<[f64; 3]> {
+    let c = m.cell();
+    let lo = [(m.pos[0] - 3.0).floor() as i32, (m.pos[1] - 6.0).floor() as i32, (m.pos[2] - 3.0).floor() as i32];
+    let hi = [(m.pos[0] + 3.0).floor() as i32, (m.pos[1] + 6.0).floor() as i32, (m.pos[2] + 3.0).floor() as i32];
+    for z in lo[2]..=hi[2] { for y in lo[1]..=hi[1] { for x in lo[0]..=hi[0] {
+        let p = [x, y, z];
+        if p == c { continue; }
+        let below = srv.s.name(x, y - 1, z);
+        let bl = below.ends_with("_leaves") || below.ends_with("_log") || below.ends_with("_wood") || below.ends_with("crimson_stem") || below.ends_with("warped_stem") || below.ends_with("_hyphae");
+        if bl && srv.bf(p).air && srv.bf([x, y + 1, z]).air { return Some([x as f64 + 0.5, y as f64, z as f64 + 0.5]); }
+    } } }
+    None
 }
 /// LandOnOwnersShoulderGoal.canUse.
 pub fn shoulder_can_use(srv: &mut Server, m: &mut Mob) -> bool {

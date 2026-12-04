@@ -288,6 +288,8 @@ impl Kind {
             Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner | Kind::Ravager | Kind::Vex | Kind::SnowGolem => true,
             // unit U7 (mob/pet/)
             Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom => true,
+            // unit U10 (mob/pet/: bee.rs, fly.rs)
+            Kind::Bee => true,
             _ => false,
         }
     }
@@ -1352,7 +1354,7 @@ impl Server {
         if m.own.in_love > 0 { m.own.in_love -= 1; if m.own.in_love % 10 == 0 { for _ in 0..3 { m.rng.next_gaussian(); } } }
     }
     /// Mob.jumpInLiquid: floating mobs +0.04, others +0.3.
-    fn jump_in_liquid(&mut self, m: &mut Mob) { m.vel[1] += if m.nav_float() { 0.04f32 as f64 } else { 0.3 }; }
+    fn jump_in_liquid(&mut self, m: &mut Mob) { m.vel[1] += if m.kind == Kind::Bee { 0.01 } else if m.nav_float() { 0.04f32 as f64 } else { 0.3 }; }
     /// LivingEntity.jumpFromGround: the jump power (JUMP_STRENGTH x the block jump factor).
     fn jump_from_ground(&mut self, m: &mut Mob) {
         if m.kind == Kind::Rabbit { return self.rabbit_jump(m); }
