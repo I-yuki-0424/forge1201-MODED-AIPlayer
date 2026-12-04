@@ -37,6 +37,7 @@ pub mod phantom;
 pub mod water;
 pub mod nether;
 pub mod amphib;
+pub mod shulker;
 pub mod fireball;
 pub mod piglin;
 pub mod hoglin;
@@ -283,8 +284,8 @@ impl Kind {
             Kind::Guardian | Kind::ElderGuardian | Kind::Squid | Kind::GlowSquid | Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish | Kind::Dolphin => true,
             // unit U5 (mob/nether.rs)
             Kind::Blaze | Kind::Ghast | Kind::Piglin | Kind::PiglinBrute | Kind::Hoglin | Kind::Zoglin | Kind::Strider => true,
-            // unit U8 (mob/amphib/)
-            Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole => true,
+            // unit U8 (mob/amphib/, mob/shulker.rs)
+            Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
             _ => false,
         }
     }
@@ -523,6 +524,8 @@ pub struct Mob {
     pub neth: Option<Box<nether::Neth>>,
     /// The amphibians' own state (amphib/).
     pub amph: Option<Box<amphib::Amph>>,
+    /// The shulker's own state (shulker.rs).
+    pub end: Option<Box<shulker::Shul>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -568,11 +571,13 @@ pub struct Ents {
     pub cave: cave::Store,
     /// The nether family's level state: the fireballs (nether.rs, fireball.rs).
     pub neth: nether::Store,
+    /// The shulker bullets (shulker.rs).
+    pub end: shulker::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), end: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -847,7 +852,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, amph: None,
+            fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, amph: None, end: None,
         };
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
@@ -898,6 +903,7 @@ impl Server {
         // the nether family's own finalizeSpawn before Mob's (nether.rs)
         if nether::mine(m.kind) { self.neth_finalize_pre(m, reason, group); }
         if amphib::mine(m.kind) && self.amph_finalize_pre(m, reason, group) { return; }
+        if m.kind == Kind::Shulker { shulker::finalize(m); }
         let (_, special) = self.local_difficulty();
         // Sheep and AgeableMob roll before Mob.finalizeSpawn (they call super last)
         match m.kind {
@@ -1063,6 +1069,7 @@ impl Server {
         if !self.ents.spits.is_empty() { self.tick_spits(); }
         // the fireballs (mob/fireball.rs)
         if !self.ents.neth.balls.is_empty() { self.tick_balls(); }
+        if !self.ents.end.bullets.is_empty() { self.tick_bullets(); }
         self.sweep_ents();
     }
     fn chunk_loaded(&self, p: [f64; 3]) -> bool { self.s.blk(p[0].floor() as i32, 0, p[2].floor() as i32).is_some() }
@@ -1099,7 +1106,7 @@ impl Server {
         else if d < l { m.no_action = 0; }
     }
     /// Mob.removeWhenFarAway: Animal never (Chicken only as a jockey), AbstractGolem never.
-    fn remove_when_far(&self, m: &Mob) -> bool { if let Some(r) = nether::remove_when_far(m) { return r; } (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Villager && undead::remove_when_far(m) && water::remove_when_far(m) && amphib::remove_when_far(m) }
+    fn remove_when_far(&self, m: &Mob) -> bool { if let Some(r) = nether::remove_when_far(m) { return r; } (!m.kind.animal() || self.chicken_jockey(m.id)) && m.kind != Kind::IronGolem && m.kind != Kind::Shulker && m.kind != Kind::Villager && undead::remove_when_far(m) && water::remove_when_far(m) && amphib::remove_when_far(m) }
 
     /// Mob.tick -> LivingEntity.tick -> Entity.tick (with the types' own ticks wrapped around it: Zombie, Creeper).
     fn mob_tick(&mut self, m: &mut Mob) {
@@ -1140,6 +1147,7 @@ impl Server {
         if cave::mine(m.kind) { self.cave_tick_post(m); }
         if water::mine(m.kind) && !m.removed { self.water_tick_post(m); }
         if nether::mine(m.kind) { self.neth_tick_post(m); }
+        if m.kind == Kind::Shulker { self.shulker_tick_post(m); }
         self.refile(m);
     }
     /// Creeper.setSwellDir (DATA_SWELL_DIR).
@@ -1409,6 +1417,8 @@ impl Server {
         if self.water_travel(m, input) { return; }
         if self.neth_travel(m, input) { return; }
         if self.amph_travel(m, input) { return; }
+        // Shulker: getDeltaMovement is always zero (shulker.rs)
+        if m.kind == Kind::Shulker { m.vel = [0.0; 3]; return; }
         let d = m.a.gravity.value();
         let bl = m.vel[1] <= 0.0;
         if m.in_water {
@@ -1476,6 +1486,8 @@ impl Server {
         let mut shapes: Vec<[f64; 6]> = colliders_for(&self.s, &q, Some(&ctx)).into_iter().flatten().collect();
         // a strider stands on lava (nether.rs)
         if m.kind == Kind::Strider { shapes.extend(self.neth_lava_shapes(m, &q)); }
+        // a shulker's box is a block to the others (shulker.rs)
+        shapes.extend(self.shulker_shapes(m, &q));
         let v2 = if v[0] * v[0] + v[1] * v[1] + v[2] * v[2] == 0.0 { v } else { crate::physics::collide_with_shapes(v, b, &shapes) };
         let (bx, by, bz) = (v[0] != v2[0], v[1] != v2[1], v[2] != v2[2]);
         let bl4 = by && v[1] < 0.0;
@@ -1676,6 +1688,7 @@ impl Server {
         if water::mine(m.kind) { self.water_hurt_pre(m, &src); }
         if m.kind == Kind::Axolotl { self.axolotl_hurt_pre(m, f, &src); }
         if let Some(r) = self.neth_hurt(m, f, src) { return r; }
+        if let Some(r) = self.shulker_hurt(m, f, src) { return r; }
         if src.is_fire() && m.kind.fire_immune() && !self.neth_bypass_fire(m) { return false; }
         if src.is_fire() && m.fx.has(crate::serve::effect::Eff::FireResistance) { return false; }
         // LivingEntity.hurt: a sleeper wakes

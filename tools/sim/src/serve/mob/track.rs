@@ -68,6 +68,7 @@ impl Server {
                 k if super::undead::mine(k) => out.extend(self.u1_meta(m, all)),
                 k if super::cave::mine(k) => out.extend(self.cave_meta(m, all)),
                 k if super::amphib::mine(k) && k != Kind::Tadpole => out.extend(self.amph_meta(m, all)),
+                Kind::Shulker => out.extend(self.shulker_meta(m, all)),
                 k if super::water::mine(k) => out.extend(self.water_meta(m, all)),
                 k if super::nether::mine(k) => out.extend(self.neth_meta(m, all)),
                 // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
@@ -170,6 +171,7 @@ impl Server {
         // thrown potions, clouds and experience orbs (thrown.rs)
         self.track_thrown();
         self.track_balls();
+        self.track_bullets();
     }
     fn send_mob_changes(&mut self, id: i32) {
         // a passenger sends only its look (ServerEntity.sendChanges' isPassenger branch); the first move after riding is a teleport

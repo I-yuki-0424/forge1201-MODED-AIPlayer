@@ -76,6 +76,8 @@ pub enum G {
     Neth(super::nether::GN),
     /// The amphibians' goals (amphib/: the turtle's).
     Amph(super::amphib::GA),
+    /// The shulker's goals (shulker.rs).
+    End(super::shulker::GE),
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -98,10 +100,11 @@ fn flags_of(g: &G) -> u8 {
         G::Water(x) => x.flags(),
         G::Neth(x) => x.flags(),
         G::Amph(x) => x.flags(),
+        G::End(x) => x.flags(),
     }
 }
 /// Goal.requiresUpdateEveryTick.
-fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) || matches!(g, G::Cave(x) if x.every_tick()) || matches!(g, G::Water(x) if x.every_tick()) || matches!(g, G::Neth(x) if x.every_tick()) || matches!(g, G::Amph(x) if x.every_tick()) }
+fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Horse(h) if h.every_tick()) || matches!(g, G::Cave(x) if x.every_tick()) || matches!(g, G::Water(x) if x.every_tick()) || matches!(g, G::Neth(x) if x.every_tick()) || matches!(g, G::Amph(x) if x.every_tick()) || matches!(g, G::End(x) if x.every_tick()) }
 /// Goal.reducedTickDelay.
 pub fn reduced(i: i32) -> i32 { (i + 1).div_euclid(2) }
 
@@ -179,6 +182,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         k if super::water::mine(k) => super::water::register(srv, m),
         k if super::nether::mine(k) => super::nether::register(srv, m),
         k if super::amphib::mine(k) && k != Kind::Tadpole => super::amphib::register(srv, m),
+        Kind::Shulker => super::shulker::register(srv, m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -413,6 +417,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Water(x) => super::water::can_use(srv, m, x),
         G::Neth(x) => super::nether::can_use(srv, m, x),
         G::Amph(x) => super::amphib::can_use(srv, m, x),
+        G::End(x) => super::shulker::can_use(srv, m, x),
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
             let c = m.cell();
@@ -460,6 +465,7 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Water(x) => super::water::can_continue(srv, m, x),
         G::Neth(x) => super::nether::can_continue(srv, m, x),
         G::Amph(x) => super::amphib::can_continue(srv, m, x),
+        G::End(x) => super::shulker::can_continue(srv, m, x),
         _ => goal_can_use(srv, m, g),
     }
 }
@@ -510,6 +516,7 @@ pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Water(x) => super::water::start(srv, m, x),
         G::Neth(x) => super::nether::start(srv, m, x),
         G::Amph(x) => super::amphib::start(srv, m, x),
+        G::End(x) => super::shulker::start(srv, m, x),
         _ => {}
     }
 }
@@ -538,6 +545,7 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Water(x) => super::water::stop(srv, m, x),
         G::Neth(x) => super::nether::stop(srv, m, x),
         G::Amph(x) => super::amphib::stop(srv, m, x),
+        G::End(x) => super::shulker::stop(srv, m, x),
         _ => {}
     }
 }
@@ -557,6 +565,7 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Water(x) => super::water::tick(srv, m, x),
         G::Neth(x) => super::nether::tick(srv, m, x),
         G::Amph(x) => super::amphib::tick(srv, m, x),
+        G::End(x) => super::shulker::tick(srv, m, x),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
             set_look_at_entity(m, &t, 30.0, 30.0);
