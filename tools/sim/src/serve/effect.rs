@@ -266,9 +266,9 @@ impl Server {
         for i in m.fx.list.clone() {
             match i.eff {
                 // UNIT cave: OozingMobEffect.onMobRemoved (slimes of size 2 around the body, capped by maxEntityCramming)
-                Eff::Oozing => {}
+                Eff::Oozing => self.oozing_slimes(m),
                 // UNIT cave: WeavingMobEffect.onMobRemoved (2-3 cobwebs in a 15-try random cube when mobGriefing)
-                Eff::Weaving => {}
+                Eff::Weaving => self.weaving_cobwebs(m),
                 // UNIT end: WindChargedMobEffect.onMobRemoved (a wind burst of power 3 + nextFloat x 2)
                 Eff::WindCharged => {}
                 _ => {}
@@ -284,9 +284,10 @@ impl Server {
             let j = m.rng.next_int_b(2) + 1;
             for _ in 0..j {
                 // spawnSilverfish: Mth.randomBetween(random, -pi/2, pi/2) for the throw, the level's nextFloat for the yaw
-                let _ = m.rng.next_float();
-                let _ = self.s.rt.random.next_float();
-                // UNIT cave: the silverfish itself (EntityType.SILVERFISH.create, moveTo, the look angle x 0.3 rotated as motion, the hurt sound)
+                let h = m.rng.next_float() * std::f32::consts::PI + -std::f32::consts::FRAC_PI_2;
+                let yaw = self.s.rt.random.next_float() * 360.0;
+                // the silverfish itself (mob/cave.rs)
+                self.infested_silverfish(m, h, yaw);
             }
         }
     }

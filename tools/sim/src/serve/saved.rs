@@ -97,6 +97,8 @@ impl Server {
         if let Some(a) = t.get("Air") { m.air = a.int() as i32; }
         m.ground = t.get("OnGround").map_or(false, |v| v.int() != 0);
         if let Some(u) = uuid(t.get("UUID")) { m.uuid = u; }
+        // the cave family's readAdditionalSaveData (Slime's size before the health: mob/cave.rs)
+        if super::mob::cave::mine(m.kind) { self.cave_read(m, t); }
         // LivingEntity
         if let Some(h) = f(t.get("Health")) { m.hp = (h as f32).clamp(0.0, m.max_hp()); }
         m.hurt_time = t.get("HurtTime").map_or(0, |v| v.int() as i32);
@@ -191,7 +193,7 @@ mod tests {
         assert_eq!(m.pos, [3.5, 64.0, 4.5]); assert_eq!(m.vel, [0.0, 0.0, 0.1]); assert_eq!(m.yaw, 90.0); assert_eq!(m.pitch, 10.0);
         assert_eq!(m.hp, 5.0); assert_eq!(m.own.color, 14); assert!(m.own.sheared); assert!(m.baby); assert!(m.persistent);
         assert_eq!(m.uuid, (1u128 << 96) | (2u128 << 64) | (3u128 << 32) | 4);
-        assert!(s.load_entity(&comp(vec![("id", N::Str("minecraft:bat".into())), ("Pos", dl([0.0, 64.0, 0.0]))])).is_none());
+        assert!(s.load_entity(&comp(vec![("id", N::Str("minecraft:marker".into())), ("Pos", dl([0.0, 64.0, 0.0]))])).is_none());
         let offer = comp(vec![("buy", comp(vec![("id", N::Str("minecraft:wheat".into())), ("count", N::Int(20))])), ("sell", comp(vec![("id", N::Str("minecraft:emerald".into())), ("count", N::Int(1))])),
             ("maxUses", N::Int(16)), ("uses", N::Int(3)), ("xp", N::Int(2)), ("priceMultiplier", N::Float(0.05))]);
         let vil = comp(vec![("id", N::Str("minecraft:villager".into())), ("Pos", dl([6.5, 64.0, 6.5])),

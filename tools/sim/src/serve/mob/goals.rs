@@ -63,6 +63,8 @@ pub enum G {
     DefendVillage { t: Tgt, potential: Option<i32>, gone: bool },
     /// The zombie / skeleton / witch family's goals (undead.rs).
     U1(super::undead::G1),
+    /// The cave family's goals (cave.rs).
+    Cave(super::cave::GC),
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -81,10 +83,11 @@ fn flags_of(g: &G) -> u8 {
         G::TurtleEgg { .. } => MOVE | JUMP, G::EatBlock { .. } => MOVE | LOOK | JUMP, G::Leap { .. } => JUMP | MOVE,
         G::HurtBy { .. } | G::Nearest { .. } => TARGET, G::RestrictSun | G::None | G::ResetAnger { .. } => 0,
         G::U1(x) => x.flags(),
+        G::Cave(x) => x.flags(),
     }
 }
 /// Goal.requiresUpdateEveryTick.
-fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) }
+fn every_tick(g: &G) -> bool { matches!(g, G::Float | G::Melee { .. } | G::RandomLook { .. } | G::Swell { .. } | G::Bow { .. } | G::TurtleEgg { .. }) || matches!(g, G::U1(x) if x.every_tick()) || matches!(g, G::Cave(x) if x.every_tick()) }
 /// Goal.reducedTickDelay.
 pub fn reduced(i: i32) -> i32 { (i + 1).div_euclid(2) }
 
@@ -130,7 +133,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
             g.add(1, G::Float); g.add(2, G::Swell { target: None }); g.add(4, melee(1.0, false, false, false, false)); g.add(5, stroll(0.8)); g.add(6, look(8.0)); g.add(6, rl());
             t.add(1, near(Want::Player, true, fol, false)); t.add(2, hurt(false));
         }
-        Kind::Spider => {
+        Kind::Spider | Kind::CaveSpider => {
             g.add(1, G::Float); g.add(3, G::Leap { target: None, yd: 0.4 }); g.add(4, melee(1.0, true, false, true, false)); g.add(5, stroll(0.8)); g.add(6, look(8.0)); g.add(6, rl());
             t.add(1, hurt(false)); t.add(2, near(Want::Player, true, fol, true)); t.add(3, near(Want::Golem, true, fol, true));
         }
@@ -156,6 +159,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         Kind::Villager => srv.villager_init(m),
         Kind::Sheep => { g.add(0, G::Float); g.add(1, G::Panic { speed: 1.25, pos: [0.0; 3] }); g.add(2, G::Breed); g.add(3, tempt(1.1, COW_FOOD)); g.add(4, G::FollowParent { speed: 1.1, parent: None, recalc: 0 }); g.add(5, G::EatBlock { tick: 0 }); g.add(6, stroll(1.0)); g.add(7, look(6.0)); g.add(8, rl()); }
         k if super::undead::mine(k) => super::undead::register(srv, m),
+        k if super::cave::mine(k) => super::cave::register(srv, m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -381,6 +385,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             }
         }
         G::U1(x) => super::undead::can_use(srv, m, x),
+        G::Cave(x) => super::cave::can_use(srv, m, x),
         G::EatBlock { .. } => {
             if m.rng.next_int_b(if m.baby { 50 } else { 1000 }) != 0 { return false; }
             let c = m.cell();
@@ -422,6 +427,7 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Leap { .. } => !m.ground,
         G::Bow { .. } => (goal_can_use(srv, m, g) || !m.nav.is_done()) && m.holding_bow(),
         G::U1(x) => super::undead::can_continue(srv, m, x),
+        G::Cave(x) => super::cave::can_continue(srv, m, x),
         _ => goal_can_use(srv, m, g),
     }
 }
@@ -467,6 +473,7 @@ pub(super) fn goal_start(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::MoveTowards { speed, want, .. } => { let (w, sp) = (*want, *speed); srv.move_to_pos(m, w, sp); }
         G::ResetAnger { ts } => { *ts = m.hurt_by_ts; m.forget_and_refresh_anger(); }
         G::U1(x) => super::undead::start(srv, m, x),
+        G::Cave(x) => super::cave::start(srv, m, x),
         _ => {}
     }
 }
@@ -489,6 +496,7 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::EatBlock { tick } => *tick = 0,
         G::MoveTowards { target, .. } => *target = None,
         G::U1(x) => super::undead::stop(srv, m, x),
+        G::Cave(x) => super::cave::stop(srv, m, x),
         _ => {}
     }
 }
@@ -502,6 +510,7 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
         }
         G::Float => { if m.rng.next_float() < 0.8 { m.jump_ctl = true; } }
         G::U1(x) => super::undead::tick(srv, m, x),
+        G::Cave(x) => super::cave::tick(srv, m, x),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
             set_look_at_entity(m, &t, 30.0, 30.0);
@@ -677,6 +686,7 @@ fn look_for_water(srv: &Server, m: &Mob) -> Option<[i32; 3]> {
 // ---- the random positions (RandomPos, DefaultRandomPos, LandRandomPos, GoalUtils) ----
 /// PathfinderMob.getWalkTargetValue: monsters prefer the dark (0.5 - the light's magic value), animals grass (10) or the light.
 pub fn walk_target(srv: &mut Server, m: &Mob, p: [i32; 3]) -> f32 {
+    if let Some(v) = super::cave::walk_target(srv, m, p) { return v; }
     if m.kind == Kind::IronGolem || m.kind == Kind::Villager { return 0.0; }   // PathfinderMob's default
     if m.kind.monster() { return -(super::light_magic_at(srv, p) - 0.5); }
     if srv.s.name(p[0], p[1] - 1, p[2]) == "grass_block" { 10.0 } else { super::light_magic_at(srv, p) - 0.5 }
@@ -729,6 +739,8 @@ fn mob_look_at(m: &mut Mob, t: &Liv, f: f32, g: f32) {
 }
 /// LookControl.tick (+ clampHeadRotationToBody while navigating).
 pub fn look_control(_srv: &mut Server, m: &mut Mob) {
+    // PhantomLookControl.tick does nothing
+    if m.kind == Kind::Phantom { return; }
     m.pitch = 0.0;
     if m.look.cooldown > 0 {
         m.look.cooldown -= 1;
@@ -750,6 +762,7 @@ fn rot_towards(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f); f + i.clamp
 /// MoveControl.tick.
 pub fn move_control(srv: &mut Server, m: &mut Mob) {
     if super::undead::drowned_move_control(srv, m) { return; }
+    if super::slime::move_control(m) || super::phantom::move_control(m) { return; }
     match m.mv.op {
         2 => {
             let f = m.a.speed.value() as f32;
@@ -795,7 +808,7 @@ impl Server {
     /// GroundPathNavigation.createPath(BlockPos): a target in air goes down to the ground below (or up out of the void), a target inside
     /// solid blocks goes up out of them; then PathNavigation.createPath (8 blocks of region margin).
     pub fn create_path(&mut self, m: &mut Mob, mut p: [i32; 3], reach: i32) -> Option<Path> {
-        if m.kind == Kind::Spider { m.nav_spider = Some(p); }
+        if matches!(m.kind, Kind::Spider | Kind::CaveSpider) { m.nav_spider = Some(p); }
         if self.s.blk(p[0], p[1], p[2]).is_none() { return None; }
         let air = |srv: &Server, q: [i32; 3]| srv.bf(q).air;
         let miny = crate::tile::MINY; let maxy = miny + crate::tile::HEIGHT;
@@ -853,7 +866,7 @@ impl Server {
     /// PathNavigation.moveTo(entity, speed) (WallClimberNavigation keeps the position when there is no path).
     pub fn move_to_entity(&mut self, m: &mut Mob, t: &Liv, speed: f64) -> bool {
         let p = self.create_path_entity(m, t, 1);
-        if m.kind == Kind::Spider && p.is_none() { m.nav_spider = Some([t.pos[0].floor() as i32, t.pos[1].floor() as i32, t.pos[2].floor() as i32]); m.nav.speed = speed; return true; }
+        if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && p.is_none() { m.nav_spider = Some([t.pos[0].floor() as i32, t.pos[1].floor() as i32, t.pos[2].floor() as i32]); m.nav.speed = speed; return true; }
         p.is_some() && self.move_to_path(m, p, speed)
     }
     /// GroundPathNavigation.getTempMobPos: the feet + 0.5 floored.
@@ -878,7 +891,7 @@ impl Server {
     }
     /// PathNavigation.tick (WallClimberNavigation's for spiders).
     pub fn nav_tick(&mut self, m: &mut Mob) {
-        if m.kind == Kind::Spider && m.nav.is_done() {
+        if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.nav.is_done() {
             if let Some(p) = m.nav_spider {
                 let w = m.w as f64;
                 let close = |q: [i32; 3]| dist2([q[0] as f64 + 0.5, q[1] as f64 + 0.5, q[2] as f64 + 0.5], m.pos) < w * w;
@@ -988,6 +1001,7 @@ impl Server {
                 }
             }
             self.u1_hurt_target(m, t);
+            self.cave_hurt_target(m, t);
         }
         bl
     }

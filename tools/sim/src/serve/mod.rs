@@ -231,6 +231,8 @@ impl Server {
                     crate::level::Step::Spawn(cx, cz) => if self.ents.on { self.spawn_for_chunk(cx, cz); },
                     // the entity phase's mobs, arrows and primed TNT (mob/mod.rs tick_mobs)
                     crate::level::Step::Mobs => self.tick_mobs(),
+                    // ServerChunkCache.tickChunks' custom spawners after the chunk loop (mob/phantom.rs)
+                    crate::level::Step::Custom => if self.ents.on { self.custom_spawners(); },
                 }
                 self.lit_tnt();
                 self.effects();
@@ -250,6 +252,8 @@ impl Server {
             self.players[pi].attack_ticker += 1;
             // Player.tick's takeXpDelay, the orbs touched, set_experience (mob/xp.rs)
             self.xp_player_tick(pi);
+            // Player.touch of slimes, Stats.TIME_SINCE_REST (mob/cave.rs)
+            self.cave_player_tick(pi);
             if self.players[pi].dead { continue; }
             self.delayed_destroy(pi);
             self.check_menu(pi);

@@ -29,10 +29,15 @@ pub mod thrown;
 pub mod undead;
 pub mod witch;
 pub mod xp;
+pub mod cave;
+pub mod slime;
+pub mod phantom;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod u1_tests;
+#[cfg(test)]
+mod cave_tests;
 
 use super::items::{Item, Slot};
 use super::Server;
@@ -261,6 +266,7 @@ impl Kind {
         match self {
             Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider | Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken | Kind::IronGolem | Kind::Villager => true,
             Kind::Husk | Kind::Drowned | Kind::ZombieVillager | Kind::ZombifiedPiglin | Kind::Stray | Kind::WitherSkeleton | Kind::Bogged | Kind::Witch => true,
+            Kind::Enderman | Kind::Endermite | Kind::Silverfish | Kind::CaveSpider | Kind::Slime | Kind::MagmaCube | Kind::Phantom | Kind::Bat => true,
             _ => false,
         }
     }
@@ -419,7 +425,7 @@ impl Kind {
     /// LivingEntity.decreaseAirSupply overridden to keep the air (IronGolem).
     pub fn keeps_air(self) -> bool { self == Kind::IronGolem }
     /// Mob.getAmbientSound is not null (Creeper and AbstractGolem have none: Mob.playAmbientSound then draws no pitch).
-    pub fn has_ambient_sound(self) -> bool { !matches!(self, Kind::Creeper | Kind::IronGolem) }
+    pub fn has_ambient_sound(self) -> bool { !matches!(self, Kind::Creeper | Kind::IronGolem | Kind::Slime | Kind::MagmaCube) }
     /// EntityType.Builder.fireImmune.
     pub fn fire_immune(self) -> bool { self.info().fire }
 }
@@ -487,6 +493,8 @@ pub struct Mob {
     pub fx: crate::serve::effect::Effects,
     /// The zombie / skeleton / witch family's own state (undead.rs).
     pub und: Option<Box<undead::Und>>,
+    /// The cave family's own state (cave.rs).
+    pub cave: Option<Box<cave::Cave>>,
 }
 
 /// What hurt something (DamageSource): the damage type, the causing and the direct entity, where it came from.
@@ -526,11 +534,13 @@ pub struct Ents {
     pub ride: ride::Rides,
     /// Thrown potions, clouds, experience orbs and the players' experience (thrown.rs, xp.rs).
     pub thrown: thrown::Store,
+    /// The cave family's level state: the phantom spawner, the players' time since rest (cave.rs).
+    pub cave: cave::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), cave: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -674,13 +684,13 @@ impl Mob {
     /// new EntityCollisionContext(mob): its y, never descending (a mob does not sneak), fallDistance, leather boots (no kind here is in
     /// POWDER_SNOW_WALKABLE_MOBS: rabbit, endermite, silverfish, fox).
     pub fn coll_ctx(&self) -> crate::serve::ctx::Ctx {
-        crate::serve::ctx::Ctx { bottom: self.pos[1], descending: false, fall: self.fall, walks_on_powder: self.equip[2].as_ref().map_or(false, |i| i.id == "leather_boots") }
+        crate::serve::ctx::Ctx { bottom: self.pos[1], descending: false, fall: self.fall, walks_on_powder: matches!(self.kind, Kind::Endermite | Kind::Silverfish) || self.equip[2].as_ref().map_or(false, |i| i.id == "leather_boots") }
     }
     pub fn path_who(&self, difficulty: usize) -> path::Who {
         path::Who { pos: self.pos, w: self.w, h: self.h, ground: self.ground, in_water: self.in_water, step: self.a.step.value() as f32, max_fall: self.max_fall(difficulty),
             malus: self.malus, pass_doors: true, open_doors: self.own.break_doors || self.kind == Kind::Villager, float: self.nav_float() || self.kind == Kind::Villager, over_fences: false }
     }
-    pub fn nav_float(&self) -> bool { self.goals.list.iter().any(|g| matches!(g.g, goals::G::Float)) }
+    pub fn nav_float(&self) -> bool { self.goals.list.iter().any(|g| matches!(g.g, goals::G::Float | goals::G::Cave(cave::GC::SlimeFloat))) }
     /// Mob.isWithinMeleeAttackRange: the attack box (the box inflated by sqrt(2.04) - 0.6 sideways) meets the target's hitbox.
     pub fn in_melee_range(&self, t: &Liv) -> bool { let r = (2.04f32 as f64).sqrt() - 0.6f32 as f64; meets(&inflate(&self.bb(), r, 0.0, r), &t.bb()) }
     pub fn armor_value(&self) -> f64 { self.a.armor.value() + self.equip[2..6].iter().flatten().map(|i| armor_of(&i.id).0).sum::<f64>() }
@@ -803,7 +813,7 @@ impl Server {
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
             own: Own { swell_dir: -1, ..Own::default() }, dirty: Dirty::default(), last_pos_cell: [i32::MIN; 3],
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
-            fx: Default::default(), und: None,
+            fx: Default::default(), und: None, cave: None,
         };
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
@@ -848,6 +858,8 @@ impl Server {
     /// Mob.finalizeSpawn and the type's own (Zombie, AbstractSkeleton, Sheep, Chicken, AgeableMob): the level's random draws in vanilla's
     /// order. `group` carries SpawnGroupData between the mobs of one pack (Zombie: baby; AgeableMob: the group count).
     pub fn finalize_spawn(&mut self, m: &mut Mob, reason: &str, group: &mut Option<spawn::Group>) {
+        // the cave family's own finalizeSpawn before Mob's (cave.rs); CaveSpider's skips it
+        if cave::mine(m.kind) && self.cave_finalize_pre(m, reason) { return; }
         let (_, special) = self.local_difficulty();
         // Sheep and AgeableMob roll before Mob.finalizeSpawn (they call super last)
         match m.kind {
@@ -1023,7 +1035,7 @@ impl Server {
     }
     /// Mob.checkDespawn.
     fn check_despawn(&mut self, m: &mut Mob) {
-        if m.persistent { m.no_action = 0; return; }
+        if m.persistent || cave::custom_persistence(m) { m.no_action = 0; return; }
         // Level.getNearestPlayer(entity, -1): the nearest non-spectator
         let mut best: Option<f64> = None;
         for p in &self.players { if p.gm == 3 { continue; } let d = dist2(p.pos, m.pos); if best.map_or(true, |b| d < b) { best = Some(d); } }
@@ -1054,6 +1066,7 @@ impl Server {
             if m.own.swell >= 30 { m.own.swell = 30; self.explode_creeper(m); }
         }
         if m.removed { return; }
+        if cave::mine(m.kind) { self.cave_tick_pre(m); }
         self.base_tick(m);
         // LivingEntity.tick
         self.updating_using_item(m);
@@ -1064,15 +1077,17 @@ impl Server {
         self.body_rotation(m);
         m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
         // Mob.tick: updateControlFlags every 5 ticks (nobody rides: every flag stays on); Spider.tick: climbing while blocked sideways
-        if m.kind == Kind::Spider && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
+        if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
         // Villager.tick after super.tick
         if m.kind == Kind::Villager { self.villager_tick_end(m); }
+        if cave::mine(m.kind) { self.cave_tick_post(m); }
         self.refile(m);
     }
     /// Creeper.setSwellDir (DATA_SWELL_DIR).
     pub fn set_swell_dir(&mut self, m: &mut Mob, d: i32) { if m.own.swell_dir != d { m.own.swell_dir = d; m.dirty.own = true; } }
     /// BodyRotationControl.clientTick.
     fn body_rotation(&mut self, m: &mut Mob) {
+        if phantom::body_rotation(m) { return; }
         let (d, e) = (m.pos[0] - m.old[0], m.pos[2] - m.old[2]);
         let max = 75.0f32;
         if d * d + e * e > 2.5000003E-7f32 as f64 {
@@ -1131,7 +1146,7 @@ impl Server {
         if m.invul > 0 { m.invul -= 1; }
         if m.hp <= 0.0 && !m.removed {
             m.death_time += 1;
-            if m.death_time >= 20 { self.ents.ev.push(track::Ev::Status(m.id, 60)); self.mob_effects_on_removed(m); m.removed = true; return; }
+            if m.death_time >= 20 { self.ents.ev.push(track::Ev::Status(m.id, 60)); self.cave_on_removed(m); self.mob_effects_on_removed(m); m.removed = true; return; }
         }
         if m.hurt_by_player_time > 0 { m.hurt_by_player_time -= 1; } else { m.hurt_by_player = None; }
         if let Some(t) = m.last_hurt_mob { if !self.liv(t).map_or(false, |l| l.alive) { m.last_hurt_mob = None; } }
@@ -1144,7 +1159,7 @@ impl Server {
             let t = m.ambient; m.ambient += 1;
             // Villager.getAmbientSound: none while asleep
             let asleep = m.vil.as_ref().map_or(false, |v| v.sleeping.is_some());
-            if r < t { m.ambient = -self.ambient_interval(m); if m.kind.has_ambient_sound() && !asleep { m.voice(); } }
+            if r < t { m.ambient = -self.ambient_interval(m); if m.kind.has_ambient_sound() && !asleep && cave::ambient_sound(m) { m.voice(); } }
         }
     }
     /// Mob.getAmbientSoundInterval (Animal and AbstractGolem 120).
@@ -1200,7 +1215,8 @@ impl Server {
 
     /// LivingEntity.aiStep (with Monster.aiStep's swing and no-action updates, Zombie and AbstractSkeleton's sun burning, Mob.aiStep).
     fn ai_step(&mut self, m: &mut Mob) {
-        if m.kind.monster() {
+        if cave::mine(m.kind) { self.cave_ai_step_pre(m); }
+        if m.kind.monster() && cave::monster_class(m.kind) {
             // Monster.aiStep: updateSwingTime, updateNoActionTime
             if m.swinging { m.swing_time += 1; if m.swing_time >= 6 { m.swing_time = 0; m.swinging = false; } } else { m.swing_time = 0; }
             if self.light_magic(m) > 0.5 { m.no_action += 2; }
@@ -1223,13 +1239,14 @@ impl Server {
             if !bl || m.ground && !(g > h) {
                 if !m.in_lava() || m.ground && !(g > h) {
                     if (m.ground || bl && g <= h) && m.no_jump_delay == 0 { self.jump_from_ground(m); m.no_jump_delay = 10; }
-                } else { self.jump_in_liquid(m); }
+                } else if !self.cave_jump_in_lava(m) { self.jump_in_liquid(m); }
             } else { self.jump_in_liquid(m); }
         } else { m.no_jump_delay = 0; }
         m.xxa *= 0.98; m.zza *= 0.98;
         let input = [m.xxa as f64, m.yya as f64, m.zza as f64];
         self.travel(m, input);
-        self.push_entities(m);
+        if m.kind != Kind::Bat { self.push_entities(m); }
+        if cave::mine(m.kind) { self.cave_ai_step_post(m); }
         // Mob.aiStep's item pickup is not modelled (no mob picks up items on a fresh world: the special multiplier is 0)
         if m.kind.animal() { self.animal_step(m); }
         if m.kind == Kind::Chicken { self.chicken_step(m); }
@@ -1303,6 +1320,7 @@ impl Server {
         // customServerAiStep: the brain mobs' Brain.tick (brain/mod.rs)
         if m.brain.is_some() { brain::custom_server_ai_step(self, m); }
         if m.kind == Kind::ZombifiedPiglin { self.u1_custom_step(m); }
+        if cave::mine(m.kind) { self.cave_custom_step(m); }
         goals::move_control(self, m);
         goals::look_control(self, m);
         m.jumping = m.jump_ctl; m.jump_ctl = false;
@@ -1311,6 +1329,7 @@ impl Server {
     /// LivingEntity.travel for a mob (no elytra, no riding, no effects).
     fn travel(&mut self, m: &mut Mob, input: [f64; 3]) {
         if self.u1_travel(m, input) { return; }
+        if self.cave_travel(m, input) { return; }
         let d = m.a.gravity.value();
         let bl = m.vel[1] <= 0.0;
         if m.in_water {
@@ -1352,7 +1371,7 @@ impl Server {
         }
     }
     /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).
-    fn on_climbable(&self, m: &Mob) -> bool { self.bf(m.cell()).climbable || (m.kind == Kind::Spider && m.own.climbing) }
+    fn on_climbable(&self, m: &Mob) -> bool { self.bf(m.cell()).climbable || (matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.own.climbing) }
     /// Entity.moveRelative / getInputVector.
     fn move_relative(&self, m: &mut Mob, f: f32, v: [f64; 3]) {
         let d = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
@@ -1527,7 +1546,7 @@ impl Server {
             if !m.alive() { return; }
             let n = self.s.name(x, y, z).to_string();
             match n.as_str() {
-                "cobweb" => if m.kind != Kind::Spider { m.fall = 0.0; m.stuck = [0.25, 0.05f32 as f64, 0.25]; },
+                "cobweb" => if !matches!(m.kind, Kind::Spider | Kind::CaveSpider) { m.fall = 0.0; m.stuck = [0.25, 0.05f32 as f64, 0.25]; },
                 "sweet_berry_bush" => { m.stuck = [0.8f32 as f64, 0.75, 0.8f32 as f64]; }
                 "powder_snow" => { m.stuck = [0.9f32 as f64, 1.5, 0.9f32 as f64]; }
                 "cactus" => { self.mob_hurt(m, 1.0, Src::env("cactus")); }
@@ -1539,7 +1558,7 @@ impl Server {
     /// LivingEntity.pushEntities: the pushable entities meeting the box (cramming after 24), each pushed and pushing.
     fn push_entities(&mut self, m: &mut Mob) {
         self.vehicles_pushed_by(m);
-        let list: Vec<Liv> = self.entities_in(m.bb(), Some(m.id)).into_iter().filter(|l| l.alive && !l.spectator).collect();
+        let list: Vec<Liv> = self.entities_in(m.bb(), Some(m.id)).into_iter().filter(|l| l.alive && !l.spectator && l.kind != Some(Kind::Bat)).collect();
         if list.is_empty() { return; }
         let i = 24;
         if list.len() > i - 1 && m.rng.next_int_b(4) == 0 && list.len() > i - 1 { self.mob_hurt(m, 6.0, Src::env("cramming")); }
@@ -1555,6 +1574,7 @@ impl Server {
                 d *= g; e *= g; d *= 0.05f32 as f64; e *= 0.05f32 as f64;
                 if l.player.is_none() { let climb = self.ents.get(l.id).map_or(true, |o| self.bf_climb(o)); if let Some(o) = self.ents.get_mut(l.id) { if !climb { o.vel[0] -= d; o.vel[2] -= e; o.impulse = true; } } }
                 if !self.on_climbable(m) { m.vel[0] += d; m.vel[2] += e; m.impulse = true; }
+                self.cave_pushed(m, &l);
             }
         }
     }
@@ -1564,6 +1584,7 @@ impl Server {
     /// LivingEntity.hurt for a mob (with Mob.playHurtSound, Zombie's reinforcement roll on hard): whether it counted.
     pub fn mob_hurt(&mut self, m: &mut Mob, mut f: f32, src: Src) -> bool {
         if m.removed || m.hp <= 0.0 { return false; }
+        if let Some(r) = self.cave_hurt(m, f, src) { return r; }
         if src.is_fire() && m.kind.fire_immune() { return false; }
         if src.is_fire() && m.fx.has(crate::serve::effect::Eff::FireResistance) { return false; }
         // LivingEntity.hurt: a sleeper wakes
@@ -1666,7 +1687,7 @@ impl Server {
         if m.kind == Kind::Villager { self.villager_die(m, &src); }
         m.dead = true;
         // dropAllDeathLoot: the table, then Mob.dropCustomDeathLoot (the equipment), when loot is on (Monster: always; Animal: not a baby)
-        if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); }
+        if self.rule("doMobLoot") && (m.kind.monster() || !m.baby) { self.drop_loot(m, &src); self.drop_equipment(m, &src); self.cave_death_loot(m); }
         self.drop_experience(m, &src);
         self.ents.ev.push(track::Ev::Status(m.id, 3));
     }

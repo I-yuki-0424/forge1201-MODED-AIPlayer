@@ -224,6 +224,7 @@ pub fn placement_ok(srv: &Server, kind: Kind, p: [i32; 3]) -> bool {
 /// SpawnPlacements.checkSpawnRules for the modelled types: Monster.checkMonsterSpawnRules or Animal.checkAnimalSpawnRules.
 pub fn spawn_rules(srv: &mut Server, kind: Kind, p: [i32; 3], reason: &str) -> bool {
     if let Some(r) = super::undead::spawn_rules(srv, kind, p, reason) { return r; }
+    if let Some(r) = super::cave::spawn_rules(srv, kind, p, reason) { return r; }
     if kind.monster() {
         if srv.difficulty == 0 { return false; }
         if !(reason == "spawner" || reason == "trial_spawner") && !dark_enough(srv, p) { return false; }

@@ -25,6 +25,7 @@ impl Server {
         x.direct = src.direct.and_then(|a| self.loot_ent(a));
         x.last_player = m.hurt_by_player_time > 0 && m.hurt_by_player.is_some();
         x.damage = Some(src.ty);
+        loot::SLIME_SIZE.with(|c| c.set(super::cave::slime_size(m)));
         let mut level = std::mem::replace(&mut self.s.rt.random, crate::jrand::JRandom::new(0));
         let stacks = loot::roll(&Server::loot_table_of(m), &x, &mut self.saved.seqs, &mut level);
         self.s.rt.random = level;

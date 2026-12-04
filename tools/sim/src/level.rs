@@ -90,7 +90,9 @@ pub enum Step { Ran, Ticker(P), Inside(u32),
     /// NaturalSpawner.createState (before the chunk loop) and spawnForChunk of one chunk, for the server (serve/mob/spawn.rs).
     SpawnState, Spawn(i32, i32),
     /// The server's entities of the entity phase: mobs, arrows, primed TNT (serve/mob).
-    Mobs }
+    Mobs,
+    /// ServerChunkCache.tickChunks' custom spawners after the chunk loop (serve/mob/phantom.rs).
+    Custom }
 
 /// ServerLevel.tick up to the scheduled ticks: handlingTick = true, tickTime (gameTime + 1), the block ticks collected.
 pub fn begin(s: &mut Sim) {
@@ -133,7 +135,11 @@ pub fn next(s: &mut Sim) -> Option<Step> {
                     Some((cx, cz, true)) => return Some(Step::Spawn(cx, cz)),
                     Some(_) => return Some(Step::Ran),
                     // then ServerChunkCache.tick's "unload" step: ChunkMap.tick -> PoiManager.tick, before the block events
-                    None => { s.rs.chunks_started = None; crate::poi::tick(s); s.rs.phase = Phase::BlockEvents; }
+                    None => {
+                        if s.rt.spawning && !s.rs.custom_done { s.rs.custom_done = true; return Some(Step::Custom); }
+                        s.rs.custom_done = false;
+                        s.rs.chunks_started = None; crate::poi::tick(s); s.rs.phase = Phase::BlockEvents;
+                    }
                 }
             }
             // ServerLevel.runBlockEvents, still inside handlingTick
