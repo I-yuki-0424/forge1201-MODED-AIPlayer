@@ -217,3 +217,70 @@ fn block_attach_and_detach_frequencies_u14fam() {
     assert_eq!(boss::vibration::Ge::BlockAttach.frequency(), 10);
     assert_eq!(boss::vibration::Ge::BlockDetach.frequency(), 9);
 }
+
+fn click(s: &mut Server, slot: i32, mode: i32) {
+    let (win, st) = s.players[0].open.as_ref().map_or((0, s.players[0].inv_state), |o| (o.id as i32, o.state));
+    q(s, &format!(r#"{{"op":"click","p":"A","win":{},"slot":{},"button":0,"mode":{},"state":{},"changed":[],"carried":null}}"#, win, slot, mode, st));
+}
+fn tamed_horse(s: &mut Server, k: Kind) -> i32 {
+    let id = add(s, k, 1.5, 0.5);
+    let m = s.ents.get_mut(id).unwrap();
+    horse::set_flag(m, horse::TAME, true);
+    id
+}
+/// AbstractHorse.mobInteract: sneaking at a tame horse opens HorseInventoryMenu (ClientboundHorseScreenOpenPacket: columns, entity id);
+/// an untamed one does not. A donkey with a chest shows 2 + 15 slots.
+#[test]
+fn sneak_use_opens_the_horse_menu_u14fam() {
+    let mut s = flat(3);
+    let wild = add(&mut s, Kind::Horse, 1.5, 0.5);
+    s.players[0].sneak = true;
+    interact(&mut s, wild);
+    assert!(s.players[0].open.is_none(), "untamed: no menu");
+    let h = tamed_horse(&mut s, Kind::Donkey);
+    { let m = s.ents.get_mut(h).unwrap(); m.hb.as_mut().unwrap().chest = true; horse::resize_inventory(m); }
+    interact(&mut s, h);
+    let o = s.players[0].open.as_ref().expect("menu");
+    assert!(matches!(o.kind, crate::serve::containers::Kind::Horse { cols: 5, saddle: true, mob: Kind::Donkey }), "{:?}", o.kind);
+    assert_eq!(o.kind.size(), 17);
+    assert_eq!(s.menu_items(0).0.len(), 17 + 36);
+}
+/// HorseInventoryMenu.quickMoveStack: a saddle goes to slot 0 (the horse is saddled), horse armour to the body slot (one item: ArmorSlot,
+/// the armour attribute), other items into the chest slots; with no chest they move between main and hotbar and the click returns EMPTY.
+#[test]
+fn shift_clicks_in_the_horse_menu_u14fam() {
+    let mut s = flat(3);
+    let h = tamed_horse(&mut s, Kind::Horse);
+    s.players[0].inv[36] = Some(Item::new("saddle", 1));
+    s.players[0].inv[37] = Some(Item::new("iron_horse_armor", 1));
+    s.players[0].inv[38] = Some(Item::new("dirt", 5));
+    s.players[0].sneak = true;
+    interact(&mut s, h);
+    // the menu: 0 saddle, 1 body, then main 2..29, hotbar 29..38
+    click(&mut s, 29, crate::serve::containers::QUICK_MOVE);
+    let m = s.ents.get(h).unwrap();
+    assert!(horse::saddled(m));
+    click(&mut s, 30, crate::serve::containers::QUICK_MOVE);
+    let m = s.ents.get(h).unwrap();
+    assert_eq!(m.hb.as_ref().unwrap().body.as_ref().map(|i| i.id.as_str()), Some("iron_horse_armor"));
+    assert_eq!(m.a.armor.value(), 5.0);
+    click(&mut s, 31, crate::serve::containers::QUICK_MOVE);
+    assert!(s.players[0].inv[38].is_none() && s.players[0].inv[9].as_ref().map_or(false, |i| i.id == "dirt" && i.n == 5), "hotbar -> main");
+    // and back out of the horse
+    click(&mut s, 0, crate::serve::containers::QUICK_MOVE);
+    assert!(!horse::saddled(s.ents.get(h).unwrap()));
+}
+/// HorseInventoryMenu.stillValid: closes once the player is out of the entity range + 4, or the horse is gone.
+#[test]
+fn the_horse_menu_closes_out_of_reach_u14fam() {
+    let mut s = flat(3);
+    let h = tamed_horse(&mut s, Kind::Horse);
+    s.players[0].sneak = true;
+    interact(&mut s, h);
+    assert!(s.players[0].open.is_some());
+    s.check_menu(0);
+    assert!(s.players[0].open.is_some());
+    s.ents.get_mut(h).unwrap().pos = [12.5, 64.0, 0.5];
+    s.check_menu(0);
+    assert!(s.players[0].open.is_none());
+}

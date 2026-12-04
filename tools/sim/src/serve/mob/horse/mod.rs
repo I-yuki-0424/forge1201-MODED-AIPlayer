@@ -15,10 +15,10 @@
 //!   SkeletonHorse, ZombieHorse: untamed ones refuse every interaction; the trap's lightning (SkeletonTrapGoal) needs lightning: // UNIT
 //!                   lightning; the trap's 18000-tick timeout is kept.
 //!   llama.rs:       Llama and TraderLlama. camel.rs: Camel and CamelAi.
-//! Leads: mob/leash.rs (unit U14). Not modelled: the HorseInventoryMenu (containers.rs has no menu for an entity's container: // UNIT
-//! containers), the body armour's equipment packet.
+//! Leads: mob/leash.rs, the HorseInventoryMenu: menu.rs (unit U14). Not modelled: the body armour's equipment packet.
 pub mod camel;
 pub mod llama;
+pub mod menu;
 #[cfg(test)]
 mod tests;
 
@@ -110,7 +110,7 @@ pub fn refuse_travel(m: &Mob) -> bool { m.kind == Kind::Camel && camel::refuse_t
 /// The horse armours' armour (AnimalArmorItem with the materials' BODY defence).
 fn horse_armor(id: &str) -> Option<f64> { match id { "leather_horse_armor" => Some(3.0), "iron_horse_armor" => Some(5.0), "golden_horse_armor" => Some(7.0), "diamond_horse_armor" => Some(11.0), _ => None } }
 /// isBodyArmorItem: Horse's equestrian armour, Llama's carpets.
-fn body_item_ok(k: Kind, id: &str) -> bool { match k { Kind::Horse => horse_armor(id).is_some(), Kind::Llama | Kind::TraderLlama => id.ends_with("_carpet") && id != "moss_carpet", _ => false } }
+pub fn body_item_ok(k: Kind, id: &str) -> bool { match k { Kind::Horse => horse_armor(id).is_some(), Kind::Llama | Kind::TraderLlama => id.ends_with("_carpet") && id != "moss_carpet", _ => false } }
 /// AbstractHorse.generateMaxHealth / generateJumpStrength / generateSpeed at their extremes (the float constants as Java keeps them).
 const MIN_HEALTH: f64 = 15.0; const MAX_HEALTH: f64 = 30.0;
 fn min_jump() -> f64 { (0.4f32 as f64) as f32 as f64 } fn max_jump() -> f64 { (0.4f32 as f64 + 0.6) as f32 as f64 }
@@ -528,12 +528,11 @@ impl Server {
         let eid = self.players[pi].eid;
         self.start_riding(eid, m.id, false);
     }
-    /// AbstractHorse.openCustomInventoryScreen: tame and not ridden by another. ServerPlayer.openHorseInventory's HorseInventoryMenu has no
-    /// host in containers.rs yet (// UNIT containers): nothing opens.
+    /// AbstractHorse.openCustomInventoryScreen: tame and not ridden by another -> ServerPlayer.openHorseInventory (mob/horse/menu.rs).
     pub fn horse_open_inventory(&mut self, pi: usize, m: &mut Mob) {
         let eid = self.players[pi].eid;
         let ok = tamed(m) && (self.passengers_of(m.id).is_empty() || self.passengers_of(m.id).contains(&eid));
-        let _ = ok;
+        if ok { self.open_horse_inventory(pi, m); }
     }
     /// AbstractHorse.dropEquipment (the inventory, AbstractChestedHorse's chest), the body item (dropped when killed: chance 2).
     pub fn horse_drop_equipment(&mut self, m: &mut Mob) {
