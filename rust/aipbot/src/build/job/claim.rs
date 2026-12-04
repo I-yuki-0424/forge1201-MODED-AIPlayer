@@ -42,6 +42,21 @@ fn climb_on() -> bool {
     *ON.get_or_init(|| std::env::var("BUILD_CLIMB").map_or(true, |v| v != "0"))
 }
 
+impl BuildJob {
+    /// (TASK-090) A bot's part of a bill: the ready work's items split over the crew (half again over the even part, at least 4 or all
+    /// when fewer). One bot fetching for every ready task emptied the chest of hoppers, observers and repeaters while the rest of the
+    /// crew had ready work and nothing to place (c9L60: 65 ready, 19 doable).
+    fn share(&self, need: Counts) -> Counts {
+        let n = self.bots.len().max(1) as f64;
+        need.into_iter()
+            .map(|(it, c)| {
+                let part = (c / n * 1.5).ceil().max(4.0);
+                (it, c.min(part))
+            })
+            .collect()
+    }
+}
+
 fn cut_space_digit(s: &str) -> String {
     let b = s.as_bytes();
     for i in 0..b.len().saturating_sub(1) {
@@ -626,7 +641,7 @@ impl BuildJob {
                     self.add_needs(&mut need, &t.snap(), skip);
                 }
                 if !need.is_empty() {
-                    return Some(Claim::Need(need));
+                    return Some(Claim::Need(self.share(need)));
                 }
             }
         }
@@ -639,7 +654,7 @@ impl BuildJob {
                 self.add_needs(&mut need, &t.snap(), skip);
             }
             if !need.is_empty() {
-                return Some(Claim::Need(need));
+                return Some(Claim::Need(self.share(need)));
             }
         }
         if doable.is_empty() {
@@ -684,7 +699,7 @@ impl BuildJob {
                 ));
                 return None;
             }
-            return Some(Claim::Need(need));
+            return Some(Claim::Need(self.share(need)));
         }
         let down = self.stage == Stage::Prepare;
         let crowd = |tk: &Task| -> f64 {
@@ -1435,7 +1450,7 @@ impl BuildJob {
                 self.add_needs(&mut need, &t.snap(), skip);
             }
             if !need.is_empty() {
-                return Some(Claim::Need(need));
+                return Some(Claim::Need(self.share(need)));
             }
         }
         if now - self.diag_at > 30000.0 {
