@@ -973,6 +973,8 @@ fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, _np: P) -> u16
     if !s.redstone { return st; }
     match n {
         "redstone_wire" => wire_shape(s, p, st, dir, nst),
+        // NetherPortalBlock.updateShape (serve/portal.rs, unit U16)
+        "nether_portal" => crate::serve::portal::nether_portal_shape(s, p, st, dir, nst),
         "observer" => { if facing(&d, st) == dir && !on(&d, st, "powered") { observer_start(s, p, st); } st }
         "piston_head" => if dir == opp(facing(&d, st)) && !head_survives(s, p, st) { d.air } else { st },
         "redstone_torch" => if dir == DOWN && !sturdy(&d, nst, UP, true) { d.air } else { st },

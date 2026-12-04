@@ -276,3 +276,16 @@ fn u16fam_end_gateway_makes_its_exit() {
     assert_eq!(s.dims.gateways.get(&(END, x)).and_then(|g| g.exit), Some([96, 75, 0]));
     assert_eq!(blk(&s, END, [1280, 75, 0]), "end_stone");
 }
+
+/// NetherPortalBlock.updateShape: breaking a frame block takes the whole portal out; a complete portal stays when a block beside it changes.
+#[test]
+fn u16fam_portal_breaks_with_its_frame() {
+    let mut s = world();
+    cmd(&mut s, "fill 10 64 3 13 68 3 minecraft:obsidian");
+    cmd(&mut s, "fill 11 65 3 12 67 3 minecraft:nether_portal[axis=x]");
+    assert_eq!(portal::portal_shape_at(&s.s, [11, 65, 3], 0), (true, 6, 2, 3));
+    cmd(&mut s, "setblock 11 66 4 minecraft:stone");
+    assert_eq!(s.name_at([11, 66, 3]), "nether_portal");
+    cmd(&mut s, "setblock 13 66 3 minecraft:air");
+    for c in [[11, 65, 3], [12, 67, 3], [11, 67, 3]] { assert_eq!(s.name_at(c), "air", "{:?}", c); }
+}

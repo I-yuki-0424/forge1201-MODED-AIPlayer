@@ -440,3 +440,45 @@ impl Server {
         self.find_tallest_block(p, 16, true)
     }
 }
+
+/// new PortalShape(level, pos, axis) (0 x, 2 z): (isValid, numPortalBlocks, width, height).
+pub fn portal_shape_at(s: &crate::sim::Sim, pos: P, axis: usize) -> (bool, i32, i32, i32) {
+    let name = |c: P| s.name(c[0], c[1], c[2]).to_string();
+    let empty = |c: P| { let n = name(c); matches!(n.as_str(), "air" | "cave_air" | "void_air" | "fire" | "soul_fire" | "nether_portal") };
+    let frame = |c: P| name(c) == "obsidian";
+    // rightDir: WEST for axis x, SOUTH for axis z
+    let r: P = if axis == 0 { [-1, 0, 0] } else { [0, 0, 1] };
+    let at = |b: P, k: i32, up: i32| [b[0] + r[0] * k, b[1] + up, b[2] + r[2] * k];
+    let edge = |b: P, dir: i32| -> i32 {
+        for i in 0..=21 { let c = at(b, dir * i, 0); if !empty(c) { return if frame(c) { i } else { 0 }; } if !frame([c[0], c[1] - 1, c[2]]) { break; } }
+        0
+    };
+    let mut b = pos;
+    let lo = (pos[1] - 21).max(crate::tile::MINY);
+    while b[1] > lo && empty([b[0], b[1] - 1, b[2]]) { b[1] -= 1; }
+    let j = edge(b, -1) - 1;
+    if j < 0 { return (false, 0, 1, 1); }
+    let bl = at(b, -j, 0);
+    let w = edge(bl, 1);
+    let w = if (2..=21).contains(&w) { w } else { 0 };
+    let (mut h, mut n) = (0, 0);
+    if w > 0 {
+        let mut top = 21;
+        'rows: for i in 0..21 {
+            if !frame(at(bl, -1, i)) || !frame(at(bl, w, i)) { top = i; break; }
+            for k in 0..w { let c = at(bl, k, i); if !empty(c) { top = i; break 'rows; } if name(c) == "nether_portal" { n += 1; } }
+        }
+        h = if (3..=21).contains(&top) && (0..w).all(|k| frame(at(bl, k, top))) { top } else { 0 };
+    }
+    ((2..=21).contains(&w) && (3..=21).contains(&h), n, w, h)
+}
+/// NetherPortalBlock.updateShape: a change beside the portal along its axis or above / below it (not a portal block) breaks it unless
+/// the PortalShape of its axis is complete (every cell inside the frame a portal block). `dir`: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
+pub fn nether_portal_shape(s: &crate::sim::Sim, p: P, st: u16, dir: usize, nst: u16) -> u16 {
+    let axis2 = if s.d.prop_any(st, "axis").as_deref() == Some("z") { 2 } else { 0 };
+    let axis = match dir { 0 | 1 => 1, 2 | 3 => 2, _ => 0 };
+    let side = axis2 != axis && axis != 1;
+    if side || s.d.block(nst).name == "nether_portal" { return st; }
+    let (valid, n, w, h) = portal_shape_at(s, p, axis2);
+    if valid && n == w * h { st } else { s.d.air }
+}
