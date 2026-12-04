@@ -82,6 +82,8 @@ pub struct Dims {
     /// The players whose connection tick ran this request in another level (they moved), and the players who won the game (the credits:
     /// ServerPlayer.wonGame) or have seen them (seenCredits).
     pub conn_done: HashSet<i32>, pub won: HashSet<i32>, pub seen_credits: HashSet<i32>,
+    /// The end gateways' block entities by level and cell (portal.rs).
+    pub gateways: HashMap<(u8, [i32; 3]), super::portal::Gateway>,
 }
 
 impl Server {
@@ -184,6 +186,8 @@ impl Server {
     /// MinecraftServer.tickChildren over every level (`tick` when there is more than one): the first runs as the one level always did; each
     /// other gets the time packet with the first level's times, runs at the shared game time and its fixed day time, and does not move the clock.
     pub(super) fn tick_levels(&mut self) {
+        // a player moved by a request before this tick has its connection tick in its new level
+        self.dims.conn_done.clear();
         let order = self.level_dims();
         let first = order[0];
         let mut time = (0i64, 0i64);

@@ -6,7 +6,7 @@
 //!
 //! Players only: mobs and items standing in a portal do not travel. Differences: PortalShape.findCollisionFreePosition (the nearest free
 //! box) is not searched, the exit position is used as computed; the world border is the vanilla default (never reached); the portal
-//! tickets are not modelled; end gateways do not teleport yet.
+//! tickets are not modelled; a gateway's block event (the beam) is not sent, and its exit far out is outside the loaded window.
 use super::dims::{self, PortalKind, END, NETHER, OVERWORLD};
 use super::Server;
 use crate::json::J;
@@ -88,7 +88,7 @@ impl Server {
     pub fn portal_inside(&mut self, pi: usize, c: P, b: [f64; 6]) {
         let (eid, dead) = (self.players[pi].eid, self.players[pi].dead || self.players[pi].hp <= 0.0);
         if dead { return; }
-        let kind = match self.s.name(c[0], c[1], c[2]) { "nether_portal" => PortalKind::Nether, "end_portal" => PortalKind::End, _ => return };
+        let kind = match self.s.name(c[0], c[1], c[2]) { "nether_portal" => PortalKind::Nether, "end_portal" => PortalKind::End, "end_gateway" => return self.gateway_inside(pi, c), _ => return };
         if kind == PortalKind::End {
             let (lo, hi) = (c[1] as f64 + 6.0 / 16.0, c[1] as f64 + 12.0 / 16.0);
             if !(b[1] < hi && b[4] > lo) { return; }
@@ -131,7 +131,10 @@ impl Server {
         match kind {
             PortalKind::Nether => match self.nether_destination(pi, entry) { Some((to, pos, yaw, pitch)) => self.change_dimension(pi, to, pos, yaw, pitch, true), None => false },
             PortalKind::End => self.end_travel(pi),
-            PortalKind::Gateway => false,
+            PortalKind::Gateway => match self.gateway_destination(entry) {
+                Some(v) => { let (yaw, pitch) = (self.players[pi].yaw, self.players[pi].pitch); let d = self.dims.dim; self.change_dimension(pi, d, v, yaw, pitch, false) }
+                None => false,
+            },
         }
     }
 
@@ -320,4 +323,120 @@ fn frame_e(s: &crate::sim::Sim, st: Option<u16>) -> bool { frame(s, st, "east") 
 pub fn portal_frame_pattern() -> super::mob::golem::BlockPattern {
     super::mob::golem::Builder::start().aisle(&["?vvv?", ">???<", ">???<", ">???<", "?^^^?"])
         .where_('?', |_, _| true).where_('^', frame_s).where_('>', frame_w).where_('v', frame_n).where_('<', frame_e).build()
+}
+
+/// TheEndGatewayBlockEntity's state: age, teleportCooldown, exitPortal, exactTeleport (kept per level and cell in `Dims.gateways`).
+#[derive(Clone, Debug, Default)]
+pub struct Gateway { pub age: i64, pub cooldown: i32, pub exit: Option<P>, pub exact: bool }
+
+/// BlockPos.asLong.
+pub fn as_long(p: P) -> i64 { ((p[0] as i64 & 0x3FF_FFFF) << 38) | ((p[2] as i64 & 0x3FF_FFFF) << 12) | (p[1] as i64 & 0xFFF) }
+
+impl Server {
+    fn gateway(&mut self, c: P) -> &mut Gateway { let d = self.dims.dim; self.dims.gateways.entry((d, c)).or_default() }
+    /// TheEndGatewayBlockEntity.portalTick: the age, the cooldown counting down, else every 2400 ticks of age triggerCooldown (40; its
+    /// block event (1, 0) only shows the beam on the clients and is not sent).
+    pub fn gateway_tick(&mut self, c: P) {
+        let g = self.gateway(c);
+        g.age += 1;
+        if g.cooldown > 0 { g.cooldown -= 1; } else if g.age % 2400 == 0 { g.cooldown = 40; }
+    }
+    /// EndGatewayBlock.entityInside: not cooling down, the entity is inside it and the gateway's cooldown starts.
+    fn gateway_inside(&mut self, pi: usize, c: P) {
+        if self.gateway(c).cooldown > 0 { return; }
+        let eid = self.players[pi].eid;
+        let st = self.dims.portal.entry(eid).or_default();
+        if st.cooldown > 0 { st.cooldown = 10; } else if st.kind == Some(PortalKind::Gateway) { st.entry = c; st.inside = true; } else { *st = dims::Portal { kind: Some(PortalKind::Gateway), entry: c, time: 0, inside: true, cooldown: 0 }; }
+        self.gateway(c).cooldown = 40;
+    }
+    /// EndGatewayBlock.getPortalDestination: TheEndGatewayBlockEntity.getPortalPosition (in the End without an exit: findOrCreateValidTeleportPos,
+    /// a new gateway 10 above it leading back, its place the exit), then the exit itself when exact, else findExitPosition (the tallest
+    /// block within 5 of two above the exit, one above it); the bottom centre of that cell, in the same level.
+    pub fn gateway_destination(&mut self, c: P) -> Option<[f64; 3]> {
+        if self.gateway(c).exit.is_none() && self.dims.dim == END {
+            let p = self.find_or_create_valid_teleport_pos(c);
+            let p2 = [p[0], p[1] + 10, p[2]];
+            self.place_end_gateway(p2);
+            self.dims.gateways.insert((END, p2), Gateway { exit: Some(c), exact: false, ..Default::default() });
+            self.gateway(c).exit = Some(p2);
+        }
+        let g = self.gateway(c).clone();
+        let e = g.exit?;
+        let b = if g.exact { e } else { let t = self.find_tallest_block([e[0], e[1] + 2, e[2]], 5, false); [t[0], t[1] + 1, t[2]] };
+        Some([b[0] as f64 + 0.5, b[1] as f64, b[2] as f64 + 0.5])
+    }
+    fn gw_full_block(&self, c: P) -> bool { self.s.blk(c[0], c[1], c[2]).map_or(false, |b| self.d.fact(b).full == 0x3F) }
+    /// TheEndGatewayBlockEntity.findTallestBlock.
+    fn find_tallest_block(&self, p: P, i: i32, all: bool) -> P {
+        let (min, max) = (dims::dim_type(self.dims.dim).min_y, dims::portal_top(self.dims.dim).max(dims::dim_type(self.dims.dim).min_y + dims::dim_type(self.dims.dim).height - 1));
+        let mut best: Option<P> = None;
+        for j in -i..=i { for k in -i..=i {
+            if j == 0 && k == 0 && !all { continue; }
+            let mut l = max;
+            while l > best.map_or(min, |b| b[1]) {
+                let c = [p[0] + j, l, p[2] + k];
+                if self.gw_full_block(c) && (all || self.name_at(c) != "bedrock") { best = Some(c); break; }
+                l -= 1;
+            }
+        } }
+        best.unwrap_or(p)
+    }
+    /// LevelChunk.getHighestFilledSectionIndex == -1 (the blocks set outside the window count).
+    fn chunk_empty(&self, cx: i32, cz: i32) -> bool {
+        let air = self.d.air;
+        let loaded = self.s.tile.get(cx * 16, 0, cz * 16).is_some();
+        if loaded {
+            let (x0, z0) = (cx - self.s.tile.cx0, cz - self.s.tile.cz0);
+            if let Some(Some(ch)) = self.s.tile.chunks.get((z0 * self.s.tile.w + x0) as usize) { if ch.secs.iter().any(|s| !matches!(s, crate::tile::Section::Uniform(b) if *b == air)) { return false; } }
+        }
+        !self.s.edits.iter().any(|(k, b)| k.0 >> 4 == cx && k.2 >> 4 == cz && *b != air)
+    }
+    /// The highest non-air cell of a chunk (getHighestSectionPosition's section), None when empty.
+    fn chunk_top(&self, cx: i32, cz: i32) -> Option<i32> {
+        let (lo, hi) = (crate::tile::MINY, crate::tile::MINY + crate::tile::HEIGHT - 1);
+        (lo..=hi).rev().find(|&y| (0..16).any(|x| (0..16).any(|z| self.s.blk(cx * 16 + x, y, cz * 16 + z).map_or(false, |b| b != self.d.air))))
+    }
+    /// TheEndGatewayBlockEntity.findOrCreateValidTeleportPos: along the gateway's direction from the origin, 1024 out, back past non-empty
+    /// chunks and on past empty ones (16 steps of 16 each at most); end stone with two cells free above nearest the origin in that chunk,
+    /// else an END_ISLAND (EndIslandFeature with RandomSource.create(pos.asLong())) at y 75; the tallest full block within 16 of it.
+    fn find_or_create_valid_teleport_pos(&mut self, c: P) -> P {
+        let (x, z) = (c[0] as f64, c[2] as f64);
+        let d = (x * x + z * z).sqrt();
+        let v = if d < 1.0e-5f32 as f64 { [0.0, 0.0] } else { [x / d, z / d] };
+        let mut w = [v[0] * 1024.0, v[1] * 1024.0];
+        let ch = |w: [f64; 2]| ((w[0] / 16.0).floor() as i32, (w[1] / 16.0).floor() as i32);
+        let mut j = 16;
+        while { let (a, b) = ch(w); !self.chunk_empty(a, b) } && { let t = j; j -= 1; t > 0 } { w = [w[0] + v[0] * -16.0, w[1] + v[1] * -16.0]; }
+        let mut j = 16;
+        while { let (a, b) = ch(w); self.chunk_empty(a, b) } && { let t = j; j -= 1; t > 0 } { w = [w[0] + v[0] * 16.0, w[1] + v[1] * 16.0]; }
+        let (cx, cz) = ch(w);
+        let es = self.d.bid("end_stone");
+        let mut found: Option<(f64, P)> = None;
+        if let Some(top) = self.chunk_top(cx, cz) {
+            let hi = (top >> 4 << 4) + 15;
+            for z in cz * 16..cz * 16 + 16 { for y in 30..=hi { for x in cx * 16..cx * 16 + 16 {
+                if self.s.blk(x, y, z) != Some(es) || self.gw_full_block([x, y + 1, z]) || self.gw_full_block([x, y + 2, z]) { continue; }
+                let e = (x as f64 + 0.5).powi(2) + (y as f64 + 0.5).powi(2) + (z as f64 + 0.5).powi(2);
+                if found.map_or(true, |f| e < f.0) { found = Some((e, [x, y, z])); }
+            } } }
+        }
+        let p = match found {
+            Some((_, p)) => p,
+            None => {
+                let p = [(w[0] + 0.5).floor() as i32, 75, (w[1] + 0.5).floor() as i32];
+                let mut r = crate::jrand::JRandom::new(as_long(p));
+                let mut f = r.next_int_b(3) as f32 + 4.0;
+                let mut i = 0;
+                while f > 0.5 {
+                    for j in (-f).floor() as i32..=f.ceil() as i32 { for k in (-f).floor() as i32..=f.ceil() as i32 {
+                        if ((j * j + k * k) as f32) <= (f + 1.0) * (f + 1.0) { self.s.set(p[0] + j, p[1] + i, p[2] + k, es); }
+                    } }
+                    f -= r.next_int_b(2) as f32 + 0.5;
+                    i -= 1;
+                }
+                p
+            }
+        };
+        self.find_tallest_block(p, 16, true)
+    }
 }

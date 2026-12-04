@@ -251,3 +251,28 @@ fn u16fam_end_portal_platform_and_credits() {
     assert_eq!((r[0].get("dimension").s(), r[0].get("copyMetadata").i()), ("minecraft:overworld", 1));
     assert_eq!(s.players[s.pidx("A").unwrap()].inv[36].as_ref().map(|i| i.n), Some(1));
 }
+
+/// An end gateway without an exit in the End: 1024 out along its direction past the empty chunks an island of end stone, a gateway 10
+/// above its top leading back, and the player on the island; the gateway cools down 40 ticks; EndIslandFeature's draws for the position.
+#[test]
+fn u16fam_end_gateway_makes_its_exit() {
+    let mut s = world();
+    s.dims.center = (0, 0, 1);
+    assert_eq!(portal::as_long([1, 2, 3]), (1i64 << 38) | (3i64 << 12) | 2);
+    assert_eq!(portal::as_long([-1, 0, 0]), 0x3FF_FFFFi64 << 38);
+    cmd(&mut s, "execute in minecraft:the_end run setblock 96 75 0 minecraft:end_gateway");
+    cmd(&mut s, "execute in minecraft:the_end run tp A 96.5 74.5 0.5");
+    confirm(&mut s, "A");
+    mv(&mut s, "A", [96.5, 74.6, 0.5]);
+    assert_eq!(s.dims.gateways.get(&(END, [96, 75, 0])).map(|g| g.cooldown), Some(40));
+    tick(&mut s);
+    let e = s.level(END).unwrap();
+    let p = e.players[0].pos;
+    assert!(p[0] > 1260.0 && p[0] < 1300.0 && p[2].abs() < 20.0 && p[1] > 70.0 && p[1] < 80.0, "{:?}", p);
+    let g = s.dims.gateways.get(&(END, [96, 75, 0])).cloned().unwrap_or_default();
+    let x = g.exit.expect("an exit");
+    // the exit gateway's cells lie outside the loaded window (Level.setBlock refuses them there); the island's are written
+    assert_eq!(x[1], 85, "{:?}", x);
+    assert_eq!(s.dims.gateways.get(&(END, x)).and_then(|g| g.exit), Some([96, 75, 0]));
+    assert_eq!(blk(&s, END, [1280, 75, 0]), "end_stone");
+}
