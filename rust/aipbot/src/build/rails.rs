@@ -499,19 +499,30 @@ pub fn plan(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool) -> Vec<Grou
         let alone = |p: P| {
             free(p)
                 && !others.contains(&p)
-                && touch(p).iter().all(|q| !others.contains(q) || mine.contains(q))
+                && touch(p)
+                    .iter()
+                    .all(|q| !others.contains(q) || mine.contains(q))
         };
         let tg: HashMap<P, (String, String)> = comp.iter().map(|p| (*p, all[p].clone())).collect();
         let (mut placed, mut steps) = (Vec::new(), Vec::new());
         let mut budget = 100_000usize;
-        if search(&HashMap::new(), &tg, &mut placed, &mut steps, &alone, &mut budget) {
+        if search(
+            &HashMap::new(),
+            &tg,
+            &mut placed,
+            &mut steps,
+            &alone,
+            &mut budget,
+        ) {
             // a group that needs no temporary rail is left to the normal order (the click model keeps each rail's own shape)
             if steps.iter().any(|s| !s.temps.is_empty()) {
                 out.push(Group { steps });
             }
             continue;
         }
-        let near = |a: &P, b: &P| (a[0] - b[0]).abs() + (a[2] - b[2]).abs() <= 2 && (a[1] - b[1]).abs() <= 1;
+        let near = |a: &P, b: &P| {
+            (a[0] - b[0]).abs() + (a[2] - b[2]).abs() <= 2 && (a[1] - b[1]).abs() <= 1
+        };
         let (with, rest): (Vec<Vec<P>>, Vec<Vec<P>>) = groups
             .drain(..)
             .partition(|g| g.iter().any(|q| comp.iter().any(|p| near(p, q))));
@@ -617,7 +628,10 @@ mod tests {
             m.retain(|p, _| tg.contains_key(p) && done.contains(p));
         }
         // the rails of no group: in any order (here: sorted), each with the look that gives its own shape
-        let mut rest: Vec<&P> = tg.keys().filter(|p| !g.iter().any(|gr| gr.steps.iter().any(|s| s.c == **p))).collect();
+        let mut rest: Vec<&P> = tg
+            .keys()
+            .filter(|p| !g.iter().any(|gr| gr.steps.iter().any(|s| s.c == **p)))
+            .collect();
         rest.sort();
         for p in rest {
             let (n, sh) = &tg[p];
