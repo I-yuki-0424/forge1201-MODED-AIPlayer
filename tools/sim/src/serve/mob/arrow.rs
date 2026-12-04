@@ -128,6 +128,8 @@ impl Server {
                 if hit.as_ref().map_or(true, |h| e < h.0) { hit = Some((e, l)); }
             }
         }
+        // an end crystal nearer than the entity (mob/boss/crystal.rs)
+        if self.crystal_arrow_hit(&mut a, from, to, sweep, hit.as_ref().map(|h| h.0)) { self.ents.arrows[i] = a; return; }
         if let Some((_, l)) = hit {
             self.arrow_hit_entity(&mut a, &l);
         } else if let Some((hp, c)) = block_hit {
