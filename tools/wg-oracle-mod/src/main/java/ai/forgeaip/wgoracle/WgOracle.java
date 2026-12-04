@@ -32,6 +32,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -99,6 +100,7 @@ public final class WgOracle implements ModInitializer {
         List<int[]> quarts = triples(req, "quarts");
         writeDensity(level, out.resolve("density.json"), samples, quarts);
         LOG.info("density: {} samples, {} quarts", samples.size(), quarts.size());
+        if (req.has("biomeParameters")) writeBiomeParameters(out.resolve("biome_parameters.json"));
 
         List<ChunkPos> chunks = new ArrayList<>();
         if (req.has("chunks")) for (JsonElement e : req.getAsJsonArray("chunks")) {
@@ -168,6 +170,31 @@ public final class WgOracle implements ModInitializer {
 
     private static String biomeName(Holder<Biome> h) {
         return h.unwrapKey().map(k -> k.location().toString()).orElse("?");
+    }
+
+    // biome_parameters.json: every MultiNoiseBiomeSourceParameterList preset (overworld, nether) in list order, each entry
+    // [tmin, tmax, hmin, hmax, cmin, cmax, emin, emax, dmin, dmax, wmin, wmax, offset, "biome"] (quantized longs)
+    private static void writeBiomeParameters(Path file) throws IOException {
+        StringBuilder b = new StringBuilder("{");
+        boolean first = true;
+        for (var e : MultiNoiseBiomeSourceParameterList.knownPresets().entrySet()) {
+            if (!first) b.append(',');
+            first = false;
+            b.append('"').append(e.getKey().id()).append("\":[");
+            boolean f2 = true;
+            for (var pair : e.getValue().values()) {
+                if (!f2) b.append(',');
+                f2 = false;
+                Climate.ParameterPoint p = pair.getFirst();
+                b.append('[');
+                for (Climate.Parameter q : List.of(p.temperature(), p.humidity(), p.continentalness(), p.erosion(), p.depth(), p.weirdness()))
+                    b.append(q.min()).append(',').append(q.max()).append(',');
+                b.append(p.offset()).append(",\"").append(pair.getSecond().location()).append("\"]");
+            }
+            b.append(']');
+        }
+        b.append("}\n");
+        Files.writeString(file, b.toString(), StandardCharsets.UTF_8);
     }
 
     private static void writeDensity(ServerLevel level, Path file, List<int[]> samples, List<int[]> quarts) throws IOException {
