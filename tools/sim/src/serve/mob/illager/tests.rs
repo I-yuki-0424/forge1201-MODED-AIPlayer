@@ -245,3 +245,43 @@ fn a_raider_joins_the_raid_and_its_killer_becomes_a_hero_u4fam() {
     let r = &s.ents.ill.raids[&rid];
     assert!(r.heroes.contains(&eid) && r.alive() == 0);
 }
+/// Raids.load and Raider.readAdditionalSaveData: a saved raid comes back with its state; a saved raider with RaidId rejoins its wave and,
+/// as a patrol leader, leads it again.
+#[test]
+fn saved_raids_and_raiders_load_u4fam() {
+    use crate::nbt::N;
+    let c = |v: Vec<(&str, N)>| N::Comp(v.into_iter().map(|(k, x)| (k.to_string(), x)).collect());
+    let mut s = flat(3);
+    let raid = c(vec![("Id", N::Int(7)), ("Started", N::Byte(1)), ("Active", N::Byte(1)), ("TicksActive", N::Long(900)), ("BadOmenLevel", N::Int(2)), ("GroupsSpawned", N::Int(1)),
+        ("PreRaidTicks", N::Int(300)), ("PostRaidTicks", N::Int(0)), ("TotalHealth", N::Float(96.0)), ("NumGroups", N::Int(5)), ("Status", N::Str("ongoing".into())),
+        ("CX", N::Int(3)), ("CY", N::Int(64)), ("CZ", N::Int(3))]);
+    s.load_raids(&c(vec![("data", c(vec![("NextAvailableID", N::Int(7)), ("Tick", N::Int(1234)), ("Raids", N::List(vec![raid]))]))]));
+    let r = &s.ents.ill.raids[&7];
+    assert_eq!((r.center, r.omen, r.groups_spawned, r.total_health, r.ticks_active, s.ents.ill.next_id), ([3, 64, 3], 2, 1, 96.0, 900, 7));
+    let p = c(vec![("id", N::Str("minecraft:pillager".into())), ("Pos", N::List(vec![N::Double(4.5), N::Double(64.0), N::Double(4.5)])), ("Wave", N::Int(1)), ("CanJoinRaid", N::Byte(1)),
+        ("PatrolLeader", N::Byte(1)), ("Patrolling", N::Byte(0)), ("RaidId", N::Int(7)), ("patrol_target", N::Ints(vec![10, 64, 10]))]);
+    let id = s.load_entity(&p).unwrap();
+    let m = s.ents.get(id).unwrap();
+    let i = m.ill.as_ref().unwrap();
+    assert_eq!((i.raid, i.wave, i.can_join, i.patrol_target), (Some(7), 1, true, Some([10, 64, 10])));
+    assert!(is_captain(m));
+    let r = &s.ents.ill.raids[&7];
+    assert_eq!((r.groups[&1].clone(), r.leaders[&1], r.total_health), (vec![id], id, 96.0));
+    let v = c(vec![("id", N::Str("minecraft:vex".into())), ("Pos", N::List(vec![N::Double(1.5), N::Double(65.0), N::Double(1.5)])), ("LifeTicks", N::Int(55)), ("BoundX", N::Int(1)), ("BoundY", N::Int(65)), ("BoundZ", N::Int(2))]);
+    let vid = s.load_entity(&v).unwrap();
+    let vi = s.ents.get(vid).unwrap().ill.as_ref().unwrap();
+    assert_eq!((vi.life, vi.bound), (Some(55), Some([1, 65, 2])));
+}
+/// OminousBottleItem.finishUsingItem: bad omen for 120000 ticks at the bottle's amplifier, no particles, the bottle used in survival.
+#[test]
+fn an_ominous_bottle_gives_bad_omen_u4fam() {
+    let mut s = flat(3);
+    let mut it = Item::new("ominous_bottle", 1);
+    it.c.extra.push(("ominous_bottle_amplifier".into(), "2".into()));
+    s.players[0].inv[36] = Some(it.clone());
+    assert!(s.use_ominous(0, 36, &it) && s.finish_ominous(0, 36, &it));
+    let b = s.players[0].fx.get(Eff::BadOmen).unwrap();
+    assert_eq!((b.dur, b.amp, b.visible), (120000, 2, false));
+    assert!(s.players[0].inv[36].is_none());
+    assert!(!s.finish_ominous(0, 36, &Item::new("potion", 1)));
+}

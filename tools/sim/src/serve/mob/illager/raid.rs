@@ -427,9 +427,64 @@ impl Server {
     /// OminousBottleItem.finishUsingItem: bad omen for 120000 ticks at the bottle's amplifier (hidden particles), one bottle used.
     pub fn finish_ominous(&mut self, pi: usize, slot: usize, it: &super::Item) -> bool {
         if it.id != "ominous_bottle" { return false; }
+        let eid = self.players[pi].eid;
+        self.send(pi, "entity_status", J::o(vec![("entityId", J::n(eid)), ("entityStatus", J::n(9))]));
         let amp = it.c.extra.iter().find(|e| e.0 == "ominous_bottle_amplifier").and_then(|e| e.1.trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<i32>().ok()).unwrap_or(0);
         self.player_add_effect(pi, Inst::full(Eff::BadOmen, 120000, amp, false, false, true));
         if !self.players[pi].creative() { self.players[pi].inv[slot] = if it.n > 1 { Some(it.with(it.n - 1)) } else { None }; }
         true
+    }
+}
+
+impl Server {
+    /// Raids.load (data/raids.dat's `data`): NextAvailableID, Tick and each Raid(level, tag): Id, Started, Active, TicksActive, BadOmenLevel
+    /// (the raid omen level), GroupsSpawned, PreRaidTicks, PostRaidTicks, TotalHealth, NumGroups, Status, the centre CX / CY / CZ. The heroes
+    /// (player UUIDs) are left out: the server's players have no saved UUIDs.
+    pub fn load_raids(&mut self, root: &crate::nbt::N) {
+        let t = root.get("data").unwrap_or(root);
+        let i = |t: &crate::nbt::N, k: &str| t.get(k).map_or(0, |v| v.int());
+        self.ents.ill.next_id = i(t, "NextAvailableID") as i32;
+        self.ents.ill.tick = i(t, "Tick");
+        for c in t.get("Raids").map_or(&[][..], |l| l.list()) {
+            let id = i(c, "Id") as i32;
+            let mut r = Raid::new(id, [i(c, "CX") as i32, i(c, "CY") as i32, i(c, "CZ") as i32], self.difficulty, self.ents.rng());
+            r.started = i(c, "Started") != 0; r.active = i(c, "Active") != 0; r.ticks_active = i(c, "TicksActive");
+            r.omen = i(c, "BadOmenLevel") as i32; r.groups_spawned = i(c, "GroupsSpawned") as i32; r.cooldown = i(c, "PreRaidTicks") as i32;
+            r.post = i(c, "PostRaidTicks") as i32; r.num_groups = i(c, "NumGroups") as i32;
+            r.total_health = match c.get("TotalHealth") { Some(crate::nbt::N::Float(f)) => *f, Some(crate::nbt::N::Double(f)) => *f as f32, _ => 0.0 };
+            r.status = match c.get("Status").map_or("", |s| s.str()) { "victory" => St::Victory, "loss" => St::Loss, "stopped" => St::Stopped, _ => St::Ongoing };
+            self.ents.ill.raids.insert(id, r);
+        }
+    }
+    /// The family's readAdditionalSaveData: PatrollingMonster (patrol_target, PatrolLeader, Patrolling), Raider (Wave, CanJoinRaid, RaidId:
+    /// back into its raid's wave, the leader again), Vindicator (Johnny), Vex (BoundX / Y / Z, LifeTicks), Ravager (AttackTick, StunTick,
+    /// RoarTick).
+    pub fn read_illager(&mut self, m: &mut Mob, t: &crate::nbt::N) {
+        let i = |k: &str| t.get(k).map(|v| v.int());
+        let b = |k: &str| i(k).map_or(false, |v| v != 0);
+        let kind = m.kind;
+        let Some(x) = m.ill.as_mut() else { return };
+        if super::raider(kind) {
+            if let Some(crate::nbt::N::Ints(v)) = t.get("patrol_target") { if v.len() == 3 { x.patrol_target = Some([v[0], v[1], v[2]]); } }
+            x.patrol_leader = b("PatrolLeader"); x.patrolling = b("Patrolling");
+            x.wave = i("Wave").unwrap_or(0) as i32; x.can_join = b("CanJoinRaid");
+        }
+        match kind {
+            Kind::Vindicator => if let Some(v) = i("Johnny") { x.johnny = v != 0; },
+            Kind::Vex => {
+                if let (Some(a), Some(c), Some(d)) = (i("BoundX"), i("BoundY"), i("BoundZ")) { x.bound = Some([a as i32, c as i32, d as i32]); }
+                if let Some(l) = i("LifeTicks") { x.life = Some(l as i32); }
+            }
+            Kind::Ravager => { x.attack_tick = i("AttackTick").unwrap_or(0) as i32; x.stun = i("StunTick").unwrap_or(0) as i32; x.roar = i("RoarTick").unwrap_or(0) as i32; }
+            _ => {}
+        }
+        let (wave, leader) = (x.wave, x.patrol_leader);
+        if !super::raider(kind) { return; }
+        let Some(rid) = i("RaidId").map(|v| v as i32) else { return };
+        let Some(r) = self.ents.ill.raids.get_mut(&rid) else { return };
+        // Raid.addWaveMob(wave, raider, false): no health added
+        let v = r.groups.entry(wave).or_default(); if !v.contains(&m.id) { v.push(m.id); }
+        if leader { r.leaders.insert(wave, m.id); m.equip[5] = Some(super::ominous_banner()); m.drop_chance[5] = 2.0; }
+        if let Some(x) = m.ill.as_mut() { x.raid = Some(rid); }
     }
 }

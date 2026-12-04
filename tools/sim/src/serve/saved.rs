@@ -56,6 +56,8 @@ impl Server {
             if let Some(s) = l.get("Data").and_then(|d| d.get("WorldGenSettings")).and_then(|w| w.get("seed")) { self.set_world_seed(s.int()); }
         }
         if let Some(t) = crate::rsupport::read_gz_nbt(&format!("{}/data/random_sequences.dat", dir)) { self.saved.seqs = Seqs::load(self.saved.seqs.world_seed, &t); }
+        // Raids (data/raids.dat) before the raiders that name them (mob/illager/raid.rs)
+        if let Some(t) = crate::rsupport::read_gz_nbt(&format!("{}/data/raids.dat", dir)) { self.load_raids(&t); }
         self.load_entities(&format!("{}/entities", dir), cx, cz, r);
     }
     /// EntityStorage.loadEntities of every chunk within `r` of (cx, cz), in chunk order, each chunk's list in order.
@@ -129,6 +131,8 @@ impl Server {
         }
         // Animal's InLove, AgeableMob's ForcedAge, Pig's Saddle, AbstractHorse and its kinds (mob/breed.rs, mob/horse/)
         if m.kind.animal() { self.read_family(m, t); }
+        // the raiders and the vex (mob/illager/raid.rs)
+        if m.ill.is_some() { self.read_illager(m, t); }
         // CustomName: the mobs keep no name here (UNIT names): name_text reads it for when they do
         let _ = t.get("CustomName").map(|n| name_text(n.str()));
     }
