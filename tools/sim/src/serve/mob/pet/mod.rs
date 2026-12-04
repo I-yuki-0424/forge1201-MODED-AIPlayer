@@ -10,8 +10,8 @@
 //!     block below in the type's tag and isBrightEnoughToSpawn) and their SpawnGroupData.
 //!   PolarBear and MushroomCow (bear.rs).
 //! Unit U10 adds Bee and its hives (bee.rs), FlyingPathNavigation for the flying kinds (fly.rs), Goat and GoatAi (goat.rs).
-//! Armadillo with ArmadilloAi (armadillo.rs) and Panda (panda.rs).
-//! Not here (unit U10, open): Sniffer, Allay (declared, not implemented).
+//! Armadillo with ArmadilloAi (armadillo.rs), Panda (panda.rs), Sniffer with SnifferAi (sniffer.rs).
+//! Not here (unit U10, open): Allay (declared, not implemented).
 pub mod armadillo;
 pub mod bear;
 pub mod bee;
@@ -20,6 +20,7 @@ pub mod cat;
 pub mod fox;
 pub mod goat;
 pub mod panda;
+pub mod sniffer;
 pub mod parrot;
 pub mod rabbit;
 pub mod wolf;
@@ -33,6 +34,8 @@ mod goat_tests;
 mod armadillo_tests;
 #[cfg(test)]
 mod panda_tests;
+#[cfg(test)]
+mod sniffer_tests;
 
 use super::super::items::Slot;
 use super::blocks::Pt;
@@ -67,6 +70,8 @@ pub struct Pet {
     pub arm: armadillo::ArmSt,
     /// Panda's own state (panda.rs, unit U10).
     pub panda: panda::PandaSt,
+    /// Sniffer's own state (sniffer.rs, unit U10).
+    pub snif: sniffer::SnifSt,
 }
 
 /// The players' combat memory the owner goals read (LivingEntity.lastHurtByMob, lastHurtByMobTimestamp, lastHurtMob, lastHurtMobTimestamp).
@@ -143,7 +148,7 @@ impl GP {
 }
 
 /// The kinds this unit runs.
-pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom | Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda) }
+pub fn mine(k: Kind) -> bool { matches!(k, Kind::Wolf | Kind::Cat | Kind::Ocelot | Kind::Parrot | Kind::Rabbit | Kind::Fox | Kind::PolarBear | Kind::Mooshroom | Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda | Kind::Sniffer) }
 /// The type's class extends TamableAnimal.
 pub fn tamable(k: Kind) -> bool { matches!(k, Kind::Wolf | Kind::Cat | Kind::Parrot) }
 /// ItemTags.*_FOOD of the family (Animal.isFood); Parrot's isFood is false.
@@ -158,6 +163,7 @@ pub fn is_food(k: Kind, id: &str) -> bool {
         Kind::Goat => id == "wheat",
         Kind::Armadillo => id == "spider_eye",
         Kind::Panda => id == "bamboo",
+        Kind::Sniffer => id == "torchflower_seeds",
         _ => false,
     }
 }
@@ -293,7 +299,7 @@ impl Server {
     pub fn pet_finalize_post(&mut self, m: &mut Mob) { if m.kind == Kind::Cat { self.cat_finalize_post(m); } }
     /// Mob.tick's end for the family (Wolf.tick's wetness and shake, Cat.tick, Fox.tick).
     pub fn pet_tick_post(&mut self, m: &mut Mob) {
-        match m.kind { Kind::Wolf => self.wolf_tick(m), Kind::Fox => self.fox_tick(m), Kind::PolarBear => self.bear_tick(m), Kind::Bee => self.bee_tick(m), Kind::Armadillo => self.armadillo_tick(m), Kind::Panda => self.panda_tick(m), _ => {} }
+        match m.kind { Kind::Wolf => self.wolf_tick(m), Kind::Fox => self.fox_tick(m), Kind::PolarBear => self.bear_tick(m), Kind::Bee => self.bee_tick(m), Kind::Armadillo => self.armadillo_tick(m), Kind::Panda => self.panda_tick(m), Kind::Sniffer => self.sniffer_tick(m), _ => {} }
     }
     /// The family's aiStep before LivingEntity.aiStep (Parrot: the jukebox and the imitation draw).
     pub fn pet_ai_step_pre(&mut self, m: &mut Mob) { if m.kind == Kind::Parrot { self.parrot_ai_step_pre(m); } if m.kind == Kind::Fox { self.fox_ai_step_pre(m); } if m.kind == Kind::Goat { self.goat_ai_step_pre(m); } }
@@ -330,6 +336,7 @@ impl Server {
         // Mob.dropCustomDeathLoot: the body armour (drop chance 2: always) with the loot rule, not for a baby
         if m.kind == Kind::Wolf && self.rule("doMobLoot") && !m.baby { if let Some(a) = st(m).armor.take() { self.spawn_at_item(m, a, 0.0); } }
         if m.kind == Kind::Fox { self.fox_drop_held(m); }
+        if m.kind == Kind::Sniffer { sniffer::die(m); }
     }
     /// The kinds' mobInteract before Animal's (true: the action was consumed).
     pub fn pet_interact(&mut self, pi: usize, target: i32, slot: usize) -> bool {
@@ -363,6 +370,7 @@ impl Server {
             Kind::Wolf => is_tame(m) && is_tame(o) && !sitting_pose(o) && love,
             Kind::Cat => is_tame(m) && is_tame(o) && love,
             Kind::Parrot => false,
+            Kind::Sniffer => sniffer::mate_state_ok(m) && sniffer::mate_state_ok(o) && love,
             _ => love,
         }
     }
@@ -422,6 +430,7 @@ impl Server {
             Kind::Goat => goat::meta(m, all, &mut out),
             Kind::Armadillo => armadillo::meta(m, all, &mut out),
             Kind::Panda => panda::meta(m, all, &mut out),
+            Kind::Sniffer => sniffer::meta(m, all, &mut out),
             Kind::Fox => {
                 if p.variant != 0 || !all { out.push(e(17, "int", J::n(p.variant as f64))); }
                 if p.fox_flags != 0 || !all { out.push(e(18, "byte", J::n(p.fox_flags as f64))); }
@@ -478,7 +487,7 @@ pub fn walk_target(srv: &Server, m: &Mob, p: [i32; 3]) -> Option<f32> { if m.kin
 /// Mob.removeWhenFarAway of the kinds that override it (Cat, Ocelot).
 pub fn remove_when_far(m: &Mob) -> Option<bool> { if matches!(m.kind, Kind::Cat | Kind::Ocelot) { Some(cat::remove_when_far(m)) } else { None } }
 /// Mob.getMaxHeadYRot of the kinds that override it (Goat 15; LookControl.clampHeadRotationToBody, BodyRotationControl).
-pub fn max_head_y_rot(m: &Mob) -> f32 { match m.kind { Kind::Goat => 15.0, Kind::Armadillo => armadillo::max_head_y_rot(m), _ => 75.0 } }
+pub fn max_head_y_rot(m: &Mob) -> f32 { match m.kind { Kind::Goat => 15.0, Kind::Sniffer => 50.0, Kind::Armadillo => armadillo::max_head_y_rot(m), _ => 75.0 } }
 /// The type's hurt amount before LivingEntity.hurt (Armadillo: (f - 1) / 2 while scared).
 pub fn hurt_amount(m: &Mob, f: f32) -> f32 { if m.kind == Kind::Armadillo { armadillo::hurt_amount(m, f) } else { f } }
 /// Animal.canFallInLove's family part (Armadillo: not while scared).
@@ -550,6 +559,7 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         Kind::Goat => goat::init(srv, m),
         Kind::Armadillo => armadillo::init(srv, m),
         Kind::Panda => panda::register(srv, m),
+        Kind::Sniffer => sniffer::init(srv, m),
         _ => {}
     }
 }

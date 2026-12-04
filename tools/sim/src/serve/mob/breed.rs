@@ -293,6 +293,8 @@ impl Server {
         let Some(mut o) = self.ents.mobs[pi].take() else { return };
         // TurtleBreedGoal.breed, Frog.spawnChildFromBreeding (mob/amphib/)
         if self.amph_breed(m, &mut o) { self.ents.mobs[pi] = Some(o); return; }
+        // Sniffer.spawnChildFromBreeding: an egg item (mob/pet/sniffer.rs)
+        if m.kind == Kind::Sniffer { self.sniffer_breed(m, &mut o); self.ents.mobs[pi] = Some(o); return; }
         let child = self.breed_offspring(m, &mut o);
         if let Some(mut c) = child {
             self.set_age(&mut c, -24000);

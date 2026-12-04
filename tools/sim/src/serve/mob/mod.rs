@@ -302,7 +302,7 @@ impl Kind {
             // unit U8 (mob/amphib/, mob/shulker.rs)
             Kind::Axolotl | Kind::Turtle | Kind::Frog | Kind::Tadpole | Kind::Shulker => true,
             // unit U10 (mob/pet/: bee.rs, fly.rs)
-            Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda => true,
+            Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda | Kind::Sniffer => true,
             _ => false,
         }
     }
