@@ -415,16 +415,27 @@ fn search(
                 let Some(m) = try_step(w, tg, placed, &temps, c, h) else {
                     continue;
                 };
+                let (np, ns) = (placed.len(), steps.len());
                 placed.push(c);
                 steps.push(Step {
                     c,
                     temps: temps.clone(),
                 });
+                // a temporary rail on a target cell that came out with the target's shape stays: that rail is done
+                for p in &temps {
+                    if tg.get(p).is_some_and(|t| m.get(p) == Some(t)) {
+                        placed.push(*p);
+                        steps.push(Step {
+                            c: *p,
+                            temps: Vec::new(),
+                        });
+                    }
+                }
                 if search(&m, tg, placed, steps, free, budget) {
                     return true;
                 }
-                placed.pop();
-                steps.pop();
+                placed.truncate(np);
+                steps.truncate(ns);
             }
         }
     }
@@ -542,6 +553,77 @@ mod tests {
         );
     }
 
+    /// Plays a plan as the survey does (the first rail not right is the step; only the done rails and the step's temporary rails stand;
+    /// temporary rails go in in the given order), then removes every temporary rail; every target must be right.
+    fn replay(rails: &[(P, String, String)], g: &[Group], rev: bool) {
+        let tg: HashMap<P, (String, String)> = rails
+            .iter()
+            .map(|(p, n, s)| (*p, (n.clone(), s.clone())))
+            .collect();
+        let mut m = w();
+        for gr in g {
+            let mut done: Vec<P> = Vec::new();
+            for s in &gr.steps {
+                if m.get(&s.c) == tg.get(&s.c) {
+                    done.push(s.c);
+                    continue;
+                }
+                m.retain(|p, _| done.contains(p) || s.temps.contains(p) || !tg.contains_key(p) && !gr.steps.iter().any(|q| q.temps.contains(p)));
+                let mut ts = s.temps.clone();
+                if rev {
+                    ts.reverse();
+                }
+                for t in &ts {
+                    if !m.contains_key(t) {
+                        place(&mut m, *t, TEMP, if rev { "east" } else { "north" }, false);
+                    }
+                }
+                place(&mut m, s.c, &tg[&s.c].0, "north", false);
+                done.push(s.c);
+            }
+            m.retain(|p, _| tg.contains_key(p) && done.contains(p));
+        }
+        for (p, v) in &tg {
+            assert_eq!(m.get(p), Some(v), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn the_ci_build_ground_rails_get_a_plan() {
+        let rails: Vec<(P, String, String)> = [
+            ([3, 1, 4], "rail", "south_east"), ([7, 1, 4], "rail", "south_west"), ([3, 1, 5], "rail", "south_east"),
+            ([7, 1, 5], "rail", "south_east"), ([3, 1, 6], "rail", "south_east"), ([7, 1, 6], "rail", "south_west"),
+            ([3, 1, 8], "rail", "north_south"), ([5, 1, 8], "powered_rail", "north_south"), ([7, 1, 8], "rail", "south_east"),
+            ([8, 1, 8], "rail", "south_west"), ([3, 1, 9], "rail", "north_south"), ([5, 1, 9], "powered_rail", "north_south"),
+            ([7, 1, 9], "powered_rail", "north_south"), ([8, 1, 9], "powered_rail", "north_south"), ([3, 1, 10], "rail", "north_south"),
+            ([5, 1, 10], "powered_rail", "north_south"), ([7, 1, 10], "powered_rail", "north_south"), ([8, 1, 10], "powered_rail", "north_south"),
+            ([3, 1, 11], "rail", "north_south"), ([5, 1, 11], "powered_rail", "north_south"), ([7, 1, 11], "powered_rail", "north_south"),
+            ([8, 1, 11], "powered_rail", "north_south"), ([3, 1, 12], "rail", "north_south"), ([5, 1, 12], "powered_rail", "north_south"),
+            ([7, 1, 12], "rail", "north_east"), ([8, 1, 12], "rail", "north_west"),
+        ]
+        .iter()
+        .map(|(p, n, s)| (*p, n.to_string(), s.to_string()))
+        .collect();
+        let used: HashSet<(i32, i32)> = [
+            [1, 0], [2, 0], [4, 0], [6, 0], [10, 0], [1, 1], [2, 1], [14, 1], [1, 2], [5, 2], [10, 2], [1, 3], [7, 3], [14, 3], [3, 4],
+            [5, 4], [7, 4], [10, 4], [1, 5], [3, 5], [5, 5], [7, 5], [14, 5], [3, 6], [5, 6], [7, 6], [8, 6], [10, 6], [1, 7],
+            [8, 7], [9, 7], [10, 7], [14, 7], [1, 8], [3, 8], [5, 8], [7, 8], [8, 8], [10, 8], [3, 9], [5, 9], [7, 9], [8, 9], [10, 9],
+            [11, 9], [12, 9], [13, 9], [14, 9], [1, 10], [3, 10], [5, 10], [7, 10], [8, 10], [10, 10], [14, 10], [1, 11], [3, 11],
+            [5, 11], [7, 11], [8, 11], [10, 11], [14, 11], [3, 12], [5, 12], [7, 12], [8, 12], [10, 12], [14, 12], [10, 13], [14, 13],
+            [1, 14], [5, 14], [7, 14], [9, 14], [10, 14], [11, 14], [12, 14], [13, 14], [14, 14],
+        ]
+        .iter()
+        .map(|a| (a[0], a[1]))
+        .collect();
+        // the sign at 8,1,5 may make way for a temporary rail
+        let free = |p: P| p[1] == 1 && (0..16).contains(&p[0]) && (0..16).contains(&p[2]) && (!used.contains(&(p[0], p[2])) || (p[0], p[2]) == (8, 5));
+        let g = plan(&rails, &free);
+        let n: usize = g.iter().map(|g| g.steps.len()).sum();
+        assert!(n >= 24, "{g:?}");
+        replay(&rails, &g, false);
+        replay(&rails, &g, true);
+    }
+
     #[test]
     fn three_south_east_rails_in_a_column_get_a_plan() {
         let rails: Vec<(P, String, String)> = (4..=6)
@@ -550,28 +632,12 @@ mod tests {
         let free = |p: P| p[1] == 1 && (0..16).contains(&p[0]) && (0..16).contains(&p[2]);
         let g = plan(&rails, &free);
         assert_eq!(g.len(), 1);
-        // replay: temporary rails as the steps say, then all removed
-        let mut m = w();
-        let tg: HashMap<P, String> = rails.iter().map(|(p, _, s)| (*p, s.clone())).collect();
-        let mut done: Vec<P> = Vec::new();
-        for s in &g[0].steps {
-            m.retain(|p, _| done.contains(p) || s.temps.contains(p));
-            for t in &s.temps {
-                if !m.contains_key(t) {
-                    place(&mut m, *t, TEMP, "north", false);
-                }
-            }
-            place(&mut m, s.c, "rail", "north", false);
-            done.push(s.c);
-        }
-        m.retain(|p, _| done.contains(p));
-        for (p, s) in &tg {
-            assert_eq!(&m[p].1, s, "{p:?}");
-        }
+        replay(&rails, &g, false);
+        replay(&rails, &g, true);
     }
 
     #[test]
-    fn a_loop_of_two_columns_needs_no_temporary_rails() {
+    fn a_loop_of_two_columns_gets_a_plan_without_free_cells() {
         let mut rails: Vec<(P, String, String)> = Vec::new();
         rails.push(([7, 1, 8], "rail".into(), "south_east".into()));
         rails.push(([8, 1, 8], "rail".into(), "south_west".into()));
@@ -583,6 +649,7 @@ mod tests {
         rails.push(([8, 1, 12], "rail".into(), "north_west".into()));
         let g = plan(&rails, &|_| false);
         assert_eq!(g.len(), 1);
-        assert!(g[0].steps.iter().all(|s| s.temps.is_empty()));
+        assert_eq!(g[0].steps.len(), 12);
+        replay(&rails, &g, false);
     }
 }
