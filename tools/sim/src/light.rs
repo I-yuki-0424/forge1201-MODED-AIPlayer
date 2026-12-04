@@ -93,6 +93,8 @@ struct Eng {
 #[derive(Default)]
 pub struct Light {
     pub built: bool,
+    /// The dimension has no sky light (the nether, the end: LevelLightEngine without a sky engine reads 0; unit U16).
+    pub no_sky: bool,
     cx0: i32, cz0: i32, w: i32, h: i32,
     present: Vec<bool>,
     /// LevelChunkSection.nonEmptyBlockCount per (column, section index); during the build also whether a section may hold an emitter
@@ -602,6 +604,7 @@ impl Light {
     pub fn block_value(&self, p: P) -> i32 { self.sec_of(p).and_then(|k| self.block.layers[k].as_ref()).map_or(0, |l| l.get(p)) }
     /// SkyLightSectionStorage.getLightValue(pos, false).
     pub fn sky_value(&self, p: P) -> i32 {
+        if self.no_sky { return 0; }
         let Some(c) = self.col(p[0] >> 4, p[2] >> 4) else { return 15 };
         let e = &self.skyl;
         let mut sy = p[1] >> 4;

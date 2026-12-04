@@ -1,0 +1,323 @@
+//! Portals (unit U16): standing in one (Entity.setAsInsidePortal, PortalProcessor, Entity.handlePortal), the nether portal's destination
+//! (NetherPortalBlock.getPortalDestination / getExitPortal / createDimensionTransition, PortalForcer.findClosestPortalPosition through the
+//! POI manager's nether_portal records and createPortal, BlockUtil.getLargestRectangleAround, PortalShape.getRelativePosition), the end
+//! portal (EndPortalBlock: to the End onto EndPlatformFeature's obsidian platform at (100, 48, 0), from the End the credits once and then
+//! the respawn point), eyes of ender in end portal frames (EnderEyeItem.useOn, EndPortalFrameBlock's portal pattern).
+//!
+//! Players only: mobs and items standing in a portal do not travel. Differences: PortalShape.findCollisionFreePosition (the nearest free
+//! box) is not searched, the exit position is used as computed; the world border is the vanilla default (never reached); the portal
+//! tickets are not modelled; end gateways do not teleport yet.
+use super::dims::{self, PortalKind, END, NETHER, OVERWORLD};
+use super::Server;
+use crate::json::J;
+
+type P = [i32; 3];
+
+/// Direction.Axis of a portal block: 0 x, 2 z.
+fn axis_of(s: &Server, c: P) -> Option<usize> { match s.prop(c, "axis").as_str() { "x" => Some(0), "z" => Some(2), _ => None } }
+fn add(p: P, k: usize, n: i32) -> P { let mut q = p; q[k] += n; q }
+
+/// BlockUtil.getLargestRectangleAround(pos, axis, 21, Y, 21, pred): the min corner and the sizes along the axis and up.
+pub fn largest_rectangle(pos: P, axis: usize, i: i32, j: i32, pred: &dyn Fn(P) -> bool) -> (P, i32, i32) {
+    let limit = |from: P, k: usize, step: i32, max: i32| { let mut n = 0; let mut c = from; while n < max { c = add(c, k, step); if !pred(c) { break; } n += 1; } n };
+    let k = limit(pos, axis, -1, i);
+    let l = limit(pos, axis, 1, i);
+    let m = k;
+    let mut b: Vec<(i32, i32)> = vec![(0, 0); (k + 1 + l) as usize];
+    b[k as usize] = (limit(pos, 1, -1, j), limit(pos, 1, 1, j));
+    let n = b[k as usize].0;
+    for o in 1..=k { let prev = b[(m - (o - 1)) as usize]; let at = add(pos, axis, -o); b[(m - o) as usize] = (limit(at, 1, -1, prev.0), limit(at, 1, 1, prev.1)); }
+    for o in 1..=l { let prev = b[(m + o - 1) as usize]; let at = add(pos, axis, o); b[(m + o) as usize] = (limit(at, 1, -1, prev.0), limit(at, 1, 1, prev.1)); }
+    let (mut o, mut p, mut q, mut r) = (0, 0, 0, 0);
+    let mut is = vec![0i32; b.len()];
+    for s in (0..=n).rev() {
+        for (t, bt) in b.iter().enumerate() { let u = n - bt.0; let v = n + bt.1; is[t] = if s >= u && s <= v { v + 1 - s } else { 0 }; }
+        let ((lo, hi), h) = max_rectangle_location(&is);
+        let u = 1 + hi - lo;
+        if u * h > q * r { o = lo; p = s; q = u; r = h; }
+    }
+    (add(add(pos, axis, o - m), 1, p - n), q, r)
+}
+/// BlockUtil.getMaxRectangleLocation: the largest rectangle under a histogram ((first, last), height).
+pub fn max_rectangle_location(is: &[i32]) -> ((i32, i32), i32) {
+    let (mut i, mut j, mut k) = (0i32, 0i32, 0i32);
+    let mut st: Vec<i32> = vec![0];
+    for l in 1..=is.len() as i32 {
+        let m = if l == is.len() as i32 { 0 } else { is[l as usize] };
+        while let Some(&top) = st.last() {
+            let n = is[top as usize];
+            if m >= n { st.push(l); break; }
+            st.pop();
+            let o = st.last().map_or(0, |t| t + 1);
+            if n * (l - o) > k * (j - i) { j = l; i = o; k = n; }
+        }
+        if st.is_empty() { st.push(l); }
+    }
+    ((i, j - 1), k)
+}
+/// BlockPos.spiralAround(pos, r, first, second): the (x, z) of the spiral from the centre.
+pub fn spiral_around(c: P, r: i32, d1: P, d2: P) -> Vec<(i32, i32)> {
+    let dirs = [d1, d2, [-d1[0], -d1[1], -d1[2]], [-d2[0], -d2[1], -d2[2]]];
+    let (mut last, legs) = ([c[0] + d2[0], c[1], c[2] + d2[2]], 4 * r);
+    let (mut leg, mut size, mut idx) = (-1i32, 0i32, 0i32);
+    let mut out = vec![];
+    loop {
+        let d = dirs[((leg + 4) % 4) as usize];
+        last = [last[0] + d[0], last[1], last[2] + d[2]];
+        if idx >= size { if leg >= legs { break; } leg += 1; idx = 0; size = leg / 2 + 1; }
+        idx += 1;
+        out.push((last[0], last[2]));
+    }
+    out
+}
+/// PortalShape.getRelativePosition(rect, axis, pos, width, height).
+pub fn relative_position(rect: (P, i32, i32), axis: usize, pos: [f64; 3], w: f64, h: f64) -> [f64; 3] {
+    let (bp, a1, a2) = rect;
+    let d = a1 as f64 - w;
+    let e = a2 as f64 - h;
+    let g = if d > 0.0 { let f = bp[axis] as f64 + w / 2.0; ((pos[axis] - f) / d).clamp(0.0, 1.0) } else { 0.5 };
+    let f = if e > 0.0 { ((pos[1] - bp[1] as f64) / e).clamp(0.0, 1.0) } else { 0.0 };
+    let a2x = if axis == 0 { 2 } else { 0 };
+    [g, f, pos[a2x] - (bp[a2x] as f64 + 0.5)]
+}
+
+impl Server {
+    // ---- standing in a portal ----
+    /// entityInside of a portal block for the player at `pi` whose box is `b`: Entity.setAsInsidePortal (alive, not riding; the end portal
+    /// only when the box meets its shape y 6/16..12/16; in the End the end portal shows the credits to a player who has not seen them).
+    pub fn portal_inside(&mut self, pi: usize, c: P, b: [f64; 6]) {
+        let (eid, dead) = (self.players[pi].eid, self.players[pi].dead || self.players[pi].hp <= 0.0);
+        if dead { return; }
+        let kind = match self.s.name(c[0], c[1], c[2]) { "nether_portal" => PortalKind::Nether, "end_portal" => PortalKind::End, _ => return };
+        if kind == PortalKind::End {
+            let (lo, hi) = (c[1] as f64 + 6.0 / 16.0, c[1] as f64 + 12.0 / 16.0);
+            if !(b[1] < hi && b[4] > lo) { return; }
+            if self.dims.dim == END && !self.dims.seen_credits.contains(&eid) { self.show_end_credits(pi); return; }
+        }
+        let st = self.dims.portal.entry(eid).or_default();
+        // Player.getDimensionChangingDelay: 10
+        if st.cooldown > 0 { st.cooldown = 10; return; }
+        if st.kind == Some(kind) { st.entry = c; st.inside = true; } else { *st = dims::Portal { kind: Some(kind), entry: c, time: 0, inside: true, cooldown: st.cooldown }; }
+    }
+    /// Entity.handlePortal: the cooldown counts down; the processor (PortalProcessor.processPortalTeleportation) counts the ticks inside
+    /// (decaying by 4 a tick outside) and, past the portal's transition time, sets the cooldown and travels; an expired one is dropped.
+    /// True when the player went to another level.
+    pub fn portal_tick(&mut self, pi: usize) -> bool {
+        let Some(p) = self.players.get(pi) else { return false };
+        let (eid, alive, gm) = (p.eid, !p.dead && p.hp > 0.0, p.gm);
+        let Some(st) = self.dims.portal.get_mut(&eid) else { return false };
+        if st.cooldown > 0 { st.cooldown -= 1; }
+        let Some(kind) = st.kind else { if st.cooldown == 0 { self.dims.portal.remove(&eid); } return false };
+        let delay = match kind {
+            // NetherPortalBlock.getPortalTransitionTime: a player waits playersNetherPortalDefaultDelay (80), with invulnerable abilities
+            // playersNetherPortalCreativeDelay (1)
+            PortalKind::Nether => {
+                let (k, d) = if gm == 1 || gm == 3 { ("playersNetherPortalCreativeDelay", 1) } else { ("playersNetherPortalDefaultDelay", 80) };
+                self.rules.get(k).and_then(|v| v.parse::<i32>().ok()).unwrap_or(d).max(1)
+            }
+            _ => 0,
+        };
+        let Some(st) = self.dims.portal.get_mut(&eid) else { return false };
+        let fire = if !st.inside { st.time = (st.time - 4).max(0); false } else { st.inside = false; alive && { let t = st.time; st.time += 1; t >= delay } };
+        if fire {
+            st.cooldown = 10;
+            let entry = st.entry;
+            return self.portal_travel(pi, kind, entry);
+        }
+        if st.time <= 0 { st.kind = None; }
+        false
+    }
+    fn portal_travel(&mut self, pi: usize, kind: PortalKind, entry: P) -> bool {
+        match kind {
+            PortalKind::Nether => match self.nether_destination(pi, entry) { Some((to, pos, yaw, pitch)) => self.change_dimension(pi, to, pos, yaw, pitch, true), None => false },
+            PortalKind::End => self.end_travel(pi),
+            PortalKind::Gateway => false,
+        }
+    }
+
+    // ---- the nether portal ----
+    /// NetherPortalBlock.getPortalDestination for the player: the other level of the pair, the position scaled (8 or 1/8), the closest
+    /// portal there or a new one, and the place in it matching the place in the portal left.
+    pub fn nether_destination(&mut self, pi: usize, entry: P) -> Option<(u8, [f64; 3], f64, f64)> {
+        let from = self.dims.dim;
+        let to = if from == NETHER { OVERWORLD } else { NETHER };
+        if !self.ensure_level(to) { return None; }
+        let p = &self.players[pi];
+        let (pos, yaw, pitch, h) = (p.pos, p.yaw, p.pitch, p.height());
+        let k = dims::teleportation_scale(from, to);
+        let target = [(pos[0] * k).floor() as i32, pos[1].floor() as i32, (pos[2] * k).floor() as i32];
+        // getDimensionTransitionFromExit's half in the level left: the rectangle of the portal and the place in it
+        let st = self.s.blk(entry[0], entry[1], entry[2]);
+        let (axis, rel) = match axis_of(self, entry) {
+            Some(a) => { let rect = largest_rectangle(entry, a, 21, 21, &|c| self.s.blk(c[0], c[1], c[2]) == st); (a, relative_position(rect, a, pos, 0.6f32 as f64, h as f32 as f64)) }
+            None => (0, [0.5, 0.0, 0.0]),
+        };
+        let to_nether = to == NETHER;
+        self.with_level(to, |s| {
+            let rect = match s.find_closest_portal(target, to_nether) {
+                Some(f) => { let fs = s.s.blk(f[0], f[1], f[2]); let a = axis_of(s, f).unwrap_or(0); largest_rectangle(f, a, 21, 21, &|c| s.s.blk(c[0], c[1], c[2]) == fs) }
+                None => s.create_portal(target, axis)?,
+            };
+            // createDimensionTransition
+            let (bp, d, e) = rect;
+            let axis2 = axis_of(s, bp).unwrap_or(0);
+            let turn = if axis == axis2 { 0.0 } else { 90.0 };
+            let w = 0.6f32 as f64;
+            let hh = w / 2.0 + (d as f64 - w) * rel[0];
+            let j = (e as f64 - h as f32 as f64) * rel[1];
+            let kk = 0.5 + rel[2];
+            let x = axis2 == 0;
+            let v = [bp[0] as f64 + if x { hh } else { kk }, bp[1] as f64 + j, bp[2] as f64 + if x { kk } else { hh }];
+            Some((to, v, (yaw as f32 + turn as f32) as f64, pitch))
+        })?
+    }
+    /// PortalForcer.findClosestPortalPosition: the nether_portal POI records within 16 (to the nether) or 128 (to the overworld) on x and z
+    /// that are still portal blocks, the nearest (distSqr, then the lowest y; the first found on a tie).
+    pub fn find_closest_portal(&mut self, at: P, to_nether: bool) -> Option<P> {
+        let r = if to_nether { 16 } else { 128 };
+        let pred = |t: crate::poi::PoiType| t == crate::poi::PoiType::NetherPortal;
+        let all: Vec<P> = self.s.rt.poi.get_in_square(&pred, at, r, crate::poi::Occupancy::Any).map(|rec| rec.pos()).collect();
+        let mut best: Option<(f64, i32, P)> = None;
+        for p in all {
+            if axis_of(self, p).is_none() { continue; }
+            let d = crate::poi::dist_sqr(p, at);
+            if best.map_or(true, |b| d < b.0 || (d == b.0 && p[1] < b.1)) { best = Some((d, p[1], p)); }
+        }
+        best.map(|b| b.2)
+    }
+    fn replaceable(&self, c: P) -> bool {
+        let Some(b) = self.s.blk(c[0], c[1], c[2]) else { return false };
+        let n = self.d.block(b).name.as_str();
+        let fluid = matches!(n, "water" | "lava" | "bubble_column" | "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass") || self.d.prop_any(b, "waterlogged").as_deref() == Some("true");
+        self.d.fact(b).replaceable && !fluid
+    }
+    fn solid_at(&self, c: P) -> bool { self.s.blk(c[0], c[1], c[2]).map_or(false, |b| self.d.fact(b).motion) }
+    /// PortalForcer.canHostFrame.
+    fn can_host_frame(&self, p: P, dir: P, i: i32) -> bool {
+        let d2 = [-dir[2], 0, dir[0]];
+        for j in -1..3 { for k in -1..4 {
+            let c = [p[0] + dir[0] * j + d2[0] * i, p[1] + k, p[2] + dir[2] * j + d2[2] * i];
+            if k < 0 && !self.solid_at(c) { return false; }
+            if k >= 0 && !self.replaceable(c) { return false; }
+        } }
+        true
+    }
+    /// PortalForcer.createPortal(pos, axis): the best place in a spiral of 16 around (a frame on solid ground with room on both sides, else
+    /// on one side), else a platform of obsidian at y clamped to 70 .. top - 9; the obsidian frame and the 2 x 3 portal blocks.
+    pub fn create_portal(&mut self, at: P, axis: usize) -> Option<(P, i32, i32)> {
+        let dir: P = if axis == 0 { [1, 0, 0] } else { [0, 0, 1] };
+        let d2 = [-dir[2], 0, dir[0]];
+        let (mut d, mut e) = (-1.0f64, -1.0f64);
+        let (mut best, mut best1): (Option<P>, Option<P>) = (None, None);
+        let top = dims::portal_top(self.dims.dim);
+        let min = dims::dim_type(self.dims.dim).min_y.max(crate::tile::MINY);
+        for (x, z) in spiral_around(at, 16, [1, 0, 0], [0, 0, 1]) {
+            let k = top.min(self.top(x, z));
+            let mut l = k;
+            while l >= min {
+                let c = [x, l, z];
+                if self.replaceable(c) {
+                    let m = l;
+                    while l > min && self.replaceable([x, l - 1, z]) { l -= 1; }
+                    if l + 4 <= top {
+                        let n = m - l;
+                        if n <= 0 || n >= 3 {
+                            let c = [x, l, z];
+                            if self.can_host_frame(c, dir, 0) {
+                                let f = crate::poi::dist_sqr(at, c);
+                                if self.can_host_frame(c, dir, -1) && self.can_host_frame(c, dir, 1) && (d == -1.0 || d > f) { d = f; best = Some(c); }
+                                if d == -1.0 && (e == -1.0 || e > f) { e = f; best1 = Some(c); }
+                            }
+                        }
+                    }
+                }
+                l -= 1;
+            }
+        }
+        if d == -1.0 && e != -1.0 { best = best1; d = e; }
+        let air = self.d.air;
+        let obs = self.d.bid("obsidian");
+        let p = match best {
+            Some(p) if d != -1.0 => p,
+            _ => {
+                let o = (min + 1).max(70);
+                let q = top - 9;
+                if q < o { return None; }
+                let p = [at[0] - dir[0], at[1].clamp(o, q), at[2] - dir[2]];
+                for lx in -1..2 { for m in 0..2 { for n in -1..3 {
+                    let st = if n < 0 { obs } else { air };
+                    self.s.set(p[0] + m * dir[0] + lx * d2[0], p[1] + n, p[2] + m * dir[2] + lx * d2[2], st);
+                } } }
+                p
+            }
+        };
+        for o in -1..3 { for q in -1..4 { if o == -1 || o == 2 || q == -1 || q == 3 { self.s.set(p[0] + o * dir[0], p[1] + q, p[2] + o * dir[2], obs); } } }
+        let st = self.d.state_of("nether_portal", &[("axis".into(), if axis == 0 { "x" } else { "z" }.into())]).unwrap_or(air);
+        for o in 0..2 { for k in 0..3 { self.s.set(p[0] + o * dir[0], p[1] + k, p[2] + o * dir[2], st); } }
+        Some((p, 2, 3))
+    }
+
+    // ---- the end portal ----
+    /// EndPortalBlock.getPortalDestination for the player: to the End (the obsidian platform made, at (100.5, 49, 0.5) facing west), or
+    /// from the End to the respawn point (findRespawnPositionAndUseSpawnBlock) or the world spawn in the overworld.
+    fn end_travel(&mut self, pi: usize) -> bool {
+        if self.dims.dim == END {
+            if !self.ensure_level(OVERWORLD) { return false; }
+            // the respawn point is read in the overworld, with the player there
+            return self.change_dimension_with(pi, OVERWORLD, true, |s, n| {
+                let pitch = s.players[n].pitch;
+                match s.respawn_point(n) { Some((v, y)) => (v, y, pitch), None => (s.world_spawn(), s.players[n].yaw, pitch) }
+            });
+        }
+        if !self.ensure_level(END) { return false; }
+        self.with_level(END, |s| s.end_platform([100, 49, 0], true));
+        let pitch = self.players[pi].pitch;
+        self.change_dimension(pi, END, [100.5, 49.0, 0.5], 90.0, pitch, true)
+    }
+    /// EndPlatformFeature.createEndPlatform(level, pos, drop): 5 x 5 of obsidian under pos and three layers of air over it (z, then x,
+    /// then y); a cell that differs is destroyed first (its drops when `drop`).
+    pub fn end_platform(&mut self, p: P, drop: bool) {
+        let (obs, air) = (self.d.bid("obsidian"), self.d.air);
+        for i in -2..=2 { for j in -2..=2 { for k in -1..3 {
+            let c = [p[0] + j, p[1] + k, p[2] + i];
+            let want = if k == -1 { obs } else { air };
+            let Some(b) = self.s.blk(c[0], c[1], c[2]) else { continue };
+            if self.d.block(b).name == self.d.block(want).name { continue; }
+            // UNIT drops: Level.destroyBlock's drops of the replaced block are not made (`drop`)
+            let _ = drop;
+            self.s.set(c[0], c[1], c[2], want);
+        } } }
+    }
+    /// EnderEyeItem.useOn: an end portal frame without an eye gets one (the item used, level event 1503); a complete ring of frames with
+    /// eyes facing in (EndPortalFrameBlock.getOrCreatePortalShape) fills its 3 x 3 inside with end portal blocks (global level event 1038).
+    /// False when the item is not an eye of ender.
+    pub fn ender_eye_use_on(&mut self, pi: usize, slot: usize, c: P, it: &super::items::Item) -> bool {
+        if it.id != "ender_eye" { return false; }
+        if self.name_at(c) != "end_portal_frame" || self.prop(c, "eye") == "true" { return false; }
+        self.set_props(c, &[("eye", "true".into())]);
+        if !self.players[pi].creative() { if let Some(x) = self.players[pi].inv[slot].as_mut() { x.n -= 1; if x.n == 0 { self.players[pi].inv[slot] = None; } } }
+        self.level_event(1503, c, 0);
+        if let Some(m) = portal_frame_pattern().find(&self.s, c) {
+            let b = m.front_top_left;
+            let q = [b[0] - 3, b[1], b[2] - 3];
+            let ep = self.d.bid("end_portal");
+            for i in 0..3 { for j in 0..3 { self.s.set(q[0] + i, q[1], q[2] + j, ep); } }
+            let j = J::o(vec![("effectId", J::n(1038)), ("location", J::o(vec![("x", J::n(q[0] + 1)), ("y", J::n(q[1])), ("z", J::n(q[2] + 1))])), ("data", J::n(0)), ("global", J::Bool(true))]);
+            for v in 0..self.players.len() { self.send(v, "world_event", j.clone()); }
+        }
+        true
+    }
+}
+
+fn frame(s: &crate::sim::Sim, st: Option<u16>, facing: &str) -> bool {
+    st.map_or(false, |b| s.d.block(b).name == "end_portal_frame" && s.d.prop_any(b, "eye").as_deref() == Some("true") && s.d.prop_any(b, "facing").as_deref() == Some(facing))
+}
+fn frame_s(s: &crate::sim::Sim, st: Option<u16>) -> bool { frame(s, st, "south") }
+fn frame_w(s: &crate::sim::Sim, st: Option<u16>) -> bool { frame(s, st, "west") }
+fn frame_n(s: &crate::sim::Sim, st: Option<u16>) -> bool { frame(s, st, "north") }
+fn frame_e(s: &crate::sim::Sim, st: Option<u16>) -> bool { frame(s, st, "east") }
+/// EndPortalFrameBlock.getOrCreatePortalShape: "?vvv?", ">???<" x 3, "?^^^?" ('^' facing south, '>' west, 'v' north, '<' east).
+pub fn portal_frame_pattern() -> super::mob::golem::BlockPattern {
+    super::mob::golem::Builder::start().aisle(&["?vvv?", ">???<", ">???<", ">???<", "?^^^?"])
+        .where_('?', |_, _| true).where_('^', frame_s).where_('>', frame_w).where_('v', frame_n).where_('<', frame_e).build()
+}

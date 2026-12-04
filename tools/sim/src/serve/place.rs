@@ -61,6 +61,8 @@ impl Server {
         if self.minecart_use_on(pi, slot, c, it) { return true; }
         // EndCrystalItem.useOn (mob/boss/crystal.rs)
         if self.crystal_use_on(pi, slot, c, it) { return true; }
+        // EnderEyeItem.useOn (portal.rs)
+        if self.ender_eye_use_on(pi, slot, c, it) { return true; }
         if it.id != "flint_and_steel" { return false; }
         let name = self.name_at(c);
         let lit = |s: &Server| s.prop(c, "lit") == "false" && s.prop(c, "waterlogged") != "true";
@@ -70,7 +72,8 @@ impl Server {
             let n = DIRS[face].1;
             let t = [c[0] + n[0], c[1] + n[1], c[2] + n[2]];
             if !self.name_at(t).ends_with("air") { return true; }
-            match portal_shape(self, t) {
+            // BaseFireBlock.inPortalDimension: the overworld and the nether only (dims.rs)
+            match if self.dims.dim == super::dims::END { None } else { portal_shape(self, t) } {
                 Some(cells) => { let st = self.d.state_of("nether_portal", &[("axis".into(), cells.0.into())]).unwrap_or(self.d.air); for q in cells.1 { self.s.set(q[0], q[1], q[2], st); } }
                 None if crate::fire::can_be_placed_at(&self.s, t) => {
                     // BaseFireBlock.getState: soul fire on soul sand / soul soil, else fire with its faces towards burnable blocks

@@ -47,6 +47,8 @@ mod players;
 mod world;
 pub mod mob;
 pub mod loot; pub mod saved; pub mod structs;
+pub mod dims; pub mod portal;
+#[cfg(test)] mod dims_tests;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -147,6 +149,8 @@ pub struct Server {
     /// Each player's entity section and entry stamp (EntitySectionStorage order of getEntities); the last position and motion sent of
     /// each arrow and primed TNT.
     pub player_sections: HashMap<i32, ((i32, i32, i32), u64)>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
+    /// The other levels and the players' travel (dims.rs, unit U16).
+    pub dims: dims::Dims,
 }
 
 impl Server {
@@ -167,7 +171,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new() }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new(), dims: Default::default() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -205,7 +209,13 @@ impl Server {
     /// server's own block-entity tickers (furnaces) at their place in the list; then the players (ServerPlayer.doTick).
     fn tick(&mut self) {
         self.now += 1;
-        if self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
+        // more than one level: MinecraftServer.tickChildren over each (dims.rs)
+        if !self.dims.parked.is_empty() { self.tick_levels(); return; }
+        self.tick_level(true);
+    }
+    /// One level's part of the tick; `first`: the level that runs the clock (tickTime) and sends its own time (dims.rs for the others).
+    pub(super) fn tick_level(&mut self, first: bool) {
+        if first && self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
         if !self.frozen {
             let mut ev = vec![];
             // the simulator's own RL body has no part in serve: kept alive, or its clock would stop on its death
@@ -215,7 +225,7 @@ impl Server {
             self.weather_tick();                                                      // advanceWeatherCycle (mob/lightning.rs)
             self.s.rs.sky_darken = crate::weather::sky_darken(self.day, &self.s.rt.wx);
             self.sync_bodies();
-            if self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
+            if first && self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
             self.s.rs.day = self.day;
             crate::level::begin(&mut self.s);
             while let Some(step) = crate::level::next(&mut self.s) {
@@ -236,7 +246,7 @@ impl Server {
                     crate::level::Step::Mobs => { self.raids_tick_once(); self.tick_mobs() }
                     // ServerChunkCache.tickChunks' custom spawners after the chunk loop (mob/phantom.rs)
                     // PhantomSpawner (mob/phantom.rs), then PatrolSpawner (mob/illager/patrol.rs), as ServerLevel's customSpawners list
-                    crate::level::Step::Custom => if self.ents.on { self.custom_spawners(); self.patrol_tick(); self.trader_spawner_tick(); },
+                    crate::level::Step::Custom => if self.ents.on && (self.dims.parked.is_empty() || self.dims.dim == dims::OVERWORLD) { self.custom_spawners(); self.patrol_tick(); self.trader_spawner_tick(); },
                     // tickChunk's lightning strike (mob/lightning.rs)
                     crate::level::Step::Thunder(p) => self.thunder_strike(p),
                 }
@@ -319,6 +329,7 @@ impl Server {
     /// ServerPlayer.teleportTo -> ServerGamePacketListenerImpl.teleport (moving.rs `conn_teleport`: the position packet; moves are ignored until the
     /// client confirms it) after TeleportCommand's resetFallDistance.
     pub fn teleport(&mut self, pi: usize, x: f64, y: f64, z: f64, yaw: Option<f64>, pitch: Option<f64>) {
+        if self.dims.merged.is_some() && self.dims_teleport(pi, x, y, z, yaw, pitch) { return; }
         let p = &mut self.players[pi];
         p.fall = 0.0;
         let (yw, pt) = (yaw.unwrap_or(p.yaw), pitch.unwrap_or(p.pitch));
@@ -367,6 +378,8 @@ impl Server {
     }
     pub fn handle(&mut self, q: &J) -> J {
         let i = |k: &str| q.get(k).i() as i32;
+        // a request for another level runs there (dims.rs)
+        if !self.dims.parked.is_empty() { if let Some(a) = self.dims_route(q) { return a; } }
         let pi = self.pidx(q.get("p").s());
         let mut extra: Vec<(&str, J)> = vec![];
         // a packet or a command is a server task (MinecraftServer.execute inside it queues, poi.rs); the tick is not
@@ -450,8 +463,11 @@ impl Server {
             let mut p = 0;
             while p < self.players.len() { self.acks(p); if self.conn_tick(p) { p += 1; } }
         }
+        // the other levels' part of the request (dims.rs)
+        let more = if tick && !self.dims.parked.is_empty() { Some(self.dims_tick_tail()) } else { None };
         let changes = if tick { self.changes() } else { J::Arr(vec![]) };
         let mut v = vec![("changes", changes), ("out", J::Arr(std::mem::take(&mut self.out)))];
+        if let Some(m) = more { v.push(("dims", m)); }
         v.extend(extra);
         J::o(v)
     }
@@ -519,7 +535,7 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
     srv.spawn = [cx as f64 * 16.0 + 8.0, f64::NAN, cz as f64 * 16.0 + 8.0];
     srv.ents.biomes = biomes;
     srv.saved.structs = structs;
-    if trace.is_empty() { srv.open_saved(regions, cx, cz, r); }
+    if trace.is_empty() { srv.open_saved(regions, cx, cz, r); srv.dims_open(regions, cx, cz, r); }
     Ok(srv)
 }
 

@@ -52,7 +52,7 @@ impl Server {
     pub fn weather_tick(&mut self) {
         self.s.rt.wx.no_cycle = !self.rule("doWeatherCycle");
         self.s.rt.wx.snow_height = self.rules.get("snowAccumulationHeight").and_then(|v| v.parse().ok()).unwrap_or(1);
-        self.s.rt.wx.no_sky = self.s.fl.nether;
+        self.s.rt.wx.no_sky = self.s.fl.nether || self.s.rt.light.no_sky;
         if self.s.rt.wx.biomes.zoom != self.ents.biomes.zoom || self.s.rt.wx.biomes.map.len() != self.ents.biomes.map.len() { self.s.rt.wx.biomes = self.ents.biomes.clone(); }
         let ev = weather::advance(&mut self.s.rt.wx, &mut self.s.rt.random);
         for e in ev { self.weather_event(None, e); }

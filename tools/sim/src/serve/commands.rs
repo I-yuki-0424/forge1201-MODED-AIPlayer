@@ -53,6 +53,8 @@ enum Target { Block([i32; 3]), Ent(usize) }
 
 impl Server {
     pub fn command(&mut self, line: &str) -> String {
+        // every level's players and `execute in` (dims.rs)
+        if let Some(o) = self.dims_command(line) { return o; }
         let ctx = Ctx { pos: self.world_spawn(), who: None };
         let w = split(line.trim().trim_start_matches('/'));
         self.run_cmd(&w, ctx)
@@ -287,9 +289,10 @@ impl Server {
         let mut count = None;
         while i < w.len() {
             match a(i) {
-                "in" | "align" | "anchored" => i += 2,
+                "in" => { if let Err(e) = self.dims_exec_in(a(i + 1)) { return e; } i += 2 }
+                "align" | "anchored" => i += 2,
                 "as" => { ctx.who = self.targets(a(i + 1), ctx).first().copied(); if ctx.who.is_none() { return String::new(); } i += 2; }
-                "at" => { match self.targets(a(i + 1), ctx).first() { Some(&t) => ctx.pos = self.players[t].pos, None => return String::new() } i += 2; }
+                "at" => { match self.targets(a(i + 1), ctx).first() { Some(&t) => { ctx.pos = self.players[t].pos; self.dims_exec_at(t); } None => return String::new() } i += 2; }
                 "positioned" => {
                     if a(i + 1) == "as" { match self.targets(a(i + 2), ctx).first() { Some(&t) => ctx.pos = self.players[t].pos, None => return String::new() } i += 3; }
                     else { match (coord(a(i + 1), ctx.pos[0]), coord(a(i + 2), ctx.pos[1]), coord(a(i + 3), ctx.pos[2])) { (Some(x), Some(y), Some(z)) => ctx.pos = [x, y, z], _ => return "Expected double".into() } i += 4; }
@@ -308,7 +311,7 @@ impl Server {
                         "entity" => { let n = self.targets(a(i + 2), ctx).len(); (n > 0, Some(n), 2) }
                         "predicate" => (self.predicate(a(i + 2), ctx), None, 2),
                         "loaded" => match self.cell(w, i + 2, ctx) { Some(c) => (self.s.blk(c[0], c[1], c[2]).is_some(), None, 4), None => return "Expected integer".into() },
-                        "dimension" => (bare(a(i + 2)) == "overworld", None, 2),
+                        "dimension" => (self.dims_is(a(i + 2)), None, 2),
                         "data" if a(i + 2) == "block" => match self.cell(w, i + 3, ctx) { Some(c) => (self.block_path(c, a(i + 6)).is_some(), None, 6), None => return "Expected integer".into() },
                         _ => return UNKNOWN.into(),
                     };
@@ -498,7 +501,7 @@ impl Server {
         Some(match path {
             "Pos" => format!("[{}d, {}d, {}d]", jd(p.pos[0]), jd(p.pos[1]), jd(p.pos[2])),
             "Rotation" => format!("[{}f, {}f]", jd(p.yaw), jd(p.pitch)),
-            "Dimension" => "\"minecraft:overworld\"".into(),
+            "Dimension" => format!("\"{}\"", self.player_dim_key(pi)),
             "SpawnX" => p.spawn?.0[0].to_string(), "SpawnY" => p.spawn?.0[1].to_string(), "SpawnZ" => p.spawn?.0[2].to_string(),
             "SpawnDimension" => { p.spawn?; "\"minecraft:overworld\"".into() }
             "SpawnForced" => format!("{}b", p.spawn?.2 as i32),

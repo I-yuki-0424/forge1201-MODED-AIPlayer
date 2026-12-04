@@ -188,7 +188,8 @@ impl Server {
             // getMaximumFlyingTicks: ceil(80 * max(0.08 / gravity, 1)) with the player's gravity 0.08
             if p.conn.air_ticks > 80 { self.kick(pi, "multiplayer.disconnect.flying"); return false; }
         } else { p.conn.floating = false; p.conn.air_ticks = 0; }
-        true
+        // Entity.handlePortal in the player's baseTick (portal.rs): false when it went to another level
+        !self.portal_tick(pi)
     }
 
     /// ServerGamePacketListenerImpl.handleMovePlayer: see the module comment. `q` carries the packet's x, y, z (absent: the player's own), yaw and
@@ -235,6 +236,8 @@ impl Server {
             let b = self.box_at(pi, self.players[pi].pos);
             for x in (b[0] + 1e-7).floor() as i32..=(b[3] - 1e-7).floor() as i32 { for y in (b[1] + 1e-7).floor() as i32..=(b[4] - 1e-7).floor() as i32 { for z in (b[2] + 1e-7).floor() as i32..=(b[5] - 1e-7).floor() as i32 {
                 if crate::redstone::triggers(&self.name_at([x, y, z])) { crate::redstone::inside_cell(&mut self.s, [x, y, z]); }
+                // NetherPortalBlock / EndPortalBlock / EndGatewayBlock.entityInside (portal.rs)
+                if matches!(self.s.name(x, y, z), "nether_portal" | "end_portal" | "end_gateway") { self.portal_inside(pi, [x, y, z], b); }
             } } }
             // fire and campfires inside, the fire count's reset and extinguishing (burn.rs)
             self.player_move_fire(pi);

@@ -337,6 +337,8 @@ impl Server {
     /// (health follows on the connection's tick). The new player has 60 ticks of spawn protection and no hurt cooldown.
     pub fn respawn_player(&mut self, pi: usize) {
         if !self.players[pi].dead { return; }
+        // the respawn dimension and the End's credits (dims.rs)
+        if !self.dims.parked.is_empty() || !self.dims.won.is_empty() { if self.dims_respawn(pi) { return; } }
         // the new ServerPlayer's remainingFireTicks (burn.rs)
         self.players[pi].fire = -super::burn::FIRE_IMMUNE; self.players[pi].fire_flag = false;
         let had = self.players[pi].spawn.is_some();
@@ -351,7 +353,8 @@ impl Server {
         p.fx = Default::default(); p.attrs = super::mob::attr::Attrs::player();
         let gm = p.gm;
         if missing { self.send(pi, "game_state_change", J::o(vec![("reason", J::st("no_respawn_block_available")), ("gameMode", J::n(0))])); }
-        self.send(pi, "respawn", J::o(vec![("gamemode", J::n(gm))]));
+        let r = self.respawn_packet(pi, gm, self.dims.dim, 0);
+        self.send(pi, "respawn", r);
         self.teleport(pi, x, y, z, yaw, if yaw.is_some() { Some(0.0) } else { None });
         let sp = self.world_spawn();
         self.send(pi, "spawn_position", J::o(vec![("location", J::o(vec![("x", J::n(sp[0].floor())), ("y", J::n(sp[1].floor())), ("z", J::n(sp[2].floor()))])), ("angle", J::n(0))]));
