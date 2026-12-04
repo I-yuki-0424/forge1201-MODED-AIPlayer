@@ -562,6 +562,7 @@ pub fn facts_copy(job: &BuildJob, now: crate::build::ledger::Clock) -> JobFacts 
     f.depot = job.f.depot.clone();
     f.sites = job.f.sites.clone();
     f.anchor_at = job.f.anchor_at;
+    f.scaffold_cols = job.f.scaffold_cols.clone();
     f
 }
 
