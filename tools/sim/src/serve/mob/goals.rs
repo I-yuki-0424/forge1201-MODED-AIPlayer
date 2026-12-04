@@ -86,6 +86,8 @@ pub enum G {
     Amph(super::amphib::GA),
     /// The shulker's goals (shulker.rs).
     End(super::shulker::GE),
+    /// The wandering trader's goals (mob/trader.rs).
+    Wt(super::trader::GT),
 }
 /// WrappedGoal.
 #[derive(Clone, Debug)]
@@ -111,6 +113,7 @@ fn flags_of(g: &G) -> u8 {
         G::Pet(x) => x.flags(),
         G::Amph(x) => x.flags(),
         G::End(x) => x.flags(),
+        G::Wt(x) => x.flags(),
     }
 }
 pub(super) fn flags_of_pub(g: &G) -> u8 { flags_of(g) }
@@ -201,6 +204,8 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         k if super::pet::mine(k) => super::pet::register(srv, m),
         k if super::amphib::mine(k) && k != Kind::Tadpole => super::amphib::register(srv, m),
         Kind::Shulker => super::shulker::register(srv, m),
+        // the wandering trader (mob/trader.rs)
+        Kind::WanderingTrader => Server::trader_goals(m),
         // the kinds of the family units (Kind::implemented false: never made yet)
         _ => {}
     }
@@ -436,6 +441,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Cave(x) => super::cave::can_use(srv, m, x),
         G::Water(x) => super::water::can_use(srv, m, x),
         G::Neth(x) => super::nether::can_use(srv, m, x),
+        G::Wt(x) => srv.trader_goal_can_use(m, x),
         G::Ill(x) => super::illager::goals::can_use(srv, m, x),
         G::Pet(x) => super::pet::can_use(srv, m, x),
         G::Amph(x) => super::amphib::can_use(srv, m, x),
@@ -486,6 +492,7 @@ pub(super) fn goal_continue(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
         G::Cave(x) => super::cave::can_continue(srv, m, x),
         G::Water(x) => super::water::can_continue(srv, m, x),
         G::Neth(x) => super::nether::can_continue(srv, m, x),
+        G::Wt(x) => srv.trader_goal_can_use(m, x),
         G::Ill(x) => super::illager::goals::can_continue(srv, m, x),
         G::Pet(x) => super::pet::can_continue(srv, m, x),
         G::Amph(x) => super::amphib::can_continue(srv, m, x),
@@ -574,6 +581,7 @@ pub(super) fn goal_stop(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Pet(x) => super::pet::stop(srv, m, x),
         G::Amph(x) => super::amphib::stop(srv, m, x),
         G::End(x) => super::shulker::stop(srv, m, x),
+        G::Wt(x) => srv.trader_goal_stop(m, x),
         _ => {}
     }
 }
@@ -596,6 +604,7 @@ pub(super) fn goal_tick(srv: &mut Server, m: &mut Mob, g: &mut G) {
         G::Pet(x) => super::pet::tick(srv, m, x),
         G::Amph(x) => super::amphib::tick(srv, m, x),
         G::End(x) => super::shulker::tick(srv, m, x),
+        G::Wt(x) => srv.trader_goal_tick(m, x),
         G::Melee { speed, unseen, pt, recalc, attack, raise, zombie, .. } => {
             let Some(t) = m.target.and_then(|t| srv.liv(t)) else { return };
             set_look_at_entity(m, &t, 30.0, 30.0);
@@ -1082,16 +1091,20 @@ impl Server {
         // Ravager.doHurtTarget: attackTick, event 4 (mob/illager/)
         if m.kind == Kind::Ravager { self.ill_hurt_target(m); }
         let weapon = m.equip[0].as_ref().map(|i| weapon_damage(&i.id)).unwrap_or(0.0);
-        let f = (m.a.damage.value() + weapon) as f32;
+        // EnchantmentHelper.modifyDamage of the weapon against the target (mob/enchant.rs)
+        let f = (m.a.damage.value() + weapon) as f32 + super::enchant::damage_bonus(m.equip[0].as_ref(), Some(t.kind.map_or("player", |k| k.name())), false);
         let src = super::Src { ty: "mob_attack", attacker: Some(m.id), direct: Some(m.id), pos: Some(m.pos), direct_vel: None };
         let bl = match t.player { Some(pi) => self.player_hurt(pi, f, src), None => self.hurt_mob_id(t.id, f, src) };
         if bl {
-            let g = m.a.attack_kb.value() as f32;
+            let g = m.a.attack_kb.value() as f32 + super::enchant::knockback_bonus(m.equip[0].as_ref(), false);
             if g > 0.0 {
                 let (s, c) = (mth_sin(m.yaw * DEG) as f64, -(mth_cos(m.yaw * DEG) as f64));
                 match t.player { Some(pi) => self.player_knockback(pi, (g * 0.5) as f64, s, c), None => if let Some(o) = self.ents.get_mut(t.id) { super::knockback(o, (g * 0.5) as f64, s, c); } }
                 m.vel = [m.vel[0] * 0.6, m.vel[1], m.vel[2] * 0.6];
             }
+            // EnchantmentHelper.doPostAttackEffects: fire aspect (the players' fire: not modelled)
+            let ft = super::enchant::fire_aspect_ticks(m.equip[0].as_ref());
+            if ft > 0 { if let Some(o) = self.ents.get_mut(t.id) { if o.fire < ft { o.fire = ft; o.dirty.flags = true; } } }
             m.last_hurt_mob = Some(t.id);
             self.u1_killed(m, t);
             if super::undead::zombie_like(m.kind) {

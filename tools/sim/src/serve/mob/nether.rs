@@ -358,7 +358,7 @@ impl Server {
     }
     /// After LivingEntity.aiStep: isSensitiveToWater's drown damage (Blaze, Strider; in water or a bubble column, no rain here).
     pub fn neth_ai_step_post(&mut self, m: &mut Mob) {
-        if matches!(m.kind, Kind::Blaze | Kind::Strider) && (m.in_water || self.bf(m.cell()).bubble) { self.mob_hurt(m, 1.0, Src::env("drown")); }
+        if matches!(m.kind, Kind::Blaze | Kind::Strider) && (m.in_water || self.bf(m.cell()).bubble || self.in_rain(m)) { self.mob_hurt(m, 1.0, Src::env("drown")); }
     }
     /// customServerAiStep: Blaze's hover, the brains (Piglin, PiglinBrute, Hoglin, Zoglin: tick, then the activity update), the overworld
     /// clocks of AbstractPiglin and Hoglin. The brain itself ticks in brain::custom_server_ai_step; this runs after it.

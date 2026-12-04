@@ -54,6 +54,7 @@ impl Server {
         if dir.is_empty() { return; }
         if let Some(l) = crate::rsupport::read_gz_nbt(&format!("{}/level.dat", dir)) {
             if let Some(s) = l.get("Data").and_then(|d| d.get("WorldGenSettings")).and_then(|w| w.get("seed")) { self.set_world_seed(s.int()); }
+            if let Some(d) = l.get("Data") { self.load_weather(d); self.load_trader_spawner(d); }
         }
         if let Some(t) = crate::rsupport::read_gz_nbt(&format!("{}/data/random_sequences.dat", dir)) { self.saved.seqs = Seqs::load(self.saved.seqs.world_seed, &t); }
         // Raids (data/raids.dat) before the raiders that name them (mob/illager/raid.rs)

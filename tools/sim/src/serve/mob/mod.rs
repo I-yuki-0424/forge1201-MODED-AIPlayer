@@ -43,6 +43,11 @@ pub mod piglin;
 pub mod hoglin;
 pub mod illager;
 pub mod pet;
+pub mod lightning;
+pub mod enchant;
+pub mod enchant_data;
+pub mod trader;
+pub mod bell;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -51,6 +56,8 @@ mod u1_tests;
 mod cave_tests;
 #[cfg(test)]
 mod nether_tests;
+#[cfg(test)]
+mod u9_tests;
 
 use super::items::{Item, Slot};
 use super::Server;
@@ -286,6 +293,8 @@ impl Kind {
             Kind::Guardian | Kind::ElderGuardian | Kind::Squid | Kind::GlowSquid | Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish | Kind::Dolphin => true,
             // unit U5 (mob/nether.rs)
             Kind::Blaze | Kind::Ghast | Kind::Piglin | Kind::PiglinBrute | Kind::Hoglin | Kind::Zoglin | Kind::Strider => true,
+            // unit U9 (mob/trader.rs)
+            Kind::WanderingTrader => true,
             // unit U4 (mob/illager/)
             Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner | Kind::Ravager | Kind::Vex | Kind::SnowGolem => true,
             // unit U7 (mob/pet/)
@@ -586,11 +595,17 @@ pub struct Ents {
     pub pet: pet::Store,
     /// The shulker bullets (shulker.rs).
     pub end: shulker::Store,
+    /// The lightning bolts (mob/lightning.rs).
+    pub sky: lightning::Store,
+    /// The wandering traders and their spawner (mob/trader.rs).
+    pub traders: trader::Store,
+    /// The bells that were rung (mob/bell.rs).
+    pub bells: bell::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -762,7 +777,7 @@ impl Server {
     pub fn mob_table(&self) -> Rc<Table> { self.ents.table.clone() }
     pub fn bf(&self, p: [i32; 3]) -> blocks::Bf { *self.ents.table.get(self.s.blk(p[0], p[1], p[2]).unwrap_or(self.d.air)) }
     /// Level.isDay: skyDarken < 4.
-    pub fn is_day(&self) -> bool { crate::ticking::sky_darken(self.day) < 4 }
+    pub fn is_day(&self) -> bool { crate::weather::sky_darken(self.day, &self.s.rt.wx) < 4 }
     pub fn game_time(&self) -> i64 { self.s.rs.time.max(self.s.tick) }
     pub fn rule(&self, k: &str) -> bool { self.rules.get(k).map_or(true, |v| v == "true") }
     /// A living entity by id: a player (by entity id) or a mob.
@@ -1045,12 +1060,19 @@ impl Server {
             m.equip[0] = Some(Item::new(if i == 0 { "iron_sword" } else { "iron_shovel" }, 1)); m.dirty.equip = true;
         }
     }
-    /// Mob.populateDefaultEquipmentEnchantments: the rolls (EnchantmentHelper.enchantItemFromProvider is not modelled: a passed roll leaves
-    /// the item plain and the provider's own draws are not made).
+    /// Mob.populateDefaultEquipmentEnchantments: enchantSpawnedWeapon (0.25 x special), then each armour slot (0.5 x special), a passed roll
+    /// enchanting the item from MOB_SPAWN_EQUIPMENT with the level's random (mob/enchant.rs).
     fn enchant_equipment(&mut self, m: &mut Mob, special: f32) {
+        self.enchant_spawned(m, 0, 0.25, special);
+        for slot in [2usize, 3, 4, 5] { self.enchant_spawned(m, slot, 0.5, special); }
+    }
+    /// Mob.enchantSpawnedEquipment(slot, chance).
+    pub fn enchant_spawned(&mut self, m: &mut Mob, slot: usize, chance: f32, special: f32) {
+        if m.equip[slot].is_none() { return; }
         let r = &mut self.s.rt.random;
-        if m.equip[0].is_some() { let _ = r.next_float() < 0.25 * special; }
-        for slot in [2usize, 3, 4, 5] { if m.equip[slot].is_some() { let _ = r.next_float() < 0.5 * special; } }
+        if r.next_float() < chance * special {
+            if let Some(it) = m.equip[slot].as_mut() { enchant::enchant_from_provider(it, "mob_spawn_equipment", special, r); m.dirty.equip = true; }
+        }
     }
 
     // ---- the entity phase ----
@@ -1091,6 +1113,10 @@ impl Server {
         // the fireballs (mob/fireball.rs)
         if !self.ents.neth.balls.is_empty() { self.tick_balls(); }
         if !self.ents.end.bullets.is_empty() { self.tick_bullets(); }
+        // the lightning bolts (mob/lightning.rs)
+        if !self.ents.sky.bolts.is_empty() { self.tick_bolts(); }
+        // BellBlockEntity.serverTick (mob/bell.rs)
+        if !self.ents.bells.is_empty() { self.tick_bells(); }
         self.sweep_ents();
     }
     fn chunk_loaded(&self, p: [f64; 3]) -> bool { self.s.blk(p[0].floor() as i32, 0, p[2].floor() as i32).is_some() }
@@ -1233,7 +1259,7 @@ impl Server {
                 }
             } else if m.air < 300 { m.air = (m.air + 4).min(300); }
         }
-        if m.alive() && m.in_water && m.fire > 0 { self.extinguish(m); }
+        if m.alive() && m.fire > 0 && (m.in_water || self.bf(m.cell()).bubble || self.in_rain(m)) { self.extinguish(m); }   // isInWaterRainOrBubble
         if m.hurt_time > 0 { m.hurt_time -= 1; }
         if m.invul > 0 { m.invul -= 1; }
         if m.hp <= 0.0 && !m.removed {
@@ -1330,6 +1356,8 @@ impl Server {
             } else if m.fire < 160 { m.fire = 160; m.dirty.flags = true; }
         }
         if undead::mine(m.kind) { self.u1_ai_step(m); }
+        // WanderingTrader.aiStep's maybeDespawn (mob/trader.rs)
+        if m.kind == Kind::WanderingTrader { self.trader_ai_step(m); }
         if m.no_jump_delay > 0 { m.no_jump_delay -= 1; }
         for k in 0..3 { if m.vel[k].abs() < 0.003 { m.vel[k] = 0.0; } }
         if m.hp <= 0.0 || horse::immobile(m) || illager::immobile(m) { m.jumping = false; m.xxa = 0.0; m.zza = 0.0; }
@@ -1404,7 +1432,7 @@ impl Server {
         if !self.is_day() { return false; }
         let f = self.light_magic(m);
         let p = [m.pos[0].floor() as i32, m.eye_y().floor() as i32, m.pos[2].floor() as i32];
-        let wet = m.in_water || self.bf(m.cell()).bubble;
+        let wet = m.in_water || self.bf(m.cell()).bubble || self.in_rain(m);
         f > 0.5 && m.rng.next_float() * 30.0 < (f - 0.4) * 2.0 && !wet && crate::ticking::sky_light(&mut self.s, p) >= 15
     }
     /// Chicken.aiStep: the egg clock (a random 6000..12000 tick wait, an egg item, the next wait).
@@ -1832,6 +1860,8 @@ impl Server {
         }
         // getDamageAfterMagicAbsorb (resistance), then the absorption amount (effect.rs)
         f = m.fx.after_resistance(src.ty, f);
+        // the armour's damage_protection enchantments (mob/enchant.rs)
+        f = enchant::after_magic_absorb(f, &m.equip[2..6], &enchant::DmgTags::of(src));
         if m.kind == Kind::Witch { f = witch::magic_absorb(m, src, f); }
         let ma = m.a.max_absorption.value() as f32;
         f = m.fx.absorb(f, ma);
@@ -1911,6 +1941,7 @@ impl Server {
             }
             dmg = damage_after_absorb(dmg, armor as f32, tough as f32);
         }
+        dmg = enchant::after_magic_absorb(dmg, &self.players[pi].inv[5..9], &enchant::DmgTags::of(&src));
         let p = &mut self.players[pi];
         p.hp = (p.hp as f32 - dmg).max(0.0) as f64;
         self.exhaust(pi, src.exhaustion());
@@ -1998,7 +2029,8 @@ impl Server {
     /// The TNT the level lit this step (fire, redstone): TntBlock.explode primes it.
     pub fn lit_tnt(&mut self) { for p in std::mem::take(&mut self.s.rt.tnt_lit) { self.tnt_lit(p); } }
     /// Player.attack on a mob (ServerGamePacketListenerImpl.handleInteract ATTACK): the attack strength scale, the sprint knockback, the
-    /// critical hit, the sword sweep, the weapon's wear and the exhaustion. Enchantments are not modelled.
+    /// critical hit, the sword sweep, the weapon's wear and the exhaustion; the enchantments' damage, knockback, sweeping and fire aspect
+    /// (mob/enchant.rs).
     pub fn player_attack(&mut self, pi: usize, target: i32) {
         if self.vehicle(target).is_some() { return self.attack_vehicle(pi, target); }
         // a fireball redirected (mob/fireball.rs)
@@ -2007,9 +2039,14 @@ impl Server {
         if !t.alive || self.players[pi].dead || self.players[pi].gm == 3 { return; }
         let held = self.players[pi].held_item().as_ref().map(|i| i.id.clone()).unwrap_or_default();
         let mut f = (1.0 + goals::weapon_damage(&held)) as f32;
+        let held_it = self.players[pi].held_item().clone();
+        let tname = self.ents.get(target).map_or("", |m| m.kind.name());
+        // getEnchantedDamage - f, scaled by the attack strength (mob/enchant.rs)
+        let mut g = enchant::damage_bonus(held_it.as_ref(), Some(tname), false);
         let delay = (1.0 / attack_speed(&held) * 20.0) as f32;
         let h = ((self.players[pi].attack_ticker as f32 + 0.5) / delay).clamp(0.0, 1.0);
         f *= 0.2 + h * h * 0.8;
+        g *= h;
         self.players[pi].attack_ticker = 0;
         let bl = h > 0.9;
         let p = &self.players[pi];
@@ -2019,18 +2056,25 @@ impl Server {
         let sweep = bl && !crit && !bl2 && p.ground && held.ends_with("_sword");
         let (yaw, ppos, eid) = (p.yaw as f32, p.pos, p.eid);
         let src = Src { ty: "player_attack", attacker: Some(eid), direct: Some(eid), pos: Some(ppos), direct_vel: None };
-        if self.hurt_mob_id(target, f, src) {
+        if self.hurt_mob_id(target, f + g, src) {
             self.pet_note_player_attack(pi, target);
             let (s, c) = (mth_sin(yaw * DEG) as f64, -(mth_cos(yaw * DEG) as f64));
-            if bl2 { if let Some(o) = self.ents.get_mut(target) { knockback(o, 0.5, s, c); } self.players[pi].sprint = false; }
+            // getKnockback (the knockback enchantment) + 1 when sprinting
+            let k = enchant::knockback_bonus(held_it.as_ref(), false) + if bl2 { 1.0 } else { 0.0 };
+            if k > 0.0 { if let Some(o) = self.ents.get_mut(target) { knockback(o, (k * 0.5) as f64, s, c); } self.players[pi].sprint = false; }
             if sweep {
                 let b = t.bb();
                 let q = [b[0] - 1.0, b[1] - 0.25, b[2] - 1.0, b[3] + 1.0, b[4] + 0.25, b[5] + 1.0];
                 for l in self.entities_in(q, Some(target)) {
                     if l.player.is_some() || !l.alive { continue; }
                     if dist2(l.pos, ppos) >= 9.0 { continue; }
+                    // 1 + sweeping ratio x f, then getEnchantedDamage x the strength
+                    let lv = 1.0 + enchant::sweeping_ratio(held_it.as_ref()) * f;
+                    let mm = (lv + enchant::damage_bonus(held_it.as_ref(), l.kind.map(|k| k.name()), false)) * h;
                     if let Some(o) = self.ents.get_mut(l.id) { knockback(o, 0.4f32 as f64, s, c); }
-                    self.hurt_mob_id(l.id, 1.0, src);
+                    self.hurt_mob_id(l.id, mm, src);
+                    let ft = enchant::fire_aspect_ticks(held_it.as_ref());
+                    if ft > 0 { if let Some(o) = self.ents.get_mut(l.id) { if o.fire < ft { o.fire = ft; o.dirty.flags = true; } } }
                 }
             }
             // Item.postHurtEnemy: swords and maces lose 1, digging tools 2

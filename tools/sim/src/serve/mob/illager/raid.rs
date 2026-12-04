@@ -249,11 +249,18 @@ impl Server {
         if !v.contains(&id) { v.push(id); }
         r.total_health += hp;
     }
-    /// Raider.applyRaidBuffs: Pillager's enchanted crossbow roll after wave 3 (// UNIT enchanting), Vindicator's iron axe with its roll.
+    /// Raider.applyRaidBuffs: Pillager's enchanted crossbow after wave 3 (quick charge I, II after wave 5), Vindicator's iron axe (sharpness I, II after wave 5) on the enchant odds roll.
     fn apply_raid_buffs(&mut self, r: &Raid, m: &mut Mob, wave: i32) {
         match m.kind {
-            Kind::Pillager => { if m.rng.next_float() <= r.enchant_odds() && wave > num_groups(1) { m.equip[0] = Some(super::Item::new("crossbow", 1)); m.dirty.equip = true; } }
-            Kind::Vindicator => { let _ = m.rng.next_float() <= r.enchant_odds(); m.equip[0] = Some(super::Item::new("iron_axe", 1)); m.dirty.equip = true; }
+            Kind::Pillager => if m.rng.next_float() <= r.enchant_odds() {
+                let key = if wave > num_groups(2) { Some("raid/pillager_post_wave_5") } else if wave > num_groups(1) { Some("raid/pillager_post_wave_3") } else { None };
+                if let Some(k) = key { let mut it = super::Item::new("crossbow", 1); super::super::enchant::enchant_from_provider(&mut it, k, 0.0, &mut m.rng); m.equip[0] = Some(it); m.dirty.equip = true; }
+            },
+            Kind::Vindicator => {
+                let mut it = super::Item::new("iron_axe", 1);
+                if m.rng.next_float() <= r.enchant_odds() { let k = if wave > num_groups(2) { "raid/vindicator_post_wave_5" } else { "raid/vindicator" }; super::super::enchant::enchant_from_provider(&mut it, k, 0.0, &mut m.rng); }
+                m.equip[0] = Some(it); m.dirty.equip = true;
+            }
             _ => {}
         }
     }

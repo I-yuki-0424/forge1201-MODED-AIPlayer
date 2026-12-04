@@ -175,6 +175,7 @@ impl Server {
         // thrown potions, clouds and experience orbs (thrown.rs)
         self.track_thrown();
         self.track_balls();
+        self.track_bolts();
         // evoker fangs, snowballs, door breaking, banners taken (mob/illager/spell.rs)
         self.track_ill();
         self.track_bullets();
