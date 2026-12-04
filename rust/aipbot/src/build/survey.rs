@@ -217,7 +217,7 @@ fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) 
         }
         {
             use std::sync::Mutex;
-            static LAST: Mutex<String> = Mutex::new(String::new());
+            static LAST: Mutex<Vec<String>> = Mutex::new(Vec::new());
             let m = format!(
                 "rail step {j}/{} at {:?} temps {:?}: {}",
                 g.steps.len(),
@@ -230,9 +230,12 @@ fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) 
                 }
             );
             if let Ok(mut l) = LAST.lock() {
-                if *l != m {
+                if !l.contains(&m) {
                     eprintln!("[rails] {m}");
-                    *l = m;
+                    if l.len() > 64 {
+                        l.clear();
+                    }
+                    l.push(m);
                 }
             }
         }
