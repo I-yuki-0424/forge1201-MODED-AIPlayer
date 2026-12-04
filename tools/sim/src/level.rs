@@ -37,6 +37,8 @@ impl<K: Copy + Eq + Hash + Ord> LevelTicks<K> {
         self.chunks.entry((p[0] >> 4, p[2] >> 4)).or_default().insert((trigger, prio, sub, p, k));
         true
     }
+    /// The waiting ticks of a chunk as LevelChunkTicks.save lists them (unit SV): (triggerTick, priority, pos, type) in drain order.
+    pub fn of_chunk(&self, cx: i32, cz: i32) -> Vec<(i64, i8, P, K)> { self.chunks.get(&(cx, cz)).map_or(vec![], |c| c.iter().map(|t| (t.0, t.1, t.3, t.4)).collect()) }
     /// LevelTicks.hasScheduledTick: waiting (not the ones collected for this tick).
     pub fn has_scheduled(&self, p: P, k: K) -> bool { self.pending.contains(&(p, k)) }
     /// LevelTicks.willTickThisTick: collected and not yet run.

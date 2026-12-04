@@ -69,7 +69,7 @@ impl Layer {
         d[i >> 1] = d[i >> 1] & !(15 << s) | ((v as u8 & 15) << s);
     }
     fn fill(&mut self, v: u8) { self.def = v; self.data = None; }
-    fn is_empty(&self) -> bool { self.data.is_none() && self.def == 0 }
+    pub fn is_empty(&self) -> bool { self.data.is_none() && self.def == 0 }
     /// The nibbles as region files store them (DataLayer.getData).
     pub fn bytes(&self) -> Vec<u8> { match &self.data { Some(d) => d.to_vec(), None => vec![self.def | self.def << 4; 2048] } }
 }

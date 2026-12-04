@@ -2,7 +2,9 @@
 //! `rust/aipbot`, which links `serve` in-process for the simulated CI (docs/proposed/bot-rust/sim.md: Rust bots against the Rust server in
 //! one process, in lockstep). The binary's commands and their behaviour are unchanged.
 pub mod anvil;
+pub mod anvil_save;
 pub mod data;
+pub mod deflate;
 pub mod export;
 pub mod fire;
 pub mod fluid;
