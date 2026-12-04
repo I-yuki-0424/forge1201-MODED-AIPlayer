@@ -364,7 +364,7 @@ impl Brain for Pace20 {
     }
 }
 
-/// `aipbot sim run [world options] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash]`: N bots join one per tick, then the
+/// `aipbot sim run [world options] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash] [--cmd LINE]...`: N bots join one per tick, then the
 /// scenario runs for T ticks; prints one JSON line of measurements (wall, CPU, RSS, ticks, per-bot outbound hashes with `--hash`).
 pub fn run(a: &[String]) -> i32 {
     match run_scenario(a) {
@@ -373,7 +373,7 @@ pub fn run(a: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("aipbot sim run: {e}\nusage: aipbot sim run --regions DIR [--spawn x,y,z] [--seed S] [--r R] [--capture F] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash]");
+            eprintln!("aipbot sim run: {e}\nusage: aipbot sim run --regions DIR [--spawn x,y,z] [--seed S] [--r R] [--capture F] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash] [--cmd LINE]...");
             2
         }
     }
@@ -384,6 +384,7 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
     let (wo, rest) = WorldOpts::parse(a)?;
     let (mut n, mut ticks, mut mode, mut pace, mut hash) =
         (1usize, 1200u64, Mode::Idle, Pace::Max, false);
+    let mut lines: Vec<String> = Vec::new();
     let mut i = 0;
     while i < rest.len() {
         let v = rest.get(i + 1).map(String::as_str).unwrap_or("");
@@ -396,6 +397,7 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
                     .ok_or("--bots 1..200")?
             }
             "--ticks" => ticks = v.parse().map_err(|_| "--ticks: a number")?,
+            "--cmd" => lines.push(v.to_string()),
             "--mode" => {
                 mode = match v {
                     "idle" => Mode::Idle,
@@ -471,6 +473,10 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
         settle += 1;
     }
     let joined = ls.front.players();
+    // --cmd: console commands once everyone is in play (as RCON)
+    for l in &lines {
+        ls.front.rcon(l);
+    }
     let mut trials = Vec::new();
     if mode == Mode::Cmds {
         trials = cmds(&mut ls, &names, &ctls, ticks, pace, t0)?;
@@ -503,6 +509,7 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
             fnv(acc, &h.to_le_bytes())
         });
     let st = ls.front.stats;
+    let sent = ls.front.sent.clone();
     ls.close_all();
     Ok(j::o(vec![
         ("mode", j::s(&format!("{mode:?}").to_lowercase())),
@@ -532,6 +539,14 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
         ("packetsOut", j::i(st.packets_out as i64)),
         ("chunks", j::i(st.chunks as i64)),
         ("bad", j::i(st.bad as i64)),
+        (
+            "sent",
+            Json::Obj(
+                sent.iter()
+                    .map(|(k, v)| (k.to_string(), j::i(*v as i64)))
+                    .collect(),
+            ),
+        ),
         ("trials", j::a(trials)),
         ("hashAll", j::s(&format!("{all:016x}"))),
         ("hashes", j::a(hashes)),
