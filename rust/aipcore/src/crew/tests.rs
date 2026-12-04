@@ -101,6 +101,7 @@ fn search(
         max_drop: 4.0,
         flood: false,
         lean_depth: LEAN_DEPTH,
+        climb: false,
     };
     let mut s = Search::new(v, p);
     match s.run(0.0, &mut || 0.0) {
@@ -215,6 +216,7 @@ fn the_heap_breaks_ties_as_js() {
         max_drop: 4.0,
         flood: true,
         lean_depth: 4.0,
+        climb: false,
     };
     let mut s = Search::new(v, p);
     s.pop();
@@ -265,6 +267,7 @@ fn yields_on_the_clock_and_resumes() {
         max_drop: 4.0,
         flood: false,
         lean_depth: 4.0,
+        climb: false,
     };
     let mut s = Search::new(v, p);
     let mut t = 0.0;
@@ -310,6 +313,7 @@ fn parked_between_slices_it_gives_the_same_search() {
                 max_drop: 4.0,
                 flood: false,
                 lean_depth: 4.0,
+                climb: false,
             },
         )
     };
