@@ -749,6 +749,8 @@ impl BuildJob {
                     let tk = t.get();
                     tk.kind == Kind::Untemp
                         && self.f.ledger.get(tk_c(&tk)).is_some_and(|e| &*e.by == name)
+                        && (tk.x - me.0).abs().max((tk.z - me.2).abs()) <= 8
+                        && (tk.y - me.1).abs() <= 8
                 })
                 .cloned()
                 .collect();
