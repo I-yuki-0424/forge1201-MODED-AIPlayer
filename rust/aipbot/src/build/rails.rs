@@ -771,6 +771,9 @@ mod tests {
                 && (!used.contains(&(p[0], p[2])) || (p[0], p[2]) == (8, 5))
         };
         let g = plan(&rails, &free);
+        for gr in &g {
+            eprintln!("group {:?}", gr.steps.iter().map(|s| (s.c, s.temps.clone())).collect::<Vec<_>>());
+        }
         assert!(g.len() >= 2, "{g:?}");
         replay(&rails, &g, false);
         replay(&rails, &g, true);
