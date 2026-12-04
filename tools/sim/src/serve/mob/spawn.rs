@@ -213,6 +213,8 @@ impl Server {
         let b = m.bb();
         // Drowned.checkSpawnObstruction: liquid allowed
         if self.box_liquid(&b) && m.kind != Kind::Drowned && !super::water::mine(m.kind) { return false; }
+        // Ocelot.checkSpawnObstruction (pet/)
+        if m.kind == Kind::Ocelot && !super::pet::ocelot_obstruction(self, m) { return false; }
         !self.entities_in(b, None).iter().any(|l| l.alive && meets(&l.bb(), &b))
     }
 }
@@ -221,6 +223,7 @@ impl Server {
 pub fn placement_ok(srv: &Server, kind: Kind, p: [i32; 3]) -> bool {
     if let Some(r) = super::undead::placement(srv, kind, p) { return r; }
     if let Some(r) = super::water::placement(srv, kind, p) { return r; }
+    if let Some(r) = super::pet::placement(srv, kind, p) { return r; }
     use super::blocks::SpawnRule::*;
     let below = srv.bf([p[0], p[1] - 1, p[2]]);
     let ok = match below.spawn { Never | OcelotParrot | PolarBear => false, Always => true, FireImmune => kind.fire_immune(), Default => below.sturdy_up && below.light < 14 };
@@ -233,6 +236,7 @@ pub fn spawn_rules(srv: &mut Server, kind: Kind, p: [i32; 3], reason: &str) -> b
     if let Some(r) = super::undead::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::cave::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::water::spawn_rules(srv, kind, p, reason) { return r; }
+    if let Some(r) = super::pet::spawn_rules(srv, kind, p, reason) { return r; }
     if kind.monster() {
         if srv.difficulty == 0 { return false; }
         if !(reason == "spawner" || reason == "trial_spawner") && !dark_enough(srv, p) { return false; }

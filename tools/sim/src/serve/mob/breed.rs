@@ -29,6 +29,7 @@ pub fn is_food(k: Kind, id: &str) -> bool {
         Kind::Horse | Kind::Donkey | Kind::Mule | Kind::SkeletonHorse | Kind::ZombieHorse => matches!(id, "wheat" | "sugar" | "hay_block" | "apple" | "golden_carrot" | "golden_apple" | "enchanted_golden_apple"),
         Kind::Llama | Kind::TraderLlama => matches!(id, "wheat" | "hay_block"),
         Kind::Camel => id == "cactus",
+        k if super::pet::mine(k) => super::pet::is_food(k, id),
         _ => false,
     }
 }
@@ -93,6 +94,7 @@ impl Server {
     pub fn can_mate(&self, m: &Mob, o: &Mob) -> bool {
         if o.id == m.id { return false; }
         if m.hb.is_some() { return super::horse::can_mate(self, m, o); }
+        if super::pet::mine(m.kind) { return self.pet_can_mate(m, o); }
         o.kind == m.kind && m.own.in_love > 0 && o.own.in_love > 0
     }
     /// PathfinderMob.isPanicking of a goal mob: its PanicGoal is running.
@@ -305,6 +307,7 @@ impl Server {
                 Some(c)
             }
             k if k.family() == super::Fam::Horse => self.horse_offspring(m, o),
+            k if super::pet::mine(k) => self.pet_offspring(m, o),
             _ => None,
         }
     }

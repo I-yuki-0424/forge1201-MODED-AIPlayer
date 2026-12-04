@@ -142,6 +142,8 @@ impl Server {
         // Villager.mobInteract
         if mb_kind == Kind::Villager { let held = p.inv[slot].as_ref().map(|i| i.id.clone()).unwrap_or_default(); self.villager_interact(pi, target, hand, &held); return; }
         // Animal.mobInteract and the kinds' (mob/breed.rs, mob/horse/)
+        // the pet family's mobInteract (mob/pet/)
+        if super::pet::mine(mb_kind) { self.pet_interact(pi, target, slot); return; }
         if mb_kind.animal() { self.animal_interact(pi, target, slot); return; }
         if !mb_alive || mb_kind != Kind::IronGolem { return; }
         if p.inv[slot].as_ref().map_or(true, |i| i.id != "iron_ingot") { return; }

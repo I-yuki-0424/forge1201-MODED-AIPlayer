@@ -68,6 +68,7 @@ impl Server {
                 k if super::undead::mine(k) => out.extend(self.u1_meta(m, all)),
                 k if super::cave::mine(k) => out.extend(self.cave_meta(m, all)),
                 k if super::water::mine(k) => out.extend(self.water_meta(m, all)),
+                k if super::pet::mine(k) => out.extend(self.pet_meta(m, all)),
                 // IronGolem.DATA_FLAGS_ID: bit 0 isPlayerCreated
                 Kind::IronGolem => { if !all || m.own.player_created { out.push(e(16, "byte", J::n(m.own.player_created as i64 as f64))); } }
                 // AgeableMob.DATA_BABY_ID 16, AbstractVillager.DATA_UNHAPPY_COUNTER 17, Villager.DATA_VILLAGER_DATA 18; Entity.DATA_POSE 6 and
