@@ -259,6 +259,7 @@ impl Server {
         let mut x = super::illager::xp_reward(m.kind).unwrap_or(if m.kind.monster() { 5 } else { 0 });
         if let Some(v) = super::cave::xp_reward(m) { x = v; }
         if let Some(v) = super::nether::xp_reward(m) { x = v; }
+        if let Some(v) = super::boss::xp_reward(m.kind) { x = v; }
         if super::water::guardian(m.kind) { x = 10; }
         if super::undead::zombie_like(m.kind) && m.baby { x = (x as f64 * 2.5) as i32; }
         if x <= 0 { return x; }

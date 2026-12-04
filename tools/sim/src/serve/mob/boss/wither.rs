@@ -87,11 +87,12 @@ pub fn can_use(srv: &mut Server, m: &mut Mob, g: &mut GB) -> bool {
             match fly_position(srv, m) { Some(p) => { *want = p; true } None => false }
         }
         GB::Nearest { target, .. } => {
-            // randomInterval 0: no draw; getTargetSearchArea inflate(d, 4, d); forCombat().range(d) without the line of sight
+            // randomInterval 0: no draw; getTargetSearchArea inflate(d, 4, d); forCombat().range(d) (with the line of sight: mustSee only
+            // matters to canContinueToUse)
             let d = m.a.follow.value();
             let b = m.bb();
             let q = [b[0] - d, b[1] - 4.0, b[2] - d, b[3] + d, b[4] + 4.0, b[5] + d];
-            let c = Cond { los: false, ..Cond::combat(d) };
+            let c = Cond::combat(d);
             let eye = [m.pos[0], m.eye_y(), m.pos[2]];
             let mut best: Option<(f64, i32)> = None;
             for l in srv.entities_in(q, Some(m.id)) {
@@ -126,7 +127,7 @@ pub fn start(_srv: &mut Server, m: &mut Mob, g: &mut GB) {
 pub fn stop(_srv: &mut Server, m: &mut Mob, g: &mut GB) {
     match g {
         GB::Ranged { target, see, attack } => { *target = None; *see = 0; *attack = -1; }
-        GB::FlyStroll { .. } => {}
+        GB::FlyStroll { .. } => { st(m).fly_to = None; }
         GB::Nearest { t, .. } => { m.target = None; t.target_mob = None; }
         GB::DoNothing => {}
     }
@@ -153,7 +154,16 @@ pub fn tick(srv: &mut Server, m: &mut Mob, g: &mut GB) {
     }
 }
 /// The navigation's moveTo with FlyingPathNavigation as a straight line (module notes).
-pub fn fly_to(m: &mut Mob, p: [f64; 3], speed: f64) { st(m).fly_to = Some((p, speed)); }
+pub fn fly_to(m: &mut Mob, p: [f64; 3], speed: f64) { let b = st(m); if b.fly_to.map_or(true, |f| f.0 != p) { b.fly_ticks = 0; } b.fly_to = Some((p, speed)); }
+/// PathNavigation.tick of the straight-line stand-in: done within a block of the node (FlyingPathNavigation's followThePath reach) or
+/// after 200 ticks; else the move control wants the node.
+pub fn fly_nav_tick(m: &mut Mob) {
+    let Some((p, speed)) = sv(m).fly_to else { return };
+    let d = dist2(m.pos, p);
+    if d < 1.0 || sv(m).fly_ticks >= 200 { st(m).fly_to = None; return; }
+    st(m).fly_ticks += 1;
+    m.mv.wanted = p; m.mv.speed = speed; m.mv.op = 1;
+}
 /// WaterAvoidingRandomFlyingGoal.getPosition: HoverRandomPos.getPos(8, 7, view, PI/2, 3, 1), else AirAndWaterRandomPos.getPos(8, 4, -2, view, PI/2).
 fn fly_position(srv: &mut Server, m: &mut Mob) -> Option<[f64; 3]> {
     let v = super::super::cave::view_vector(m.pitch, m.yaw);
@@ -392,7 +402,8 @@ impl Server {
         if sv(m).inv > 0 && !src.bypasses_invulnerability() { return Some(false); }
         if powered(m) {
             let d = src.direct;
-            if d.map_or(false, |d| self.ents.arrows.iter().any(|a| a.id == d) || self.ents.boss.shots.iter().any(|s| s.id == d && matches!(s.kind, ShotKind::Wind { .. }))) { return Some(false); }
+            // UNIT U11 wind charges: a WindCharge bounces off too
+            if d.map_or(false, |d| self.ents.arrows.iter().any(|a| a.id == d)) { return Some(false); }
         }
         if attacker_kind.map_or(false, |k| k.undead()) { return Some(false); }
         if sv(m).destroy_tick <= 0 { st(m).destroy_tick = 20; }
@@ -446,8 +457,8 @@ impl Server {
     fn boss_bar(&mut self, id: i32, eid: i32, action: i32, prog: f32) {
         let Some(pi) = self.players.iter().position(|p| p.eid == eid) else { return };
         let key = (id, eid);
-        if action == 2 && self.ents.boss.vib.bars.get(&key).map_or(false, |p| p.to_bits() == prog.to_bits()) { return; }
-        if action == 1 { self.ents.boss.vib.bars.remove(&key); } else { self.ents.boss.vib.bars.insert(key, prog); }
+        if action == 2 && self.ents.boss.bars.get(&key).map_or(false, |p| p.to_bits() == prog.to_bits()) { return; }
+        if action == 1 { self.ents.boss.bars.remove(&key); } else { self.ents.boss.bars.insert(key, prog); }
         let uuid = format!("{:032x}", ((id as u128) << 64) | 0x4000_8000_0000_0000_0000u128 | 0xB055);
         let mut f = vec![("entityUUID", J::st(&uuid)), ("action", J::n(action))];
         if action == 0 { f.push(("title", J::o(vec![("translate", J::st("entity.minecraft.wither"))]))); f.push(("health", J::n(prog as f64))); f.push(("color", J::n(5.0))); f.push(("dividers", J::n(0.0))); f.push(("flags", J::n(1.0))); }

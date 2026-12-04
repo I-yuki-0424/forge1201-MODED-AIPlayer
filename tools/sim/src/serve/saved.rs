@@ -106,6 +106,7 @@ impl Server {
         if super::mob::pet::mine(m.kind) { self.pet_read(m, t); }
         if super::mob::amphib::mine(m.kind) { self.amph_read(m, t); }
         if m.kind == super::mob::Kind::Shulker { self.shulker_read(m, t); }
+        if super::mob::boss::mine(m.kind) { self.boss_read(m, t); }
         // LivingEntity
         if let Some(h) = f(t.get("Health")) { m.hp = (h as f32).clamp(0.0, m.max_hp()); }
         m.hurt_time = t.get("HurtTime").map_or(0, |v| v.int() as i32);

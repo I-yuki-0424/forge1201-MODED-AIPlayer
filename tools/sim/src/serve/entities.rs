@@ -202,6 +202,8 @@ impl Server {
                 Effect::Golem(c) => { self.spawn_player_golem(c); }
                 // the snow golem's pattern (mob/illager/snow.rs)
                 Effect::SnowGolem(c) => { self.spawn_snow_golem(c); }
+                // WitherSkullBlock.checkSpawn (mob/boss/wither.rs)
+                Effect::Wither(c) => { self.wither_check_spawn(c); }
             }
         }
     }

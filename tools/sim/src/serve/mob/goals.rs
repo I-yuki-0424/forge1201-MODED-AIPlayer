@@ -866,6 +866,7 @@ pub fn move_control(srv: &mut Server, m: &mut Mob) {
     if srv.amph_move_control(m) || srv.water_move_control(m) { return; }
     if super::nether::move_control(srv, m) { return; }
     if super::pet::move_control(srv, m) { return; }
+    if super::boss::move_control(m) { return; }
     match m.mv.op {
         2 => {
             let f = m.a.speed.value() as f32;
@@ -996,7 +997,7 @@ impl Server {
     }
     /// PathNavigation.tick (WallClimberNavigation's for spiders).
     pub fn nav_tick(&mut self, m: &mut Mob) {
-        if self.amph_nav_tick(m) || self.water_nav_tick(m) { return; }
+        if self.amph_nav_tick(m) || self.water_nav_tick(m) || self.boss_nav_tick(m) { return; }
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.nav.is_done() {
             if let Some(p) = m.nav_spider {
                 let w = m.w as f64;

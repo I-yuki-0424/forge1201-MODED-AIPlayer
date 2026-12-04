@@ -278,6 +278,7 @@ pub(super) fn placed_by(s: &mut Sim, p: P, st: u16) {
     match nm(&s.d.clone(), st) {
         "tripwire_hook" => hook_calculate(s, p, st, false, false, -1, None),                       // TripWireHookBlock.setPlacedBy
         "crafter" => if on(&s.d, st, "triggered") { schedule(s, p, st, 4, NORMAL); },             // CrafterBlock.setPlacedBy
+        "wither_skeleton_skull" | "wither_skeleton_wall_skull" => s.rs.out.push(Effect::Wither(p)),   // WitherSkullBlock.setPlacedBy (serve/mob/boss/)
         _ => {}
     }
 }
