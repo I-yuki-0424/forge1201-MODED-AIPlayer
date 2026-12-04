@@ -182,6 +182,8 @@ impl Server {
         self.track_bullets();
         // wither skulls and wind charges (mob/boss/)
         self.track_boss();
+        // leash knots (u15.rs)
+        self.track_knots();
     }
     fn send_mob_changes(&mut self, id: i32) {
         // a passenger sends only its look (ServerEntity.sendChanges' isPassenger branch); the first move after riding is a teleport

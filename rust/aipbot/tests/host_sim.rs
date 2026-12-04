@@ -75,3 +75,49 @@ fn trials_pass_and_runs_are_byte_identical() {
         .iter()
         .all(|h| h.get("packets").int().unwrap_or(0) > 20));
 }
+
+/// A wither summoned next to a bot: its boss bar (ClientboundBossEventPacket, the title as an NBT component) and everything the fight sends
+/// (skulls, explosions, entity data, sounds) reach the bot as 1.21.1 packets, none refused by the codec.
+#[test]
+fn u15fam_wither_boss_bar_reaches_a_bot_without_bad_packets() {
+    let Some((region, spawn, cap)) = env() else {
+        eprintln!("host_sim: no AIPBOT_SIM_WORLD / AIPBOT_SIM_CAPTURE: skipped");
+        return;
+    };
+    let s: Vec<f64> = spawn.split(',').filter_map(|v| v.parse().ok()).collect();
+    let cmd = format!(
+        "summon minecraft:wither {} {} {}",
+        s[0] + 3.0,
+        s[1] + 4.0,
+        s[2]
+    );
+    let a: Vec<String> = [
+        "--regions",
+        &region,
+        "--spawn",
+        &spawn,
+        "--capture",
+        &cap,
+        "--addr",
+        "sim-u15:25565",
+        "--bots",
+        "1",
+        "--ticks",
+        "200",
+        "--mode",
+        "idle",
+        "--cmd",
+        &cmd,
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let r = run_scenario(&a).expect("scenario");
+    assert_eq!(r.get("joined").int(), Some(1));
+    assert_eq!(r.get("bad").int(), Some(0), "{r}");
+    assert!(
+        r.get("sent").get("boss_bar").int().unwrap_or(0) >= 1,
+        "{}",
+        r.get("sent")
+    );
+}

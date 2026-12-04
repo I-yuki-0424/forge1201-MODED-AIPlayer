@@ -468,6 +468,8 @@ pub struct Front {
     player_type: i32,
     pub stats: Stats,
     logged: HashSet<String>,
+    /// packets sent to clients by protocol name (the scenario report's `sent`)
+    pub sent: BTreeMap<&'static str, u64>,
     /// the tick the driver is in (for the outbound hashes)
     pub now: u64,
     /// keep a hash of every client's outbound packet stream (the determinism check)
@@ -693,6 +695,7 @@ impl Front {
             player_type,
             stats: Stats::default(),
             logged: HashSet::new(),
+            sent: BTreeMap::new(),
             now: 0,
             hash: false,
             hashes: BTreeMap::new(),
@@ -723,6 +726,7 @@ impl Front {
     /// Sends one packet to a client (by index).
     fn send(&mut self, ci: usize, p: &Packet) {
         self.stats.packets_out += 1;
+        *self.sent.entry(p.name()).or_insert(0) += 1;
         if self.trace {
             if let Some(c) = self.clients.get(ci) {
                 eprintln!("[sim] t{} {} < {}", self.now, c.name, p.name());
@@ -1067,7 +1071,10 @@ impl Front {
             "steer_boat" => vec![
                 ("op", J::st("paddle")),
                 ("left", J::Bool(a.get("leftPaddle").bool().unwrap_or(false))),
-                ("right", J::Bool(a.get("rightPaddle").bool().unwrap_or(false))),
+                (
+                    "right",
+                    J::Bool(a.get("rightPaddle").bool().unwrap_or(false)),
+                ),
             ],
             "client_command" => {
                 let v = if a.has("payload") {
@@ -1187,9 +1194,33 @@ impl Front {
         }
     }
 
+    /// serve's packet params -> the protocol's shapes (server.js `shape`).
+    fn shape(&self, name: &str, a: &J) -> (&'static str, Json) {
+        Shaper {
+            reg: &self.reg,
+            login: &self.cap.login,
+            item_type: self.item_type,
+            falling_type: self.falling_type,
+            player_type: self.player_type,
+        }
+        .shape(name, a)
+    }
+}
+
+/// What the translation of serve's packets reads from the front end: the registry, the captured login (respawn's world state) and the
+/// entity type ids of items, falling blocks and players.
+struct Shaper<'a> {
+    reg: &'a Registry,
+    login: &'a play_c::Login,
+    item_type: i32,
+    falling_type: i32,
+    player_type: i32,
+}
+
+impl Shaper<'_> {
     /// serve's packet params -> the protocol's shapes (server.js `shape`): items with components, menu ids, text components, entities.
     fn shape(&self, name: &str, a: &J) -> (&'static str, Json) {
-        let reg = &self.reg;
+        let reg = self.reg;
         let base = || to_json(a);
         let with = |mut o: Json, kv: Vec<(&str, Json)>| {
             if let Json::Obj(v) = &mut o {
@@ -1245,6 +1276,48 @@ impl Front {
             "entity_equipment" => ("entity_equipment", equipment_json(reg, a)),
             "merchant_offers" => ("trade_list", trade_list_json(reg, a)),
             "entity_attributes" => ("entity_update_attributes", base()),
+            // ClientboundBossEventPacket: the title as a component (anonymous NBT), the rest as serve has it
+            "boss_bar" => {
+                let o = base();
+                if a.get("title").is_null() {
+                    ("boss_bar", o)
+                } else {
+                    (
+                        "boss_bar",
+                        with(o, vec![("title", component_nbt(a.get("title")))]),
+                    )
+                }
+            }
+            // ClientboundSoundPacket: the event by name as a direct holder (or its registry id), the position as (int) (x * 8.0)
+            "sound_effect" => {
+                let snd = a.get("sound");
+                let sound = match snd {
+                    J::Num(n) => obj(vec![("soundId", num(*n))]),
+                    _ => obj(vec![(
+                        "data",
+                        obj(vec![(
+                            "soundName",
+                            Json::Str(format!(
+                                "minecraft:{}",
+                                snd.s().trim_start_matches("minecraft:")
+                            )),
+                        )]),
+                    )]),
+                };
+                let fixed = |k: &str| num((a.get(k).f() * 8.0) as i32 as f64);
+                (
+                    "sound_effect",
+                    with(
+                        base(),
+                        vec![
+                            ("sound", sound),
+                            ("x", fixed("x")),
+                            ("y", fixed("y")),
+                            ("z", fixed("z")),
+                        ],
+                    ),
+                )
+            }
             "system_chat" => (
                 "system_chat",
                 obj(vec![
@@ -1253,11 +1326,10 @@ impl Front {
                 ]),
             ),
             "respawn" => {
-                let mut ws = V767::to_json(&Packet::PlayC(play_c::Packet::Login(
-                    self.cap.login.clone(),
-                )))
-                .get("worldState")
-                .clone();
+                let mut ws =
+                    V767::to_json(&Packet::PlayC(play_c::Packet::Login(self.login.clone())))
+                        .get("worldState")
+                        .clone();
                 let gm = GAMEMODES
                     .get(a.get("gamemode").i() as usize)
                     .copied()
@@ -1342,7 +1414,7 @@ impl Front {
                                     obj(vec![
                                         ("key", num(e.at(0).f())),
                                         ("type", Json::Str(e.at(1).s().into())),
-                                        ("value", to_json(e.at(2))),
+                                        ("value", meta_value(e.at(1).s(), e.at(2))),
                                     ])
                                 })
                                 .collect(),
@@ -1474,8 +1546,14 @@ impl Front {
 
 /// The packet names serve sends as they are (a closed list: an unknown one is not sent).
 fn static_name(n: &str) -> &'static str {
-    const NAMES: [&str; 27] = [
+    const NAMES: [&str; 33] = [
         "animation",
+        "attach_entity",
+        "block_break_animation",
+        "entity_effect",
+        "remove_entity_effect",
+        "spawn_entity_experience_orb",
+        "open_horse_window",
         "damage_event",
         "acknowledge_player_digging",
         "block_change",
@@ -1508,6 +1586,135 @@ fn static_name(n: &str) -> &'static str {
         .find(|x| **x == n)
         .copied()
         .unwrap_or("unknown_packet")
+}
+
+/// Every packet name tools/sim's serve sends to players (`Server.send`, `to_watchers`, `to_all` and the tracking lists); `kick` is the
+/// disconnect (handled in [`Front::deliver`]), the others go through [`Shaper::shape`].
+pub const SERVE_PACKETS: [&str; 53] = [
+    "abilities",
+    "acknowledge_player_digging",
+    "animation",
+    "attach_entity",
+    "block_break_animation",
+    "block_change",
+    "boss_bar",
+    "close_window",
+    "collect",
+    "craft_progress_bar",
+    "damage_event",
+    "difficulty",
+    "entity_attributes",
+    "entity_destroy",
+    "entity_effect",
+    "entity_equipment",
+    "entity_head_rotation",
+    "entity_look",
+    "entity_metadata",
+    "entity_move_look",
+    "entity_status",
+    "entity_teleport",
+    "entity_velocity",
+    "experience",
+    "explosion",
+    "game_state_change",
+    "held_item_slot",
+    "kick",
+    "merchant_offers",
+    "mob_meta",
+    "mob_spawn",
+    "open_horse_window",
+    "open_window",
+    "player_info",
+    "player_meta",
+    "player_remove",
+    "position",
+    "rel_entity_move",
+    "remove_entity_effect",
+    "respawn",
+    "set_passengers",
+    "set_slot",
+    "sound_effect",
+    "spawn_entity",
+    "spawn_entity_experience_orb",
+    "spawn_player",
+    "spawn_position",
+    "system_chat",
+    "update_health",
+    "update_time",
+    "vehicle_move",
+    "window_items",
+    "world_event",
+];
+
+/// A text component as serve builds it (`{translate, with, extra, text}`, strings, numbers) -> the anonymous NBT the 1.21.1 protocol
+/// carries (ComponentSerialization over NbtOps): objects are compounds, a list of strings a string list, any other list a compound list
+/// (a bare string in it as `{text}`).
+fn component_nbt(j: &J) -> Json {
+    let mut t = component_tag(j);
+    if let Json::Obj(v) = &mut t {
+        v.push(("name".into(), Json::Str(String::new())));
+    }
+    t
+}
+fn tag(ty: &str, v: Json) -> Json {
+    obj(vec![("type", Json::Str(ty.into())), ("value", v)])
+}
+fn component_tag(j: &J) -> Json {
+    let p = component_payload(j);
+    tag(component_type(j), p)
+}
+fn component_type(j: &J) -> &'static str {
+    match j {
+        J::Obj(_) => "compound",
+        J::Arr(_) => "list",
+        J::Bool(_) => "byte",
+        J::Num(n) if n.fract() == 0.0 && n.abs() < 2.0e9 => "int",
+        J::Num(_) => "double",
+        _ => "string",
+    }
+}
+fn component_payload(j: &J) -> Json {
+    match j {
+        J::Obj(o) => Json::Obj(
+            o.iter()
+                .filter(|(_, x)| !x.is_null())
+                .map(|(k, x)| (k.clone(), component_tag(x)))
+                .collect(),
+        ),
+        J::Arr(a) if a.iter().all(|x| matches!(x, J::Str(_))) => tag(
+            "string",
+            Json::Arr(a.iter().map(|x| Json::Str(x.s().into())).collect()),
+        ),
+        J::Arr(a) => tag(
+            "compound",
+            Json::Arr(
+                a.iter()
+                    .map(|x| match x {
+                        J::Obj(_) => component_payload(x),
+                        _ => obj(vec![("text", tag("string", Json::Str(x.s().into())))]),
+                    })
+                    .collect(),
+            ),
+        ),
+        J::Bool(b) => num(if *b { 1.0 } else { 0.0 }),
+        J::Num(n) => num(*n),
+        J::Null => Json::Str(String::new()),
+        J::Str(s) => Json::Str(s.clone()),
+    }
+}
+
+/// An entity data value of serve (`[index, type, value]`) in the codec's shape: an optional unsigned int as id + 1 (0 = empty), a wolf
+/// variant as its registry id, an optional UUID as the string (absent when empty; a bare number is an entity id).
+fn meta_value(ty: &str, v: &J) -> Json {
+    match ty {
+        "optional_unsigned_int" => num(if v.is_null() { 0.0 } else { v.f() + 1.0 }),
+        "wolf_variant" => obj(vec![("variantId", num(v.f()))]),
+        "optional_uuid" => match v {
+            J::Num(n) => Json::Str(entity_uuid(*n as i64)),
+            _ => to_json(v),
+        },
+        _ => to_json(v),
+    }
 }
 
 #[cfg(test)]
@@ -1658,6 +1865,218 @@ mod tests {
                 .get("key")
                 .str(),
             Some("generic.max_health")
+        );
+    }
+
+    /// One packet of each name serve sends, in serve's own JSON shape (the send sites in tools/sim/src/serve).
+    fn serve_sample(name: &str) -> &'static str {
+        match name {
+            "abilities" => r#"{"flags":4,"flyingSpeed":0.05,"walkingSpeed":0.1}"#,
+            "acknowledge_player_digging" => r#"{"sequenceId":3}"#,
+            "animation" => r#"{"entityId":7,"animation":0}"#,
+            "attach_entity" => r#"{"entityId":7,"vehicleId":0}"#,
+            "block_break_animation" => {
+                r#"{"entityId":7,"location":{"x":1,"y":64,"z":-3},"destroyStage":4}"#
+            }
+            "block_change" => r#"{"location":{"x":1,"y":64,"z":-3},"type":1}"#,
+            "boss_bar" => {
+                r#"{"entityUUID":"d7a90000000040008000000000000e0d","action":0,"title":{"translate":"event.minecraft.raid","extra":[{"text":" - "},{"translate":"event.minecraft.raid.raiders_remaining","with":["3"]}]},"health":0.5,"color":2,"dividers":2,"flags":0}"#
+            }
+            "close_window" => r#"{"windowId":2}"#,
+            "collect" => r#"{"collectedEntityId":9,"collectorEntityId":1,"pickupItemCount":1}"#,
+            "craft_progress_bar" => r#"{"windowId":2,"property":0,"value":120}"#,
+            "damage_event" => {
+                r#"{"entityId":7,"sourceTypeId":3,"sourceCauseId":0,"sourceDirectId":0,"sourcePosition":{"x":1.5,"y":64,"z":2.5}}"#
+            }
+            "difficulty" => r#"{"difficulty":2,"difficultyLocked":false}"#,
+            "entity_attributes" => {
+                r#"{"entityId":7,"properties":[{"key":"generic.max_health","value":20,"modifiers":[]}]}"#
+            }
+            "entity_destroy" => r#"{"entityIds":[7,8]}"#,
+            "entity_effect" => {
+                r#"{"entityId":1,"effectId":18,"amplifier":0,"duration":200,"flags":6}"#
+            }
+            "entity_equipment" => {
+                r#"{"entityId":7,"equipments":[{"slot":0,"item":{"id":"iron_sword","n":1}}]}"#
+            }
+            "entity_head_rotation" => r#"{"entityId":7,"headYaw":-12}"#,
+            "entity_look" => r#"{"entityId":7,"yaw":10,"pitch":-3,"onGround":true}"#,
+            "entity_metadata" => r#"{"entityId":9,"item":{"id":"cobblestone","n":3}}"#,
+            "entity_move_look" => {
+                r#"{"entityId":7,"dX":40,"dY":0,"dZ":-40,"yaw":10,"pitch":-3,"onGround":true}"#
+            }
+            "entity_status" => r#"{"entityId":7,"entityStatus":9}"#,
+            "entity_teleport" => {
+                r#"{"entityId":7,"x":1.5,"y":64,"z":2.5,"yaw":0,"pitch":0,"onGround":false}"#
+            }
+            "entity_velocity" => r#"{"entityId":7,"velocity":{"x":0,"y":-627,"z":80}}"#,
+            "experience" => r#"{"experienceBar":0.25,"level":3,"totalExperience":30}"#,
+            "explosion" => {
+                r#"{"x":1.5,"y":64,"z":2.5,"radius":4,"affectedBlockOffsets":[],"playerMotionX":0.1,"playerMotionY":0.2,"playerMotionZ":0,"block_interaction_type":1}"#
+            }
+            "game_state_change" => r#"{"reason":"rain_level_change","gameMode":0.5}"#,
+            "held_item_slot" => r#"{"slot":2}"#,
+            "kick" => r#"{"translate":"multiplayer.disconnect.kicked"}"#,
+            "merchant_offers" => {
+                r#"{"windowId":3,"offers":[],"level":1,"xp":0,"showProgress":true,"canRestock":true}"#
+            }
+            "mob_meta" => {
+                r#"{"entityId":7,"metadata":[[0,"byte",0],[1,"int",300],[6,"pose",0],[8,"float",1.5],[15,"boolean",true],[16,"direction",1],[17,"string","red"],[17,"long",12],[17,"block_pos",{"x":1,"y":2,"z":3}],[14,"optional_block_pos",null],[14,"optional_block_pos",{"x":1,"y":2,"z":3}],[18,"optional_uuid",null],[18,"optional_uuid","b50ad385829d3141a2167e7d7539ba7f"],[18,"optional_uuid",12],[18,"villager_data",{"villagerType":2,"villagerProfession":5,"level":1}],[22,"wolf_variant",3],[19,"cat_variant",1],[17,"frog_variant",0],[18,"optional_unsigned_int",null],[18,"optional_unsigned_int",5],[16,"optional_block_state",0],[17,"sniffer_state",0],[17,"armadillo_state",1]]}"#
+            }
+            "mob_spawn" => {
+                r#"{"entityId":7,"type":"zombie","x":1.5,"y":64,"z":2.5,"pitch":0,"yaw":0,"headPitch":0,"data":0,"velocity":{"x":0,"y":0,"z":0}}"#
+            }
+            "open_horse_window" => r#"{"windowId":2,"nbSlots":15,"entityId":7}"#,
+            "open_window" => {
+                r#"{"windowId":2,"inventoryType":"generic_9x3","windowTitle":"Chest"}"#
+            }
+            "player_info" => r#"{"players":[{"name":"A","gamemode":0}]}"#,
+            "player_meta" => r#"{"entityId":1,"sneak":true}"#,
+            "player_remove" => r#"{"name":"A"}"#,
+            "position" => r#"{"x":1.5,"y":64,"z":2.5,"yaw":0,"pitch":0,"flags":0,"teleportId":1}"#,
+            "rel_entity_move" => r#"{"entityId":7,"dX":40,"dY":0,"dZ":-40,"onGround":true}"#,
+            "remove_entity_effect" => r#"{"entityId":1,"effectId":18}"#,
+            "respawn" => r#"{"gamemode":0}"#,
+            "set_passengers" => r#"{"entityId":7,"passengers":[1]}"#,
+            "set_slot" => r#"{"windowId":0,"stateId":4,"slot":36,"item":{"id":"stone","n":5}}"#,
+            "sound_effect" => {
+                r#"{"sound":"event.raid.horn","soundCategory":6,"x":12.75,"y":64,"z":-3.2,"volume":64,"pitch":1,"seed":-4962768465676381896}"#
+            }
+            "spawn_entity" => {
+                r#"{"entityId":9,"x":1.5,"y":64,"z":2.5,"velocity":{"x":0,"y":0,"z":0}}"#
+            }
+            "spawn_entity_experience_orb" => r#"{"entityId":9,"x":1.5,"y":64,"z":2.5,"count":7}"#,
+            "spawn_player" => {
+                r#"{"entityId":1,"name":"A","x":1.5,"y":64,"z":2.5,"yaw":0,"pitch":0}"#
+            }
+            "spawn_position" => r#"{"location":{"x":1,"y":64,"z":2},"angle":0}"#,
+            "system_chat" => r#"{"translate":"chat.type.text","text":"hi","isActionBar":false}"#,
+            "update_health" => r#"{"health":20,"food":20,"foodSaturation":5}"#,
+            "update_time" => r#"{"age":[0,120],"time":[0,6000]}"#,
+            "vehicle_move" => r#"{"x":1.5,"y":64,"z":2.5,"yaw":0,"pitch":0}"#,
+            "window_items" => {
+                r#"{"windowId":0,"stateId":1,"items":[null,{"id":"stone","n":5}],"carriedItem":null}"#
+            }
+            "world_event" => {
+                r#"{"effectId":1023,"location":{"x":1,"y":64,"z":2},"data":0,"global":true}"#
+            }
+            _ => "",
+        }
+    }
+
+    /// Every packet serve sends to players encodes as a 1.21.1 packet (the front end's `bad` stays 0): boss bars of raids, withers and the
+    /// dragon, sounds, effects, experience orbs, the lead link, the horse menu and every entity data type serve uses.
+    #[test]
+    fn u15fam_every_serve_packet_encodes() {
+        let reg = reg();
+        let login = play_c::Login::default();
+        let sh = Shaper {
+            reg: &reg,
+            login: &login,
+            item_type: 1,
+            falling_type: 2,
+            player_type: 3,
+        };
+        for name in SERVE_PACKETS {
+            let a = forgeaip_sim::json::parse(serve_sample(name))
+                .unwrap_or_else(|e| panic!("{name}: sample {e:?}"));
+            let (pname, params) = if name == "kick" {
+                (
+                    "kick_disconnect",
+                    obj(vec![("reason", text(a.get("translate").s()))]),
+                )
+            } else {
+                sh.shape(name, &a)
+            };
+            let p = V767::from_json(State::Play, Dir::ToClient, pname, &params)
+                .unwrap_or_else(|e| panic!("{name} -> {pname}: {} {params}", e.0));
+            let b = body(&p);
+            let mut r = Reader::new(&b);
+            let id = r.varint().unwrap();
+            V767::decode(State::Play, Dir::ToClient, id, &b[r.pos()..])
+                .unwrap_or_else(|e| panic!("{name}: does not decode back: {}", e.0));
+        }
+        assert_eq!(static_name("no_such_packet"), "unknown_packet");
+    }
+
+    /// A raid's boss bar title (translate with an extra list holding a `with` argument) reaches the client as its text; a progress update
+    /// carries no title.
+    #[test]
+    fn u15fam_boss_bar_title_is_a_component() {
+        let reg = reg();
+        let login = play_c::Login::default();
+        let sh = Shaper {
+            reg: &reg,
+            login: &login,
+            item_type: 1,
+            falling_type: 2,
+            player_type: 3,
+        };
+        let a = forgeaip_sim::json::parse(serve_sample("boss_bar")).unwrap();
+        let (n, j) = sh.shape("boss_bar", &a);
+        let p = V767::from_json(State::Play, Dir::ToClient, n, &j).unwrap();
+        let Packet::PlayC(play_c::Packet::BossBar(b)) = p else {
+            panic!("not a boss bar")
+        };
+        let t = b.title.map(|t| t.text()).unwrap_or_default();
+        assert!(t.contains("event.minecraft.raid"), "{t}");
+        assert_eq!(b.color, Some(2));
+        let u = forgeaip_sim::json::parse(
+            r#"{"entityUUID":"d7a90000000040008000000000000e0d","action":2,"health":0.25}"#,
+        )
+        .unwrap();
+        let (n, j) = sh.shape("boss_bar", &u);
+        let p = V767::from_json(State::Play, Dir::ToClient, n, &j).unwrap();
+        let Packet::PlayC(play_c::Packet::BossBar(b)) = p else {
+            panic!("not a boss bar")
+        };
+        assert_eq!(b.health, Some(0.25));
+        assert!(b.title.is_none());
+    }
+
+    /// ClientboundSoundPacket's fixed-point position ((int) (x * 8.0), truncation towards zero) and the event as a named holder.
+    #[test]
+    fn u15fam_sound_positions_are_fixed_point() {
+        let reg = reg();
+        let login = play_c::Login::default();
+        let sh = Shaper {
+            reg: &reg,
+            login: &login,
+            item_type: 1,
+            falling_type: 2,
+            player_type: 3,
+        };
+        let a = forgeaip_sim::json::parse(serve_sample("sound_effect")).unwrap();
+        let (_, j) = sh.shape("sound_effect", &a);
+        assert_eq!(j.get("x").int(), Some(102));
+        assert_eq!(j.get("z").int(), Some(-25));
+        assert_eq!(
+            j.get("sound").get("data").get("soundName").str(),
+            Some("minecraft:event.raid.horn")
+        );
+    }
+
+    /// Entity data values: an optional unsigned int as id + 1 (0 empty), the wolf variant as a registry holder id, an optional UUID as
+    /// the string serve sends.
+    #[test]
+    fn u15fam_entity_data_values() {
+        assert_eq!(meta_value("optional_unsigned_int", &J::Null).int(), Some(0));
+        assert_eq!(
+            meta_value("optional_unsigned_int", &J::n(4.0)).int(),
+            Some(5)
+        );
+        assert_eq!(
+            meta_value("wolf_variant", &J::n(3.0))
+                .get("variantId")
+                .int(),
+            Some(3)
+        );
+        assert!(meta_value("optional_uuid", &J::Null).absent());
+        assert_eq!(
+            meta_value("optional_uuid", &J::st("b50ad385829d3141a2167e7d7539ba7f"))
+                .uuid()
+                .ok(),
+            Some(0xb50ad385829d3141a2167e7d7539ba7f)
         );
     }
 

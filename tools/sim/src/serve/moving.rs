@@ -243,6 +243,8 @@ impl Server {
                 let p = self.players[pi].pos;
                 let c = [p[0].floor() as i32, (p[1] - 0.2).floor() as i32, p[2].floor() as i32];
                 if self.name_at(c) == "sculk_shrieker" { self.try_shriek(c, Some(pi)); }
+                // TurtleEggBlock.stepOn (mob/u15.rs)
+                if self.name_at(c) == "turtle_egg" { let sneak = self.players[pi].sneak; self.turtle_egg_step_on(super::mob::u15::Who::Player { sneak }, c); }
             }
         }
         // `m` is zeroed by the game's test `m > -0.5 || m < 0.5` (always true): only the horizontal error counts

@@ -629,6 +629,8 @@ impl Server {
             let was = self.s.rs.openers.get(c).copied().unwrap_or(0);
             crate::redstone::openers(&mut self.s, *c, true);
             if was == 0 && self.s.rs.openers.get(c).copied().unwrap_or(0) == 1 { let eid = self.players[pi].eid; self.game_event_by(super::mob::boss::vibration::Ge::ContainerOpen, super::mob::boss::vibration::center(*c), Some(eid)); }
+            // ShulkerBoxBlockEntity.startOpen (mob/u15.rs)
+            self.shulker_open_close(pi, *c, true);
         } }
         let title = title.unwrap_or_else(|| cells.first().map_or(kind.title(), |c| kind.title_of(&self.name_at(*c))).to_string());
         // ServerPlayer.openHorseInventory: ClientboundHorseScreenOpenPacket (the columns and the horse's entity id) instead of open_window
@@ -670,6 +672,8 @@ impl Server {
             let was = self.s.rs.openers.get(c).copied().unwrap_or(0);
             crate::redstone::openers(&mut self.s, *c, false);
             if was == 1 && self.s.rs.openers.get(c).copied().unwrap_or(0) == 0 { let eid = self.players[pi].eid; self.game_event_by(super::mob::boss::vibration::Ge::ContainerClose, super::mob::boss::vibration::center(*c), Some(eid)); }
+            // ShulkerBoxBlockEntity.stopOpen (mob/u15.rs)
+            self.shulker_open_close(pi, *c, false);
         } }
     }
     /// handleContainerClose -> ServerPlayer.doCloseContainer: closes whatever menu is current, without a window id check. With only the inventory

@@ -406,7 +406,7 @@ impl Server {
         if all && m.baby || !all { out.push(e(16, "boolean", J::Bool(m.baby))); }
         if tamable(m.kind) {
             if p.flags != 0 || !all { out.push(e(17, "byte", J::n(p.flags as f64))); }
-            if p.owner.is_some() || !all { out.push(e(18, "optional_uuid", p.owner.map_or(J::Null, |o| J::n(o as f64)))); }
+            if p.owner.is_some() || !all { out.push(e(18, "optional_uuid", p.owner.and_then(|o| self.uuid_of(o)).or(p.owner_uuid).map_or(J::Null, |u| J::st(&format!("{u:032x}"))))); }
         }
         match m.kind {
             Kind::Wolf => {
@@ -434,7 +434,7 @@ impl Server {
             Kind::Fox => {
                 if p.variant != 0 || !all { out.push(e(17, "int", J::n(p.variant as f64))); }
                 if p.fox_flags != 0 || !all { out.push(e(18, "byte", J::n(p.fox_flags as f64))); }
-                for (k, t) in p.trusted.iter().enumerate() { if t.is_some() || !all { out.push(e(19 + k as i64, "optional_uuid", t.map_or(J::Null, |o| J::n(o as f64)))); } }
+                for (k, t) in p.trusted.iter().enumerate() { if t.is_some() || !all { out.push(e(19 + k as i64, "optional_uuid", t.and_then(|o| self.uuid_of(o)).map_or(J::Null, |u| J::st(&format!("{u:032x}"))))); } }
             }
             _ => {}
         }

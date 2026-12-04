@@ -92,7 +92,8 @@ impl Server {
         let Some(i) = self.ents.thrown.potions.iter().position(|p| p.id == id) else { return };
         let mut t = self.ents.thrown.potions[i].clone();
         if t.removed { return; }
-        // Projectile.tick: checkLeftOwner; Entity.baseTick: the fluids
+        // Projectile.tick: PROJECTILE_SHOOT once (u15.rs), checkLeftOwner; Entity.baseTick: the fluids
+        self.projectile_shot(t.id, t.pos, t.owner);
         if !t.left_owner { t.left_owner = self.thrown_left_owner(&t); }
         let b = bb_of(t.pos, 0.25, 0.25);
         let (w, _) = crate::fluid::entity_push(&mut self.s, b, &mut t.vel, false, 0.014);

@@ -79,7 +79,8 @@ impl Server {
         let Some(i) = self.ents.arrows.iter().position(|a| a.id == id) else { return };
         if self.ents.arrows[i].removed { return; }
         let mut a = self.ents.arrows[i].clone();
-        // Projectile.tick: checkLeftOwner, then Entity.baseTick (the fluids)
+        // Projectile.tick: PROJECTILE_SHOOT once (u15.rs), checkLeftOwner, then Entity.baseTick (the fluids)
+        self.projectile_shot(a.id, a.pos, a.owner);
         if !a.left_owner { a.left_owner = self.left_owner(&a); }
         let b = bb_of(a.pos, 0.5, 0.5);
         let (w, _) = crate::fluid::entity_push(&mut self.s, b, &mut a.vel, false, 0.014);
@@ -180,7 +181,7 @@ impl Server {
         if ok && ender { return; }
         if ok {
             // doKnockback: punch (enchant_more.rs)
-            if l.player.is_none() { self.arrow_punch(a.owner, a.vel, l.id); }
+            match l.player { None => self.arrow_punch(a.owner, a.vel, l.id), Some(pi) => self.arrow_punch_player(a.owner, a.vel, pi) }
             // Arrow.doPostHurtEffects: the custom effects in full
             for e in a.fx.clone() { self.liv_effect(l.id, e); }
             let _ = a.rng.next_float();
