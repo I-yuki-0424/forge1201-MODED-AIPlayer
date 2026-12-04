@@ -57,7 +57,9 @@ pub enum Group { Zombie { baby: bool, jockey: bool }, Ageable { count: i32, baby
     /// Horse.HorseGroupData / Llama.LlamaGroupData: AgeableMobGroupData with the herd's variant (mob/horse/).
     Herd { count: i32, baby_chance: f32, should_spawn_baby: bool, variant: i32 },
     /// AbstractSchoolingFish.SchoolSpawnGroupData (the leader) / TropicalFish.TropicalFishGroupData (with the variant) (mob/water/).
-    School { leader: i32, variant: Option<i32> } }
+    School { leader: i32, variant: Option<i32> },
+    /// Axolotl.AxolotlGroupData: the two variants and AgeableMobGroupData(false)'s count (mob/amphib/).
+    Axolotl { vars: [i32; 2], count: i32 } }
 /// NaturalSpawner.SpawnState: the spawnable chunk count, the counts per category, the per-player counts.
 pub struct State { pub chunks: i32, pub counts: HashMap<Cat, i32>, pub per_player: HashMap<i32, HashMap<Cat, i32>>, near: HashMap<(i32, i32), Vec<i32>> }
 
@@ -237,6 +239,7 @@ pub fn spawn_rules(srv: &mut Server, kind: Kind, p: [i32; 3], reason: &str) -> b
     if let Some(r) = super::undead::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::cave::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::water::spawn_rules(srv, kind, p, reason) { return r; }
+    if let Some(r) = super::amphib::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::nether::spawn_rules(srv, kind, p, reason) { return r; }
     if let Some(r) = super::pet::spawn_rules(srv, kind, p, reason) { return r; }
     if kind.monster() {
@@ -257,7 +260,8 @@ pub fn dark_enough(srv: &mut Server, p: [i32; 3]) -> bool {
     if sky > srv.s.rt.random.next_int_b(32) { return false; }
     if crate::ticking::block_light(&mut srv.s, p) > 0 { return false; }
     srv.s.rt.day = srv.day;
-    let j = crate::ticking::local_brightness(&mut srv.s, p);
+    // isThundering: getMaxLocalRawBrightness(pos, 10)
+    let j = if srv.s.rt.wx.is_thundering() { crate::ticking::raw_brightness(&mut srv.s, p, 10) } else { crate::ticking::local_brightness(&mut srv.s, p) };
     j <= srv.s.rt.random.next_int_b(8)
 }
 /// The summon command's mob: EntityType.create, moveTo, finalizeSpawn(COMMAND) (SummonCommand.createEntity).

@@ -33,14 +33,15 @@ pub fn is_food(k: Kind, id: &str) -> bool {
         Kind::Hoglin => id == "crimson_fungus",
         Kind::Strider => id == "warped_fungus",
         k if super::pet::mine(k) => super::pet::is_food(k, id),
-        _ => false,
+        // Turtle, Axolotl, Frog: unit U8 (mob/amphib/)
+        k => super::amphib::is_food(k, id).unwrap_or(false),
     }
 }
 /// AgeableMob.getSpeedUpSecondsWhenFeeding.
 pub fn speed_up_seconds(i: i32) -> i32 { ((i / 20) as f32 * 0.1f32) as i32 }
 /// LivingEntity.getAgeScale of a baby (Camel 0.45) applied to the type's dimensions (EntityDimensions.scale: width, height and eyes).
 pub fn scale_baby(m: &mut Mob) {
-    let f = if m.kind == Kind::Camel { 0.45 } else { 0.5 };
+    let f = if m.kind == Kind::Camel { 0.45 } else if m.kind == Kind::Turtle { 0.3 } else { 0.5 };
     let (w, h, eye) = m.kind.dims();
     m.w = w * f; m.h = h * f; m.eye = eye * f;
 }
@@ -69,7 +70,7 @@ impl Server {
     pub fn set_age(&mut self, m: &mut Mob, i: i32) {
         let j = m.own.age;
         m.own.age = i;
-        if (j < 0 && i >= 0) || (j >= 0 && i < 0) { self.set_baby(m, i < 0); }
+        if (j < 0 && i >= 0) || (j >= 0 && i < 0) { self.set_baby(m, i < 0); self.amph_age_boundary(m); }
     }
     /// AgeableMob.ageUp(seconds, forced).
     pub fn age_up(&mut self, m: &mut Mob, i: i32, forced: bool) {
@@ -166,14 +167,14 @@ impl Server {
     pub(super) fn animal_mob_interact(&mut self, pi: usize, m: &mut Mob, slot: usize, held: &str) -> bool {
         if !is_food(m.kind, held) { return false; }
         let i = m.own.age;
-        if i == 0 && m.own.in_love <= 0 {
-            self.consume_hand(pi, slot, 1);
+        if i == 0 && m.own.in_love <= 0 && super::amphib::can_fall_in_love(m) {
+            self.amph_use_item(pi, m.kind, slot);
             let eid = self.players[pi].eid;
             self.set_in_love(m, Some(eid));
             return true;
         }
         if m.baby {
-            self.consume_hand(pi, slot, 1);
+            self.amph_use_item(pi, m.kind, slot);
             self.age_up(m, speed_up_seconds(-i), true);
             return true;
         }
@@ -290,6 +291,8 @@ impl Server {
     pub fn spawn_child_from_breeding(&mut self, m: &mut Mob, partner: i32) {
         let Some(&pi) = self.ents.ix.get(&partner) else { return };
         let Some(mut o) = self.ents.mobs[pi].take() else { return };
+        // TurtleBreedGoal.breed, Frog.spawnChildFromBreeding (mob/amphib/)
+        if self.amph_breed(m, &mut o) { self.ents.mobs[pi] = Some(o); return; }
         let child = self.breed_offspring(m, &mut o);
         if let Some(mut c) = child {
             self.set_age(&mut c, -24000);
@@ -317,6 +320,7 @@ impl Server {
             k if k.family() == super::Fam::Horse => self.horse_offspring(m, o),
             Kind::Hoglin | Kind::Strider => Some(self.hoglin_offspring(m)),
             k if super::pet::mine(k) => self.pet_offspring(m, o),
+            Kind::Axolotl => Some(self.axolotl_offspring(m, o)),
             _ => None,
         }
     }

@@ -194,10 +194,10 @@ impl Server {
             Kind::Pillager => {
                 m.equip[0] = Some(Item::new("crossbow", 1)); m.dirty.equip = true;
                 // populateDefaultEquipmentEnchantments: enchantSpawnedWeapon (Mob's 0.25 roll, Pillager's 1 in 300), then the armour slots
+                self.enchant_spawned(m, 0, 0.25, special);
                 let r = &mut self.s.rt.random;
-                let _ = r.next_float() < 0.25 * special;
-                let _ = r.next_int_b(300) == 0;   // UNIT enchanting: PILLAGER_SPAWN_CROSSBOW
-                for s in [2usize, 3, 4, 5] { if m.equip[s].is_some() { let _ = r.next_float() < 0.5 * special; } }
+                if r.next_int_b(300) == 0 { if let Some(it) = m.equip[0].as_mut().filter(|i| i.id == "crossbow") { super::enchant::enchant_from_provider(it, "pillager_spawn_crossbow", special, r); } }
+                for s in [2usize, 3, 4, 5] { self.enchant_spawned(m, s, 0.5, special); }
             }
             Kind::Illusioner => { m.equip[0] = Some(Item::new("bow", 1)); m.dirty.equip = true; }
             Kind::Vex => { m.equip[0] = Some(Item::new("iron_sword", 1)); m.drop_chance[0] = 0.0; m.dirty.equip = true; self.enchant_equipment(m, special); }

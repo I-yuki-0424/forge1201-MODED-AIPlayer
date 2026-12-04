@@ -12,7 +12,8 @@
 //! - SoulFireBlock: survives only on its base blocks; no tick, no spread.
 //! - LavaFluid.randomTick: 1-2 steps up into air next to a burnable block, or 3 tries at the cells beside it whose top is empty.
 //!
-//! Not modelled: rain (isRaining is false, so no rain draw), the INCREASED_FIRE_BURNOUT biomes (no biomes), TNT ignition (TntBlock.explode:
+//! Rain (weather.rs): the fire goes out in rain, burning blocks are not relit and the spread skips rained-on cells.
+//! Not modelled: the INCREASED_FIRE_BURNOUT biomes (no biomes), TNT ignition (TntBlock.explode:
 //! no TNT entity or explosions yet; a burnt TNT block is just removed, the hook is `tnt_caught_fire`), the client-only age updates (flag 4:
 //! the client is sent the change all the same here), fire damage to entities.
 use crate::redstone::{self as rs, P};
@@ -79,7 +80,7 @@ fn check_burn_out(s: &mut Sim, p: P, chance: i32, a: i32) {
     let st = get(s, p);
     let k = burn(s, st);
     if s.rt.random.next_int_b(chance) < k {
-        if s.rt.random.next_int_b(a + 10) < 5 {                                  // && !isRainingAt: no rain
+        if s.rt.random.next_int_b(a + 10) < 5 && !crate::weather::raining_at(s, p) {
             let l = (a + s.rt.random.next_int_b(5) / 4).min(15);
             let f = with_age(s, p, l);
             rs::set_flags(s, p, f, 3);
@@ -92,6 +93,10 @@ fn ignite_odds_at(s: &Sim, p: P) -> i32 {
     if !is_air(s, get(s, p)) { return 0; }
     FACES.iter().map(|f| ignite(s, get(s, add(p, *f)))).max().unwrap_or(0)
 }
+/// FireBlock.isNearRain: it rains on the cell or one of its four sides.
+fn near_rain(s: &mut Sim, p: P) -> bool {
+    [[0, 0, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]].iter().any(|d| crate::weather::raining_at(s, add(p, *d)))
+}
 /// FireBlock.tick.
 pub fn tick(s: &mut Sim, p: P, st: u16) {
     let fire = s.d.bid("fire");
@@ -102,7 +107,8 @@ pub fn tick(s: &mut Sim, p: P, st: u16) {
     let bs = get(s, below(p));
     let infini = matches!(name(s, bs), "netherrack" | "magma_block");            // dimensionType().infiniburn(): #infiniburn_overworld
     let i = age(s, st);
-    // isRaining() is false: no rain check, no draw
+    // the rain puts it out (weather.rs): isRaining && isNearRain && nextFloat < 0.2 + age x 0.03
+    if !infini && s.rt.wx.is_raining() && near_rain(s, p) && s.rt.random.next_float() < 0.2 + i as f32 * 0.03 { rs::remove(s, p); return; }
     let j = (i + s.rt.random.next_int_b(3) / 2).min(15);
     if i != j { let u = rs::with(&s.d, st, "age", &j.to_string()); rs::set_flags(s, p, u, 4); }
     if !infini {
@@ -127,7 +133,7 @@ pub fn tick(s: &mut Sim, p: P, st: u16) {
         let odds = ignite_odds_at(s, q);
         if odds > 0 {
             let r = (odds + 40 + diff * 7) / (i + 30);
-            if r > 0 && s.rt.random.next_int_b(o) <= r {                          // && !(raining near): no rain
+            if r > 0 && s.rt.random.next_int_b(o) <= r && (!s.rt.wx.is_raining() || !near_rain(s, q)) {
                 let a = (i + s.rt.random.next_int_b(5) / 4).min(15);
                 let f = with_age(s, q, a);
                 rs::set_flags(s, q, f, 3);

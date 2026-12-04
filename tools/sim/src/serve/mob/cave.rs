@@ -428,7 +428,7 @@ impl Server {
     }
     /// After LivingEntity.aiStep: isSensitiveToWater's drown damage (EnderMan; in water or a bubble column, no rain here), Endermite's life.
     pub fn cave_ai_step_post(&mut self, m: &mut Mob) {
-        if m.kind == Kind::Enderman && (m.in_water || self.bf(m.cell()).bubble) { self.mob_hurt(m, 1.0, Src::env("drown")); }
+        if m.kind == Kind::Enderman && (m.in_water || self.bf(m.cell()).bubble || self.in_rain(m)) { self.mob_hurt(m, 1.0, Src::env("drown")); }
         if m.kind == Kind::Endermite {
             if !m.persistent { st(m).life += 1; }
             if cv(m).life >= 2400 { m.removed = true; }

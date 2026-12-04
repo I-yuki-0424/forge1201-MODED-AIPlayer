@@ -16,6 +16,8 @@ use std::collections::HashMap;
 pub struct Who {
     pub pos: [f64; 3], pub w: f32, pub h: f32, pub ground: bool, pub in_water: bool, pub step: f32, pub max_fall: i32,
     pub malus: [Option<f32>; PT_N], pub pass_doors: bool, pub open_doors: bool, pub float: bool, pub over_fences: bool,
+    /// AmphibiousNodeEvaluator (mob/amphib/): 0 none, 1 amphibious, 2 the frog's (prefersShallowSwimming, FrogNodeEvaluator).
+    pub amph: u8,
 }
 impl Who {
     /// Mob.getPathfindingMalus.
@@ -107,7 +109,7 @@ impl<'a> Search<'a> {
     /// WALKABLE unless a neighbour (checkNeighbourBlocks, the 3x3x3 ring minus the column) is dangerous, water or cautious.
     fn path_type(&mut self, x: i32, y: i32, z: i32) -> Pt {
         if let Some(&t) = self.static_cache.get(&[x, y, z]) { return t; }
-        let t = path_type_static(self.s, self.t, [x, y, z]);
+        let t = if self.who.amph > 0 { super::amphib::path_type(self.s, self.t, [x, y, z], self.who.amph) } else { path_type_static(self.s, self.t, [x, y, z]) };
         self.static_cache.insert([x, y, z], t);
         t
     }
@@ -140,7 +142,7 @@ impl<'a> Search<'a> {
     }
     /// WalkNodeEvaluator.getFloorLevel: half a block up in water for a floating mob, else the top of the collision shape below.
     fn floor_level(&self, p: [i32; 3]) -> f64 {
-        if self.who.float && self.bf(p).fluid == 1 { return p[1] as f64 + 0.5; }
+        if (self.who.float || self.who.amph > 0) && self.bf(p).fluid == 1 { return p[1] as f64 + 0.5; }
         floor_level(self.s, self.t, p)
     }
     /// !Level.noCollision for the blocks (the collision cache of the search).
@@ -178,11 +180,11 @@ impl<'a> Search<'a> {
         let mut node = if f >= 0.0 { Some(self.update_cost_to_max(x, y, z, t2, f)) } else { None };
         let partial = |t: Pt| matches!(t, Pt::Fence | Pt::DoorWoodClosed | Pt::DoorIronClosed);
         if partial(from) { if let Some(n) = node { if self.nodes[n].cost >= 0.0 && !self.reach_without_collision(n) { node = None; } } }
-        if t2 == Pt::Walkable { return node; }
+        if t2 == Pt::Walkable || self.who.amph > 0 && t2 == Pt::Water { return node; }
         let neg = node.map_or(true, |n| self.nodes[n].cost < 0.0);
         if neg && l > 0 && (t2 != Pt::Fence || self.who.over_fences) && t2 != Pt::UnpassableRail && t2 != Pt::Trapdoor && t2 != Pt::PowderSnow {
             node = self.try_jump_on(x, y, z, l, d, dir, from);
-        } else if t2 == Pt::Water && !self.who.float {
+        } else if t2 == Pt::Water && !self.who.float && self.who.amph == 0 {
             node = self.first_non_water_below(x, y, z, node);
         } else if t2 == Pt::Open {
             node = Some(self.first_ground_below(x, y, z));
@@ -257,10 +259,30 @@ impl<'a> Search<'a> {
                 if let Some(m) = m { let x = &self.nodes[m]; if !x.closed && x.ty != Pt::WalkableDoor && x.cost >= 0.0 { out.push(m); } }
             }
         }
+        if self.who.amph > 0 { self.amph_neighbors(n, j, d, here, out); }
+    }
+    /// AmphibiousNodeEvaluator.getNeighbors after WalkNodeEvaluator's: the water cells above and below, and +1 malus for deep water when the
+    /// evaluator prefers shallow swimming (the frog's).
+    fn amph_neighbors(&mut self, n: usize, j: i32, d: f64, here: Pt, out: &mut Vec<usize>) {
+        let nd = self.nodes[n];
+        let up = self.accepted(nd.x, nd.y + 1, nd.z, (j - 1).max(0), d, [0, 0], here);
+        let down = self.accepted(nd.x, nd.y - 1, nd.z, j, d, [0, 0], here);
+        if self.neighbor_valid(up, n) && up.map_or(false, |u| self.nodes[u].ty == Pt::Water) { out.push(up.unwrap_or(0)); }
+        if self.neighbor_valid(down, n) && down.map_or(false, |u| self.nodes[u].ty == Pt::Water) && here != Pt::Trapdoor { out.push(down.unwrap_or(0)); }
+        if self.who.amph == 2 { for &k in out.iter() { if self.nodes[k].ty == Pt::Water && self.nodes[k].y < super::undead::SEA - 10 { self.nodes[k].cost += 1.0; } } }
     }
     /// WalkNodeEvaluator.getStart.
     fn start(&mut self) -> Option<usize> {
         let w = self.who.clone();
+        // AmphibiousNodeEvaluator.getStart in water: the box's corner at minY + 0.5 (the frog's at minY)
+        if w.amph > 0 && w.in_water {
+            let b = w.bb();
+            let at = [floor(b[0]), floor(b[1] + if w.amph == 2 { 0.0 } else { 0.5 }), floor(b[2])];
+            let n = self.node(at[0], at[1], at[2]);
+            let t = self.by_mob(at[0], at[1], at[2]);
+            self.nodes[n].ty = t; self.nodes[n].cost = self.who.malus(t);
+            return Some(n);
+        }
         let mut i = floor(w.pos[1]);
         let (cx, cz) = (floor(w.pos[0]), floor(w.pos[2]));
         if w.float && w.in_water {

@@ -201,13 +201,13 @@ impl Server {
         super::super::goals::set_wanted(m, v, sp);
         true
     }
-    fn water_recompute(&mut self, m: &mut Mob) {
+    pub(crate) fn water_recompute(&mut self, m: &mut Mob) {
         if self.game_time() - m.nav.time_last_recompute > 20 {
             if let Some(t) = m.nav.target_pos { m.nav.path = None; let r = m.nav.reach; m.nav.path = self.create_path(m, t, r); m.nav.time_last_recompute = self.game_time(); m.nav.delayed = false; }
         } else { m.nav.delayed = true; }
     }
     /// PathNavigation.followThePath (with WaterBoundPathNavigation.canMoveDirectly) and doStuckDetection.
-    fn water_follow_path(&mut self, m: &mut Mob) {
+    pub(crate) fn water_follow_path(&mut self, m: &mut Mob) {
         let v = Self::water_temp_pos(m);
         m.nav.max_dist_wp = if m.w > 0.75 { m.w / 2.0 } else { 0.75 - m.w / 2.0 };
         let Some(path) = m.nav.path.clone() else { return };
@@ -216,7 +216,7 @@ impl Server {
         let w = m.nav.max_dist_wp as f64;
         let close = d < w && f < w && e < 1.0;
         let ty = path.nodes[path.next].ty;
-        let can_cut = ty != Pt::DangerFire && ty != Pt::DangerOther && ty != Pt::WalkableDoor;
+        let can_cut = ty != Pt::DangerFire && ty != Pt::DangerOther && ty != Pt::WalkableDoor && !(m.kind == Kind::Frog && ty == Pt::WaterBorder);
         if close || can_cut && self.water_next_in_direction(m, &path, v) { if let Some(p) = m.nav.path.as_mut() { p.next += 1; } }
         if m.nav.tick - m.nav.last_stuck_check > 100 {
             let sp = m.speed;
@@ -247,6 +247,8 @@ impl Server {
         let a = [n[0] as f64 + 0.5, n[1] as f64, n[2] as f64 + 0.5];
         if !(d2(v, a) < 4.0) { return false; }
         let ne = path.entity_pos_at(m.w, path.next);
+        // AmphibiousPathNavigation.canMoveDirectly: only in a liquid
+        if super::super::amphib::amph_nav(m.kind) > 0 && !(m.in_water || m.in_lava()) {} else
         if clip(&self.s, v, [ne[0], ne[1] + m.h as f64 * 0.5, ne[2]]).is_none() { return true; }
         let n2 = path.nodes[path.next + 1].pos();
         let b = [n2[0] as f64 + 0.5, n2[1] as f64, n2[2] as f64 + 0.5];

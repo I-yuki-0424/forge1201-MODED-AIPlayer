@@ -54,6 +54,7 @@ impl Server {
         if dir.is_empty() { return; }
         if let Some(l) = crate::rsupport::read_gz_nbt(&format!("{}/level.dat", dir)) {
             if let Some(s) = l.get("Data").and_then(|d| d.get("WorldGenSettings")).and_then(|w| w.get("seed")) { self.set_world_seed(s.int()); }
+            if let Some(d) = l.get("Data") { self.load_weather(d); self.load_trader_spawner(d); }
         }
         if let Some(t) = crate::rsupport::read_gz_nbt(&format!("{}/data/random_sequences.dat", dir)) { self.saved.seqs = Seqs::load(self.saved.seqs.world_seed, &t); }
         // Raids (data/raids.dat) before the raiders that name them (mob/illager/raid.rs)
@@ -104,6 +105,8 @@ impl Server {
         if super::mob::water::mine(m.kind) { self.water_read(m, t); }
         if super::mob::nether::mine(m.kind) { self.neth_read(m, t); }
         if super::mob::pet::mine(m.kind) { self.pet_read(m, t); }
+        if super::mob::amphib::mine(m.kind) { self.amph_read(m, t); }
+        if m.kind == super::mob::Kind::Shulker { self.shulker_read(m, t); }
         // LivingEntity
         if let Some(h) = f(t.get("Health")) { m.hp = (h as f32).clamp(0.0, m.max_hp()); }
         m.hurt_time = t.get("HurtTime").map_or(0, |v| v.int() as i32);

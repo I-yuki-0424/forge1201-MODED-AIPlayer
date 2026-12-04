@@ -98,8 +98,9 @@ impl GW {
 }
 
 /// The kinds this unit runs.
-pub fn mine(k: Kind) -> bool { matches!(k, Kind::Guardian | Kind::ElderGuardian | Kind::Squid | Kind::GlowSquid | Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish | Kind::Dolphin) }
-pub fn fish(k: Kind) -> bool { matches!(k, Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish) }
+pub fn mine(k: Kind) -> bool { matches!(k, Kind::Guardian | Kind::ElderGuardian | Kind::Squid | Kind::GlowSquid | Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish | Kind::Dolphin | Kind::Tadpole) }
+/// AbstractFish's kinds (Tadpole too: unit U8 adds its brain, controls and bucket in mob/amphib/).
+pub fn fish(k: Kind) -> bool { matches!(k, Kind::Cod | Kind::Salmon | Kind::Pufferfish | Kind::TropicalFish | Kind::Tadpole) }
 pub fn schooling(k: Kind) -> bool { matches!(k, Kind::Cod | Kind::Salmon | Kind::TropicalFish) }
 pub fn squid(k: Kind) -> bool { matches!(k, Kind::Squid | Kind::GlowSquid) }
 pub fn guardian(k: Kind) -> bool { matches!(k, Kind::Guardian | Kind::ElderGuardian) }
@@ -124,11 +125,11 @@ pub fn ambient_interval(k: Kind) -> Option<i32> { if water_animal(k) { Some(120)
 /// Entity.getMovementEmission EVENTS (no swim sound draws): squids and guardians.
 pub fn events_only(k: Kind) -> bool { squid(k) || guardian(k) }
 /// Entity.isPushedByFluid (WaterAnimal: false).
-pub fn pushed_by_fluid(k: Kind) -> bool { !water_animal(k) }
+pub fn pushed_by_fluid(k: Kind) -> bool { !water_animal(k) && !matches!(k, Kind::Turtle | Kind::Axolotl | Kind::Frog) }
 /// AbstractFish.removeWhenFarAway: not from a bucket.
-pub fn remove_when_far(m: &Mob) -> bool { !(fish(m.kind) && m.wat.as_ref().map_or(false, |w| w.from_bucket)) }
+pub fn remove_when_far(m: &Mob) -> bool { !(fish(m.kind) && (m.kind == Kind::Tadpole || m.wat.as_ref().map_or(false, |w| w.from_bucket))) }
 /// AbstractFish.requiresCustomPersistence: from a bucket.
-pub fn custom_persistence(m: &Mob) -> bool { fish(m.kind) && m.wat.as_ref().map_or(false, |w| w.from_bucket) }
+pub fn custom_persistence(m: &Mob) -> bool { fish(m.kind) && (m.kind == Kind::Tadpole || m.wat.as_ref().map_or(false, |w| w.from_bucket)) }
 /// Pufferfish.getScale by puff state.
 pub fn puff_scale(i: i32) -> f32 { match i { 0 => 0.5, 1 => 0.7, _ => 1.0 } }
 /// TropicalFish.Pattern packed ids (base | index << 8) in declaration order: kob .. spotty (small), flopper .. clayfish (large).
@@ -162,7 +163,6 @@ fn next_start_tick(m: &mut Mob) -> i32 { reduced(200 + m.rng.next_int_b(200) % 2
 
 /// The constructors and registerGoals of the family's kinds.
 pub fn register(srv: &mut Server, m: &mut Mob) {
-    let _ = srv;
     m.wat = Some(Box::new(Wat { school: 1, moist: 2400, ..Wat::default() }));
     let g = &mut m.goals;
     let swim = |speed: f64, interval: i32, how: SwimPos| G::Water(GW::Swim { speed, interval, want: [0.0; 3], force: false, how });
@@ -208,6 +208,8 @@ pub fn register(srv: &mut Server, m: &mut Mob) {
         _ => {}
     }
     if water_animal(m.kind) || guardian(m.kind) { m.malus[Pt::Water as usize] = Some(0.0); }
+    // Tadpole: its brain and controls (mob/amphib/frog.rs)
+    if m.kind == Kind::Tadpole { super::amphib::frog::tadpole_init(srv, m); }
 }
 
 // ---- the goals ----
@@ -890,9 +892,9 @@ impl Server {
     }
 }
 /// Java's Float.toString for the health values a fish has (whole and simple decimals).
-fn fmt_f(f: f32) -> String { let s = format!("{}", f); if s.contains('.') || s.contains('E') { s } else { format!("{}.0", s) } }
+pub(crate) fn fmt_f(f: f32) -> String { let s = format!("{}", f); if s.contains('.') || s.contains('E') { s } else { format!("{}.0", s) } }
 /// A number of a flat SNBT compound ("{Key:1.5f,...}").
-fn snbt_num(s: &str, key: &str) -> Option<f64> {
+pub(crate) fn snbt_num(s: &str, key: &str) -> Option<f64> {
     s.trim_matches(|c| c == '{' || c == '}').split(',').find_map(|kv| { let (k, v) = kv.split_once(':')?; if k.trim() != key { return None; } v.trim().trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse().ok() })
 }
 

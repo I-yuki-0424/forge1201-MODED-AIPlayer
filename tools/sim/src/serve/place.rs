@@ -97,7 +97,7 @@ impl Server {
         // potions: drinking, throwing splash and lingering ones (mob/thrown.rs)
         if self.use_potion(pi, slot, &it) { return; }
         // MobBucketItem: water and the fish it holds (mob/water/)
-        if self.water_bucket_use(pi, slot, &it) { return; }
+        if self.amph_bucket_use(pi, slot, &it) || self.water_bucket_use(pi, slot, &it) { return; }
         // OminousBottleItem.use (mob/illager/raid.rs)
         if self.use_ominous(pi, slot, &it) { return; }
         if !matches!(it.id.as_str(), "bucket" | "water_bucket" | "lava_bucket" | "powder_snow_bucket") { return; }

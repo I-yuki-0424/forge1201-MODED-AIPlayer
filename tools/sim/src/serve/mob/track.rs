@@ -70,6 +70,8 @@ impl Server {
                 Kind::Skeleton => out.extend(self.u1_meta(m, all)),
                 k if super::undead::mine(k) => out.extend(self.u1_meta(m, all)),
                 k if super::cave::mine(k) => out.extend(self.cave_meta(m, all)),
+                k if super::amphib::mine(k) && k != Kind::Tadpole => out.extend(self.amph_meta(m, all)),
+                Kind::Shulker => out.extend(self.shulker_meta(m, all)),
                 k if super::water::mine(k) => out.extend(self.water_meta(m, all)),
                 k if super::nether::mine(k) => out.extend(self.neth_meta(m, all)),
                 k if super::pet::mine(k) => out.extend(self.pet_meta(m, all)),
@@ -173,8 +175,10 @@ impl Server {
         // thrown potions, clouds and experience orbs (thrown.rs)
         self.track_thrown();
         self.track_balls();
+        self.track_bolts();
         // evoker fangs, snowballs, door breaking, banners taken (mob/illager/spell.rs)
         self.track_ill();
+        self.track_bullets();
     }
     fn send_mob_changes(&mut self, id: i32) {
         // a passenger sends only its look (ServerEntity.sendChanges' isPassenger branch); the first move after riding is a teleport

@@ -278,7 +278,7 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
         "farmland" => {
             let i = int(s, st, "moisture");
             let near = (-4..=4).any(|dx| (0..=1).any(|dy| (-4..=4).any(|dz| water(s, at(p, dx, dy, dz)))));
-            if !near {                                                            // && !isRainingAt(above): no rain
+            if !near && !crate::weather::raining_at(s, add(p, UP)) {
                 if i > 0 { let u = set_int(s, st, "moisture", i - 1); set(s, p, u, 2); }
                 else {
                     let up = name_at(s, add(p, UP)).to_string();
