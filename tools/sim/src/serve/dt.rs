@@ -131,8 +131,21 @@ fn act_as(srv: &mut Server, kind: &str, a: &J) {
             q(srv, format!(r#"{{"op":"use_on","p":"dt","hand":0,"x":{},"y":{},"z":{},"face":{},"cx":{},"cy":{},"cz":{},"seq":1}}"#, c[0], c[1], c[2], fi, h[0], h[1], h[2]));
         }
         "use" => { q(srv, r#"{"op":"use","p":"dt","hand":0,"seq":1}"#.into()); }
+        // unit DT8: Player.interactOn / Player.attack on the entity of type `target` nearest to the player (the first in spawn order on a tie)
+        "interact" | "attack" => if let Some(t) = nearest(srv, a.get("target").s(), p) {
+            q(srv, format!(r#"{{"op":"{}","p":"dt","target":{},"hand":0}}"#, kind, t));
+        },
         _ => { srv.destroy(pi, c); }
     }
+}
+
+/// unit DT8: the network id of the mob or vehicle of this type nearest to `p` (the lowest id on a tie: spawn order).
+fn nearest(srv: &Server, ty: &str, p: [f64; 3]) -> Option<i32> {
+    let ty = ty.trim_start_matches("minecraft:");
+    let d2 = |q: [f64; 3]| (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>();
+    let mobs = srv.ents.live().filter(|m| m.kind.name() == ty).map(|m| (d2(m.pos), m.id));
+    let carts = srv.ents.ride.vehicles.iter().flatten().filter(|v| !v.removed && v.kind.name() == ty).map(|v| (d2(v.pos), v.id));
+    mobs.chain(carts).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1)
 }
 
 /// One scenario: the dumps after the setup and after every step.
@@ -162,7 +175,7 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
         } else if !st.get("run").is_null() {
             for c in st.get("run").arr() { cmd(&mut srv, c.s()); }
             dumps.push(dump(&srv, &b, "run"));
-        } else if let Some(kind) = ["use_on", "use", "break"].into_iter().find(|k| !st.get(k).is_null()) {
+        } else if let Some(kind) = ["use_on", "use", "break", "interact", "attack"].into_iter().find(|k| !st.get(k).is_null()) {
             act(&mut srv, kind, st.get(kind));
             dumps.push(dump(&srv, &b, kind));
         } else { dumps.push(J::o(vec![("error", J::st("unknown step"))])); break; }

@@ -1,0 +1,1 @@
+{"id": "n2_firework", "doc": "A dispenser launches a firework rocket.", "box": [0, -1, 0, 6, 20, 6], "setup": ["setblock 2 0 2 minecraft:dispenser[facing=up]", "item replace block 2 0 2 container.0 with minecraft:firework_rocket 1"], "steps": [{"run": ["setblock 1 0 2 minecraft:redstone_block"]}, {"ticks": 3}, {"ticks": 5}, {"ticks": 10}, {"ticks": 30}]}

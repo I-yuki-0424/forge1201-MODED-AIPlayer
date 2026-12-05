@@ -1,0 +1,1 @@
+{"id": "n2_cow_attack", "doc": "A cow hit by a player's fist: knockback, panic.", "box": [-1, -1, -1, 8, 3, 8], "setup": ["fill -1 -1 -1 8 3 8 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:cow 4 0 4"]}, {"ticks": 1}, {"attack": {"target": "minecraft:cow", "player": [4, 0, 2.5]}}, {"ticks": 1}, {"ticks": 10}, {"ticks": 40}]}

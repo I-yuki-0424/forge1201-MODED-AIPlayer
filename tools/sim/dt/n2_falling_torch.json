@@ -1,0 +1,1 @@
+{"id": "n2_falling_torch", "doc": "Sand falling onto a torch and onto a slab: one breaks into an item, one lands.", "box": [0, -1, 0, 6, 8, 3], "setup": ["setblock 1 0 1 minecraft:torch", "setblock 4 0 1 minecraft:stone_slab"], "steps": [{"run": ["setblock 1 6 1 minecraft:sand", "setblock 4 6 1 minecraft:gravel"]}, {"ticks": 1}, {"ticks": 5}, {"ticks": 10}, {"ticks": 20}]}

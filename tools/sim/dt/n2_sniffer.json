@@ -1,0 +1,1 @@
+{"id": "n2_sniffer", "doc": "A sniffer on moss in a closed room (brain).", "box": [-1, -1, -1, 10, 3, 10], "setup": ["fill -1 -1 -1 10 3 10 minecraft:glass hollow", "fill 0 -1 0 9 -1 9 minecraft:moss_block"], "steps": [{"run": ["summon minecraft:sniffer 5 0 5"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 40}, {"ticks": 60}, {"ticks": 80}]}

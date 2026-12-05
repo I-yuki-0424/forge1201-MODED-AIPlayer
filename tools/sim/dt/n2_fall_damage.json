@@ -1,0 +1,1 @@
+{"id": "n2_fall_damage", "doc": "A cow summoned 12 blocks up: falling, fall damage on landing.", "box": [-1, -1, -1, 8, 15, 8], "setup": ["fill -1 -1 -1 8 15 8 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:cow 4 12 4"]}, {"ticks": 1}, {"ticks": 10}, {"ticks": 20}, {"ticks": 10}, {"ticks": 40}]}
