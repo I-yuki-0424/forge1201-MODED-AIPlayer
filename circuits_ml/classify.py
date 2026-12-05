@@ -1,0 +1,186 @@
+"""The learned circuit classifier (docs/proposed/CIRCUIT-CLASSES-v1.md section 6, TASK-20261205-091).
+
+A few-shot graph classifier: every functional block of a blueprint (an "anchor": not a stand-in kind) is described by the rooted paths of
+length 1..3 through its 6-neighbours, each step labelled by the direction relative to the block it leaves (up, down, front, back, side; a
+block without a horizontal facing has only "h"). Horizontal facings and axes are dropped from the node labels, so the features are the same
+under the 8 horizontal symmetries the exact matcher tries. A target anchor scores against a sample anchor of the same kind by weighted
+containment: the share of the sample anchor's path features (weighted by their rarity in a background of blueprints that are not storage
+systems, the learned part) that the target anchor also has. Extra blocks around a target unit add features and cost nothing; a missing or
+different part removes them. A cluster of anchors scoring at least the threshold is a unit of the class when it holds most of the sample's
+kinds of parts; everything else is "unknown".
+
+Pure standard library; the input is `aipbot circuits cells` (Rust, where the stand-in rules live).
+"""
+import json
+import math
+import re
+import sys
+from collections import Counter, defaultdict
+
+DIRS = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+FACING = {"north": (0, 0, -1), "south": (0, 0, 1), "east": (1, 0, 0), "west": (-1, 0, 0)}
+FILLER = re.compile(r"^any_")
+DEPTH = 3
+
+
+def node(token, slots):
+    """(label without horizontal orientation, horizontal facing vector or None)."""
+    m = re.search(r"facing=(north|south|east|west)", token)
+    f = FACING[m.group(1)] if m else None
+    label = re.sub(r"facing=(north|south|east|west)", "facing=h", token)
+    label = re.sub(r"axis=(x|z)", "axis=h", label)
+    # contents are not identity: blueprints hold a sorter's filter in some of its hoppers and not in others (the exact matcher ignores them
+    # too); what a container must hold is a class rule (section 4)
+    return label, f
+
+
+def rel(f, d):
+    if d[1] > 0:
+        return "U"
+    if d[1] < 0:
+        return "D"
+    if f is None:
+        return "h"
+    if d == f:
+        return "F"
+    if d == (-f[0], -f[1], -f[2]):
+        return "B"
+    return "S"
+
+
+class Graph:
+    def __init__(self, cells):
+        self.n = {}
+        for x, y, z, tok, slots, *_ in cells:
+            self.n[(int(x), int(y), int(z))] = node(tok, slots)
+
+    def anchors(self):
+        return [p for p, (l, _) in self.n.items() if not FILLER.match(l)]
+
+    def features(self, p, depth=DEPTH):
+        """Rooted path features of the block at p."""
+        out = set()
+        root = self.n[p][0]
+        out.add(root)
+        stack = [(p, root, {p}, 0)]
+        while stack:
+            q, path, seen, k = stack.pop()
+            if k == depth:
+                continue
+            f = self.n[q][1]
+            for d in DIRS:
+                r = (q[0] + d[0], q[1] + d[1], q[2] + d[2])
+                if r in seen or r not in self.n:
+                    continue
+                s = f"{path}>{rel(f, d)}>{self.n[r][0]}"
+                out.add(s)
+                stack.append((r, s, seen | {r}, k + 1))
+        return out
+
+
+def read(path):
+    with open(path) as fh:
+        return [json.loads(l) for l in fh if l.strip()]
+
+
+class Model:
+    """Per sample its anchors (kind, path features, weight); weights from the background's document frequency (rare = telling)."""
+
+    def __init__(self, samples, background):
+        self.df = Counter()
+        self.nbg = 0
+        for g in background:
+            for a in g.anchors():
+                self.df.update(g.features(a))
+                self.nbg += 1
+        self.samples = []  # [(label, extent, [(kind, features, weight sum)])]
+        for label, g in samples:
+            ps = []
+            for a in g.anchors():
+                fs = g.features(a)
+                ps.append((g.n[a][0], fs, sum(self.w(f) for f in fs)))
+            ps.sort(key=lambda p: -p[2])
+            ext = max(max(p[i] for p in g.n) - min(p[i] for p in g.n) for i in range(3))
+            self.samples.append((label, ext, ps))
+
+    def w(self, f):
+        return math.log((self.nbg + 1) / (self.df.get(f, 0) + 1)) + 1.0
+
+
+def unit_scores(model, g, floor=0.3, centre_min=0.3, keys=3):
+    """Per sample: [(centre, score, primary)]. A centre is a target anchor resembling one of the sample's `keys` most telling anchors (of distinct
+    kinds); its score is the
+    weighted share of all the sample's anchors that find a resembling anchor within the sample's extent of the centre (each counted by its
+    best containment there); `primary` marks centres of the sample's most telling kind, one per occurrence of a unit (what is counted).
+    1.0 = every part of the sample is present with all its rooted paths."""
+    feats = {p: g.features(p) for p in g.anchors()}
+    by_kind = defaultdict(list)
+    for p in feats:
+        by_kind[g.n[p][0]].append(p)
+    out = []
+    for label, ext, ps in model.samples:
+        b = ext + 1
+        cand = []  # per sample anchor: bucket -> [(pos, containment)]
+        for kind, pf, tot in ps:
+            buckets = defaultdict(list)
+            for t in by_kind.get(kind, ()):
+                c = sum(model.w(f) for f in pf & feats[t]) / tot
+                if c >= floor:
+                    buckets[(t[0] // b, t[1] // b, t[2] // b)].append((t, c))
+            cand.append(buckets)
+        total = sum(p[2] for p in ps)
+        key_ix, kinds = [], set()
+        for i, (kind, _, _) in enumerate(ps):
+            if kind not in kinds and len(key_ix) < keys:
+                kinds.add(kind)
+                key_ix.append(i)
+        centres = {t for i in key_ix for xs in cand[i].values() for t, c in xs if c >= centre_min}
+        res = []
+        for centre in sorted(centres):
+            k = (centre[0] // b, centre[1] // b, centre[2] // b)
+            s = 0.0
+            for (kind, pf, tot), buckets in zip(ps, cand):
+                best = 0.0
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for dz in (-1, 0, 1):
+                            for t, c in buckets.get((k[0] + dx, k[1] + dy, k[2] + dz), ()):
+                                if c > best and max(abs(t[i] - centre[i]) for i in range(3)) <= ext:
+                                    best = c
+                s += tot * best
+            res.append((centre, s / total, g.n[centre][0] == ps[0][0]))
+        out.append(res)
+    return out
+
+
+def units(model, us, tau):
+    """Centres at or above tau, clustered (within 2 blocks), each cluster with its best sample; returns (class units, best score of the
+    rest = the nearest look-alike)."""
+    hot = {}
+    rest = 0.0
+    for si, res in enumerate(us):
+        for p, s, primary in res:
+            if not primary:
+                continue
+            if s >= tau:
+                if s > hot.get(p, (0, -1))[0]:
+                    hot[p] = (s, si)
+            else:
+                rest = max(rest, s)
+    seen, out = set(), []
+    for p in sorted(hot):
+        if p in seen:
+            continue
+        comp, todo = [], [p]
+        seen.add(p)
+        while todo:
+            q = todo.pop()
+            comp.append(q)
+            for r in hot:
+                if r not in seen and max(abs(r[i] - q[i]) for i in range(3)) <= 2:
+                    seen.add(r)
+                    todo.append(r)
+        best = max(comp, key=lambda q: hot[q][0])
+        out.append({"label": model.samples[hot[best][1]][0], "sample": hot[best][1], "centres": len(comp), "at": list(best),
+                    "score": round(hot[best][0], 3)})
+    return out, rest

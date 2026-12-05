@@ -2,6 +2,7 @@
 //! units in a void superflat world of its own, one per chunk, with stand-ins for "any block of this kind"; `sample` reads such a world,
 //! `wild` is the stand-ins, `matcher` finds a sample in a blueprint under the 8 horizontal symmetries (the exact baseline classifier).
 
+pub mod cells;
 pub mod matcher;
 pub mod sample;
 pub mod wild;
@@ -34,6 +35,13 @@ pub fn main(args: &[String]) -> i32 {
                 }
             }
         }
+        Some("cells") if args.len() >= 2 => match run_cells(&args[1]) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("circuits cells: {e}");
+                1
+            }
+        },
         Some("near") if args.len() >= 3 => match run_near(&args[1], &args[2]) {
             Ok(()) => 0,
             Err(e) => {
@@ -52,10 +60,31 @@ pub fn main(args: &[String]) -> i32 {
             }
         },
         _ => {
-            eprintln!("usage: aipbot circuits extract <world dir> [--label L] > samples.jsonl | aipbot circuits match <samples.jsonl> <blueprint.litematic>");
+            eprintln!("usage: aipbot circuits extract <world dir> [--label L] > samples.jsonl | aipbot circuits cells <samples.jsonl|blueprint.litematic> | aipbot circuits match <samples.jsonl> <blueprint.litematic>");
             2
         }
     }
+}
+
+/// `aipbot circuits cells <samples.jsonl | blueprint.litematic>`: the classifier's input, one JSON line per sample (or one for the blueprint).
+fn run_cells(src: &str) -> Result<(), String> {
+    if src.ends_with(".jsonl") {
+        for s in read_samples(src)? {
+            println!("{}", cells::sample_line(&s));
+        }
+        return Ok(());
+    }
+    let buf = std::fs::read(src).map_err(|e| format!("{src}: {e}"))?;
+    let bp =
+        crate::work::jobs::litematic::read(&buf, false).map_err(|e| format!("{src}: {e:?}"))?;
+    println!(
+        "{}",
+        Json::Obj(vec![
+            ("label".into(), Json::Str(String::new())),
+            ("cells".into(), cells::cells(&bp)),
+        ])
+    );
+    Ok(())
 }
 
 fn read_samples(samples: &str) -> Result<Vec<sample::Sample>, String> {
