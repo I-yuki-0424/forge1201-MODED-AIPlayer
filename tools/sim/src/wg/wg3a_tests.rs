@@ -241,7 +241,7 @@ fn features_oracle(name: &str, dim: &str) {
             cells += 1;
             let got = b.to_str(ch.get(x, y, z));
             if got == want { exact_cells += 1; } else {
-                if dbg == format!("{cx},{cz}") && bad < 3000 { println!("  DIFF {} {} {} want {want} got {got}", (cx << 4) + x, y, (cz << 4) + z); }
+                if dbg.split(';').any(|c| c == format!("{cx},{cz}")) && bad < 3000 { println!("  DIFF {} {} {} want {want} got {got}", (cx << 4) + x, y, (cz << 4) + z); }
                 bad += 1;
                 *pairs.entry((want.to_string(), got)).or_default() += 1;
             }
