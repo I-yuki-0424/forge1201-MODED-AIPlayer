@@ -8,7 +8,7 @@ use crate::data::Registry;
 use crate::proto::nbt::Nbt;
 use crate::proto::v767::play_c::{self, Packet};
 use crate::proto::v767::types::{EntityMetadataEntryValue as MV, Slot};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 const PLAYER_HEIGHT: f64 = 1.8;
 const CROUCH_HEIGHT: f64 = 1.5;
@@ -455,7 +455,8 @@ pub struct State {
     pub abilities: Option<Abilities>,
     /// `bot.vehicle` (entity id)
     pub vehicle: Option<i32>,
-    entities: HashMap<i32, Entity>,
+    /// by id: `entities()` reads the non-negative ids in order without a sort
+    entities: BTreeMap<i32, Entity>,
     seq: u64,
     /// `bot.players` in insertion order ([`State::players`] gives JS key order)
     players: Vec<Player>,
@@ -498,7 +499,7 @@ impl State {
             is_sleeping: false,
             abilities: None,
             vehicle: None,
-            entities: HashMap::new(),
+            entities: BTreeMap::new(),
             seq: 0,
             players: Vec::new(),
             uuid_to_username: Vec::new(),
@@ -525,14 +526,12 @@ impl State {
     }
     /// `bot.entities` in JS key order (`Object.values`)
     pub fn entities(&self) -> Vec<&Entity> {
-        let mut v: Vec<&Entity> = self.entities.values().collect();
-        v.sort_by_key(|e| {
-            if e.id >= 0 {
-                (0, e.id as u64)
-            } else {
-                (1, e.seq)
-            }
-        });
+        // ids >= 0 ascending (the map's order), then the negative ones by creation (JS object key order)
+        let mut v: Vec<&Entity> = Vec::with_capacity(self.entities.len());
+        v.extend(self.entities.range(0..).map(|(_, e)| e));
+        let neg = v.len();
+        v.extend(self.entities.range(..0).map(|(_, e)| e));
+        v[neg..].sort_by_key(|e| e.seq);
         v
     }
     pub fn entity_count(&self) -> usize {
@@ -592,7 +591,7 @@ impl State {
                     + e.passengers.capacity() * 4
             })
             .sum();
-        let map = self.entities.capacity() * (std::mem::size_of::<(i32, Entity)>() + 8);
+        let map = self.entities.len() * (std::mem::size_of::<(i32, Entity)>() + 8);
         let pl: usize = self.players.capacity() * std::mem::size_of::<Player>()
             + self
                 .players
