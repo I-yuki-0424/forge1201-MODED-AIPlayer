@@ -2,10 +2,11 @@
 //! (1 + each ADD_MULTIPLIED_TOTAL), sanitised to the attribute's range (RangedAttribute.sanitizeValue).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Op { Add, MulBase, MulTotal }
+/// `made`: AttributeMap.getInstance has created this instance (lazily, on first access; AttributeMap.save writes only those).
 #[derive(Clone, Debug)]
-pub struct Attr { pub base: f64, pub mods: Vec<(&'static str, Op, f64)>, pub lo: f64, pub hi: f64 }
+pub struct Attr { pub base: f64, pub mods: Vec<(&'static str, Op, f64)>, pub lo: f64, pub hi: f64, pub made: bool }
 impl Attr {
-    pub fn new(base: f64, lo: f64, hi: f64) -> Attr { Attr { base, mods: vec![], lo, hi } }
+    pub fn new(base: f64, lo: f64, hi: f64) -> Attr { Attr { base, mods: vec![], lo, hi, made: false } }
     /// AttributeInstance.calculateValue.
     pub fn value(&self) -> f64 {
         let mut d = self.base;
@@ -19,7 +20,9 @@ impl Attr {
     pub fn get(&self, id: &str) -> Option<f64> { self.mods.iter().find(|m| m.0 == id).map(|m| m.2) }
     pub fn remove(&mut self, id: &str) { self.mods.retain(|m| m.0 != id); }
     /// addOrReplacePermanentModifier / addTransientModifier (one modifier per id).
-    pub fn set(&mut self, id: &'static str, op: Op, v: f64) { self.remove(id); self.mods.push((id, op, v)); }
+    pub fn set(&mut self, id: &'static str, op: Op, v: f64) { self.made = true; self.remove(id); self.mods.push((id, op, v)); }
+    /// LivingEntity.getAttribute: AttributeMap.getInstance creates the instance on first access.
+    pub fn touch(&mut self) { self.made = true; }
 }
 
 /// The attributes a mob reads (LivingEntity.createLivingAttributes + Mob.createMobAttributes + the type's own), with their ranges.

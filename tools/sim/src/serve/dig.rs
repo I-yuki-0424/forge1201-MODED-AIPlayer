@@ -136,6 +136,10 @@ impl Server {
         if name == "tripwire" && tool == "shears" { let u = crate::redstone::with(&self.d, bid, "disarmed", "true"); crate::redstone::level_set(&mut self.s, c, u, 4); }
         let mut ev = vec![];
         self.s.break_block_pub(c, &mut ev);
+        // Level.removeBlock's result: LevelChunk.setBlockState returns null when the old state's onRemove left another block in the cell
+        // (a tripwire's hooks write the disarmed string back), so destroyBlock skips Block.destroy and playerDestroy (no drops)
+        let removed = self.s.blk(c[0], c[1], c[2]).map_or(true, |b| { let n = &self.d.block(b).name; n.ends_with("air") || matches!(n.as_str(), "water" | "lava") });
+        let harvest = harvest && removed;
         let mut broke: Vec<Item> = if creative || !harvest { vec![] } else { self.s.held().into_iter().filter_map(|(n, k)| { let k = if n == tool { k.saturating_sub(1) } else { k }; if k > 0 { Some(Item::new(&n, k)) } else { None } }).collect() };
         self.s.inv = vec![None; 36];
         if let Some(pc) = partner { self.chest_single(pc); }

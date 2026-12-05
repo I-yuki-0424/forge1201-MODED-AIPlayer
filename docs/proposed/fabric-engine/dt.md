@@ -11,6 +11,7 @@ scripts/dt/run.sh rs_dust_line pl_tripwire  # some (NAME = tools/sim/dt/NAME.jso
 REAL_DIR=/mnt/data/forgeaip-play/dt/real-<time> scripts/dt/run.sh --all   # reuse a real run, rerun only the Rust side
 RUST_FILE=/mnt/data/forgeaip-play/dt/rust-<time>.jsonl scripts/dt/run.sh X  # reuse a Rust run
 python3 scripts/dt/catalogue.py tools/sim/dt  # rewrite the catalogue from its source (edit the scenarios there)
+DT_JAVA_OPTS=-Ddt.trace=true scripts/dt/run.sh X  # the real side logs every Level.random draw with its callers ("dt-trace"), mobs' paths ("dt-nav") and MoveControl ("dt-move") in server.log
 ```
 
 - Real side: `tools/dt-mod` (Fabric mod, built by `tools/dt-mod/build.sh` in a JDK 21 container, Gradle cache in the volume
@@ -60,11 +61,11 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 |---|---|---|---|
 | cr_crafter | 11 | 23 from step 0 | 13 from step 3 |
 | dr_dropper_chain | 9 | 20 from step 0 | 14 from step 6 |
-| ds_dispense_arrow | 11 | 28 from step 2 | 25 from step 2 |
+| ds_dispense_arrow | 11 | 28 from step 2 | same (DT3) |
 | ds_dispense_bonemeal | 15 | 24 from step 4 | 24 from step 4 |
 | ds_dispense_buckets | 17 | 618 from step 2 | 23 from step 11 |
 | ds_dispense_item | 9 | 88 from step 2 | same |
-| ds_dispense_shulker_armor | 7 | 25 from step 2 | 15 from step 2 |
+| ds_dispense_shulker_armor | 7 | 25 from step 2 | same (DT3) |
 | ds_dispense_tnt_fire | 6 | 55 from step 2 | 20 from step 5 |
 | fl_bubble_column | 8 | 58 from step 0 | same |
 | fl_cobble_obsidian | 6 | 16 from step 0 | same |
@@ -82,7 +83,7 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | hp_hopper_minecart_item | 6 | 33 from step 0 | same |
 | it_drop_merge | 7 | 84 from step 1 | same |
 | it_item_water | 6 | 39 from step 0 | same |
-| mob_iron_golem | 6 | 12 from step 1 | 2 from step 1 |
+| mob_iron_golem | 6 | 12 from step 1 | same (DT3) |
 | mob_villager | 6 | 11 from step 1 | 15 from step 3 |
 | mob_zombie | 6 | 27 from step 1 | same |
 | mob_zombie_villager | 6 | 46 from step 1 | 48 from step 1 |
@@ -90,8 +91,8 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | pl_buckets | 7 | same | same |
 | pl_item_use | 9 | 163 from step 1 | 157 from step 1 |
 | pl_place_states | 9 | 2 from step 6 | same |
-| pl_scaffolding | 17 | 5 from step 12 | 4 from step 15 |
-| pl_tripwire | 15 | 61 from step 1 | 25 from step 10 |
+| pl_scaffolding | 17 | 5 from step 12 | same (DT3) |
+| pl_tripwire | 15 | 61 from step 1 | same (DT3) |
 | rs_button_lever | 11 | same | same |
 | rs_comparator_clock | 8 | 8 from step 0 | same |
 | rs_comparator_container | 9 | 40 from step 0 | same |
@@ -105,7 +106,7 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | rs_piston_qc | 10 | 2 from step 4 | same |
 | rs_piston_slime | 7 | 11 from step 2 | same |
 | rs_piston_zero_tick | 6 | 11 from step 3 | same |
-| rs_rails_powered | 9 | 1 from step 5 | 1 from step 5 |
+| rs_rails_powered | 9 | 1 from step 5 | same (DT3) |
 | rs_repeater_delay | 12 | same | same |
 | rs_repeater_lock | 10 | same | same |
 | rs_sticky_drop | 12 | same | same |
@@ -155,18 +156,20 @@ first differing step on: one cause early in a scenario shows up as many values l
 | scenario | cause |
 |---|---|
 | cr_crafter | the crafter is not implemented (CrafterBlock: no crafting, no `crafting` state, no ejected item) |
-| ds_dispense_arrow | projectile dispense behaviours (arrows, snowballs: AbstractProjectileDispenseBehavior) not implemented; the Rust dispenser throws them as items |
 | ds_dispense_bonemeal, pl_item_use | bone meal (BoneMealItem.growCrop: grass, flowers, saplings) not implemented; pl_item_use also differs in the fire's age later |
-| ds_dispense_shulker_armor | ShulkerBoxDispenseBehavior (placing the box) not implemented |
 | rt_sapling | TreeGrower.growTree not implemented (saplings only reach stage 1) |
 | rt_wheat, rt_cane_cactus, rt_fire | the random-tick draws diverge from the first dump (crop ages, cactus/cane ages, fire spread); the growth formulas match the Java, so the order or number of Level.random draws in the chunk loop differs for these blocks; not found |
 | tnt_redstone, tnt_chain, ds_dispense_tnt_fire (step 5) | the explosion destroys (4,-1,3) instead of (4,-1,2) with the TNT at the same position; the ray code matches the Java; not found (the later item positions follow from it) |
 | rs_comparator_subtract | the real server has a comparator tick scheduled during the setup that the Rust one has not; not found |
-| rs_rails_powered | a summoned minecart saves Fire 0 (Entity.load of the command's tag), the Rust vehicle -1 |
-| mob_iron_golem | NBT only: a golem built from blocks has never touched its attributes, so vanilla saves `attributes: []`; the Rust server writes the base values |
-| pl_tripwire | the real server pops no string when shears break the tripwire (the hooks write the string back); the Rust one does; not found |
-| pl_scaffolding | an item dropped inside falling scaffolding: the real one is pushed out (moveTowardsClosestSpace), the Rust one is not; deterministic on the real side, not found |
 | mob_villager, mob_zombie_villager, dr_dropper_chain, ds_dispense_buckets | the real side is not deterministic (below) |
+
+## A decompiler trap (unit DT3)
+
+`(float)(Mth.atan2(e, d) * 180.0F / (float)Math.PI)` in the decompiled source is, in the bytecode, `atan2 * 57.2957763671875` (the float
+constant 180F / (float)PI folded): the dt-move trace of MoveControl gave 18.43496 where the double division gives 18.434967. Unit DT3 changed
+MoveControl, LookControl and Mob.lookAt (mob/goals.rs) and the dispensed projectiles; the same pattern remains in about 25 other places of
+serve/mob (arrow.rs rot_of, cave.rs, undead.rs, phantom.rs, swim.rs, breeze.rs, dragon.rs, wither.rs, fly.rs, amphib, rabbit.rs): each
+should become `* (180.0f32 / std::f32::consts::PI) as f64` (thrown.rs already uses 57.2957763671875).
 
 ## Vanilla non-determinism that the runner does not seed
 
@@ -182,6 +185,9 @@ between the first mod and the later ones), hp_hopper_minecart_item and tnt_redst
 - `ShufflingList.random` is `RandomSource.create()` (world/entity/ai/behavior/ShufflingList.java:18): every GateBehavior with
   OrderPolicy SHUFFLED / RunningOrder TRY_ALL in a Brain (villagers' idle, meet and work packages) shuffles its behaviours with a random
   no entity seed reaches. mob_villager and mob_zombie_villager differ between identical real runs.
+- The first scenario after the real server's start (unit DT3): forceload brings chunks -2..2 to entity ticking only over the first few hundred
+  ticks, and ServerChunkCache.tickChunks calls tickChunk (three Level.random draws each, "iceandsnow") only for entity-ticking chunks, so
+  the draws per tick grew from 27 to 75 during the scenario. The mod now waits until all 25 chunks tick blocks and entities.
 - `Entity.ENTITY_COUNTER` (Entity.java:136) counts every entity the JVM made; the runner now sets it per scenario. ItemEntity.tick
   uses `(tickCount + getId()) % 4`, so before that the item scenarios depended on the earlier scenarios.
 - dr_dropper_chain: the dropped item's motion (all Level.random draws) differs between identical real runs while every other Level.random

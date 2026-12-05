@@ -73,7 +73,9 @@ pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Gole
     /// NoteBlock.playNote's GameEvent.NOTE_BLOCK_PLAY (serve/mob/boss/vibration.rs).
     Note(P),
     /// A mob out of a hatching block (serve/mob/hatch.rs): its kind code, position, yaw and the block's cell.
-    Hatch { kind: u8, pos: [f64; 3], yaw: f32, home: P } }
+    Hatch { kind: u8, pos: [f64; 3], yaw: f32, home: P },
+    /// A Level.random.nextFloat (a sound's pitch) made while drops wait in `out`: drawn after them, in the order vanilla draws (components.rs).
+    Draw }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]
