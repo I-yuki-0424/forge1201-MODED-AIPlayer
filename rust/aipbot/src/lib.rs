@@ -18,6 +18,7 @@
 pub mod act;
 pub mod bot;
 pub mod build;
+pub mod circuits;
 pub mod client;
 pub mod data;
 pub mod experts;
