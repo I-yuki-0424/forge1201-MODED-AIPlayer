@@ -34,6 +34,8 @@ pub fn placed(k: &str) -> bool {
             | "hanging"
             | "attachment"
             | "rotation"
+            | "orientation"
+            | "vertical_direction"
     )
 }
 
@@ -541,6 +543,7 @@ pub fn ways<Wd: PlaceWorld + ?Sized>(
                         &Click {
                             face: f,
                             hit_y: p[1] - t[1] as f64,
+                            hit_xz: [p[0] - t[0] as f64, p[2] - t[2] as f64],
                             look: *lk,
                             sneak: sneak0,
                             at: &at,
@@ -625,6 +628,7 @@ pub fn ways<Wd: PlaceWorld + ?Sized>(
                         &Click {
                             face: f,
                             hit_y: p[1] - t[1] as f64,
+                            hit_xz: [p[0] - t[0] as f64, p[2] - t[2] as f64],
                             look: *lk,
                             sneak,
                             at: &at,
@@ -824,6 +828,7 @@ mod tests {
             &Click {
                 face: w.face,
                 hit_y: w.hit[1] - 1.0,
+                hit_xz: [w.hit[0], w.hit[2]],
                 look: lk,
                 sneak: false,
                 at: &|_, _, _| None,

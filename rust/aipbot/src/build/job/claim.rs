@@ -32,7 +32,31 @@ struct Best<W, C> {
     no_way: i64,
 }
 
+/// Stances whose batches are built and compared per seed (the first with a way to the seed was taken before).
+const EVAL: usize = 4;
+
 /// `w.replace(/ \d.*$/, '')`.
+/// BUILD_CLIMB (default on): scaffolding is climbed (mover/plan.rs PlanOpts.climb reads the same switch).
+fn climb_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BUILD_CLIMB").map_or(true, |v| v != "0"))
+}
+
+impl BuildJob {
+    /// (TASK-090) A bot's part of a bill: the ready work's items split over the crew (half again over the even part, at least 4 or all
+    /// when fewer). One bot fetching for every ready task emptied the chest of hoppers, observers and repeaters while the rest of the
+    /// crew had ready work and nothing to place (c9L60: 65 ready, 19 doable).
+    fn share(&self, need: Counts) -> Counts {
+        let n = self.bots.len().max(1) as f64;
+        need.into_iter()
+            .map(|(it, c)| {
+                let part = (c / n * 1.5).ceil().max(4.0);
+                (it, c.min(part))
+            })
+            .collect()
+    }
+}
+
 fn cut_space_digit(s: &str) -> String {
     let b = s.as_bytes();
     for i in 0..b.len().saturating_sub(1) {
@@ -288,7 +312,7 @@ impl BuildJob {
                     if tk.kind != Kind::Place {
                         continue;
                     }
-                    if !self.relaxed && tk.y as f64 > self.top_at(x, z) {
+                    if !self.relaxed && tk.y as f64 > self.top_at(x, y, z) {
                         continue;
                     }
                     if in_b.contains(&k)
@@ -321,7 +345,9 @@ impl BuildJob {
             )
         });
         let mut added = 0;
-        for _pass in 0..2 {
+        // (each pass may open faces for the next: a floating run grows from its one support cell)
+        for _pass in 0..8 {
+            let before = added;
             for tr in &cand {
                 if batch.len() >= BATCH {
                     break;
@@ -345,6 +371,9 @@ impl BuildJob {
                 cube(self, over, &tk);
                 batch.push(Claimed { tk, way: w });
                 added += 1;
+            }
+            if added == before {
+                break;
             }
         }
         added
@@ -407,6 +436,7 @@ impl BuildJob {
         let g = 8;
         let mut scanned = 0usize;
         self.offer_temps(now, false);
+        self.rail_sync(bot);
         let sec = self.sector_of(name);
         let in_sec = |x: i32, z: i32| x >= sec.x0 && x <= sec.x1 && z >= sec.z0 && z <= sec.z1;
         let busy = self.busy_sectors(name);
@@ -517,7 +547,7 @@ impl BuildJob {
                     }
                 }
                 scanned += 1;
-                if tk.kind.placing() && !self.relaxed && tk.y as f64 > self.top_at(tk.x, tk.z) {
+                if tk.kind.placing() && !self.relaxed && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z) {
                     continue;
                 }
                 if let Some(after) = tk.after {
@@ -611,7 +641,7 @@ impl BuildJob {
                     self.add_needs(&mut need, &t.snap(), skip);
                 }
                 if !need.is_empty() {
-                    return Some(Claim::Need(need));
+                    return Some(Claim::Need(self.share(need)));
                 }
             }
         }
@@ -624,7 +654,7 @@ impl BuildJob {
                 self.add_needs(&mut need, &t.snap(), skip);
             }
             if !need.is_empty() {
-                return Some(Claim::Need(need));
+                return Some(Claim::Need(self.share(need)));
             }
         }
         if doable.is_empty() {
@@ -669,7 +699,7 @@ impl BuildJob {
                 ));
                 return None;
             }
-            return Some(Claim::Need(need));
+            return Some(Claim::Need(self.share(need)));
         }
         let down = self.stage == Stage::Prepare;
         let crowd = |tk: &Task| -> f64 {
@@ -744,6 +774,8 @@ impl BuildJob {
                     let tk = t.get();
                     tk.kind == Kind::Untemp
                         && self.f.ledger.get(tk_c(&tk)).is_some_and(|e| &*e.by == name)
+                        && (tk.x - me.0).abs().max((tk.z - me.2).abs()) <= 8
+                        && (tk.y - me.1).abs() <= 8
                 })
                 .cloned()
                 .collect();
@@ -854,7 +886,14 @@ impl BuildJob {
                     [0, 0, -1],
                 ]
                 .iter()
-                .all(|[dx, dy, dz]| airy(bot.seen(seed.x + dx, seed.y + dy, seed.z + dz)));
+                .all(|[dx, dy, dz]| airy(bot.seen(seed.x + dx, seed.y + dy, seed.z + dz)))
+                // TASK-090: or every cell a click can give its state against is empty (a column of z-axis logs: blocks above and
+                // below, yet only a north or south face gives the axis)
+                || (seed.kind == Kind::Place
+                    && seed.i >= 0
+                    && self.t.supports_of(seed.i as usize).is_some_and(|sup| {
+                        !sup.is_empty() && sup.iter().all(|&[x, y, z]| airy(bot.seen(x, y, z)))
+                    }));
             let in_reach = |c: Cell| in_reach_set.as_ref().is_none_or(|s| s.contains(&c));
             let above = (seed.x, seed.y + 1, seed.z);
             {
@@ -943,7 +982,16 @@ impl BuildJob {
                         bump(&mut rej, "lava", 1.0);
                         continue;
                     }
-                    let dug = !view.fits(f.0, f.1, f.2);
+                    // (TASK-090) with climbing on, a body may stand inside a scaffolding column (feet in it, head in it or free): the cap
+                    // around the CI sample's 319-high column is clicked from there
+                    let scaf = |y: i32, view: &mut dyn StanceView| {
+                        view.raw_name(f.0, y, f.2)
+                            .is_some_and(|n| S::bare(&n) == "scaffolding")
+                    };
+                    let in_scaf = climb_on()
+                        && scaf(f.1, view)
+                        && (scaf(f.1 + 1, view) || view.free(f.0, f.1 + 1, f.2));
+                    let dug = !in_scaf && !view.fits(f.0, f.1, f.2);
                     if dug {
                         let diggable_at = |y: i32, view: &mut dyn StanceView| -> bool {
                             if view.free(f.0, y, f.2) {
@@ -973,7 +1021,7 @@ impl BuildJob {
                         }
                     }
                     let wet_f = view.kind(f.0, f.1, f.2) == VKind::Water;
-                    let standing = wet_f || dug || view.stands(f.0, f.1 - 1, f.2);
+                    let standing = wet_f || dug || in_scaf || view.stands(f.0, f.1 - 1, f.2);
                     let mut h: i32 = 0;
                     let mut own_col = false;
                     if !standing && self.own_block {
@@ -1118,7 +1166,14 @@ impl BuildJob {
             }
             cands.sort_by(|a, b| js_cmp(b.score - a.score));
             if best.is_none() {
+                // the stance whose batch (what can really be clicked from it, chains included) is largest among the first
+                // EVAL that reach the seed at all: a stance at height costs a pillar, so it should serve as many cells as it can
+                let mut tried = 0;
+                let t_eval = self.ms();
                 for c in cands.iter().take(12) {
+                    if tried >= EVAL || (tried > 0 && self.ms() - t_eval > 120.0) {
+                        break;
+                    }
                     let mut over = self.world_over(
                         if c.standing { None } else { Some(c.f) },
                         if c.dug { Some(c.f) } else { None },
@@ -1144,13 +1199,18 @@ impl BuildJob {
                         self.widen(bot, &mut over, c.f, &mut batch, has, now);
                     }
                     let nw = c.reach.len() as i64 + 1 - batch.len() as i64;
-                    best = Some(Best {
-                        f: c.f,
-                        batch,
-                        reach: c.reach.len(),
-                        no_way: nw,
-                    });
-                    break;
+                    tried += 1;
+                    if best.as_ref().is_none_or(|b| batch.len() > b.batch.len()) {
+                        best = Some(Best {
+                            f: c.f,
+                            batch,
+                            reach: c.reach.len(),
+                            no_way: nw,
+                        });
+                    }
+                    if c.reach.len() < 2 {
+                        break;
+                    }
                 }
             }
             if best.is_none()
@@ -1214,7 +1274,9 @@ impl BuildJob {
                     continue;
                 }
                 self.cool.set(seed.k.clone(), now + 6000.0);
-                if lonely && seed.kind == Kind::Place && self.scaffold_for_task(&seed_r) {
+                // (TASK-090) or stances were there and no click from any of them gives the state: a support beside makes one
+                let no_click = rej.iter().any(|e| e.0 == "way" && e.1 > 0.0);
+                if (lonely || no_click) && seed.kind == Kind::Place && self.scaffold_for_task(&seed_r) {
                     self.no_stance.delete(&seed.k);
                     continue;
                 }
@@ -1388,7 +1450,7 @@ impl BuildJob {
                 self.add_needs(&mut need, &t.snap(), skip);
             }
             if !need.is_empty() {
-                return Some(Claim::Need(need));
+                return Some(Claim::Need(self.share(need)));
             }
         }
         if now - self.diag_at > 30000.0 {
@@ -1408,7 +1470,7 @@ impl BuildJob {
                 }
                 if tk.kind.placing()
                     && self.stage == Stage::Place
-                    && tk.y as f64 > self.top_at(tk.x, tk.z)
+                    && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z)
                 {
                     bump(&mut why, "above the window", 1.0);
                     continue;

@@ -79,6 +79,9 @@ impl BuildJob {
         if self.parked.has(&tk.k) || self.cool.get(&tk.k).copied().unwrap_or(0.0) > now {
             return false;
         }
+        if tk.kind == Kind::Place && self.rail_hold.contains(&tk.k) {
+            return false;
+        }
         if tk.kind == Kind::Untemp {
             let up = key(tk.x, tk.y + 1, tk.z);
             if self.task(&up).is_some_and(|u| u.get().kind == Kind::Untemp) {
@@ -116,6 +119,9 @@ impl BuildJob {
         {
             return false;
         }
+        if tk.kind == Kind::Place && self.raised_column(tk.x, tk.y, tk.z) {
+            return false;
+        }
         if self.relaxed {
             return !(tk.kind == Kind::Clear
                 && N5W.iter().any(|[dx, dy, dz]| {
@@ -151,11 +157,16 @@ impl BuildJob {
                     }
                 }
             }
-            if tk.y as f64 > self.top_at(tk.x, tk.z) {
+            if tk.y as f64 > self.top_at(tk.x, tk.y, tk.z) {
                 return false;
             }
             let r = self.recipe(&tk);
             if tk.kind == Kind::Place {
+                // TASK-090: a gravity block over a parked support falls (sand under the CI sample's tripwire was lost three times)
+                let grav = self
+                    .t
+                    .at(tk.x, tk.y, tk.z)
+                    .is_some_and(|w| crate::build::rules::gravity(S::bare(&w.name)));
                 if let Some(r) = r {
                     for d in &r.deps {
                         let (x, y, z) = (tk.x + d[0], tk.y + d[1], tk.z + d[2]);
@@ -163,7 +174,7 @@ impl BuildJob {
                         if pending.is_some_and(|p| p.contains(&k)) {
                             continue;
                         }
-                        if self.parked.has(&k) {
+                        if self.parked.has(&k) && !(grav && *d == [0, -1, 0]) {
                             continue;
                         }
                         let want = self.t.at(x, y, z).cloned();
@@ -200,10 +211,34 @@ impl BuildJob {
         }
     }
 
+    /// A cell of a scaffolding column above its foot (raised by clicking the foot, `drive::column`).
+    pub fn raised_column(&mut self, x: i32, y: i32, z: i32) -> bool {
+        if self.col_cells.is_none() {
+            let mut s = HashSet::new();
+            for c in crate::build::drive::column::columns(&self.t) {
+                for y in c.y0 + 1..=c.y1 {
+                    s.insert((c.x, y, c.z));
+                }
+            }
+            self.col_cells = Some(s);
+        }
+        self.col_cells.as_ref().is_some_and(|s| s.contains(&(x, y, z)))
+    }
+
     /// `topAt(x, z)`: the highest layer that may be placed now at column (x, z).
-    pub fn top_at(&mut self, x: i32, z: i32) -> f64 {
+    pub fn top_at(&mut self, x: i32, y: i32, z: i32) -> f64 {
         if self.front_dirty && self.ms() - self.front_at > 1500.0 {
             self.frontier_now();
+        }
+        if let (Some(b), Some((nx, nz, _))) = (self.band_of(y), &self.local) {
+            let tx = (x - self.t.bx[0]).div_euclid(TILE);
+            let tz = (z - self.t.bx[2]).div_euclid(TILE);
+            if tx < 0 || tz < 0 || tx >= *nx || tz >= *nz {
+                return f64::INFINITY;
+            }
+            if let Some(low) = self.band_low.get(b) {
+                return low[(tx + tz * nx) as usize] + self.win();
+            }
         }
         let Some((nx, nz, low)) = &self.local else {
             return self.frontier + self.win();
@@ -408,9 +443,12 @@ impl BuildJob {
             None
         };
         if let Some(sup) = &sup {
-            if sup
-                .iter()
-                .any(|[x, y, z]| *x == tk.x && *y == tk.y + 1 && *z == tk.z)
+            // (TASK-090) under the feet only when a body can stand on the block over it: the cell over that one ends empty
+            let stand_over = !self.t.inside(tk.x, tk.y + 2, tk.z) || self.t.is_air(self.t.idx(tk.x, tk.y + 2, tk.z));
+            if stand_over
+                && sup
+                    .iter()
+                    .any(|[x, y, z]| *x == tk.x && *y == tk.y + 1 && *z == tk.z)
             {
                 let ak = key(tk.x, tk.y + 1, tk.z);
                 if let Some(at) = self.task(&ak) {
@@ -635,8 +673,8 @@ impl BuildJob {
                 format!("stage {}", tk.kind.stage().name())
             };
         }
-        if tk.kind.placing() && tk.y as f64 > self.top_at(tk.x, tk.z) {
-            let t = self.top_at(tk.x, tk.z);
+        if tk.kind.placing() && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z) {
+            let t = self.top_at(tk.x, tk.y, tk.z);
             return format!("above the window (local top {})", js::num_str(t));
         }
         let r = if tk.i >= 0 { self.recipe(&tk) } else { None };

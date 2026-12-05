@@ -450,7 +450,73 @@ impl BuildJob {
     }
     /// `_frontier()`: the lowest layer that still has blocks to place (the window starts there), the highest that still has blocks to clear,
     /// each tile's local window.
+    /// The blueprint's height bands: runs of layers that hold more than a thin column (over `THIN` cells), split where
+    /// `GAP` or more layers in a row hold at most that; each gap is a band of its own. A floating part over an open gap
+    /// waits only for its own band's low cells, not for the ground under it (the window is a support order, and nothing
+    /// in the gap supports it).
+    fn bands_of(t: &crate::build::target::Target) -> Vec<(i32, i32)> {
+        const THIN: usize = 2;
+        const GAP: i32 = 4;
+        let (sx, sy, sz) = (t.size[0], t.size[1], t.size[2]);
+        let busy: Vec<bool> = (0..sy)
+            .map(|y| {
+                let mut n = 0usize;
+                for z in 0..sz {
+                    for x in 0..sx {
+                        if !t.is_air(t.idx(t.bx[0] + x, t.bx[1] + y, t.bx[2] + z)) {
+                            n += 1;
+                        }
+                    }
+                }
+                n > THIN
+            })
+            .collect();
+        // runs of (busy, from, to); short quiet runs join their neighbours
+        let mut runs: Vec<(bool, i32, i32)> = Vec::new();
+        for y in 0..sy {
+            let b = busy[y as usize];
+            match runs.last_mut() {
+                Some(r) if r.0 == b => r.2 = y,
+                _ => runs.push((b, y, y)),
+            }
+        }
+        let mut out: Vec<(i32, i32)> = Vec::new();
+        let mut cur: Option<(i32, i32)> = None;
+        for (b, a, z) in runs {
+            if b || z - a + 1 < GAP {
+                cur = Some(cur.map_or((a, z), |c| (c.0, z)));
+            } else {
+                if let Some(c) = cur.take() {
+                    out.push(c);
+                }
+                out.push((a, z));
+            }
+        }
+        if let Some(c) = cur {
+            out.push(c);
+        }
+        out.iter()
+            .map(|&(a, z)| (a + t.bx[1], z + t.bx[1]))
+            .collect()
+    }
+
+    /// The band (index into `bands`) of layer y, None with one band or none.
+    pub fn band_of(&self, y: i32) -> Option<usize> {
+        if self.bands.len() < 2 {
+            return None;
+        }
+        self.bands.iter().position(|b| y >= b.0 && y <= b.1)
+    }
+
     pub fn frontier_now(&mut self) {
+        if self.bands.is_empty() {
+            self.bands = Self::bands_of(&self.t);
+            if self.bands.len() > 1 {
+                let l: Vec<String> = self.bands.iter().map(|b| format!("{}..{}", b.0, b.1)).collect();
+                self.say(&format!("height bands (own windows): {}", l.join(" ")));
+            }
+        }
+        let nb = self.bands.len().max(1);
         let (mut f, mut f_all, mut c) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY);
         let now = self.ms();
         let b = &self.t;
@@ -458,17 +524,25 @@ impl BuildJob {
         let nx = (b.size[0] as f64 / TILE as f64).ceil() as i32;
         let nz = (b.size[2] as f64 / TILE as f64).ceil() as i32;
         let n = (nx * nz).max(0) as usize;
-        let mut own = vec![f64::INFINITY; n];
-        let mut low_tk: Vec<Option<TaskRef>> = vec![None; n];
-        let mut work = vec![false; n];
+        let mut own = vec![f64::INFINITY; n * nb];
+        let mut low_tk: Vec<Option<TaskRef>> = vec![None; n * nb];
+        let mut work = vec![false; n * nb];
         for tr in self.tasks.values() {
             let tk = tr.get();
-            if self.parked.has(&tk.k) {
+            // (a planned rail waiting for its step is built by its group's order, not by the layers: job/rails.rs)
+            if self.parked.has(&tk.k) || self.rail_hold.contains(&tk.k) {
                 continue;
             }
             let placing = tk.kind.placing();
             let inside = self.t.inside(tk.x, tk.y, tk.z);
-            let ti = || ((tk.x - bx).div_euclid(TILE) + (tk.z - bz).div_euclid(TILE) * nx) as usize;
+            let bi = if nb > 1 {
+                self.bands.iter().position(|b| tk.y >= b.0 && tk.y <= b.1).unwrap_or(0)
+            } else {
+                0
+            };
+            let ti = || {
+                ((tk.x - bx).div_euclid(TILE) + (tk.z - bz).div_euclid(TILE) * nx) as usize + bi * n
+            };
             if placing && inside {
                 work[ti()] = true;
             }
@@ -502,23 +576,30 @@ impl BuildJob {
                 g.low_since = Some(now);
             }
         }
-        let mut low = vec![f64::INFINITY; n];
+        let mut lows: Vec<Vec<f64>> = Vec::with_capacity(nb);
         let mut hi = f64::NEG_INFINITY;
-        for tz in 0..nz {
-            for tx in 0..nx {
-                let mut m = f64::INFINITY;
-                for az in (tz - 1).max(0)..=(tz + 1).min(nz - 1) {
-                    for ax in (tx - 1).max(0)..=(tx + 1).min(nx - 1) {
-                        m = m.min(own[(ax + az * nx) as usize]);
+        for b in 0..nb {
+            let o = b * n;
+            let mut low = vec![f64::INFINITY; n];
+            for tz in 0..nz {
+                for tx in 0..nx {
+                    let mut m = f64::INFINITY;
+                    for az in (tz - 1).max(0)..=(tz + 1).min(nz - 1) {
+                        for ax in (tx - 1).max(0)..=(tx + 1).min(nx - 1) {
+                            m = m.min(own[o + (ax + az * nx) as usize]);
+                        }
+                    }
+                    let i = (tx + tz * nx) as usize;
+                    low[i] = m;
+                    if work[o + i] && m > hi {
+                        hi = m;
                     }
                 }
-                let i = (tx + tz * nx) as usize;
-                low[i] = m;
-                if work[i] && m > hi {
-                    hi = m;
-                }
             }
+            lows.push(low);
         }
+        let low = lows[0].clone();
+        self.band_low = if nb > 1 { lows } else { Vec::new() };
         self.local = Some((nx, nz, low));
         self.frontier_max = if hi == f64::NEG_INFINITY {
             f64::INFINITY

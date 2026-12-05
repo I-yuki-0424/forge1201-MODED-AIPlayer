@@ -716,6 +716,19 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             let v = t.map_or(0.0, |t| get_count(&have, &t));
             dx.crew.job().temps_of.set(name.clone(), v);
         }
+        // a scaffolding column of the target raised from its foot (TASK-090), before the claims reach it
+        if dx.crew.job().stage == Stage::Place && !dx.crew.job().wrapping {
+            if let Some(col) = super::column::due(dx) {
+                settle(dx, mv, None, "column").await;
+                let w = dx.pz_begin("work");
+                let n = super::column::raise(dx, mv, col, &dx.cancel).await;
+                dx.pz_end(w);
+                if n > 0 {
+                    progress(dx);
+                }
+                continue;
+            }
+        }
         let my_skip = dx.crew.ds().no_item.get(&name).cloned().unwrap_or_default();
         let tc = dx.now();
         let cl = claim_now(dx, mv, &have, &my_skip, chain.as_ref());
@@ -813,7 +826,11 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     js::hypot2(f64::from(s.0) - p[0], f64::from(s.2) - p[2])
                         + (f64::from(s.1) - p[1]).abs() * 2.0
                 });
-                let best = {
+                // BUILD_POOL=0: no hand-overs between bots (TASK-090: tossed items fell from height and were lost: 20 composters, 14 chests)
+                let pool_on = std::env::var("BUILD_POOL").map_or(true, |v| v != "0");
+                let best = if !pool_on {
+                    None
+                } else {
                     let cj = CrewJob {
                         crew: dx.crew.clone(),
                     };

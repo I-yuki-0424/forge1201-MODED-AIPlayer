@@ -44,6 +44,8 @@ const PILLAR: f64 = 14.0;
 const BRIDGE: f64 = 40.0;
 const TEMP: f64 = 6.0;
 const SWIM: f64 = 8.0;
+/// one cell up or down inside scaffolding (jump rises ~0.2 a tick, sneak sinks ~0.15)
+const CLIMB: f64 = 7.0;
 pub const LEAN_DEPTH: f64 = 4.0;
 
 const H: [(i32, i32); 8] = [
@@ -92,6 +94,8 @@ pub enum Move {
     Pillar,
     Down,
     Sink,
+    /// up or down one cell inside a scaffolding column, or into one from the side (Params.climb only)
+    Climb,
 }
 
 /// leaveColumn: may a move from the top of its own column `col` high leave it: Some(false) 'go', Some(true) 'last', None never.
@@ -232,6 +236,17 @@ impl<W: World, R: Rules> View<W, R> {
         } else {
             Kind::Solid
         }
+    }
+    /// A scaffolding block (the physics kind of its state): climbable from inside, a floor from above.
+    pub fn scaf(&mut self, x: i32, y: i32, z: i32) -> bool {
+        if self.over.contains_key(&cell(x, y, z)) {
+            return false;
+        }
+        let Some(s) = self.state(x, y, z) else {
+            return false;
+        };
+        let p1 = self.tbl.num(s, crate::flags::N_PHYS1);
+        p1.is_finite() && p1 > 0.0 && (p1 as u64) & 15 == crate::physics::view::K_SCAFFOLD as u64
     }
     pub fn free(&mut self, x: i32, y: i32, z: i32) -> bool {
         matches!(self.kind(x, y, z), Kind::Free | Kind::Water)
@@ -399,6 +414,9 @@ pub struct Params {
     pub max_drop: f64,
     pub flood: bool,
     pub lean_depth: f64,
+    /// scaffolding is climbed (Move::Climb): a body may stand inside a column on the stable top of the block below, go up and down it and
+    /// walk in and out of it; off, scaffolding is only a floor (the JS search)
+    pub climb: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -828,6 +846,7 @@ impl<W: World, R: Rules> Search<W, R> {
             Move::Pillar => (if own { 0 } else { c.col + 1 }, false),
             Move::Down => ((c.col - 1).max(0), false),
             Move::Sink => (1, false),
+            Move::Climb => (0, false),
             _ => {
                 let orth = (x - c.x).abs() + (z - c.z).abs() == 1;
                 let Some(last) = leave_column(c.col, mv, orth, y == c.y, self.p.lean_depth) else {
@@ -911,6 +930,10 @@ impl<W: World, R: Rules> Search<W, R> {
         for (hi, &(dx, dz)) in H.iter().enumerate() {
             let (x, z) = (cx + dx, cz + dz);
             let diag = dx != 0 && dz != 0;
+            // (TASK-090) never diagonally out of a scaffolding column: Bd0d cut the corner at 31 blocks of air and fell to its death (c10L60)
+            if diag && self.p.climb && (self.view.scaf(cx, cy, cz) || self.view.scaf(cx, cy - 1, cz)) {
+                continue;
+            }
             if diag && !(self.view.fits(cx + dx, cy, cz) && self.view.fits(cx, cy, cz + dz)) {
                 continue;
             }
@@ -1041,6 +1064,9 @@ impl<W: World, R: Rules> Search<W, R> {
                 self.add(ci, c, x, cy, z, cost, Move::Walk, None, Some(dig), None);
             }
         }
+        if self.p.climb {
+            self.climb_moves(ci, c);
+        }
         let temps = self.p.temps;
         let more = temps > c.t as f64;
         if !low_floor
@@ -1117,6 +1143,39 @@ impl<W: World, R: Rules> Search<W, R> {
                 None,
                 Some([cx, cy - 1, cz]),
             );
+        }
+    }
+
+    /// Params.climb: the moves through scaffolding. Inside a column the feet are in a scaffolding cell and stand on the stable top of the one
+    /// below (or on the ground under the column's lowest block); the head's cell is scaffolding or free.
+    fn climb_moves(&mut self, ci: u32, c: &Node) {
+        let (cx, cy, cz) = (c.x, c.y, c.z);
+        let v = &mut self.view;
+        let head_ok =
+            |v: &mut View<W, R>, x: i32, y: i32, z: i32| v.scaf(x, y, z) || v.free(x, y, z);
+        let inside = v.scaf(cx, cy, cz);
+        // up: to the next cell of the column, or out of its top onto it
+        if inside
+            && (v.scaf(cx, cy + 1, cz) || v.free(cx, cy + 1, cz))
+            && head_ok(v, cx, cy + 2, cz)
+        {
+            self.add(ci, c, cx, cy + 1, cz, CLIMB, Move::Climb, None, None, None);
+        }
+        let v = &mut self.view;
+        // down: into the column under the feet (from inside it or from standing on its top)
+        if v.scaf(cx, cy - 1, cz) && (inside || v.free(cx, cy, cz)) {
+            self.add(ci, c, cx, cy - 1, cz, CLIMB, Move::Climb, None, None, None);
+        }
+        // in from the side, level: the column's cell and its head's cell, a floor under it
+        for &(dx, dz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (x, z) = (cx + dx, cz + dz);
+            let v = &mut self.view;
+            if v.scaf(x, cy, z)
+                && head_ok(v, x, cy + 1, z)
+                && (v.stands(x, cy - 1, z) || v.scaf(x, cy - 1, z))
+            {
+                self.add(ci, c, x, cy, z, WALK + 2.0, Move::Climb, None, None, None);
+            }
         }
     }
 
@@ -1300,6 +1359,7 @@ mod wasm {
             max_drop: p[16],
             flood: p[17] != 0.0,
             lean_depth: p[18],
+            climb: false,
         };
         let mut over = FxMap::default();
         for q in abi::slice(ov, nov).as_chunks::<4>().0 {

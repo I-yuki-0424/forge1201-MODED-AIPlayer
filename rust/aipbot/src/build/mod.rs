@@ -21,6 +21,7 @@ pub mod pauses;
 pub mod pistons;
 pub mod place;
 pub mod pool;
+pub mod rails;
 pub mod recover;
 pub mod rules;
 pub mod state;

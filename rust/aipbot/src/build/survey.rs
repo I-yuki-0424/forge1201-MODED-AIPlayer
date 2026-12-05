@@ -139,6 +139,30 @@ enum Over {
 
 const MOVING_NAME: &str = "moving_piston";
 
+/// The rail plan (rails.rs) as this survey's wanted states: per group, the temporary rails of the first step whose rail is not right yet
+/// are wanted (a plain rail, any shape). The order of the steps is kept by the job between surveys (job/rails.rs: `rail_sync`).
+fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) {
+    for g in t.rail_groups() {
+        let right = |p: [i32; 3]| -> bool {
+            match &have[t.idx(p[0], p[1], p[2])] {
+                Some(h) => S::matches(t.state_of(t.idx(p[0], p[1], p[2])), h),
+                None => false,
+            }
+        };
+        let Some(j) = g.steps.iter().position(|s| !right(s.c)) else {
+            continue;
+        };
+        for p in &g.steps[j].temps {
+            if t.inside(p[0], p[1], p[2]) {
+                over.insert(
+                    t.idx(p[0], p[1], p[2]),
+                    Over::State(super::job::rails::temp_state()),
+                );
+            }
+        }
+    }
+}
+
 /// `survey(target, bot, {lit})`: `lit` holds the portals (indexes into `Target::portals`) an ignite task was already made for; the caller
 /// keeps it across surveys as JS does with its Set. Err where JS throws (a piston whose facing is no direction, a recipe error).
 pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Result<Survey, String> {
@@ -276,6 +300,7 @@ pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Resu
             }
         }
     }
+    rail_steps(t, &have, &mut over);
     let air = St::new("air", Vec::new());
     for (i, hcell) in have.iter().enumerate() {
         let Some(h) = hcell else { continue };

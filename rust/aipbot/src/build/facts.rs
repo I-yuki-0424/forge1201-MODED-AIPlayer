@@ -49,6 +49,8 @@ pub struct JobFacts {
     /// `job.sites`: the materials containers' cells
     pub sites: Vec<Cell>,
     pub anchor_at: Option<Cell>,
+    /// the target's scaffolding columns (drive/column.rs, TASK-090; set once by the job): raised from their foot, so never a temporary block in them
+    pub scaffold_cols: Vec<crate::build::drive::column::Column>,
 }
 
 impl JobFacts {
@@ -64,6 +66,7 @@ impl JobFacts {
             depot: Vec::new(),
             sites: Vec::new(),
             anchor_at: None,
+            scaffold_cols: Vec::new(),
         }
     }
 }
@@ -343,6 +346,16 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
         v
     }
     fn can_dig_now(&mut self, x: i32, y: i32, z: i32) -> bool {
+        // (TASK-090) never a cell of the target's scaffolding column: a bot dug its way out of the column at 40,22,6 and the 237 cells
+        // over it popped (c11)
+        if self
+            .job
+            .scaffold_cols
+            .iter()
+            .any(|c| c.x == x && c.z == z && (c.y0..=c.y1).contains(&y))
+        {
+            return false;
+        }
         let Some(s) = self.world.state(x, y, z) else {
             return false;
         };
@@ -454,7 +467,8 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
                 && (q[1] + 0.16).floor() as i32 == y
         })
     }
-    /// `noTemp`: a depot box's lid cell, a cell over a materials chest (or beside it), the cell over the respawn anchor.
+    /// `noTemp`: a depot box's lid cell, a cell over a materials chest (or beside it), the cell over the respawn anchor; (TASK-090) a cell of
+    /// a scaffolding column of the target (a pumpkin pillar on a half-raised column stops it rising for good).
     pub fn no_temp(&self, x: i32, y: i32, z: i32) -> bool {
         self.job
             .depot
@@ -469,6 +483,19 @@ impl<'a, W: World, P: Rules> CrewRules<'a, W, P> {
                 .job
                 .anchor_at
                 .is_some_and(|a| a.0 == x && a.2 == z && a.1 + 1 == y)
+            || self
+                .job
+                .scaffold_cols
+                .iter()
+                .any(|c| c.x == x && c.z == z && (c.y0..=c.y1).contains(&y))
+            // (TASK-090) beside a cactus of the target: CactusBlock.canSurvive fails with any solid block beside it (the CI sample's
+            // cactus broke and dropped)
+            || [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| {
+                self.job
+                    .t
+                    .at(x + dx, y, z + dz)
+                    .is_some_and(|w| S::bare(&w.name) == "cactus")
+            })
     }
     /// `columnBusy(x, z)`.
     pub fn column_busy(&self, x: i32, z: i32) -> bool {

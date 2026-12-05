@@ -50,6 +50,15 @@ fn eye(dx: &Dx) -> [f64; 3] {
 }
 
 /// `ownLife(e)`: seals, fills, scaffolds and fixtures live by their own task, not by the step.
+/// A step's temporary blocks stay for the next one when its stance is this near (columns) and level (layers), up to this many.
+const KEEP_NEAR: i32 = 6;
+const KEEP_DY: i32 = 3;
+const KEEP_MAX: usize = 240;
+/// At height (feet this many layers over the box's floor) a next stance also at height keeps the access up to this many columns away:
+/// a bot that stays up works along the structure from its pillar and bridges; they go when it goes down.
+const KEEP_HIGH: i32 = 8;
+const KEEP_FAR: i32 = 16;
+
 fn own_life(e: &Entry) -> bool {
     matches!(&*e.how, "seal" | "fill" | "scaffold" | "fixture")
 }
@@ -77,6 +86,34 @@ pub async fn release(
         }
     }
     let f0 = B::feet(&dx.io.bot());
+    // Work at height: the next stance is near and level with this one: the access (pillar, bridges) stays for it.
+    // It goes when a step leads away (or down), at a supply trip and at the end, as before.
+    let floor = dx.crew.job().t.bx[1];
+    let high = |y: i32| y - floor >= KEEP_HIGH;
+    // (TASK-090) at height, a step with nothing claimable next ("other": waits, cooling) keeps the access as if the next stance were here:
+    // the next claim is usually beside it, and a released 13-high pillar was rebuilt one cell over (c5, Bd0b at 37,-22,12)
+    let next = next.or_else(|| (label == "other" && high(f0.1)).then_some(f0));
+    if next.is_some_and(|n| {
+        let flat = (n.0 - f0.0).abs().max((n.2 - f0.2).abs());
+        (flat <= KEEP_NEAR && (n.1 - f0.1).abs() <= KEEP_DY)
+            || (flat <= KEEP_FAR && high(f0.1) && high(n.1))
+    }) {
+        let mut job = dx.crew.job();
+        let n = job
+            .f
+            .ledger
+            .of(&name)
+            .iter()
+            .filter(|e| e.released.is_none() && e.orphan.is_none())
+            .count();
+        if n <= KEEP_MAX {
+            let why = format!("{label} begins (kept: the next stance is near)");
+            job.f.ledger.release(&name, Some(&|_: &Entry| true), &why);
+            job.f.ledger.begin(&name, label);
+            stat_add(&mut job, "keptAccess", 1.0);
+            return 0;
+        }
+    }
     let on_own = entry(dx, (f0.0, f0.1 - 1, f0.2)).is_some_and(|e| *e.by == *name);
     let mut same_col = next.is_some_and(|n| n.0 == f0.0 && n.2 == f0.2) && on_own;
     if same_col && mv.onto_column(&mut |_, _| true).await {

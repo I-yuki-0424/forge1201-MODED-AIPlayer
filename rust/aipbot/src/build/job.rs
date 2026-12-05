@@ -596,6 +596,7 @@ pub fn state_str(w: &St) -> String {
 
 mod claim;
 pub mod load;
+pub mod rails;
 mod stage;
 mod work;
 pub use claim::{bridge_from, Done, Prev};
@@ -684,6 +685,11 @@ pub struct BuildJob {
     pub parts: Option<(Vec<Part>, bool)>,
     tile_sec: Option<(i32, i32, Vec<i32>)>,
     local: Option<(i32, i32, Vec<f64>)>,
+    /// Height bands of the blueprint (absolute y ranges split at vertical gaps) and each band's tile window (`frontier_now`).
+    bands: Vec<(i32, i32)>,
+    /// The cells of the target's scaffolding columns above their foot: raised from the foot (`drive::column`), never claimed.
+    col_cells: Option<HashSet<Cell>>,
+    band_low: Vec<Vec<f64>>,
     pub frontier_max: f64,
     front_dirty: bool,
     front_at: f64,
@@ -722,6 +728,10 @@ pub struct BuildJob {
     revive_at: f64,
     pub frontier_at: f64,
     diag_at: f64,
+    /// the rail plan's progress per group (job/rails.rs)
+    pub rail_phase: Vec<rails::RailPhase>,
+    /// place tasks of planned rails (and their temporary rails) that must wait for their step
+    pub rail_hold: HashSet<String>,
 }
 
 fn stats0() -> OrdMap<String, Json> {
@@ -756,7 +766,11 @@ impl BuildJob {
             time.set(k.to_string(), 0.0);
         }
         BuildJob {
-            f: JobFacts::new(t.clone(), TempLedger::new(now.clone())),
+            f: {
+                let mut f = JobFacts::new(t.clone(), TempLedger::new(now.clone()));
+                f.scaffold_cols = crate::build::drive::column::columns(&t);
+                f
+            },
             t,
             o: Opts {
                 reach: REACH,
@@ -810,6 +824,9 @@ impl BuildJob {
             parts: None,
             tile_sec: None,
             local: None,
+            bands: Vec::new(),
+            col_cells: None,
+            band_low: Vec::new(),
             frontier_max: f64::INFINITY,
             front_dirty: false,
             front_at: 0.0,
@@ -846,6 +863,8 @@ impl BuildJob {
             revive_at: 0.0,
             frontier_at: 0.0,
             diag_at: 0.0,
+            rail_phase: Vec::new(),
+            rail_hold: HashSet::new(),
         }
     }
 

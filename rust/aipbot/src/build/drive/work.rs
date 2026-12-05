@@ -220,6 +220,27 @@ pub async fn work(
         .await;
     let t1 = dx.now();
     time_add(&mut dx.crew.job(), "walk", t1 - tw);
+    if super::trace_on() {
+        let p = B::pos(&dx.io.bot());
+        dx.say(&format!(
+            "[walk] {name} to {},{},{} {} ms, ok {}, now at {:.1},{:.1},{:.1}, {} tasks{}",
+            station.0,
+            station.1,
+            station.2,
+            js::num_str((t1 - tw).round()),
+            r.ok,
+            p[0],
+            p[1],
+            p[2],
+            tasks.len(),
+            if t1 - tw > 8000.0 {
+                let tr: Vec<String> = mv.trace.iter().rev().take(14).rev().cloned().collect();
+                format!("; moves {}", tr.join(" | "))
+            } else {
+                String::new()
+            }
+        ));
+    }
     if !r.ok {
         let why = why_s(&r.why);
         for c in tasks {

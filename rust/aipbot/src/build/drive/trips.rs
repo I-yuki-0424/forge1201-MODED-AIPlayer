@@ -78,7 +78,19 @@ pub fn needs_for(dx: &Dx, need: &Counts) -> Counts {
         out_of: &ds.out_of,
         now,
     };
-    pure::needs_for(&i, need)
+    let mut out = pure::needs_for(&i, need);
+    // TASK-090: a target's scaffolding column is raised by one bot (drive/column.rs); the others' bills count its cells too, and one of them
+    // carried off 254 of the 342 the crew had while the raiser got 17 (cl30b). Others fetch at most the cells outside the columns.
+    let in_cols: i32 = job.f.scaffold_cols.iter().map(|c| c.y1 - c.y0 + 1).sum();
+    if in_cols > 0 && ds.column_by.as_deref() != Some(dx.name.as_str()) {
+        let all = pure::get_count(&job.t.items, "scaffolding");
+        let outside = (all - f64::from(in_cols)).max(0.0);
+        for e in out.iter_mut().filter(|e| e.0 == "scaffolding") {
+            e.1 = e.1.min(outside);
+        }
+        out.retain(|e| e.0 != "scaffolding" || e.1 > 0.0);
+    }
+    out
 }
 
 /// `nearContainer(c)`: beside the container, not on it nor on the cell over its front.

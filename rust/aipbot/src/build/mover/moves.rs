@@ -1125,6 +1125,64 @@ impl<H: MoverHooks> Mover<H> {
         true
     }
 
+    /// Up or down a scaffolding column to feet height `y` (TASK-090): jump rises, sneak sinks, the body kept on the column's centre; it ends
+    /// standing on the stable top of the block under the feet (inside the column or on its top).
+    pub async fn climb_to(&mut self, y: i32, timeout: f64) -> bool {
+        let t0 = self.now();
+        let (cx, cz) = {
+            let p = self.bot().act.body.entity.pos;
+            (p[0].floor() + 0.5, p[2].floor() + 0.5)
+        };
+        let ty = f64::from(y);
+        let ok = loop {
+            let (p, pitch) = {
+                let b = self.bot();
+                (b.act.body.entity.pos, b.act.body.entity.pitch)
+            };
+            let up = p[1] < ty + 0.05;
+            let down = p[1] > ty + 0.2;
+            if !up && !down {
+                break true;
+            }
+            if self.now() - t0 > timeout {
+                break false;
+            }
+            {
+                let mut b = self.bot();
+                let (dx, dz) = (cx - p[0], cz - p[2]);
+                let off = hypot2(dx, dz) > 0.15;
+                if off {
+                    b.look(atan2(-dx, -dz), pitch, true);
+                }
+                b.set_control(Key::Forward, off);
+                b.set_control(Key::Sprint, false);
+                b.set_control(Key::Jump, up);
+                b.set_control(Key::Sneak, down);
+            }
+            self.sleep(50.0).await;
+        };
+        {
+            let mut b = self.bot();
+            b.set_control(Key::Forward, false);
+            b.set_control(Key::Jump, false);
+            b.set_control(Key::Sneak, false);
+        }
+        if !ok {
+            return false;
+        }
+        for _ in 0..10 {
+            let (og, vy) = {
+                let b = self.bot();
+                (b.act.body.entity.on_ground, b.act.body.entity.vel[1])
+            };
+            if og && vy.abs() < 0.01 {
+                break;
+            }
+            self.sleep(50.0).await;
+        }
+        self.feet()[1] == y
+    }
+
     /// move.js `_temp(c, how, item)`: a temporary block this mover is about to put at c, registered before the click.
     fn temp_at(&mut self, c: [i32; 3], how: &'static str, item: &str) {
         self.mine_set(c3(c), item);
@@ -1275,6 +1333,22 @@ impl<H: MoverHooks> Mover<H> {
             }
             Move::Bridge => self.bridge(prev, s).await,
             Move::Sink => self.sink(prev, s).await,
+            Move::Climb => {
+                if s.x != prev.x || s.z != prev.z {
+                    if self.walk_to(s.cell(), false, false, 2500.0).await {
+                        StepResult::ok()
+                    } else {
+                        StepResult::no("climb in")
+                    }
+                } else if self
+                    .climb_to(s.y, 2000.0 + 400.0 * f64::from((s.y - prev.y).abs()))
+                    .await
+                {
+                    StepResult::ok()
+                } else {
+                    StepResult::no(format!("climb to {}", s.y))
+                }
+            }
             Move::Swim | Move::Start => {
                 StepResult::no(format!("unknown move {}", super::move_name(s.mv)))
             }
