@@ -1,7 +1,7 @@
 //! Unit W3a: ConfiguredFeature configurations and Feature.place for the general features of 1.21.1: ores and scattered ores, disk, lake,
 //! springs, random_patch / flower, simple_block, block_column, the selectors, vegetation_patch (also waterlogged), multiface_growth,
 //! seagrass, kelp, the corals, sea_pickle, freeze_top_layer. The cave, ice, nether and End features are in features2.rs; trees, huge
-//! mushrooms and huge fungi (unit W3b) in `trees_w3b`.
+//! mushrooms, huge fungi and the rest (unit W3b) in tree.rs and w3b.rs.
 use super::bs::{bs, rel, reln, Dir, S, DIRS, HORIZ, F_LIQUID, F_SOLID, F_SOURCE};
 use super::place::{blocks_of, holds, is_arr, placed_ref, shuffle, Conf, IntP, PCtx, Placed, Pred, Prov, Registry, Rule, P};
 use super::region::{Hm, World};
@@ -28,6 +28,7 @@ pub enum Cfg {
     Lake { fluid: Prov, barrier: Prov },
     Spring { state: S, below: bool, rock: i32, hole: i32, valid: Vec<S> },
     Other(Box<super::features2::Cfg2>),
+    W3b(Box<super::w3b::Cfg3>),
 }
 impl Cfg {
     pub fn parse(r: &mut Registry, kind: &str, j: &J) -> Cfg {
@@ -71,6 +72,7 @@ impl Cfg {
             "minecraft:lake" => Cfg::Lake { fluid: Prov::parse(j.get("fluid")), barrier: Prov::parse(j.get("barrier")) },
             "minecraft:spring_feature" => Cfg::Spring { state: b.parse(j.get("state")), below: j.get("requires_block_below").b(), rock: j.get("rock_count").i() as i32,
                 hole: j.get("hole_count").i() as i32, valid: blocks_of(j.get("valid_blocks")) },
+            k if super::w3b::KINDS.contains(&k) => match super::w3b::parse(r, k, j) { Some(c) => Cfg::W3b(Box::new(c)), None => Cfg::None },
             _ => match super::features2::Cfg2::parse(r, kind, j) { Some(c) => Cfg::Other(Box::new(c)), None => Cfg::None },
         }
     }
@@ -193,13 +195,11 @@ pub fn place(c: &Conf, w: &mut World, r: &mut Rng, p: P) -> bool {
         (Cfg::None, "minecraft:kelp") => kelp(w, r, p),
         (Cfg::None, "minecraft:coral_tree" | "minecraft:coral_claw" | "minecraft:coral_mushroom") => coral(c.kind.as_str(), w, r, p),
         (Cfg::None, "minecraft:freeze_top_layer") => freeze_top_layer(w, p),
-        (Cfg::None, k) if super::features2::TREES_W3B.contains(&k) => trees_w3b(c, w, r, p),
+        (Cfg::W3b(c3), k) => super::w3b::place3(c3, k, w, r, p),
         _ => false,
     }
 }
 
-/// UNIT W3b: trees (minecraft:tree), huge mushrooms and huge fungi place nothing until unit W3b replaces this function.
-pub fn trees_w3b(_c: &Conf, _w: &mut World, _r: &mut Rng, _p: P) -> bool { false }
 
 /// Feature.markAboveForPostProcessing.
 pub fn mark_above(w: &mut World, p: P) {
