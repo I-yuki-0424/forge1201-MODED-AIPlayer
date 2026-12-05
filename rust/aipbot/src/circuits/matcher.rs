@@ -471,7 +471,7 @@ mod tests {
         let n = near(&hopper_line(), &Index::new(&t), 1);
         assert_eq!((n[0].fit, n[0].of), (2, 3));
         assert_eq!(n[0].misses[0].1, "any_opaque");
-        assert_eq!(n[0].misses[0].2, "obsidian");
+        assert_eq!(n[0].misses[0].2, "minecraft:obsidian");
     }
 
     #[test]

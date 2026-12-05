@@ -159,14 +159,17 @@ mod tests {
         for n in [
             "obsidian",
             "slime_block",
+            "crying_obsidian",
             "observer",
-            "glowstone",
             "sand",
             "white_stained_glass",
             "chest",
-            "packed_ice",
+            "ice",
         ] {
             assert!(!fits(Wild::Opaque, n, &[], &[], true), "{n}");
+        }
+        for n in ["glowstone", "packed_ice", "shroomlight"] {
+            assert!(fits(Wild::Opaque, n, &[], &[], true), "{n}");
         }
         assert!(!fits(Wild::Opaque, "oak_slab", &[], &[], false));
         assert!(fits(Wild::Transparent, "glass", &[], &[], true));
