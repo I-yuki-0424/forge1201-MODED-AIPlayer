@@ -42,7 +42,7 @@ pub struct Sim {
     pub sculk: std::collections::HashSet<(i32, i32, i32)>,
     /// Column heights read by the server (vanilla keeps them as heightmaps updated by setBlock): per (x, z) the motion-blocking top and the
     /// WORLD_SURFACE height, i32::MIN until first read; `set` forgets the column it changes.
-    pub cols: std::cell::RefCell<HashMap<(i32, i32), [i32; 2]>>,
+    pub cols: std::cell::RefCell<crate::wg::fx::FxMap<(i32, i32), [i32; 2]>>,
     pub pos: [i32; 3], pub yaw: f64, pub hp: f64, pub food: f64, pub sat: f64, pub exh: f64, pub inv: Vec<Option<Stack>>,
     pub tick: i64, pub mobs: Vec<Mob>, pub next_id: u32, pub rng: Rng, pub site: [i32; 3], pub fuel: f64,
     pub hostile_scale: f64, pub craft_slots: Option<usize>, pub dead: bool, pub mobf: Option<([i32; 3], usize, std::collections::HashMap<[i32; 3], f32>)>, pub ph: Vec<(&'static str, i64)>, pub view: [i32; 3], pub track: [i32; 3], pub air: f64, pub hits: u32, pub dmg: Vec<(&'static str, &'static str, f64, f64)>, day_seen: i64, regen_t: f64, pub kills: HashMap<String, u32>, pub audit: HashMap<String, u64>,

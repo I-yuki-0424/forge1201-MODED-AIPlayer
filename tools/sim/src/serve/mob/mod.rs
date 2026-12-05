@@ -76,7 +76,7 @@ use attr::{Attrs, Op};
 use blocks::Table;
 use goals::Sel;
 use path::Nav;
-use std::collections::HashMap;
+#[allow(unused_imports)] use std::collections::HashMap;          // unit E3: its maps went to wg::fx; kept for the tests and other units
 use std::rc::Rc;
 
 pub const DEG: f32 = 0.017453292f32;
@@ -846,12 +846,15 @@ impl Server {
     pub fn entities_in(&mut self, b: [f64; 6], except: Option<i32>) -> Vec<Liv> {
         // players are filed by their current section (their entry stamp: when they were first seen there)
         for pi in 0..self.players.len() {
-            let (eid, sec) = (self.players[pi].eid, section_of(self.players[pi].pos));
+            let (eid, pos) = (self.players[pi].eid, self.players[pi].pos);
+            // unit E3: a player at the position of the last look stays in its section (the position kept with the entry)
+            if let Some(c) = self.player_sections.get_mut(&eid) { if c.2 == pos { continue; } c.2 = pos; }
+            let sec = section_of(pos);
             let cur = self.player_sections.get(&eid).copied();
             if cur.map(|c| c.0) != Some(sec) {
-                if let Some((old, _)) = cur { self.ents.unfile(eid, old); }
+                if let Some((old, _, _)) = cur { self.ents.unfile(eid, old); }
                 let st = self.ents.file(eid, sec);
-                self.player_sections.insert(eid, (sec, st));
+                self.player_sections.insert(eid, (sec, st, pos));
             }
         }
         let (x0, x1) = (((b[0] - 2.0).floor() as i32) >> 4, ((b[3] + 2.0).floor() as i32) >> 4);

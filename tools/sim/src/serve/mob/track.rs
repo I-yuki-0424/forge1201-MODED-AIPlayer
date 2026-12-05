@@ -42,7 +42,10 @@ impl Server {
         dx * dx + dz * dz <= r * r && super::super::tracking::chunk_tracked([(p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4], view, [(pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4])
     }
     pub(super) fn to_watchers(&mut self, id: i32, name: &str, j: J) {
-        for v in 0..self.players.len() { if self.players[v].tracking.contains(&id) { self.send(v, name, j.clone()); } }
+        // unit E3: the last watcher gets the packet itself, the others a copy
+        let Some(last) = (0..self.players.len()).rev().find(|&v| self.players[v].tracking.contains(&id)) else { return };
+        for v in 0..last { if self.players[v].tracking.contains(&id) { self.send(v, name, j.clone()); } }
+        self.send(last, name, j);
     }
     /// The entity data of a mob as (index, type, value): all of it at pairing, the dirty parts afterwards.
     fn mob_meta(&self, id: i32, all: bool) -> Vec<J> {
