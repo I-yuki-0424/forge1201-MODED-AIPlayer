@@ -1,0 +1,184 @@
+//! `forgeaip-sim dt FILE...`: the Rust side of the differential test against the real Fabric 1.21.1 server (docs/proposed/fabric-engine/dt.md,
+//! scripts/dt/run.sh, the real side tools/dt-mod). One fresh world per scenario: chunks -2..2, stone y -64..-1 (the real side's flat world,
+//! whose area x/z -16..31 it refills before each scenario), the real side's game rules, game time and day time 6000; then the scenario's seeds:
+//! Level.random.setSeed(seed), Level.randValue = seed, the mob counter (Ents.seed) seed + 1000 and the falling-block counter
+//! (rt.entity_seed) seed + 2000, a phantom player at the box's centre for the random-tick chunk loop (rt.phantom; the real side's
+//! mixin.ChunkTickOrder). Then the setup commands, a dump, and every step with a dump after it; one JSON line per scenario on stdout.
+//! Steps: {"run": [commands]}, {"ticks": N}, {"use_on"|"use"|"break": {item, count, pos, face, hit, player, yaw, pitch, sneak}}: a player
+//! `dt` joins for the action only (the real side's FakePlayer is never in the level, so no mob sees it and it picks nothing up).
+use super::items::Item;
+use super::Server;
+use crate::data::Data;
+use crate::jrand::JRandom;
+use crate::json::{self, J};
+use crate::nbt::N;
+use crate::sim::Sim;
+use crate::tile::{Chunk, Section, Tile, MINY};
+use std::rc::Rc;
+
+pub const DIRS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+
+/// The real side's flat world: 5 x 5 chunks around (0, 0), stone below y 0.
+pub fn world(d: Rc<Data>) -> Server {
+    let stone = d.bid("stone");
+    let chunks = (0..25).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|s| Section::Uniform(if (s as i32) * 16 + MINY < 0 { stone } else { 0 })).collect() })).collect();
+    let tile = Rc::new(Tile { name: "dt".into(), site: [0, 0, 0], cx0: -2, cz0: -2, w: 5, h: 5, chunks });
+    let mut s = Sim::new(d.clone(), tile, 1);
+    s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
+    let mut srv = Server::new(d, s);
+    srv.spawn = [8.5, 0.0, 8.5];
+    srv
+}
+
+fn nj(t: &N) -> J {
+    match t {
+        N::Byte(x) => J::n(*x), N::Short(x) => J::n(*x), N::Int(x) => J::n(*x), N::Long(x) => J::Num(*x as f64),
+        // a float as Java prints it (Float.toString's shortest digits), read back as a double: what the real side's JSON holds
+        N::Float(x) => J::Num(format!("{}", x).parse().unwrap_or(*x as f64)), N::Double(x) => J::Num(*x),
+        N::Bytes(v) => J::Arr(v.iter().map(|&x| J::n(x)).collect()), N::Ints(v) => J::Arr(v.iter().map(|&x| J::n(x)).collect()),
+        N::Longs(v) => J::Arr(v.iter().map(|&x| J::Num(x as f64)).collect()), N::Str(s) => J::st(s),
+        N::List(v) => J::Arr(v.iter().map(nj).collect()),
+        N::Comp(v) => { let mut v: Vec<(String, J)> = v.iter().map(|(k, x)| (k.clone(), nj(x))).collect(); v.sort_by(|a, b| a.0.cmp(&b.0)); J::Obj(v) }
+    }
+}
+
+fn bx(sc: &J) -> [i32; 6] { let b = sc.get("box").arr(); let g = |i: usize| b.get(i).map_or(0, |x| x.i() as i32); [g(0), g(1), g(2), g(3), g(4), g(5)] }
+fn inside(b: &[i32; 6], x: i32, y: i32, z: i32) -> bool { x >= b[0] && x <= b[3] && y >= b[1] && y <= b[4] && z >= b[2] && z <= b[5] }
+
+/// The state as BlockStateParser.serialize writes it: minecraft:name[k=v,...].
+pub fn state_str(d: &Data, id: u16) -> String {
+    let p = d.props_of_state(id);
+    let n = format!("minecraft:{}", d.block(id).name);
+    if p.is_empty() { n } else { format!("{}[{}]", n, p.iter().map(|(k, v)| format!("{}={}", k, v)).collect::<Vec<_>>().join(",")) }
+}
+
+/// One dump of the box: blocks (not air), block entities, scheduled block and fluid ticks (the chunk's saved form), entities with their NBT.
+pub fn dump(srv: &Server, b: &[i32; 6], what: &str) -> J {
+    let mut blocks = vec![];
+    for y in b[1]..=b[4] { for z in b[2]..=b[5] { for x in b[0]..=b[3] {
+        let Some(id) = srv.s.blk(x, y, z) else { continue };
+        if srv.d.block(id).name.ends_with("air") { continue; }
+        blocks.push((format!("{},{},{}", x, y, z), J::st(&state_str(&srv.d, id))));
+    } } }
+    let (mut bes, mut ticks, mut fticks) = (vec![], vec![], vec![]);
+    for cz in (b[2] >> 4)..=(b[5] >> 4) { for cx in (b[0] >> 4)..=(b[3] >> 4) {
+        if srv.s.blk(cx * 16, 0, cz * 16).is_none() { continue; }
+        let t = srv.chunk_tag(cx, cz, super::dims::OVERWORLD, None);
+        let at = |e: &N| (e.get("x").map_or(0, |v| v.int()) as i32, e.get("y").map_or(0, |v| v.int()) as i32, e.get("z").map_or(0, |v| v.int()) as i32);
+        for e in t.get("block_entities").map_or(&[][..], |l| l.list()) { let (x, y, z) = at(e); if inside(b, x, y, z) { bes.push((format!("{},{},{}", x, y, z), nj(e))); } }
+        for e in t.get("block_ticks").map_or(&[][..], |l| l.list()) { let (x, y, z) = at(e); if inside(b, x, y, z) { ticks.push(nj(e)); } }
+        for e in t.get("fluid_ticks").map_or(&[][..], |l| l.list()) { let (x, y, z) = at(e); if inside(b, x, y, z) { fticks.push(nj(e)); } }
+    } }
+    let mut tags: Vec<N> = srv.more_entity_tags().into_iter().map(|(_, t)| t).collect();
+    for e in srv.s.fl.items.iter().filter(|e| e.n > 0) { tags.push(srv.item_ent_tag(e)); }
+    let mut ents = vec![];
+    for (k, t) in tags.iter().enumerate() {
+        let p: Vec<f64> = t.get("Pos").map_or(vec![], |l| l.list().iter().map(|v| if let N::Double(x) = v { *x } else { 0.0 }).collect());
+        if p.len() != 3 || p[0] < b[0] as f64 || p[0] >= b[3] as f64 + 1.0 || p[1] < b[1] as f64 || p[1] >= b[4] as f64 + 1.0 || p[2] < b[2] as f64 || p[2] >= b[5] as f64 + 1.0 { continue; }
+        let ty = t.get("id").map_or("", |v| v.str()).to_string();
+        let mut nbt = nj(t);
+        if let J::Obj(v) = &mut nbt { v.retain(|(k, _)| k != "id"); }
+        ents.push(J::o(vec![("type", J::st(&ty)), ("k", J::n(k as f64)), ("nbt", nbt)]));
+    }
+    J::o(vec![("what", J::st(what)), ("time", J::Num(srv.s.tick as f64)), ("blocks", J::Obj(blocks)), ("bes", J::Obj(bes)), ("ticks", J::Arr(ticks)),
+        ("fluid_ticks", J::Arr(fticks)), ("entities", J::Arr(ents))])
+}
+
+fn q(srv: &mut Server, line: String) -> J { match json::parse(&line) { Ok(j) => srv.handle(&j), Err(e) => J::o(vec![("error", J::st(&e))]) } }
+
+/// A player action as the real side's FakePlayer does it: the item in the main hand, the player at `player` looking (yaw, pitch).
+fn act(srv: &mut Server, kind: &str, a: &J) {
+    q(srv, r#"{"op":"join","p":"dt"}"#.into());
+    let Some(pi) = srv.pidx("dt") else { return };
+    let tp = srv.players[pi].next_tp - 1;
+    q(srv, format!(r#"{{"op":"confirm","p":"dt","tp":{}}}"#, tp));
+    let v3 = |k: &str, d: [f64; 3]| { let x = a.get(k).arr(); if x.len() == 3 { [x[0].f(), x[1].f(), x[2].f()] } else { d } };
+    let p = v3("player", [0.5, 0.0, 0.5]);
+    let (yaw, pitch) = (a.get("yaw").f(), a.get("pitch").f());
+    srv.teleport(pi, p[0], p[1], p[2], Some(yaw), Some(pitch));
+    let tp = srv.players[pi].next_tp - 1;
+    q(srv, format!(r#"{{"op":"confirm","p":"dt","tp":{}}}"#, tp));
+    { let pl = &mut srv.players[pi]; pl.gm = 0; pl.yaw = yaw; pl.pitch = pitch; pl.sneak = a.get("sneak") == &J::Bool(true);
+      for s in pl.inv.iter_mut() { *s = None; } pl.held = 0;
+      if !a.get("item").s().is_empty() { pl.inv[36] = Some(Item::new(a.get("item").s(), if a.get("count").is_null() { 1 } else { a.get("count").i().max(1) as u32 })); } }
+    let c = v3("pos", [0.0; 3]); let c = [c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32];
+    match kind {
+        "use_on" => {
+            let face = if a.get("face").s().is_empty() { "up" } else { a.get("face").s() };
+            let fi = DIRS.iter().position(|&f| f == face).unwrap_or(1);
+            let dh = [[0.5, 0.0, 0.5], [0.5, 1.0, 0.5], [0.5, 0.5, 0.0], [0.5, 0.5, 1.0], [0.0, 0.5, 0.5], [1.0, 0.5, 0.5]][fi];
+            let h = v3("hit", dh);
+            q(srv, format!(r#"{{"op":"use_on","p":"dt","hand":0,"x":{},"y":{},"z":{},"face":{},"cx":{},"cy":{},"cz":{},"seq":1}}"#, c[0], c[1], c[2], fi, h[0], h[1], h[2]));
+        }
+        "use" => { q(srv, r#"{"op":"use","p":"dt","hand":0,"seq":1}"#.into()); }
+        _ => { srv.destroy(pi, c); }
+    }
+    q(srv, r#"{"op":"leave","p":"dt"}"#.into());
+}
+
+/// One scenario: the dumps after the setup and after every step.
+pub fn run_one(d: Rc<Data>, sc: &J) -> J {
+    let mut srv = world(d);
+    let b = bx(sc);
+    for c in ["gamerule doMobSpawning false", "gamerule doWeatherCycle false", "gamerule doDaylightCycle false", "gamerule doTraderSpawning false",
+        "gamerule doPatrolSpawning false", "gamerule doInsomnia false", "gamerule randomTickSpeed 3", "difficulty normal", "weather clear", "time set 6000"] { srv.command(c); }
+    let seed = if sc.get("seed").is_null() { 1 } else { sc.get("seed").i() };
+    srv.s.tick = 6000; srv.day = 6000;
+    srv.s.rt.random = JRandom::new(seed); srv.s.rt.rand_value = seed as i32;
+    srv.ents.seed = seed + 1000; srv.s.rt.entity_seed = seed + 2000;
+    srv.s.rt.phantom = Some([(b[0] + b[3]) as f64 / 2.0 + 0.5, b[1] as f64, (b[2] + b[5]) as f64 / 2.0 + 0.5]);
+    for (k, v) in sc.get("rules").obj() { let v = match v { J::Str(s) => s.clone(), J::Bool(x) => x.to_string(), x => x.i().to_string() }; srv.command(&format!("gamerule {} {}", k, v)); }
+    for c in sc.get("setup").arr() { srv.command(c.s().trim_start_matches('/')); }
+    let mut dumps = vec![dump(&srv, &b, "setup")];
+    for st in sc.get("steps").arr() {
+        if !st.get("ticks").is_null() {
+            for _ in 0..st.get("ticks").i() { q(&mut srv, r#"{"op":"tick"}"#.into()); }
+            dumps.push(dump(&srv, &b, "ticks"));
+        } else if !st.get("run").is_null() {
+            for c in st.get("run").arr() { srv.command(c.s().trim_start_matches('/')); }
+            dumps.push(dump(&srv, &b, "run"));
+        } else if let Some(kind) = ["use_on", "use", "break"].into_iter().find(|k| !st.get(k).is_null()) {
+            act(&mut srv, kind, st.get(kind));
+            dumps.push(dump(&srv, &b, kind));
+        } else { dumps.push(J::o(vec![("error", J::st("unknown step"))])); break; }
+    }
+    J::o(vec![("id", sc.get("id").clone()), ("steps", J::Arr(dumps))])
+}
+
+/// `forgeaip-sim dt FILE...`: one JSON line per scenario on stdout.
+pub fn run(args: &[String]) -> Result<(), String> {
+    let mut path = format!("{}/data/data-1.21.1.json", env!("CARGO_MANIFEST_DIR"));
+    if !std::path::Path::new(&path).exists() { path = "tools/sim/data/data-1.21.1.json".into(); }
+    let d = Rc::new(Data::from_file(&path)?);
+    for f in args {
+        let sc = json::parse(&std::fs::read_to_string(f).map_err(|e| format!("{}: {}", f, e))?)?;
+        println!("{}", run_one(d.clone(), &sc).dump());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn d() -> Rc<Data> { super::super::tests::d() }
+    #[test]
+    fn dt_state_strings_follow_block_state_parser() {
+        let d = d();
+        assert_eq!(state_str(&d, d.bid("stone")), "minecraft:stone");
+        let s = state_str(&d, d.bid("repeater"));
+        assert!(s.starts_with("minecraft:repeater[") && s.contains("delay=") && s.contains("facing="), "{}", s);
+    }
+    #[test]
+    fn dt_scenario_runs_and_dumps_each_step() {
+        let sc = json::parse(r#"{"id":"t","box":[0,-1,0,4,1,1],"setup":["setblock 1 0 0 minecraft:redstone_wire"],"steps":[{"run":["setblock 0 0 0 minecraft:redstone_block"]},{"ticks":2}]}"#).unwrap();
+        let r = run_one(d(), &sc);
+        let st = r.get("steps").arr();
+        assert_eq!(st.len(), 3);
+        assert_eq!(st[0].get("time").i(), 6000);
+        assert_eq!(st[2].get("time").i(), 6002);
+        assert!(st[1].get("blocks").get("1,0,0").s().contains("power=15"), "{}", st[1].get("blocks").dump());
+        assert_eq!(st[0].get("blocks").get("0,-1,0").s(), "minecraft:stone");
+    }
+    #[test]
+    fn dt_float_tags_print_as_java_floats() { assert_eq!(nj(&N::Float(0.98)).f(), 0.98); }
+}
