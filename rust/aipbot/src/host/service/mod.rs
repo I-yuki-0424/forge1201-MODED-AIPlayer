@@ -539,42 +539,47 @@ impl Service {
         let name = name.to_string();
         let who = name.clone();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let spawned = std::thread::Builder::new()
-            .name(format!("connect-{name}"))
-            .spawn(move || {
-                let opts = Options {
-                    fall_guard,
-                    ..Options::default()
-                };
-                let r = crate::bot::Bot::connect(
-                    me.shared.clone(),
-                    me.kit.clone(),
-                    id,
-                    work_link(&me.cfg.server, &name),
-                    opts,
-                    me.clocks.real(),
-                );
-                match r {
-                    Ok(bot) => {
-                        let mut h = lock(&me.host);
-                        match h.as_mut() {
-                            Some(h) => {
-                                h.add(bot, Box::new(SvcBrain::new(ctl, rules).with_work(wctx)))
-                            }
-                            None => ctl.gone.store(true, Ordering::SeqCst),
-                        }
-                    }
-                    Err(e) => {
-                        {
-                            let mut g = lock(&me.inner);
-                            if let Some(r) = g.bots.get_mut(&name) {
-                                r.error = Some(cut(&e.to_string(), 200));
-                            }
-                        }
-                        ctl.gone.store(true, Ordering::SeqCst);
+        let job = move || {
+            let opts = Options {
+                fall_guard,
+                ..Options::default()
+            };
+            let r = crate::bot::Bot::connect(
+                me.shared.clone(),
+                me.kit.clone(),
+                id,
+                work_link(&me.cfg.server, &name),
+                opts,
+                me.clocks.real(),
+            );
+            match r {
+                Ok(bot) => {
+                    let mut h = lock(&me.host);
+                    match h.as_mut() {
+                        Some(h) => h.add(bot, Box::new(SvcBrain::new(ctl, rules).with_work(wctx))),
+                        None => ctl.gone.store(true, Ordering::SeqCst),
                     }
                 }
-            });
+                Err(e) => {
+                    {
+                        let mut g = lock(&me.inner);
+                        if let Some(r) = g.bots.get_mut(&name) {
+                            r.error = Some(cut(&e.to_string(), 200));
+                        }
+                    }
+                    ctl.gone.store(true, Ordering::SeqCst);
+                }
+            }
+        };
+        // a simulated server in this process (net::mem): the connect does not block, so it runs here, in the order of the requests, and the
+        // bot joins at the next tick (unit SIMDET: on a thread of its own the OS decided which bot joined first, and at which tick)
+        if crate::net::mem::listening(&self.cfg.server) {
+            job();
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name(format!("connect-{who}"))
+            .spawn(job);
         if spawned.is_err() {
             self.note("warn", &format!("bot {who}: no thread to connect"));
         }
