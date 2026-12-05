@@ -8,10 +8,13 @@ pub mod carver;
 pub mod chunk;
 pub mod density;
 pub mod feature;
+pub mod fx;
 pub mod noise;
 pub mod rand;
 pub mod structure;
 pub mod surface;
+#[cfg(test)]
+mod e2_bench;
 #[cfg(test)]
 mod wg1_tests;
 #[cfg(test)]
@@ -40,6 +43,20 @@ pub struct WorldGen {
     pub dim: String, pub rs: RandomState, pub biomes: biome::Source, pub level_min_y: i32, pub level_height: i32,
     /// Unit W2: the surface system with the settings' surface rule, and the configured carvers.
     pub surface: surface::SurfaceSystem, pub carvers: carver::Carvers,
+    /// Unit E2: recorded BIOMES fills of recent chunks (`biome::Recorded`), for the neighbours' grids the surface's BiomeManager reads.
+    pub grids: std::cell::RefCell<GridCache>,
+}
+/// Recorded BIOMES fills by chunk, the oldest dropped beyond `GridCache::CAP` (a dropped one is filled again when asked for).
+#[derive(Debug, Default)]
+pub struct GridCache { map: std::collections::HashMap<(i32, i32), std::rc::Rc<biome::Recorded>>, order: std::collections::VecDeque<(i32, i32)>, pub index: Vec<usize> }
+impl GridCache {
+    const CAP: usize = 128;
+    pub fn get(&self, c: (i32, i32)) -> Option<std::rc::Rc<biome::Recorded>> { self.map.get(&c).cloned() }
+    pub fn put(&mut self, c: (i32, i32), r: biome::Recorded) {
+        if self.map.insert(c, std::rc::Rc::new(r)).is_some() { return; }
+        self.order.push_back(c);
+        while self.order.len() > Self::CAP { if let Some(o) = self.order.pop_front() { self.map.remove(&o); } }
+    }
 }
 /// The chunk statuses the library generates up to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -58,7 +75,8 @@ impl WorldGen {
         let biomes = biome::Source::for_dimension(data(), dim);
         let surface = surface::SurfaceSystem::new(&rs, min_y, h, sid)?;
         let carvers = carver::Carvers::new(&biomes, surface.min_gen_y, surface.gen_depth)?;
-        Ok(WorldGen { dim: dim.to_string(), rs, biomes, level_min_y: min_y, level_height: h, surface, carvers })
+        let grids = std::cell::RefCell::new(GridCache { index: biome::fill_order(min_y, h), ..Default::default() });
+        Ok(WorldGen { dim: dim.to_string(), rs, biomes, level_min_y: min_y, level_height: h, surface, carvers, grids })
     }
     /// The NoiseChunk of chunk (cx, cz) (NoiseChunk.forChunk) with the Beardifier's inputs of its structures.
     pub fn noise_chunk(&self, cx: i32, cz: i32, beard: Beard) -> NoiseChunk<'_> {
@@ -68,14 +86,14 @@ impl WorldGen {
     /// biome grid (index (qy * 4 + qz) * 4 + qx, qy from the level's bottom).
     pub fn generate(&self, cx: i32, cz: i32, beard: Beard) -> (NoiseOut, Vec<String>) {
         let mut nc = self.noise_chunk(cx, cz, beard);
-        let b = biome::fill_biomes(&self.biomes, &mut nc, cx, cz, self.level_min_y, self.level_height);
+        let b = self.fill_biomes(&mut nc, cx, cz);
         let out = nc.fill(self.level_min_y, self.level_height);
         (out, b)
     }
     /// Chunk (cx, cz) through BIOMES, NOISE and, up to `status`, SURFACE and CARVERS (unit W2), on one NoiseChunk as ProtoChunk keeps it.
     pub fn generate_to(&self, cx: i32, cz: i32, beard: Beard, status: Status) -> surface::Proto {
         let mut nc = self.noise_chunk(cx, cz, beard);
-        let b = biome::fill_biomes(&self.biomes, &mut nc, cx, cz, self.level_min_y, self.level_height);
+        let b = self.fill_biomes(&mut nc, cx, cz);
         let out = nc.fill(self.level_min_y, self.level_height);
         let mut p = surface::Proto::from_noise(cx, cz, &out, b);
         if status >= Status::Surface { self.surface.build_surface(self, &mut nc, &mut p); }
@@ -87,13 +105,28 @@ impl WorldGen {
     /// Unit W6: `generate_carved` with the postprocessing marks NOISE and CARVERS made (block positions, in call order).
     pub fn generate_carved_post(&self, cx: i32, cz: i32, beard: Beard) -> (surface::Proto, Vec<bool>, Vec<(i32, i32, i32)>) {
         let mut nc = self.noise_chunk(cx, cz, beard);
-        let b = biome::fill_biomes(&self.biomes, &mut nc, cx, cz, self.level_min_y, self.level_height);
+        let b = self.fill_biomes(&mut nc, cx, cz);
         let out = nc.fill(self.level_min_y, self.level_height);
         let mut p = surface::Proto::from_noise(cx, cz, &out, b);
         self.surface.build_surface(self, &mut nc, &mut p);
         let mask = carver::apply_carvers(self, &mut nc, &mut p);
         let post = std::mem::take(&mut nc.post);
         (p, mask, post)
+    }
+    /// BIOMES of chunk (cx, cz) on its NoiseChunk (biome::fill_biomes), the fill recorded for the neighbours' surface (`grid_of`).
+    pub fn fill_biomes(&self, nc: &mut NoiseChunk, cx: i32, cz: i32) -> Vec<String> {
+        let mut rec = biome::Recorded::default();
+        let b = biome::fill_biomes_rec(&self.biomes, nc, cx, cz, self.level_min_y, self.level_height, Some(&mut rec));
+        self.grids.borrow_mut().put((cx, cz), rec);
+        b
+    }
+    /// The biome ids of chunk (cx, cz)'s BIOMES grid as its own NoiseChunk fills them now (the climate RTree's last result as such a fill
+    /// leaves it): the recorded fill replayed, else filled on a new NoiseChunk.
+    pub fn grid_of(&self, cx: i32, cz: i32) -> Vec<u16> {
+        let rec = self.grids.borrow().get((cx, cz));
+        if let Some(r) = rec { let g = self.grids.borrow(); return r.replay(&self.biomes, &g.index); }
+        let mut nc = self.noise_chunk(cx, cz, Beard::default());
+        self.fill_biomes(&mut nc, cx, cz).iter().map(|s| surface::biome_id(s)).collect()
     }
     /// The six climate values at a quart (Climate.Sampler.sample on RandomState.sampler(): the router without its caches).
     pub fn climate(&self, qx: i32, qy: i32, qz: i32) -> [i64; 6] {

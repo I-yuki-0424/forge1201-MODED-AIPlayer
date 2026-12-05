@@ -190,7 +190,38 @@ impl Data {
         out.reverse(); out
     }
     /// Any property of a state (from its id; `prop` holds only the ones the movement reads).
-    pub fn prop_any(&self, id: u16, k: &str) -> Option<String> { self.props_of_state(id).into_iter().find(|p| p.0 == k).map(|p| p.1) }
+    pub fn prop_any(&self, id: u16, k: &str) -> Option<String> { self.prop_str(id, k).map(|v| v.to_string()) }
+    /// `prop_any` without building the state's whole property list (unit E2): the value's name in the table.
+    pub fn prop_str(&self, id: u16, k: &str) -> Option<&str> {
+        let b = self.block(id);
+        let (min, sp) = self.props_of.get(&b.name)?;
+        let mut rest = id.saturating_sub(*min) as usize;
+        let mut found = None;
+        for (key, vals) in sp.iter().rev() {
+            let n = vals.len().max(1);
+            if key == k { found = Some(vals.get(rest % n).map_or("", |v| v.as_str())); }
+            rest /= n;
+        }
+        found
+    }
+    /// The state with property `k` at value index `vi` of the table's list (unit E2: setValue as id arithmetic; the other properties keep
+    /// their values). None when the block has no such property or index.
+    pub fn with_prop_index(&self, id: u16, k: &str, vi: usize) -> Option<u16> {
+        let b = self.block(id);
+        let (min, sp) = self.props_of.get(&b.name)?;
+        let rest = id.checked_sub(*min)? as usize;
+        let mut stride = 1usize;
+        for (key, vals) in sp.iter().rev() {
+            let n = vals.len().max(1);
+            if key == k {
+                if vi >= vals.len() { return None; }
+                let cur = (rest / stride) % n;
+                return u16::try_from(*min as usize + rest - cur * stride + vi * stride).ok();
+            }
+            stride *= n;
+        }
+        None
+    }
     pub fn prop(&self, id: u16, k: &str) -> Option<&str> { self.block(id).props.iter().find(|p| p.0 == k).map(|p| p.1.as_str()) }
     /// Max stack size of an item (64 when the tables do not say).
     pub fn stack_size(&self, item: &str) -> u32 { self.istack.get(item).map_or(64, |v| v.0.max(1)) }

@@ -397,7 +397,7 @@ fn veg_patch(c: &Cfg, waterlogged: bool, w: &mut World, r: &mut Rng, p: P) -> bo
                 // WaterloggedVegetationPatchFeature.placeVegetation: super at pos.below(), which places one block toward the open side
                 if place_placed(veg, w, r, rel((q.0, q.1 - 1, q.2), opp), false) {
                     let s = w.get(q);
-                    if b.has_prop(s, "waterlogged") && b.get(s, "waterlogged").as_deref() == Some("false") { let s2 = b.set_bool(s, "waterlogged", true); w.set(q, s2); }
+                    if b.has_prop(s, "waterlogged") && b.get_str(s, "waterlogged") == Some("false") { let s2 = b.set_bool(s, "waterlogged", true); w.set(q, s2); }
                 }
             } else { place_placed(veg, w, r, rel(q, opp), false); }
         }
@@ -465,7 +465,7 @@ fn growth_here(w: &mut World, r: &mut Rng, p: P, s: S, block: S, chance: f32, on
 fn multiface_state(w: &World, block: S, s: S, p: P, d: Dir) -> Option<S> {
     let b = bs();
     let face = d.name();
-    if b.is(s, block) && b.get(s, face).as_deref() == Some("true") { return None; }
+    if b.is(s, block) && b.get_str(s, face) == Some("true") { return None; }
     if !can_attach(w, rel(p, d), d) { return None; }
     let base = if b.is(s, block) { s } else if b.has_prop(block, "waterlogged") && b.water(s) && b.source(s) { b.set_bool(block, "waterlogged", true) } else { block };
     Some(b.set_bool(base, face, true))
@@ -479,7 +479,7 @@ fn spread_random(w: &mut World, r: &mut Rng, block: S, s: S, p: P, face: Dir) {
     shuffle(&mut all, r);
     for d2 in all {
         if d2.axis() == face.axis() { continue; }
-        let has = |st: S, d: Dir| b.is(st, block) && b.get(st, d.name()).as_deref() == Some("true");
+        let has = |st: S, d: Dir| b.is(st, block) && b.get_str(st, d.name()) == Some("true");
         if !(has(s, face) && !has(s, d2)) { continue; }
         // SAME_POSITION, SAME_PLANE, WRAP_AROUND
         let cands = [(p, d2), (rel(p, d2), face), (rel(rel(p, d2), face), d2.opp())];
@@ -489,7 +489,7 @@ fn spread_random(w: &mut World, r: &mut Rng, block: S, s: S, p: P, face: Dir) {
             // SculkVeinBlock.getSpreader: SculkVeinSpreaderConfig; else DefaultSpreaderConfig
             let replaceable = if b.name(block) == "sculk_vein" { super::w3b::vein_state_can_be_replaced(w, p, q, f, st) }
                 else { b.air(st) || b.is(st, block) || (b.is(st, b.water) && b.source(st)) };
-            let valid = !(b.is(st, block) && b.get(st, f.name()).as_deref() == Some("true")) && can_attach(w, rel(q, f), f);
+            let valid = !(b.is(st, block) && b.get_str(st, f.name()) == Some("true")) && can_attach(w, rel(q, f), f);
             if replaceable && valid { found = Some((q, f)); break; }
         }
         let Some((q, f)) = found else { continue };
@@ -743,7 +743,7 @@ pub fn snow_survives(w: &World, q: P) -> bool {
     let dn = w.get((q.0, q.1 - 1, q.2));
     if b.tag(dn, "minecraft:snow_layer_cannot_survive_on") { return false; }
     if b.tag(dn, "minecraft:snow_layer_can_survive_on") { return true; }
-    coll_face_full_up(dn) || (b.name(dn) == "snow" && b.get(dn, "layers").as_deref() == Some("8"))
+    coll_face_full_up(dn) || (b.name(dn) == "snow" && b.get_str(dn, "layers") == Some("8"))
 }
 /// Block.isFaceFull(collisionShape, UP): one box covering the whole top face (the shapes the features meet are single boxes there).
 pub fn coll_face_full_up(s: S) -> bool {

@@ -715,11 +715,24 @@ pub fn add_chunk(s: &mut Sim, cx: i32, cz: i32) {
         let c = (z * l.w + x) as usize;
         l.present[c] = true;
         l.emits = vec![false; l.present.len() * SECS];
+        // unit E2: a chunk without edits counted from its sections' palettes (as `build` does), else cell by cell
+        let edited = s.edits.keys().any(|&(x, _, z)| x >> 4 == cx && z >> 4 == cz);
+        let ch = if edited { None } else { s.tile.chunks.get(c).and_then(|o| o.as_ref()) };
         for si in 0..SECS {
             let (mut cnt, mut em) = (0, false);
-            for y in 0..16 { for zz in 0..16 { for xx in 0..16 {
-                if let Some(id) = s.blk(cx * 16 + xx, MINY + si as i32 * 16 + y, cz * 16 + zz) { if !is_air(s, id) { cnt += 1; } em |= emission_of(s, id) > 0; }
-            } } }
+            match ch.map(|ch| &ch.secs[si]) {
+                Some(crate::tile::Section::Uniform(b)) => { cnt = if is_air(s, *b) { 0 } else { 4096 }; em = emission_of(s, *b) > 0; }
+                Some(crate::tile::Section::Pal(pal, idx)) => {
+                    let solid: Vec<bool> = pal.iter().map(|&b| !is_air(s, b)).collect();
+                    cnt = idx.iter().filter(|&&k| solid[k as usize]).count() as u32;
+                    em = pal.iter().any(|&b| emission_of(s, b) > 0);
+                }
+                _ => {
+                    for y in 0..16 { for zz in 0..16 { for xx in 0..16 {
+                        if let Some(id) = s.blk(cx * 16 + xx, MINY + si as i32 * 16 + y, cz * 16 + zz) { if !is_air(s, id) { cnt += 1; } em |= emission_of(s, id) > 0; }
+                    } } }
+                }
+            }
             l.non_air[c * SECS + si] = cnt;
             l.emits[c * SECS + si] = em;
         }

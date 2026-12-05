@@ -13,12 +13,26 @@ struct Out { o: Vec<u8>, buf: u64, n: u32 }
 impl Out {
     fn bits(&mut self, v: u32, n: u32) { self.buf |= (v as u64) << self.n; self.n += n; while self.n >= 8 { self.o.push(self.buf as u8); self.buf >>= 8; self.n -= 8; } }
     /// A Huffman code: sent most significant bit first.
-    fn code(&mut self, c: u32, n: u32) { let mut r = 0; for i in 0..n { r |= ((c >> i) & 1) << (n - 1 - i); } self.bits(r, n); }
+    fn code(&mut self, c: u32, n: u32) { self.bits(if n == 0 { 0 } else { c.reverse_bits() >> (32 - n) }, n); }
     fn flush(&mut self) { if self.n > 0 { self.o.push(self.buf as u8); } self.buf = 0; self.n = 0; }
     /// The fixed literal/length code (RFC 1951 3.2.6).
     fn lit(&mut self, v: u32) {
         match v { 0..=143 => self.code(0x30 + v, 8), 144..=255 => self.code(0x190 + v - 144, 9), 256..=279 => self.code(v - 256, 7), _ => self.code(0xc0 + v - 280, 8) }
     }
+}
+/// The length of the common prefix of two equally long slices.
+fn common(a: &[u8], b: &[u8]) -> usize {
+    let n = a.len().min(b.len());
+    let mut l = 0;
+    while l + 8 <= n {
+        let (mut x, mut y) = ([0u8; 8], [0u8; 8]);
+        x.copy_from_slice(&a[l..l + 8]); y.copy_from_slice(&b[l..l + 8]);
+        let z = u64::from_le_bytes(x) ^ u64::from_le_bytes(y);
+        if z != 0 { return l + (z.trailing_zeros() / 8) as usize; }
+        l += 8;
+    }
+    while l < n && a[l] == b[l] { l += 1; }
+    l
 }
 /// Raw DEFLATE of `d`: one final fixed-Huffman block.
 pub fn deflate(d: &[u8]) -> Vec<u8> {
@@ -36,8 +50,12 @@ pub fn deflate(d: &[u8]) -> Vec<u8> {
             let mut k = 0;
             while c != usize::MAX && i - c <= WIN - 1 && k < CHAIN {
                 let max = (d.len() - i).min(258);
-                let mut l = 0; while l < max && d[c + l] == d[i + l] { l += 1; }
-                if l > best { best = l; dist = i - c; if l == max { break; } }
+                // unit E2: a candidate that differs at the current best length cannot beat it (zlib's check); the common prefix eight
+                // bytes at a time
+                if best == 0 || d[c + best] == d[i + best] {
+                    let l = common(&d[c..c + max], &d[i..i + max]);
+                    if l > best { best = l; dist = i - c; if l == max { break; } }
+                }
                 let n = prev[c % WIN]; if n == usize::MAX || n >= c { break; } c = n; k += 1;
             }
         }
