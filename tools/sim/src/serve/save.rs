@@ -132,6 +132,8 @@ impl Server {
             let src = old.and_then(|r| av::decompress(&r.0));
             Some(Some(s.chunk_tag(cx, cz, d, src)))
         })?;
+        // unit W6: the generated proto chunks that are not FULL yet (wgen.rs)
+        if self.wgen.is_some() { self.save_protos(&format!("{}/region", out), stamp)?; }
         // entities/: the loaded chunks and every chunk holding a modelled entity
         let mut ent_chunks: HashMap<(i32, i32), Vec<N>> = loaded.iter().map(|&c| (c, vec![])).collect();
         // the mobs and vehicles with their passengers, arrows, primed TNT, falling blocks, knots (save_more.rs)
@@ -243,7 +245,7 @@ impl Server {
         t.put("fluid_ticks", N::List(self.s.fl.ticks.of_chunk(cx, cz).into_iter().map(|(at, pr, p, k)| tick(FLUIDS[(k as usize).min(3)].to_string(), p, at, pr)).collect()));
         if fresh { t.put("PostProcessing", N::List((min_s..max_s).map(|_| N::List(vec![])).collect())); }
         t.put("Heightmaps", self.heightmaps(cx, cz, dt.min_y, dt.height));
-        if fresh { t.put("structures", comp(vec![("References", N::Comp(vec![])), ("starts", N::Comp(vec![]))])); }
+        if fresh { t.put("structures", match self.wgen.as_ref().filter(|g| g.is_generated((cx, cz))) { Some(g) => g.structures_tag(cx, cz), None => comp(vec![("References", N::Comp(vec![])), ("starts", N::Comp(vec![]))]) }); }
         t
     }
     /// Heightmap.Types kept after FULL: WORLD_SURFACE (not air), OCEAN_FLOOR (blocksMotion), MOTION_BLOCKING (blocksMotion or a fluid),

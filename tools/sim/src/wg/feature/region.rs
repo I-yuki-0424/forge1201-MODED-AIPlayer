@@ -5,7 +5,7 @@
 use super::bs::{bs, S, F_AIR, F_LEAVES, F_MOTION, F_WATER, F_LAVA};
 use crate::wg::surface::{biome_id, fiddled_distance, Proto};
 use crate::wg::WorldGen;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 /// Heightmap.Types in their enum order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,8 +48,8 @@ pub struct FChunk {
     hm: [Option<Vec<i32>>; 6],
     /// the AIR carving mask of CARVERS (index ((y - min_y) * 16 + z) * 16 + x... as CarvingMask: x | z << 4 | (y - min) << 8)
     pub carving: Vec<bool>,
-    /// ProtoChunk.markPosForPostprocessing
-    pub post: BTreeSet<(i32, i32, i32)>,
+    /// ProtoChunk.markPosForPostprocessing, in call order with repeats (its ShortLists; unit W6 reads them per section in this order)
+    pub post: Vec<(i32, i32, i32)>,
     pub decorated: bool,
 }
 impl FChunk {
@@ -60,7 +60,7 @@ impl FChunk {
         let map: Vec<S> = p.palette.iter().map(|s| b.from_str(s).unwrap_or(b.air)).collect();
         let blocks = p.blocks.iter().map(|&i| map.get(i as usize).copied().unwrap_or(b.air)).collect();
         let mut c = FChunk { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, blocks, biomes: p.biomes.iter().map(|s| biome_id(s)).collect(),
-            hm: [None, None, None, None, None, None], carving, post: BTreeSet::new(), decorated: false };
+            hm: [None, None, None, None, None, None], carving, post: vec![], decorated: false };
         c.prime(&[Hm::WorldSurfaceWg, Hm::OceanFloorWg]);
         c
     }
@@ -101,6 +101,9 @@ impl FChunk {
         if self.hm[t.slot()].is_none() { self.prime(&[t]); }
         self.hm[t.slot()].clone().unwrap_or_default()
     }
+    /// Unit W6 (saving a proto chunk): a heightmap as kept (None when not primed), and one read back.
+    pub fn hm_kept(&self, t: Hm) -> Option<&Vec<i32>> { self.hm[t.slot()].as_ref() }
+    pub fn set_hm(&mut self, t: Hm, v: Vec<i32>) { if v.len() == 256 { self.hm[t.slot()] = Some(v); } }
     /// LevelChunkSection.setBlockState only (BulkSectionAccess writers such as OreFeature): no heightmap update.
     pub fn set_raw(&mut self, x: i32, y: i32, z: i32, s: S) { if let Some(i) = self.idx(x, y, z) { self.blocks[i] = s; } }
     /// ProtoChunk.setBlockState at CARVERS or FEATURES (heightmapsAfter = the final heightmaps: primed when missing, then
@@ -132,7 +135,7 @@ impl FChunk {
             if let Some(h) = self.hm[t.slot()].as_mut() { h[hi] = v; }
         }
     }
-    pub fn mark_post(&mut self, x: i32, y: i32, z: i32) { self.post.insert((x, y, z)); }
+    pub fn mark_post(&mut self, x: i32, y: i32, z: i32) { if y >= self.min_y && y < self.min_y + self.height { self.post.push((x, y, z)); } }
 }
 
 /// The chunks of a world being decorated, and WorldGenRegion around `center`.

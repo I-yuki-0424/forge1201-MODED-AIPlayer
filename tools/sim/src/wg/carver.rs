@@ -183,10 +183,15 @@ impl Carver {
             match env.nc.carve_substance(x, y, z) { Some(s) => s, None => return false }
         };
         env.p.set(lx, y, lz, &s);
+        let fluid = s.starts_with("minecraft:water") || s.starts_with("minecraft:lava");
+        // unit W6: markPosForPostprocessing with the aquifer's last shouldScheduleFluidUpdate (the lava level keeps the previous answer)
+        if fluid && env.nc.should_schedule() { env.nc.post.push((x, y, z)); }
         if *grass && block_of(env.p.get(lx, y - 1, lz)) == "minecraft:dirt" {
-            let fluid = s.starts_with("minecraft:water") || s.starts_with("minecraft:lava");
             let top = env.sys.top_material(env.nc, env.p, env.bl, x, y - 1, z, fluid).map(|t| t.to_string());
-            if let Some(t) = top { env.p.set(lx, y - 1, lz, &t); }
+            if let Some(t) = top {
+                if t.starts_with("minecraft:water") || t.starts_with("minecraft:lava") || t.contains("waterlogged=true") { env.nc.post.push((x, y - 1, z)); }
+                env.p.set(lx, y - 1, lz, &t);
+            }
         }
         true
     }

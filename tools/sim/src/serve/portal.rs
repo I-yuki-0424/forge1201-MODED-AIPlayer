@@ -162,6 +162,8 @@ impl Server {
         };
         let to_nether = to == NETHER;
         self.with_level(to, |s| {
+            // unit W6: the destination's chunks generated where missing (the portal search and createPortal read them; the portal ticket)
+            s.gen_around(target[0] >> 4, target[2] >> 4, 3);
             let rect = match s.find_closest_portal(target, to_nether) {
                 Some(f) => { let fs = s.s.blk(f[0], f[1], f[2]); let a = axis_of(s, f).unwrap_or(0); largest_rectangle(f, a, 21, 21, &|c| s.s.blk(c[0], c[1], c[2]) == fs) }
                 None => s.create_portal(target, axis)?,
@@ -277,7 +279,7 @@ impl Server {
             });
         }
         if !self.ensure_level(END) { return false; }
-        self.with_level(END, |s| s.end_platform([100, 49, 0], true));
+        self.with_level(END, |s| { s.gen_around(6, 0, 2); s.end_platform([100, 49, 0], true) });
         let pitch = self.players[pi].pitch;
         self.change_dimension(pi, END, [100.5, 49.0, 0.5], 90.0, pitch, true)
     }
