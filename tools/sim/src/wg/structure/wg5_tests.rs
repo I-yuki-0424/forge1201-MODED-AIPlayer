@@ -245,3 +245,19 @@ fn wg5_find_starts() {
     }
     for (k, v) in &found { println!("FOUND {k} {v:?}"); }
 }
+
+#[test]
+fn wg5_reference_set_order_is_fastutils() {
+    use super::place::{chunk_long, long_set_order};
+    // the zero key (chunk 0, 0) comes first; every key once; 40 keys force one rehash
+    let keys: Vec<i64> = (-20..20).map(|i| chunk_long(i, -i)).collect();
+    let o = long_set_order(&keys);
+    assert_eq!(o.len(), 40);
+    assert_eq!(o[0], 0);
+    let mut a = o.clone();
+    a.sort();
+    let mut b = keys.clone();
+    b.sort();
+    assert_eq!(a, b);
+    assert_eq!(chunk_long(-1, 2), 0x0000_0002_ffff_ffff);
+}

@@ -181,7 +181,7 @@ fn place_template(w: &mut World, p: &mut Piece, t: &super::tmpl::Template, st: &
     let K::Template { pos, .. } = p.k.clone() else { return };
     st.bb = Some(c.bb);
     p.bb = t_box(p, t);
-    if !place_in_world(t, w, pos, c.pivot, st, c.sink) { return; }
+    if !place_in_world(t, w, pos, c.pivot, st, r, c.sink) { return; }
     for i in filter_blocks(t, pos, st, "structure_block") {
         let Some(n) = &i.nbt else { continue };
         if n.get("mode").map_or("", |x| x.str()) == "DATA" { marker(w, n.get("metadata").map_or("", |x| x.str()), i.pos, r, &c.bb); }
@@ -219,7 +219,7 @@ fn place_element(w: &mut World, el: &El, pos: [i32; 3], rot: u8, r: &mut Rng, c:
             st.procs.extend(Proc::list(&crate::json::J::Str(procs.clone())));
             if !rigid { st.procs.push(Proc::Gravity { hm: Hm::WorldSurfaceWg, off: -1 }); }
             if *legacy { st.procs.push(ignore(&["air", "structure_block"])); }
-            place_in_world(&t, w, pos, c.pivot, &mut st, c.sink)
+            place_in_world(&t, w, pos, c.pivot, &mut st, r, c.sink)
         }
     }
 }

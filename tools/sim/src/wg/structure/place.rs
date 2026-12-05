@@ -65,7 +65,11 @@ pub fn place_step(pl: &Placer, w: &mut crate::wg::feature::region::World, r: &mu
     let mut sink = pl.sink.borrow_mut();
     for (m, id) in ids.into_iter().enumerate() {
         r.set_feature_seed(decoration_seed, m as i32, step as i32);
-        for s in refs.iter().filter(|s| s.id == id) {
+        // StructureManager.startsForStructure: the chunk's reference set (a LongOpenHashSet filled in createReferences' order) iterated
+        let mine: Vec<&super::Start> = refs.iter().filter(|s| s.id == id).collect();
+        let keys: Vec<i64> = mine.iter().map(|s| chunk_long(s.cx, s.cz)).collect();
+        let order: Vec<&super::Start> = long_set_order(&keys).into_iter().filter_map(|k| mine.iter().find(|s| chunk_long(s.cx, s.cz) == k).copied()).collect();
+        for s in order {
             // the start as it is now (earlier chunks may have changed its pieces)
             let Some(mut start) = st.starts_in(s.cx, s.cz).into_iter().find(|x| x.id == id) else { continue };
             if start.pieces.is_empty() { continue; }
@@ -81,4 +85,42 @@ pub fn place_step(pl: &Placer, w: &mut crate::wg::feature::region::World, r: &mu
             // UNIT W5 (not ported): Structure.afterPlace of the desert pyramid (suspicious sand) and the woodland mansion
         }
     }
+}
+
+/// ChunkPos.asLong.
+pub fn chunk_long(x: i32, z: i32) -> i64 { (x as i64 & 0xffff_ffff) | ((z as i64 & 0xffff_ffff) << 32) }
+/// fastutil HashCommon.mix(long).
+fn mix(x: i64) -> i64 { let h = x.wrapping_mul(0x9E37_79B9_7F4A_7C15u64 as i64); let h = h ^ ((h as u64) >> 32) as i64; h ^ ((h as u64) >> 16) as i64 }
+/// The iteration order of a fastutil LongOpenHashSet (default size 16, load factor 0.75) after adding `keys` in order: the zero key first,
+/// then the table from its last slot down (linear probing, rehash to the next power of two when full as rehash does).
+pub fn long_set_order(keys: &[i64]) -> Vec<i64> {
+    let mut n = 32usize;
+    let mut table = vec![0i64; n];
+    let (mut size, mut has_null) = (0usize, false);
+    let max_fill = |n: usize| ((n as f64 * 0.75).ceil() as usize).min(n - 1);
+    let place = |t: &mut Vec<i64>, n: usize, k: i64| { let mask = n - 1; let mut pos = mix(k) as i32 as usize & mask; while t[pos] != 0 { pos = (pos + 1) & mask; } t[pos] = k; };
+    for &k in keys {
+        if k == 0 { if !has_null { has_null = true; size += 1; } continue; }
+        let mask = n - 1;
+        let mut pos = mix(k) as i32 as usize & mask;
+        let mut dup = false;
+        while table[pos] != 0 { if table[pos] == k { dup = true; break; } pos = (pos + 1) & mask; }
+        if dup { continue; }
+        table[pos] = k;
+        let before = size;
+        size += 1;
+        if before >= max_fill(n) {
+            // rehash(arraySize(size + 1, f)): the old table from its last slot down
+            let m = ((size + 1) as f64 / 0.75).ceil() as usize;
+            let nn = m.next_power_of_two().max(2);
+            let mut t2 = vec![0i64; nn];
+            for i in (0..n).rev() { if table[i] != 0 { place(&mut t2, nn, table[i]); } }
+            table = t2;
+            n = nn;
+        }
+    }
+    let mut out = vec![];
+    if has_null { out.push(0); }
+    for i in (0..n).rev() { if table[i] != 0 { out.push(table[i]); } }
+    out
 }

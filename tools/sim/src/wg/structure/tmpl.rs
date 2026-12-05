@@ -420,7 +420,7 @@ fn place_liquid(w: &mut World, p: (i32, i32, i32), s: S, fluid_state: S) -> bool
 fn liquid_container(s: S) -> bool { let b = bs(); b.has_prop(s, "waterlogged") || matches!(b.name(s), "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass") }
 
 /// StructureTemplate.placeInWorld(level, pos, pivot, settings, random, flags): true when anything could be placed.
-pub fn place_in_world(t: &Template, w: &mut World, pos: [i32; 3], pivot: [i32; 3], st: &mut Settings, sink: &mut Sink) -> bool {
+pub fn place_in_world(t: &Template, w: &mut World, pos: [i32; 3], pivot: [i32; 3], st: &mut Settings, r: &mut Rng, sink: &mut Sink) -> bool {
     if t.palettes.is_empty() { return false; }
     let n = t.palettes.len() as i32;
     let pi = st.with_rng(pos, |r| r.next_int_b(n)) as usize;
@@ -437,7 +437,15 @@ pub fn place_in_world(t: &Template, w: &mut World, pos: [i32; 3], pivot: [i32; 3
         if i.nbt.is_some() { w.set(p, b.id("barrier")); }
         if w.set(p, s) {
             placed.push(p);
-            if let Some(n) = &i.nbt { sink.block_entities.push((i.pos, n.clone())); }
+            if let Some(n) = &i.nbt {
+                let mut n = n.clone();
+                // a RandomizableContainer gets LootTableSeed from the placement's random
+                let name = b.name(s);
+                if matches!(name, "chest" | "trapped_chest" | "barrel" | "decorated_pot" | "crafter" | "hopper" | "dispenser" | "dropper") || name.ends_with("shulker_box") {
+                    n.put("LootTableSeed", N::Long(r.next_long()));
+                }
+                sink.block_entities.push((i.pos, n));
+            }
             if let Some(f) = fluid {
                 if fluid_source(s) { l3.push(p); } else if liquid_container(s) {
                     place_liquid(w, p, s, f);
