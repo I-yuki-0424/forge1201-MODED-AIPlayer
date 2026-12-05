@@ -99,31 +99,22 @@ fn oracle_dir(name: &str) -> Option<String> {
 }
 fn read(p: &str) -> Option<J> { json::parse(&std::fs::read_to_string(p).ok()?).ok() }
 
-fn beard_of(b: &J, cx: i32, cz: i32) -> Beard {
-    let e = b.get(&format!("{cx}_{cz}"));
-    Beard {
-        rigids: e.get("rigids").arr().iter().map(|r| {
-            ([0, 1, 2, 3, 4, 5].map(|i| r.at(i).i() as i32), Adapt::parse(r.at(6).s()), r.at(7).i() as i32)
-        }).collect(),
-        junctions: e.get("junctions").arr().iter().map(|j| (j.at(0).i() as i32, j.at(1).i() as i32, j.at(2).i() as i32)).collect(),
-    }
-}
-
 /// Compares the NOISE stage (blocks and biomes) of every dumped chunk; prints ORACLE noise NAME exact/total.
 fn noise_oracle(name: &str, dim: &str) {
     let Some(dir) = oracle_dir(name) else { println!("SKIP noise {name}: SIM_WG_ORACLE unset or no {name}"); return };
     let done = read(&format!("{dir}/done.json")).unwrap_or(J::Null);
     let seed: i64 = done.get("seed").s().parse().unwrap_or(0);
-    let beard = read(&format!("{dir}/beard.json")).unwrap_or(J::Null);
+    // unit W4: the Beardifier input from our own structure starts (the oracle's beard.json is compared in wg4_oracle_starts)
     let req = read(&format!("{dir}/request.json")).unwrap_or(J::Null);
     let g = WorldGen::new(seed, dim, None).unwrap_or_else(|e| panic!("{e}"));
+    let st = super::structure::Structures::new(&g, seed);
     let (mut exact, mut total, mut bad_blocks, mut bad_biomes) = (0, 0, 0usize, 0usize);
     let t0 = std::time::Instant::now();
     for c in req.get("chunks").arr() {
         let (cx, cz) = (c.at(0).i() as i32, c.at(1).i() as i32);
         let Some(o) = read(&format!("{dir}/noise/{cx}_{cz}.json")) else { continue };
         total += 1;
-        let (out, biomes) = g.generate(cx, cz, beard_of(&beard, cx, cz));
+        let (out, biomes) = g.generate(cx, cz, st.beard(cx, cz));
         let pal: Vec<&str> = o.get("palette").arr().iter().map(|p| p.s()).collect();
         let min_y = o.get("minY").i() as i32;
         let mut nb = 0;
