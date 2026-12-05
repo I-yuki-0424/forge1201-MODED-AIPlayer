@@ -100,6 +100,23 @@ name with its decided properties) and the full state.
   nearest look-alike's score reported. Units are counted once each, at the sample's primary part (its most telling part of a kind that
   occurs once in it).
 
+**Weak supervision from blueprints (2026-12-06, `circuits_ml/weak.py`).** Owner: no more teacher samples; CI-build holds a D3 (its 0.597
+in the "background" was a correct partial match, so CI-build is no background); iron farms must never match. Free labels: a hopper with
+>= 4 filled slots is a sorter's filter (Krebs 1 162, water-base 1 778, SuperBulk 216, CI-build 12; the iron farms have none), so its
+3-block neighbourhood is a positive bag; iron-farm anchors and storage anchors more than 8 blocks from any filter are negatives. A
+logistic model over the hashed path features is trained by multiple-instance learning (each bag's best anchor is its positive). Teacher
+samples are only test data.
+
+| fold | train | held-out storage: filters found / far false share | held-out iron farms: max p / share > 0.5 |
+|---|---|---|---|
+| A | Krebs, SuperBulk, iron-farm-34 | water-base 0.864 / 2.1 %, CI-build 10 of 12 | easy 0.038 / 0; nether-side 0.966 / 3.0 % (12 sideways hoppers + 12 repeaters) |
+| B | water-base, SuperBulk, iron-farm-34 | Krebs 0.095 / 0 %, CI-build 0 of 12 | easy 0.017 / 0; nether-side 0.25 / 0 |
+
+It learns structure without samples and carries over to water-base's genre from Krebs + SuperBulk, but not to Krebs's genre from
+water-base, and fold A puts sorter scores on an iron farm. Three storage blueprints hold about three genres: more storage blueprints are
+the data it needs (the owner's PC folder main-storage has IL002_Main_Storage, Displacement Set PEIS and The Ultimate Storage; using
+other players' designs for classification is the owner's decision, section 2 excludes them for order rules).
+
 **Third evaluation (6 designs from the owner, 2026-12-05 night, 12 samples; d04:4,0 left out as a probable leftover).** Designs:
 d01 comparator straight against the container (4 variants), d06 the same with one solid block between (2), d02 the double-speed sorter's
 two alternating slices (2), d03 those two joined, d04 the normal-speed one (2), d05 that joined. Genres: {d01, d06}, {d02, d03}, {d04, d05}.
