@@ -1,0 +1,1 @@
+{"id": "n1_rt_mushroom", "doc": "Red and brown mushrooms on mycelium spreading.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 0 -1 0 7 -1 7 minecraft:mycelium", "setblock 2 0 2 minecraft:red_mushroom", "setblock 5 0 5 minecraft:brown_mushroom"], "steps": [{"ticks": 100}, {"ticks": 200}, {"ticks": 400}], "rules": {"randomTickSpeed": 1000}}

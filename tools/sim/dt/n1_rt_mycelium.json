@@ -1,0 +1,1 @@
+{"id": "n1_rt_mycelium", "doc": "Mycelium spreading onto dirt.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 0 -1 0 7 -1 7 minecraft:dirt", "setblock 3 -1 3 minecraft:mycelium"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 200}}

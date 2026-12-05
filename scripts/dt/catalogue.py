@@ -243,6 +243,7 @@ sc("sv_tipped_arrow", "A dispenser shooting tipped arrows (slowness) into a wall
    ["setblock 1 1 2 minecraft:dispenser[facing=east]", "fill 5 0 0 5 3 4 minecraft:stone",
     "item replace block 1 1 2 container.0 with minecraft:tipped_arrow[potion_contents={potion:\"minecraft:slowness\"}] 2"],
    [R("setblock 0 1 2 minecraft:redstone_block"), T(4), T(20), R("setblock 0 1 2 minecraft:air"), T(2), R("setblock 0 1 2 minecraft:redstone_block"), T(100), T(400), T(100), T(30)])
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import catalogue_n1; catalogue_n1.add(sc, T, R)  # unit DT7: block behaviour
 for s in S:
     with open(os.path.join(OUT, s["id"] + ".json"), "w") as f: json.dump(s, f); f.write("\n")
 print(len(S))

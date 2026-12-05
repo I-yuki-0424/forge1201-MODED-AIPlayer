@@ -1,0 +1,1 @@
+{"id": "n1_rt_chorus_flower", "doc": "A chorus flower on end stone growing.", "box": [0, -1, 0, 8, 10, 8], "setup": ["setblock 4 -1 4 minecraft:end_stone", "setblock 4 0 4 minecraft:chorus_flower"], "steps": [{"ticks": 20}, {"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 300}}

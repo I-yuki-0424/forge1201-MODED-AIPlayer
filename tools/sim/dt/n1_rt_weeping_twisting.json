@@ -1,0 +1,1 @@
+{"id": "n1_rt_weeping_twisting", "doc": "Weeping vines growing down from a ceiling, twisting vines up from the floor.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 1 4 1 5 4 5 minecraft:netherrack", "setblock 2 3 2 minecraft:weeping_vines", "setblock 4 0 4 minecraft:twisting_vines"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 300}}

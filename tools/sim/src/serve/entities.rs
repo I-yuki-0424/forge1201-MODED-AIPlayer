@@ -204,7 +204,7 @@ impl Server {
                 // Level.destroyBlock: Block.dropResources first, then setBlock -> onRemove -> Containers.dropContentsOnDestroy
                 Effect::Drop(c, st) => {
                     let name = self.d.block(st).name.clone();
-                    if let Some(dr) = self.d.block(st).drops.first().cloned() { if self.d.item_ix.contains_key(dr.as_str()) { self.pop(c, Item::new(&dr, 1)); } }
+                    self.drop_resources(c, st);   // the loot table (unit DT7)
                     if container_of(&name).is_some() || self.bes.contains_key(&c) { let v = self.drop_be(c); let n = container_of(&name).filter(|_| !super::containers::is_shulker(&name)).map_or(0, |k| k.1); self.drop_contents(c, v, n); }
                 }
                 Effect::Fire(c) => self.dispense(c),
@@ -262,21 +262,25 @@ impl Server {
                 "tnt" => { take(self); self.prime_tnt(front, None, None); }
                 "flint_and_steel" => {
                     let ok = if crate::fire::can_be_placed_at(&self.s, front) { let st = crate::fire::fire_state(&self.s, front); redstone::level_set(&mut self.s, front, st, 3); true }
+                        else if self.light_block(front) { true }   // CampfireBlock / CandleBlock / CandleCakeBlock.canLight (unit DT7)
                         else if self.name_at(front) == "tnt" { self.prime_tnt(front, None, None); let a = self.d.air; redstone::level_set(&mut self.s, front, a, 3); true } else { false };
                     if ok { if let Some(v) = self.be(c) { if let Some(x) = v[k].as_mut() { x.c.damage += 1; if x.c.damage >= 64 { v[k] = None; } } } }
                 }
-                _ => {}
+                // ShearsDispenseItemBehavior.tryShearBeehive (unit DT7)
+                _ => if self.shear_hive(front) { if let Some(v) = self.be(c) { if let Some(x) = v[k].as_mut() { x.c.damage += 1; if x.c.damage >= 238 { v[k] = None; } } } },
             }
             self.container_touched(c);
             return;
         }
         // the bone meal behaviour (OptionalDispenseItemBehavior): growCrop, else growWaterPlant in front; one used on success (bonemeal.rs)
         if name == "dispenser" && one.id == "bone_meal" { if crate::bonemeal::dispense(&mut self.s, front) { take(self); } self.container_touched(c); return; }
-        if name == "dispenser" && matches!(one.id.as_str(), "water_bucket" | "lava_bucket" | "bucket") {
+        // the glass bottle and honeycomb behaviours (unit DT7: dt7.rs)
+        if name == "dispenser" && self.dispense_dt7(c, f, k, &it) { self.container_touched(c); return; }
+        if name == "dispenser" && matches!(one.id.as_str(), "water_bucket" | "lava_bucket" | "bucket" | "powder_snow_bucket") {
             // DispenseItemBehavior of the buckets: BucketItem.emptyContents / BucketPickup.pickupBlock at the cell in front, the stack
             // consumed with the remainder (consumeWithRemainder: the slot itself when it held one, else the dispenser's first free or
             // matching slot, else thrown); nothing to empty into or pick up: thrown like any item (DefaultDispenseItemBehavior)
-            let got = if one.id == "bucket" { crate::fluid::fill_bucket(&mut self.s, front) } else if crate::fluid::empty_bucket(&mut self.s, front, &one.id) { Some("bucket") } else { None };
+            let got = if one.id == "bucket" { crate::fluid::fill_bucket(&mut self.s, front) } else if one.id == "powder_snow_bucket" { self.place_powder_snow(front) } else if crate::fluid::empty_bucket(&mut self.s, front, &one.id) { Some("bucket") } else { None };
             if let Some(o) = got {
                 let rem = Item::new(o, 1);
                 if it.n <= 1 { if let Some(v) = self.be(c) { v[k] = Some(rem); } }
@@ -297,7 +301,7 @@ impl Server {
     }
     /// DefaultDispenseItemBehavior.spawnItem: from DispenserBlock.getDispensePosition (0.7 out of the centre along the facing, lowered), speed 6
     /// with a triangle spread, pickup delay 0.
-    fn throw_from(&mut self, c: [i32; 3], f: [i32; 3], one: Item) {
+    pub(super) fn throw_from(&mut self, c: [i32; 3], f: [i32; 3], one: Item) {
         // DispenserBlock.getDispensePosition: 0.7 out of the centre along the facing; spawnItem lowers it and throws with a triangle spread
         let mut pos = [c[0] as f64 + 0.5 + 0.7 * f[0] as f64, c[1] as f64 + 0.5 + 0.7 * f[1] as f64, c[2] as f64 + 0.5 + 0.7 * f[2] as f64];
         pos[1] -= if f[1] != 0 { 0.125 } else { 0.15625 };
@@ -309,7 +313,7 @@ impl Server {
         let id = fluid::spawn(&mut self.s, &one.id, 1, pos, vel, 0);
         self.keep(id, one);
     }
-    fn prop_at(&self, c: [i32; 3], k: &str) -> String { self.s.blk(c[0], c[1], c[2]).and_then(|b| self.d.prop_any(b, k)).unwrap_or_default() }
+    pub(super) fn prop_at(&self, c: [i32; 3], k: &str) -> String { self.s.blk(c[0], c[1], c[2]).and_then(|b| self.d.prop_any(b, k)).unwrap_or_default() }
 }
 
 /// spawn_entity (ClientboundAddEntityPacket: the item's position and motion; the front end adds the uuid and the entity type) and its stack

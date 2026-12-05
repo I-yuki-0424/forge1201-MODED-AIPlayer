@@ -49,7 +49,9 @@ pub fn remainder(id: &str) -> Option<&'static str> {
 
 /// The furnace state of AbstractFurnaceBlockEntity: litTime, litDuration, cookingProgress, cookingTotalTime, and what the open menus were sent.
 #[derive(Clone, Copy, Default)]
-pub struct Furn { pub lit: i32, pub dur: i32, pub cook: i32, pub total: i32, sent: [i32; 4] }
+pub struct Furn { pub lit: i32, pub dur: i32, pub cook: i32, pub total: i32, sent: [i32; 4],
+    /// The total came from a block entity tag (unit DT7): kept until a smelt or an emptied input sets it again (setItem(0) / serverTick).
+    pub pin: bool }
 
 const COLORS: [&str; 16] = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];
 /// The 1.21.1 smelting recipes (RecipeType.SMELTING: the furnace): result of an input item.
@@ -117,8 +119,10 @@ impl Server {
             let Some(mut v) = self.bes.get(&c).cloned() else { return };
             let mut f = self.furn.get(&c).copied().unwrap_or_default();
             let rec = v[0].as_ref().and_then(|i| recipe(&name, &i.id));
-            // cookingTotalTime: getTotalCookTime when the input changes (setItem) or a smelt ends, so it stays when the input is used up (unit SV2)
-            if let Some(r) = rec.as_ref() { f.total = r.1; }
+            // cookingTotalTime: getTotalCookTime when the input changes (setItem) or a smelt ends, so it stays when the input is used up
+            // (unit SV2); a total loaded from a block tag stays until its smelt ends or the input goes (unit DT7)
+            if v[0].is_none() { f.pin = false; }
+            if !f.pin { if let Some(r) = rec.as_ref() { f.total = r.1; } }
             let can = rec.as_ref().map_or(false, |(r, _)| v[2].as_ref().map_or(true, |o| o.id == *r && o.c == Default::default() && o.n < o.max(&self.d)));
             let was = f.lit > 0;
             if f.lit > 0 { f.lit -= 1; }
@@ -131,8 +135,8 @@ impl Server {
                 }
                 if f.lit > 0 && can {
                     f.cook += 1;
-                    if f.cook >= f.total {
-                        f.cook = 0;
+                    if f.cook == f.total || (!f.pin && f.cook > f.total) {
+                        f.cook = 0; f.pin = false;
                         if let Some((r, _)) = rec.as_ref() {
                             v[2] = Some(match v[2].take() { Some(o) => o.with(o.n + 1), None => Item::new(r, 1) });
                             if let Some(i) = v[0].as_ref() { let i = i.id.clone(); self.furnace_recipe_used(c, &name, &i); }
@@ -156,7 +160,7 @@ impl Server {
                     for k in 0..4 { if now[k] != sent[k] { self.send(pi, "craft_progress_bar", J::o(vec![("windowId", J::n(id)), ("property", J::n(k as f64)), ("value", J::n(now[k]))])); } }
                 }
             }
-            if f.lit == 0 && f.cook == 0 && f.dur == 0 && f.total == 0 { self.furn.remove(&c); } else { self.furn.insert(c, f); }
+            if f.lit == 0 && f.cook == 0 && f.dur == 0 && f.total == 0 && !f.pin { self.furn.remove(&c); } else { self.furn.insert(c, f); }
         }
     }
     /// The furnace values to a player who just opened its menu (AbstractContainerMenu.sendAllDataToRemote).

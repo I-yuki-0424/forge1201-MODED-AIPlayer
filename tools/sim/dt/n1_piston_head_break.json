@@ -1,0 +1,1 @@
+{"id": "n1_piston_head_break", "doc": "An extended piston whose head is removed: the base breaks and drops (PistonHeadBlock.onRemove).", "box": [0, -1, 0, 7, 4, 7], "setup": ["setblock 1 0 3 minecraft:piston[facing=east]"], "steps": [{"run": ["setblock 0 0 3 minecraft:redstone_block"]}, {"ticks": 3}, {"run": ["setblock 2 0 3 minecraft:air"]}, {"ticks": 1}, {"ticks": 10}]}
