@@ -237,7 +237,16 @@ impl Server {
         t.put("sections", N::List(secs));
         // isLightOn: set with the engine's light; a stored chunk keeps its flag (and its layers) when the engine has not run
         if lit { t.put("isLightOn", N::Byte(1)); } else if fresh || !any_light { t.remove("isLightOn"); }
-        t.put("block_entities", N::List(self.block_entities(cx, cz, d, t.get("block_entities"))));
+        // unit W8: a chunk generated here (no region held it) carries the block entities its features and structure pieces made
+        // (and the ones a new chunk's decoration left in a saved neighbour, at cells the stored list does not hold)
+        // whose cell still holds a block with a block entity, where the list holds none
+        let mut be = self.block_entities(cx, cz, d, t.get("block_entities"));
+        for e in self.wgen.as_ref().and_then(|g| g.be_tags(cx, cz)).map_or(&[][..], |v| &v[..]) {
+            let Some(p) = pos_of(e) else { continue };
+            if be.iter().any(|o| pos_of(o) == Some(p)) || super::wgen::be_type(&self.name_at(p)).is_none() { continue; }
+            be.push(e.clone());
+        }
+        t.put("block_entities", N::List(be));
         // LevelChunkTicks.save: delay from the game time, priority
         let now = self.s.rs.time.max(self.s.tick);
         let tick = |i: String, p: [i32; 3], at: i64, pr: i8| comp(vec![("i", N::Str(i)), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("t", N::Int((at - now) as i32)), ("p", N::Int(pr as i32))]);

@@ -156,10 +156,12 @@ pub struct World<'a> {
     pub log: Option<Vec<((i32, i32, i32), S)>>,
     /// Unit DT2: the faces StructureTemplate.updateShapeAtEdge visits (cell, Direction index), when Some (tree.rs; grow.rs replays them).
     pub faces: Option<Vec<((i32, i32, i32), usize)>>,
+    /// Unit W8: the block entities features set (RandomizableContainer.setBlockEntityLootTable, SpawnerBlockEntity.setEntityId), in order
+    pub bes: Vec<([i32; 3], crate::nbt::N)>,
 }
 impl<'a> World<'a> {
     pub fn new(wg: &'a WorldGen) -> World<'a> {
-        World { wg, chunks: HashMap::new(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: HashMap::new(), refused: 0, log: None, faces: None }
+        World { wg, chunks: HashMap::new(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: HashMap::new(), refused: 0, log: None, faces: None, bes: vec![] }
     }
     pub fn min_y(&self) -> i32 { self.wg.level_min_y }
     pub fn max_y(&self) -> i32 { self.wg.level_min_y + self.wg.level_height }

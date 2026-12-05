@@ -420,7 +420,8 @@ fn bonus_chest(w: &mut World, r: &mut Rng, p: P) -> bool {
         if w.is_empty(q) || empty_coll {
             w.set(q, b.id("chest"));
             // RandomizableContainer.setBlockEntityLootTable: the loot seed
-            r.next_long();
+            let seed = r.next_long();
+            w.bes.push(([q.0, q.1, q.2], crate::nbt::comp(vec![("LootTable", crate::nbt::N::Str("minecraft:chests/spawn_bonus_chest".into())), ("LootTableSeed", crate::nbt::N::Long(seed))])));
             let torch = b.id("torch");
             for d in HORIZ {
                 let t = rel(q, d);

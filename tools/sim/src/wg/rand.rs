@@ -40,7 +40,7 @@ impl Wr {
 impl Rng {
     /// new WorldgenRandom(new XoroshiroRandomSource(seed)).
     pub fn worldgen(seed: i64) -> Rng { Rng::W(Box::new(Wr { x: Xoro::new(seed), gauss: None })) }
-    fn bits(&mut self, i: u32) -> i32 { match self { Rng::L(r) => r.next(i), Rng::W(w) => w.next(i), Rng::X(x) => ((x.next_long() as u64) >> (64 - i)) as i32 } }
+    pub fn bits(&mut self, i: u32) -> i32 { match self { Rng::L(r) => r.next(i), Rng::W(w) => w.next(i), Rng::X(x) => ((x.next_long() as u64) >> (64 - i)) as i32 } }
     /// nextGaussian (MarsagliaPolarGaussian; the cached value is kept for WorldgenRandom only).
     pub fn next_gaussian(&mut self) -> f64 {
         if let Rng::W(w) = self { if let Some(g) = w.gauss.take() { return g; } }

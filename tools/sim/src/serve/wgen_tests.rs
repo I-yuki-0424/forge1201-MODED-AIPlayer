@@ -228,6 +228,44 @@ fn compare(s: &Server, dir: &str, label: &str, seed: &str, chunks: &[(i32, i32)]
     println!("  {label} cells the post-processing changed in the oracle: {post_changed_ok}/{post_changed} reproduced; cells right at full, wrong at post: {}; missed: {}", post_only.join("; "), missed.join("; "));
     format!("ORACLE served {seed} {exact}/{n} chunks exact ({label}; full {full_ok}/{cells} cells, post {post_ok}/{cells}; outside structure pieces {free_ok}/{free_cells} full cells, {exact_free}/{n} chunks exact)")
 }
+/// Unit W8: the entities generation put into the compared chunks (the oracle's entities.json: the ProtoChunk's entities at SPAWN) against
+/// the level's mobs in those chunks, by type, position and yaw. None without the dump.
+fn entities_line(s: &Server, dir: &str, label: &str, chunks: &[(i32, i32)]) -> Option<String> {
+    let o = read(&format!("{dir}/entities.json"))?;
+    // the roots (a jockey's rider is in its vehicle's Passengers), with whether they carry a passenger
+    let mut want: Vec<(String, [f64; 3], f32, bool)> = vec![];
+    for &(cx, cz) in chunks { for e in o.get(&format!("{cx}_{cz}")).arr() {
+        let p = e.get("pos");
+        want.push((e.get("id").s().to_string(), [p.at(0).f(), p.at(1).f(), p.at(2).f()], e.get("rot").at(0).f() as f32, e.get("nbt").s().contains("Passengers:")));
+    } }
+    let got: Vec<(String, [f64; 3], f32, bool)> = s.ents.live().filter(|m| chunks.contains(&(((m.pos[0].floor() as i32) >> 4), ((m.pos[2].floor() as i32) >> 4))) && s.vehicle_id(m.id).is_none())
+        .map(|m| (format!("minecraft:{}", m.kind.name()), m.pos, m.yaw, !s.passengers_of(m.id).is_empty())).collect();
+    let mut left = got.clone();
+    let (mut ok, mut draws) = (0, 0);
+    for w in &want {
+        match left.iter().position(|g| g.0 == w.0 && g.1 == w.1 && g.2 == w.2 && g.3 == w.3) {
+            Some(i) => {
+                left.remove(i); ok += 1;
+                // finalizeSpawn's draws on the WorldGenRegion's random: the follow range's random_spawn_bonus, a sheep's colour
+                let nbt = o.get(&format!("{}_{}", (w.1[0].floor() as i32) >> 4, (w.1[2].floor() as i32) >> 4)).arr().iter()
+                    .find(|e| e.get("pos").at(0).f() == w.1[0] && e.get("pos").at(1).f() == w.1[1] && e.get("pos").at(2).f() == w.1[2]).map(|e| e.get("nbt").s().to_string()).unwrap_or_default();
+                // the root's own attributes come after its Passengers (CompoundTag sorts the keys)
+                let bonus = nbt.rfind("id:\"minecraft:random_spawn_bonus\"").and_then(|k| nbt[..k].rfind("amount:").map(|a| nbt[a + 7..k].trim_end_matches([',', 'd']).to_string()))
+                    .and_then(|v| v.parse::<f64>().ok());
+                let color = nbt.find("Color:").and_then(|k| nbt[k + 6..].split('b').next().and_then(|v| v.parse::<u8>().ok()));
+                let m = s.ents.live().find(|m| m.pos == w.1 && s.vehicle_id(m.id).is_none());
+                let same = m.map_or(false, |m| m.a.follow.get("random_spawn_bonus") == bonus && color.map_or(true, |c| m.own.color == c));
+                if same { draws += 1; } else {
+                    let ours = m.map(|m| (m.a.follow.get("random_spawn_bonus"), m.own.color, s.passengers_of(m.id).iter().filter_map(|&p| s.ents.get(p)).map(|p| p.a.follow.get("random_spawn_bonus")).collect::<Vec<_>>()));
+                    println!("  {label} entity {w:?}: finalizeSpawn draws differ (oracle bonus {bonus:?} colour {color:?}; ours {ours:?}; oracle nbt {nbt})");
+                }
+            }
+            None => println!("  {label} entity missing: {w:?}"),
+        }
+    }
+    for g in &left { println!("  {label} entity not in the oracle: {g:?}"); }
+    Some(format!("ORACLE served-entities 42 {ok}/{} generated entities equal by type, position, yaw and rider ({label}; the server made {}; {draws}/{ok} with the same finalizeSpawn draws)", want.len(), got.len()))
+}
 fn timing(s: &Server, label: &str) {
     if let Some(g) = s.wgen.as_ref() {
         let n = g.chunks.max(1) as f64;
@@ -251,6 +289,7 @@ fn served_overworld() -> Vec<String> {
     println!("  overworld 42: {} mobs spawned at generation", s.ents.live().count());
     let chunks: Vec<(i32, i32)> = (-2..=2).flat_map(|z| (-2..=2).map(move |x| (x, z))).collect();
     let mut out = vec![compare(&s, &dir, "overworld player at 0,0", "42", &chunks)];
+    out.extend(entities_line(&s, &dir, "overworld player at 0,0", &chunks));
     // saved and opened again: the same chunks
     s.save.dir = Some(root.clone()); s.save.stamp = Some(1_700_000_000);
     s.command("save-all flush");
@@ -296,9 +335,9 @@ fn served_arrival(set: &str, dim: u8, pos: [f64; 3], radius: i32, chunks: Vec<(i
     // the level's chunk loading of the tick (ServerLevel.tick would then run the dragon fight, which builds the exit portal)
     s.with_level(dim, |l| l.gen_tick());
     let label = format!("{set} arrival");
-    let line = s.with_level(dim, |l| { timing(l, &label); compare(l, &dir, &label, "42", &chunks) });
+    let line = s.with_level(dim, |l| { timing(l, &label); (compare(l, &dir, &label, "42", &chunks), entities_line(l, &dir, &label, &chunks)) });
     let _ = std::fs::remove_dir_all(&world);
-    line
+    line.map(|(a, b)| match b { Some(b) => format!("{a}\n{b}"), None => a })
 }
 
 /// The fresh server of seed 42 with a player at 0, 0 (generation radius 2: the oracle's 5 x 5 FULL, its 7 x 7 decorated row by row),
