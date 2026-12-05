@@ -1,0 +1,1 @@
+{"id": "n1_rt_torchflower", "doc": "Torchflower crops growing into torchflowers.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 1 -1 1 5 -1 5 minecraft:farmland[moisture=7]", "setblock 3 -1 3 minecraft:water", "fill 1 0 1 5 0 2 minecraft:torchflower_crop"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 200}}

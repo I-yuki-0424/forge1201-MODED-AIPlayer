@@ -235,6 +235,7 @@ sc("pl_tripwire", "Two tripwire hooks with string placed between them (the CI bu
     P("use_on", item="minecraft:string", pos=[2, -1, 1], face="up", player=[2.5, 0, 3.5], yaw=180), T(1),
     P("use_on", item="minecraft:string", pos=[5, -1, 1], face="up", player=[5.5, 0, 3.5], yaw=180), T(2),
     P("break", item="minecraft:shears", pos=[3, 0, 1], player=[3.5, 0, 3.5]), T(2), T(10), P("break", pos=[6, 0, 1], player=[3.5, 0, 3.5]), T(2)])
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import catalogue_n1; catalogue_n1.add(sc, T, R)  # unit DT7: block behaviour
 for s in S:
     with open(os.path.join(OUT, s["id"] + ".json"), "w") as f: json.dump(s, f); f.write("\n")
 print(len(S))

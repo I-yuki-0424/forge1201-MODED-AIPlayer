@@ -1,0 +1,1 @@
+{"id": "n1_blast_furnace", "doc": "A blast furnace smelting raw gold (100 ticks).", "box": [0, -1, 0, 7, 4, 7], "setup": ["setblock 2 0 3 minecraft:blast_furnace{Items:[{Slot:0b,id:\"minecraft:raw_gold\",count:3},{Slot:1b,id:\"minecraft:charcoal\",count:1}]}"], "steps": [{"ticks": 1}, {"ticks": 50}, {"ticks": 50}, {"ticks": 100}, {"ticks": 200}]}

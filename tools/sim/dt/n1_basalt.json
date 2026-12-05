@@ -1,0 +1,1 @@
+{"id": "n1_basalt", "doc": "Lava flowing over soul soil next to blue ice turns into basalt (LiquidBlock.shouldSpreadLiquid).", "box": [0, -1, 0, 7, 2, 7], "setup": ["setblock 3 -1 2 minecraft:soul_soil", "setblock 3 0 1 minecraft:blue_ice"], "steps": [{"run": ["setblock 2 0 2 minecraft:lava"]}, {"ticks": 30}, {"ticks": 30}, {"ticks": 60}]}
