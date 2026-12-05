@@ -889,7 +889,7 @@ pub fn is_bush_like(n: &str) -> bool {
         | "pink_tulip" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "torchflower" | "sweet_berry_bush" | "pink_petals" | "wither_rose"
         | "dead_bush" | "brown_mushroom" | "red_mushroom" | "crimson_roots" | "warped_roots" | "nether_sprouts" | "crimson_fungus" | "warped_fungus"
         | "azalea" | "flowering_azalea" | "mangrove_propagule" | "seagrass" | "lily_pad")
-        || n.ends_with("_sapling")
+        || (n.ends_with("_sapling") && !n.starts_with("potted_"))
 }
 /// VineBlock.getUpdatedState.
 fn vine_updated(w: &World, s: S, p: P) -> S {

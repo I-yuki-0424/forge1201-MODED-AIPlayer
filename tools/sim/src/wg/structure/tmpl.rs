@@ -549,16 +549,12 @@ fn is_exception(s: S) -> bool {
     let b = bs();
     b.tag(s, "minecraft:leaves") || b.tag(s, "minecraft:shulker_boxes") || matches!(b.name(s), "barrier" | "carved_pumpkin" | "jack_o_lantern" | "melon" | "pumpkin")
 }
-/// updateShape for fences, iron bars and panes (connections) and stairs (shape); other blocks keep their state here (walls, plants that
-/// cannot survive and the rest are not modelled: see unit-W5.md).
+/// updateShape for fences, iron bars and panes (connections), stairs (shape), walls (unit W7), and feature::tree's blocks (unit W7).
 pub fn update_shape(w: &World, s: S, d: D, ns: S, p: (i32, i32, i32)) -> S {
     let b = bs();
-    // SnowyDirtBlock.updateShape (unit W7)
-    if d == D::Up && matches!(b.name(s), "grass_block" | "podzol" | "mycelium") { return b.set_bool(s, "snowy", b.tag(ns, "minecraft:snow")); }
     if b.tag(s, "minecraft:walls") { return wall_update(w, s, d, ns, p); }
-    // BushBlock.updateShape: air when it cannot survive (a template's mushrooms off #mushroom_grow_block, unit W7)
-    if crate::wg::feature::tree::is_bush_like(b.name(s)) && !crate::wg::feature::survive::can_survive(w, s, p) { return b.air; }
-    if !d.horizontal() { return s; }
+    // unit W7: the blocks feature::tree models (snowy dirt, vines, cocoa, multifaces, double plants, bushes that cannot survive)
+    if !d.horizontal() { return crate::wg::feature::tree::update_shape(w, s, d, ns, p, p); }
     let n = b.name(s);
     let key = d.name();
     if b.tag(s, "minecraft:fences") {
@@ -573,7 +569,7 @@ pub fn update_shape(w: &World, s: S, d: D, ns: S, p: (i32, i32, i32)) -> S {
         return b.set_bool(s, key, !is_exception(ns) && sturdy || bars || b.tag(ns, "minecraft:walls"));
     }
     if b.tag(s, "minecraft:stairs") { return b.set(s, "shape", stairs_shape(w, s, p)); }
-    s
+    crate::wg::feature::tree::update_shape(w, s, d, ns, p, p)
 }
 /// WallBlock.updateShape (unit W7): DOWN keeps the state, UP is topUpdate with the new block above, a side is sideUpdate (connectsTo with the
 /// neighbour's sturdy face, the block above this wall read from the level).

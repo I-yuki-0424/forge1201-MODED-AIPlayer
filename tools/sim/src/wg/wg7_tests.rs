@@ -158,7 +158,8 @@ fn wg7_find_starts() {
     use super::structure::Structures;
     let seeds: Vec<i64> = std::env::var("W7_SEEDS").unwrap_or("42".into()).split(',').filter_map(|s| s.parse().ok()).collect();
     let r: i32 = std::env::var("W7_RADIUS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
-    let want = ["minecraft:mansion", "minecraft:jungle_pyramid", "minecraft:monument"];
+    let wv = std::env::var("W7_WANT").unwrap_or("minecraft:mansion,minecraft:jungle_pyramid,minecraft:monument".into());
+    let want: Vec<&str> = wv.split(',').collect();
     for seed in seeds {
         let g = WorldGen::new(seed, "minecraft:overworld", None).unwrap_or_else(|e| panic!("{e}"));
         let st = Structures::new(&g, seed);
