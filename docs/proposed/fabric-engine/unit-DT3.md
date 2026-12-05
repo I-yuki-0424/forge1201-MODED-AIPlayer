@@ -1,7 +1,7 @@
 # Unit DT3: dispenser projectiles and shulker boxes, lazy attributes, summoned vehicles, tripwire and scaffolding drops (differential test)
 
-Unit DT3 made five of its six differential-test scenarios behave like the real Fabric 1.21.1 server at every step (ds_dispense_arrow,
-ds_dispense_shulker_armor, rs_rails_powered, pl_tripwire, pl_scaffolding); mob_iron_golem differs in one float at its last step.
+Unit DT3 made its six differential-test scenarios behave like the real Fabric 1.21.1 server at every step (ds_dispense_arrow,
+ds_dispense_shulker_armor, rs_rails_powered, mob_iron_golem, pl_tripwire, pl_scaffolding).
 
 ## What now matches vanilla
 
@@ -27,16 +27,17 @@ ds_dispense_shulker_armor, rs_rails_powered, pl_tripwire, pl_scaffolding); mob_i
 - **Item entities and scaffolding**: ItemEntity's move and its noPhysics test use the item's EntityCollisionContext (fluid.rs
   `coll_ctx`), so an item below a scaffolding's top passes through it, as on the real server. No push (moveTowardsClosestSpace) was
   involved, so the item entities' own random was not needed.
+- **Degrees from radians**: `(float)(Mth.atan2(..) * 180.0F / (float)Math.PI)` of the decompiled source is `atan2 * 57.2957763671875` in
+  the bytecode (the folded float constant 180F / (float)PI); MoveControl's yaw was a float ulp off (the built golem's 18.434967 against
+  18.43496). Changed in MoveControl, LookControl and Mob.lookAt (mob/goals.rs) and serve/dispense.rs; about 25 other places in serve/mob
+  carry the same pattern (dt.md, "A decompiler trap").
 - **The harness** (tools/dt-mod): a scenario starts only when chunks -2..2 tick blocks and entities (the first scenario after startup drew
   27 instead of 75 tickChunk draws per tick until forceload had finished, so it was not repeatable). `-Ddt.trace=true`
-  (`DT_JAVA_OPTS` in scripts/dt/run.sh) logs every Level.random draw with its callers; it found the two causes above.
+  (`DT_JAVA_OPTS` in scripts/dt/run.sh) logs every Level.random draw with its callers, the mobs' paths and MoveControl's inputs and
+  yaw; it found the causes above.
 
 ## What remains
 
-- mob_iron_golem, step 5: the built golem's yaw is 18.434967 (Rust) against 18.43496. Both aim along the same 1 : 3 direction, but
-  vanilla's MoveControl aims at path node (6, 12) + 1.0 and the Rust one at (7, 9) + 1.0 (Mth.atan2's table rounds the two lengths
-  differently); the position after the step is the same. The Rust path or its node advance (followThePath) differs before the first move;
-  not found.
 - Not ported (no entity in the server, so the dispenser still throws them as items): spectral arrows, eggs, experience bottles,
   firework rockets, fire charges, wind charges. The armour dispense behaviour (ArmorItem.dispenseArmor) is not ported: no scenario uses it.
 - A dispensed arrow's pickup by a player (playerTouch with Pickup.ALLOWED) is not modelled; the attribute generic.oxygen_bonus that
@@ -46,6 +47,6 @@ ds_dispense_shulker_armor, rs_rails_powered, pl_tripwire, pl_scaffolding); mob_i
 
 ## Tests (`cargo test dtd`, 7)
 
-The six scenarios' fixes on the Rust server with the real server's values (attributes per step, the minecart's Fire, no string, the
+The six scenarios' fixes on the Rust server with the real server's values (attributes per step, the golem's yaw, the minecart's Fire, no string, the
 item's positions through scaffolding, the dispensed arrow's position and motion one tick later, the placed shulker box) and the dispense
-configs. scripts/dt/check.sh for the six: 5 of 6 the same; host_sim (rust/aipbot) passes with its hashes unchanged.
+configs. scripts/dt/check.sh for the six: all the same; host_sim (rust/aipbot) passes with its hashes unchanged.

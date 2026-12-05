@@ -28,6 +28,10 @@ fn dtd_attributes_saved_only_once_created() {
     let g = ents(&st[2], "minecraft:iron_golem");
     assert_eq!(attr_ids(g[0]), vec!["minecraft:generic.follow_range".to_string(), "minecraft:generic.movement_speed".to_string()]);
     assert_eq!(attr_ids(g[1]), vec!["minecraft:generic.movement_speed".to_string()]);
+    // MoveControl.tick's yaw towards path node (7, 9) + 1.0 from (8.5, 8.5): Mth.atan2 x 57.2957763671875 (the folded float constant
+    // 180F / (float) PI, which the decompiled source prints as "* 180.0F / (float)Math.PI"): the real server's 18.43496
+    let g = ents(&st[5], "minecraft:iron_golem");
+    assert_eq!(g[1].get("nbt").get("Rotation").arr()[0].f() as f32, 18.43496f32);
 }
 /// The summon command loads its tag into the minecart (Entity.load: no Fire key = 0); its first move sets -1 (Entity.move's fire check).
 #[test]
