@@ -9,10 +9,14 @@
 pub mod fortress;
 pub mod jigsaw;
 pub mod mineshaft;
+pub mod mspieces;
+pub mod pieces;
 pub mod place;
+pub mod post;
 pub mod simple;
 pub mod stronghold;
 pub mod templates;
+pub mod tmpl;
 
 use super::chunk::{Adapt, Beard};
 use super::rand::Rng;
@@ -79,12 +83,28 @@ pub enum K {
     Nf { kind: fortress::Nf, chest: bool, seed: i32 },
     /// StrongholdPieces: the class and the fields its constructor draws.
     Sh(stronghold::ShData),
-    /// ScatteredFeaturePiece: width, height, depth (heightPosition starts at -1 and is set in postProcess).
-    Scattered { w: i32, h: i32, d: i32 },
-    /// TemplateStructurePiece: the template, its position, rotation (Rotation ordinal), mirror (Mirror ordinal) and rotation pivot.
-    Template { name: String, pos: [i32; 3], rot: u8, mirror: u8, pivot: [i32; 3] },
-    /// PoolElementStructurePiece: the element (as its toString), position, rotation, ground level delta, projection and junctions (x, ground y, z).
-    Pool { el: String, pos: [i32; 3], rot: u8, gld: i32, rigid: bool, junctions: Vec<[i32; 3]> },
+    /// ScatteredFeaturePiece: width, height, depth, heightPosition (-1 until postProcess sets it, unit W5) and the piece's placed-once
+    /// flags (unit W5: chests, traps, witch).
+    Scattered { w: i32, h: i32, d: i32, hpos: i32, flags: u8 },
+    /// TemplateStructurePiece: the template, its position, rotation (Rotation ordinal), mirror (Mirror ordinal), rotation pivot and the
+    /// type's own fields its placement reads (unit W5).
+    Template { name: String, pos: [i32; 3], rot: u8, mirror: u8, pivot: [i32; 3], x: Tx },
+    /// PoolElementStructurePiece: the element (as its toString), position, rotation, ground level delta, projection and junctions (x, ground y, z),
+    /// and the element itself (unit W5).
+    Pool { el: String, pos: [i32; 3], rot: u8, gld: i32, rigid: bool, junctions: Vec<[i32; 3]>, elem: jigsaw::El },
+}
+/// The fields of a TemplateStructurePiece type that only its placement reads (unit W5).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tx {
+    None,
+    /// EndCityPiece: overwrite (STRUCTURE_BLOCK ignored instead of STRUCTURE_AND_AIR).
+    EndCity { ow: bool },
+    /// OceanRuinPiece: integrity, isLarge, warm.
+    Ruin { integrity: f32, large: bool, warm: bool },
+    /// RuinedPortalPiece: vertical placement and Properties.
+    Portal { placement: String, cold: bool, mossiness: f32, air_pocket: bool, overgrown: bool, vines: bool, blackstone: bool },
+    /// ShipwreckPiece: isBeached.
+    Ship { beached: bool },
 }
 /// A StructurePiece: its registry id, box, orientation, genDepth and the type's fields.
 #[derive(Clone, Debug, PartialEq)]
@@ -107,7 +127,12 @@ pub fn collides(pieces: &[Piece], b: &BB) -> bool { pieces.iter().any(|p| inters
 pub fn offset_vertically(pieces: &mut [Piece], i: i32) {
     for p in pieces.iter_mut() {
         p.bb = moved(&p.bb, 0, i, 0);
-        match &mut p.k { K::Template { pos, .. } | K::Pool { pos, .. } => pos[1] += i, _ => {} }
+        match &mut p.k {
+            K::Template { pos, .. } | K::Pool { pos, .. } => pos[1] += i,
+            // MineShaftRoom.move moves childEntranceBoxes too (unit W5)
+            K::Ms { v: mineshaft::Ms::Room { entrances }, .. } => for e in entrances.iter_mut() { *e = moved(e, 0, i, 0); },
+            _ => {}
+        }
     }
 }
 /// StructurePiecesBuilder.moveBelowSeaLevel.
@@ -383,6 +408,13 @@ impl<'a> Structures<'a> {
             Err(_) => { *self.skipped.borrow_mut().entry(id.to_string()).or_insert(0) += 1; None }
         }
     }
+    /// Unit W5: a piece's postProcess changed its fields (heightPosition, the template position, flags): vanilla keeps the start object, so
+    /// later chunks see the change; here the cached start is updated.
+    pub fn update_piece(&self, start: (i32, i32), id: &str, index: usize, p: Piece) {
+        if let Some(v) = self.starts.borrow_mut().get_mut(&start) {
+            if let Some(s) = v.iter_mut().find(|s| s.id == id) { if let Some(q) = s.pieces.get_mut(index) { *q = p; } }
+        }
+    }
     /// ChunkGenerator.createReferences: the starts within 8 chunks whose box reaches into chunk (cx, cz).
     pub fn references(&self, cx: i32, cz: i32) -> Vec<Start> {
         let (l, m) = (cx << 4, cz << 4);
@@ -417,3 +449,5 @@ impl<'a> Structures<'a> {
 
 #[cfg(test)]
 mod wg4_tests;
+#[cfg(test)]
+mod wg5_tests;

@@ -43,3 +43,42 @@ pub fn place_structures(st: &Structures, cx: i32, cz: i32, step: usize, decorati
     }
     n
 }
+
+/// Unit W5: the structures of a world being decorated (the starts with their pieces, which postProcess mutates) and what placement
+/// leaves beside the blocks.
+pub struct Placer<'a> { pub st: Structures<'a>, pub sink: std::cell::RefCell<super::tmpl::Sink> }
+impl<'a> Placer<'a> {
+    pub fn new(wg: &'a crate::wg::WorldGen) -> Placer<'a> { Placer { st: Structures::new(wg, wg.rs.seed), sink: std::cell::RefCell::new(Default::default()) } }
+}
+
+/// ChunkGenerator.applyBiomeDecoration's structure part for step `step` of chunk (cx, cz): per structure of the step in registry order
+/// setFeatureSeed(decorationSeed, index, step), then StructureStart.placeInChunk of each start referencing the chunk: the writable area
+/// (made anew per start, as getWritableArea is), the reference position (the first piece's box centre at its minY), each piece meeting
+/// the area postProcessed in order, then Structure.afterPlace. A piece's changes are kept in the start (vanilla mutates the piece).
+pub fn place_step(pl: &Placer, w: &mut crate::wg::feature::region::World, r: &mut Rng, decoration_seed: i64, step: usize, cx: i32, cz: i32) {
+    let st = &pl.st;
+    let (x0, z0) = (cx << 4, cz << 4);
+    let (y0, y1) = (st.wg.level_min_y + 1, st.wg.level_min_y + st.wg.level_height - 1);
+    let ids = structures_of_step(step);
+    if ids.is_empty() { return; }
+    let refs = st.references(cx, cz);
+    let mut sink = pl.sink.borrow_mut();
+    for (m, id) in ids.into_iter().enumerate() {
+        r.set_feature_seed(decoration_seed, m as i32, step as i32);
+        for s in refs.iter().filter(|s| s.id == id) {
+            // the start as it is now (earlier chunks may have changed its pieces)
+            let Some(mut start) = st.starts_in(s.cx, s.cz).into_iter().find(|x| x.id == id) else { continue };
+            if start.pieces.is_empty() { continue; }
+            let b0 = start.pieces[0].bb;
+            let c = super::center(&b0);
+            let mut ctx = super::post::Ctx { bb: [x0, y0, z0, x0 + 15, y1, z0 + 15], pivot: [c[0], b0[1], c[2]], structure: id, sink: &mut sink };
+            for i in 0..start.pieces.len() {
+                if !intersects(&start.pieces[i].bb, &ctx.bb) { continue; }
+                let before = start.pieces[i].clone();
+                super::post::post_process(w, &mut start.pieces[i], r, &mut ctx);
+                if start.pieces[i] != before { st.update_piece((s.cx, s.cz), id, i, start.pieces[i].clone()); }
+            }
+            // UNIT W5 (not ported): Structure.afterPlace of the desert pyramid (suspicious sand) and the woodland mansion
+        }
+    }
+}

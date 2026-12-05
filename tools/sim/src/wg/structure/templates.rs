@@ -2,8 +2,8 @@
 //! (+ OceanRuinPieces with the cluster), RuinedPortalStructure (setups, giant portals, mirror, findSuitableY by placement), and
 //! EndCityStructure with EndCityPieces' section generators (house tower, tower, tower bridge, fat tower; recursiveChildren with its
 //! random genDepth and collision rule). Boxes come from the template sizes (simple::template_piece).
-use super::simple::{template_piece, template_size, transform};
-use super::{intersects, Ctx, Hm, Piece, Stub, BB, K};
+use super::simple::{template_piece, template_size, transform, with_x};
+use super::{intersects, Ctx, Hm, Piece, Stub, Tx, BB, K};
 use crate::json::J;
 use crate::wg::rand::Rng;
 
@@ -58,7 +58,9 @@ pub fn shipwreck<'b>(ctx: &mut Ctx, beached: bool) -> Option<Stub<'b>> {
         let rot = ctx.rng.next_int_b(4) as u8;
         let list: &[&str] = if beached { &SHIP_BEACHED } else { &SHIP_OCEAN };
         let name = list[ctx.rng.next_int_b(list.len() as i32) as usize];
-        template_piece("minecraft:shipwreck", 0, &format!("minecraft:shipwreck/{name}"), [ctx.cx << 4, 90, ctx.cz << 4], rot, 0, [4, 0, 15]).into_iter().collect()
+        // no shipwreck template of 1.21.1 is larger than 32 (isTooBigToFitInWorldGenRegion): the height is always set at placement
+        template_piece("minecraft:shipwreck", 0, &format!("minecraft:shipwreck/{name}"), [ctx.cx << 4, 90, ctx.cz << 4], rot, 0, [4, 0, 15])
+            .map(|p| with_x(p, Tx::Ship { beached })).into_iter().collect()
     }) })
 }
 
@@ -73,7 +75,7 @@ pub fn ocean_ruin<'b>(ctx: &mut Ctx, s: &J) -> Option<Stub<'b>> {
         let rot = r.next_int_b(4) as u8;
         let mut out = vec![];
         let bl = r.next_float() <= large;
-        ruin(&mut out, r, warm, p, rot, bl);
+        ruin(&mut out, r, warm, p, rot, bl, if bl { 0.9 } else { 0.8 });
         if bl && r.next_float() <= cluster {
             let p3 = transform([15, 0, 15], 0, rot, [0, 0, 0]);
             let p3 = [p3[0] + p[0], p3[1] + 90, p3[2] + p[2]];
@@ -94,20 +96,21 @@ pub fn ocean_ruin<'b>(ctx: &mut Ctx, s: &J) -> Option<Stub<'b>> {
                 let rot2 = r.next_int_b(4) as u8;
                 let p6 = transform([5, 0, 6], 0, rot2, [0, 0, 0]);
                 let b2 = super::bb(p5[0], p5[1], p5[2], p6[0] + p5[0], p6[1] + p5[1], p6[2] + p5[2]);
-                if !intersects(&b2, &bx) { ruin(&mut out, r, warm, p5, rot2, false); }
+                if !intersects(&b2, &bx) { ruin(&mut out, r, warm, p5, rot2, false, 0.8); }
             }
         }
         out
     }) })
 }
-fn ruin(out: &mut Vec<Piece>, r: &mut Rng, warm: bool, p: [i32; 3], rot: u8, big: bool) {
-    let mk = |name: String| template_piece("minecraft:orp", 0, &format!("minecraft:underwater_ruin/{name}"), p, rot, 0, [0, 0, 0]);
+fn ruin(out: &mut Vec<Piece>, r: &mut Rng, warm: bool, p: [i32; 3], rot: u8, big: bool, f: f32) {
+    let mk = |name: String, integrity: f32| template_piece("minecraft:orp", 0, &format!("minecraft:underwater_ruin/{name}"), p, rot, 0, [0, 0, 0])
+        .map(|q| with_x(q, Tx::Ruin { integrity, large: big, warm }));
     if warm {
         let name = if big { format!("big_warm_{}", [4, 5, 6, 7][r.next_int_b(4) as usize]) } else { format!("warm_{}", r.next_int_b(8) + 1) };
-        out.extend(mk(name));
+        out.extend(mk(name, f));
     } else {
         let (n, i) = if big { let i = r.next_int_b(4); ([1, 2, 3, 8][i as usize], "big_") } else { (r.next_int_b(8) + 1, "") };
-        for kind in ["brick", "cracked", "mossy"] { out.extend(mk(format!("{i}{kind}_{n}"))); }
+        for (kind, g) in [("brick", f), ("cracked", 0.7), ("mossy", 0.5)] { out.extend(mk(format!("{i}{kind}_{n}"), g)); }
     }
 }
 
@@ -158,7 +161,20 @@ pub fn ruined_portal<'b>(ctx: &mut Ctx, s: &J) -> Option<Stub<'b>> {
         n -= 1;
     }
     let pos = [origin[0], n, origin[2]];
-    Some(Stub { pos, build: Box::new(move |_| template_piece("minecraft:rupo", 0, &name, pos, rot, mirror, pivot).into_iter().collect()) })
+    let x = Tx::Portal { placement: placement.to_string(), cold: false, mossiness: setup.get("mossiness").f() as f32, air_pocket: air,
+        overgrown: setup.get("overgrown").b(), vines: setup.get("vines").b(), blackstone: setup.get("replace_with_blackstone").b() };
+    let can_be_cold = setup.get("can_be_cold").b();
+    Some(Stub { pos, build: Box::new(move |ctx: &mut Ctx| {
+        let mut x = x;
+        // RuinedPortalStructure: properties.cold = Biome.coldEnoughToSnow at the stub, the biome from the biome source at its quart
+        if can_be_cold {
+            let bi = crate::wg::surface::biome_id(&ctx.wg.biome_at(pos[0] >> 2, pos[1] >> 2, pos[2] >> 2));
+            if let (Tx::Portal { cold, .. }, Some(info)) = (&mut x, crate::wg::surface::biome_table().0.get(bi as usize)) {
+                *cold = crate::wg::surface::cold_enough_to_snow(info, pos[0], pos[1], pos[2]);
+            }
+        }
+        template_piece("minecraft:rupo", 0, &name, pos, rot, mirror, pivot).map(|p| with_x(p, x)).into_iter().collect()
+    }) })
 }
 
 /// An EndCityPiece: template, position, rotation, overwrite flag; genDepth set by recursiveChildren.
@@ -305,6 +321,8 @@ pub fn end_city<'b>(ctx: &mut Ctx) -> Option<Stub<'b>> {
         p = push(&mut list, add_piece(&p, [-1, 8, -1], "third_roof", rot));
         recurse(Gen::Tower, 1, &p, &mut list, r, &mut ship);
         list.into_iter().map(|e| Piece { id: "minecraft:ecp", bb: e.bb, o: Some(super::Dir::North), depth: e.depth,
-            k: K::Template { name: format!("minecraft:end_city/{}", e.name), pos: e.pos, rot: e.rot, mirror: 0, pivot: [0, 0, 0] } }).collect()
+            k: K::Template { name: format!("minecraft:end_city/{}", e.name), pos: e.pos, rot: e.rot, mirror: 0, pivot: [0, 0, 0],
+                // EndCityPieces.addPiece's overwrite flag: false for these floors only
+                x: Tx::EndCity { ow: !matches!(e.name, "second_floor_1" | "third_floor_1" | "second_floor_2" | "second_roof" | "third_floor_2") } } }).collect()
     }) })
 }

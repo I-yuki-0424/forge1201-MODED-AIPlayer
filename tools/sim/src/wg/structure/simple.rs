@@ -1,7 +1,7 @@
 //! The one-piece and template structures: BuriedTreasureStructure, SwampHutStructure, SinglePieceStructure (desert pyramid, jungle temple),
 //! IglooStructure with IglooPieces.addPieces, and TemplateStructurePiece's box (StructureTemplate.getBoundingBox with rotation, pivot, mirror)
 //! from the template sizes of data/wgs-1.21.1.json.
-use super::{bb, data, make_box, Ctx, Dir, Hm, Piece, Stub, BB, K};
+use super::{bb, data, make_box, Ctx, Dir, Hm, Piece, Stub, Tx, BB, K};
 
 /// BuriedTreasureStructure: on top of the chunk centre by OCEAN_FLOOR_WG; the piece is the single block (blockX(9), 90, blockZ(9)).
 pub fn buried_treasure<'b>(ctx: &mut Ctx) -> Option<Stub<'b>> {
@@ -13,7 +13,7 @@ pub fn buried_treasure<'b>(ctx: &mut Ctx) -> Option<Stub<'b>> {
 /// ScatteredFeaturePiece(type, x, 64, z, width, height, depth, getRandomHorizontalDirection(random)).
 fn scattered_piece(ctx: &mut Ctx, id: &'static str, w: i32, h: i32, d: i32) -> Piece {
     let o = Dir::random(&mut ctx.rng);
-    Piece { id, bb: make_box(ctx.cx << 4, 64, ctx.cz << 4, o, w, h, d), o: Some(o), depth: 0, k: K::Scattered { w, h, d } }
+    Piece { id, bb: make_box(ctx.cx << 4, 64, ctx.cz << 4, o, w, h, d), o: Some(o), depth: 0, k: K::Scattered { w, h, d, hpos: -1, flags: 0 } }
 }
 
 /// SwampHutStructure: on top of the chunk centre (WORLD_SURFACE_WG), SwampHutPiece 7 x 7 x 9.
@@ -58,8 +58,11 @@ pub fn template_box(pos: [i32; 3], rot: u8, pivot: [i32; 3], mirror: u8, size: [
 pub fn template_piece(id: &'static str, depth: i32, name: &str, pos: [i32; 3], rot: u8, mirror: u8, pivot: [i32; 3]) -> Option<Piece> {
     let size = template_size(name)?;
     Some(Piece { id, bb: template_box(pos, rot, pivot, mirror, size), o: Some(Dir::North), depth,
-        k: K::Template { name: name.to_string(), pos, rot, mirror, pivot } })
+        k: K::Template { name: name.to_string(), pos, rot, mirror, pivot, x: super::Tx::None } })
 }
+
+/// The piece with its template fields set (unit W5).
+pub fn with_x(mut p: Piece, tx: Tx) -> Piece { if let K::Template { x, .. } = &mut p.k { *x = tx; } p }
 
 /// IglooStructure: on top of the chunk centre; Rotation.getRandom, then IglooPieces.addPieces at (minX, 90, minZ).
 pub fn igloo<'b>(ctx: &mut Ctx) -> Option<Stub<'b>> {
