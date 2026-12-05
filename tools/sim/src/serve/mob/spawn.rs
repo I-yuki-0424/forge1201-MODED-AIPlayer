@@ -61,7 +61,9 @@ pub enum Group { Zombie { baby: bool, jockey: bool }, Ageable { count: i32, baby
     /// Axolotl.AxolotlGroupData: the two variants and AgeableMobGroupData(false)'s count (mob/amphib/).
     Axolotl { vars: [i32; 2], count: i32 } }
 /// NaturalSpawner.SpawnState: the spawnable chunk count, the counts per category, the per-player counts.
-pub struct State { pub chunks: i32, pub counts: HashMap<Cat, i32>, pub per_player: HashMap<i32, HashMap<Cat, i32>>, near: HashMap<(i32, i32), Vec<i32>> }
+/// (Unit E3: Fx maps, only looked up, never iterated.)
+pub struct State { pub chunks: i32, pub counts: FxMap<Cat, i32>, pub per_player: FxMap<i32, FxMap<Cat, i32>>, near: FxMap<(i32, i32), Vec<i32>> }
+type FxMap<K, V> = crate::wg::fx::FxMap<K, V>;
 
 /// ChunkMap.playerIsCloseEnoughForSpawning: not a spectator, within chunk distance 8 and under 128 blocks of the chunk centre.
 fn close_for_spawning(p: [f64; 3], cx: i32, cz: i32) -> bool {
@@ -80,9 +82,9 @@ impl Server {
     /// NaturalSpawner.createState with LocalMobCapCalculator; DistanceManager.getNaturalSpawnChunkCount: the chunks within 8 (Chebyshev) of
     /// any player.
     pub fn spawn_state(&mut self) {
-        let mut cells: std::collections::HashSet<(i32, i32)> = Default::default();
+        let mut cells: crate::wg::fx::FxSet<(i32, i32)> = Default::default();
         for p in &self.players { let (px, pz) = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4); for x in -8..=8 { for z in -8..=8 { cells.insert((px + x, pz + z)); } } }
-        let mut st = State { chunks: cells.len() as i32, counts: HashMap::new(), per_player: HashMap::new(), near: HashMap::new() };
+        let mut st = State { chunks: cells.len() as i32, counts: Default::default(), per_player: Default::default(), near: Default::default() };
         let mobs: Vec<(Cat, [f64; 3], bool)> = self.ents.live().map(|m| (m.kind.cat(), m.pos, m.persistent)).collect();
         for (cat, pos, persistent) in mobs {
             if persistent || cat == Cat::Misc { continue; }

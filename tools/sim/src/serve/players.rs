@@ -29,7 +29,7 @@ pub struct Player {
     pub exh: f64, pub food_timer: i32, pub sprint: bool, pub using: Option<(usize, i64)>,
     /// Tracking (tracking.rs): the players' entity ids this client has spawned; what was last sent of this player (position as the clients
     /// have it, yaw, pitch, head yaw as angle bytes) and its ServerEntity tick count.
-    pub tracking: std::collections::HashSet<i32>, pub sent: Option<([f64; 3], f64, f64, f64)>, pub track_ticks: i64,
+    pub tracking: crate::wg::fx::FxSet<i32>, pub sent: Option<([f64; 3], f64, f64, f64)>, pub track_ticks: i64,
     pub inv: Vec<Slot>, pub carried: Slot, pub held: usize,
     /// The inventory menu's state id and the client's copy of its slots.
     pub inv_state: i32, pub inv_remote: Vec<Slot>, pub inv_rcarried: Slot, pub inv_qc: (u8, u8, Vec<usize>),

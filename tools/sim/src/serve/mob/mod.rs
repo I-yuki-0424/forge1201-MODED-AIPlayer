@@ -591,10 +591,10 @@ pub enum Ent { Mob(i32), Arrow(i32), Tnt(i32), Vehicle(i32), Thrown(i32) }
 
 /// The level's entity world for mobs: the mobs, arrows and primed TNT, the block table, the section index, the spawner's tables.
 pub struct Ents {
-    pub mobs: Vec<Option<Box<Mob>>>, pub ix: HashMap<i32, usize>, pub order: Vec<Ent>,
+    pub mobs: Vec<Option<Box<Mob>>>, pub ix: crate::wg::fx::FxMap<i32, usize>, pub order: Vec<Ent>,
     pub arrows: Vec<arrow::Arrow>, pub tnt: Vec<boom::Tnt>,
     pub table: Rc<Table>, pub data: Rc<spawn::Tables>, pub biomes: spawn::Biomes,
-    pub sections: HashMap<(i32, i32, i32), Vec<(u64, i32)>>, pub stamp: u64,
+    pub sections: crate::wg::fx::FxMap<(i32, i32, i32), Vec<(u64, i32)>>, pub stamp: u64,
     pub seed: i64, pub on: bool, pub spawning: Option<spawn::State>,
     /// Packets the phase made for the clients: (kind, payload) in order (track.rs turns them into packets).
     pub ev: Vec<track::Ev>,
@@ -638,8 +638,8 @@ pub struct Ents {
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
-        Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default() }
+        Ents { mobs: vec![], ix: Default::default(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
+            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -857,7 +857,13 @@ impl Server {
         let (x0, x1) = (((b[0] - 2.0).floor() as i32) >> 4, ((b[3] + 2.0).floor() as i32) >> 4);
         let (y0, y1) = (((b[1] - 4.0).floor() as i32) >> 4, ((b[4] + 0.0).floor() as i32) >> 4);
         let (z0, z1) = (((b[2] - 2.0).floor() as i32) >> 4, ((b[5] + 2.0).floor() as i32) >> 4);
-        let mut secs: Vec<(i32, i32, i32)> = self.ents.sections.keys().copied().filter(|s| (x0..=x1).contains(&s.0) && (y0..=y1).contains(&s.1) && (z0..=z1).contains(&s.2)).collect();
+        // unit E3: a small box looks its sections up, a large one filters the filed sections (the same set, sorted below)
+        let n = (x1 - x0 + 1) as i64 * (y1 - y0 + 1) as i64 * (z1 - z0 + 1) as i64;
+        let mut secs: Vec<(i32, i32, i32)> = if n <= self.ents.sections.len() as i64 {
+            let mut v = Vec::with_capacity(n.max(0) as usize);
+            for x in x0..=x1 { for y in y0..=y1 { for z in z0..=z1 { if self.ents.sections.contains_key(&(x, y, z)) { v.push((x, y, z)); } } } }
+            v
+        } else { self.ents.sections.keys().copied().filter(|s| (x0..=x1).contains(&s.0) && (y0..=y1).contains(&s.1) && (z0..=z1).contains(&s.2)).collect() };
         // SectionPos.asLong order within a column of x: z (22 bits, unsigned), then y (20 bits, unsigned)
         secs.sort_by_key(|s| (s.0, (s.2 as i64) & 0x3FFFFF, (s.1 as i64) & 0xFFFFF));
         let mut out = vec![];

@@ -136,7 +136,7 @@ pub struct Server {
     /// Day time (ClientboundSetTimePacket.dayTime); the game time is `s.tick`.
     pub day: i64, pub daylight: bool,
     pub spawn: [f64; 3], pub difficulty: usize, pub seed: String,
-    pub rules: HashMap<String, String>,
+    pub rules: crate::wg::fx::FxMap<String, String>,
     /// Item and block tags (minecraft:logs -> names) from the front end's capture of the server's `tags` packet.
     pub item_tags: HashMap<String, Vec<String>>, pub block_tags: HashMap<String, Vec<String>>,
     pub objectives: HashMap<String, String>, pub scores: HashMap<(String, String), i64>, pub entity_tags: HashSet<(String, String)>,
@@ -162,7 +162,7 @@ pub struct Server {
     pub saved: saved::Saved,
     /// Each player's entity section and entry stamp (EntitySectionStorage order of getEntities); the last position and motion sent of
     /// each arrow and primed TNT.
-    pub player_sections: HashMap<i32, ((i32, i32, i32), u64)>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
+    pub player_sections: crate::wg::fx::FxMap<i32, ((i32, i32, i32), u64)>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
     /// The other levels and the players' travel (dims.rs, unit U16).
     pub dims: dims::Dims,
     /// Saving (save.rs, unit SV): off unless a save directory is set.
@@ -191,7 +191,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, crafters: HashMap::new() }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, crafters: HashMap::new() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
