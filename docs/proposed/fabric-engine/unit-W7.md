@@ -39,12 +39,12 @@ set's recorded featuresOrder with our own beard and starts, compared cell by cel
 | w5/42 | 3538944/3538944 | 36/36 | 140 |
 | w7j/42 (jungle temple) | 884736/884736 | 9/9 | 292 |
 | w7m/1 (woodland mansion) | 7962624/7962624 | 81/81 | 108 |
-| w7s/42 (warm ocean ruins, desert / jungle / mountain ruined portals, two fossils) | 5308416/5308416 | 54/54 | - |
-| w7v/42 (desert, savanna, taiga villages; an ancient city) | 7372800/7372800 | 75/75 | - |
-| w7v/1 (snowy village) | 2457600/2457600 | 25/25 | - |
+| w7s/42 (warm ocean ruins, desert / jungle / mountain ruined portals, two fossils) | 5308416/5308416 | 54/54 | 101 |
+| w7v/42 (desert, savanna, taiga villages; an ancient city) | 7372800/7372800 | 75/75 | 98 |
+| w7v/1 (snowy village) | 2457600/2457600 | 25/25 | 150 |
 | **total** | **58294272/58294272** | **614/614** | |
 
-The ms column was taken before the last fixes, from the W7_VERBOSE runs; it includes the ring chunks' generation and the structure start search. The
+The ms column is from W7_VERBOSE runs (most taken before the last fixes) and includes the ring chunks' generation and the structure start search. The
 w7j figure is high because its 3 × 3 lies 180 chunks out and the start search there is not cached. A full run of all sets takes 290 s.
 
 The new sets now give every structure type an oracle set: jungle pyramid, mansion, warm ocean ruin, ruined portals desert / jungle / mountain,
