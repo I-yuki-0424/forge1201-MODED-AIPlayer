@@ -28,21 +28,7 @@ impl Server {
     /// writes them for a chunk no region held), its entities (a type the server models: setPersistenceRequired, finalizeSpawn STRUCTURE
     /// as the pieces call it, added to the level), and its POI.
     pub(super) fn w8_full(&mut self, g: &mut Gen, c: (i32, i32)) {
-        if let Some(list) = g.pending_bes.remove(&c) {
-            let mut tags: Vec<N> = vec![];
-            for (p, mut n) in list {
-                // a later block entity at the same cell replaces the earlier (ProtoChunk.setBlockEntity)
-                tags.retain(|t| ["x", "y", "z"].iter().map(|k| t.get(k).map_or(i32::MIN, |v| v.int() as i32)).collect::<Vec<_>>() != p.to_vec());
-                let Some(b) = self.s.tile.get(p[0], p[1], p[2]) else { continue };
-                // the cell must still hold a block with a block entity (a later write replaced it: LevelChunk.setBlockState removes it)
-                let Some(id) = be_type(&self.d.block(b).name) else { continue };
-                if !matches!(&n, N::Comp(_)) { n = N::Comp(vec![]); }
-                if n.get("id").is_none() { n.put("id", N::Str(id)); }
-                n.put("x", N::Int(p[0])); n.put("y", N::Int(p[1])); n.put("z", N::Int(p[2]));
-                tags.push(n);
-            }
-            if !tags.is_empty() { g.bes.insert(c, tags); }
-        }
+        self.w8_take_bes(g, c);
         if let Some(list) = g.pending_ents.remove(&c) {
             for (id, v) in list {
                 let Some(kind) = super::super::mob::Kind::of(&id) else { continue };   // a type the server does not model (chest minecart, allay)
@@ -54,6 +40,51 @@ impl Server {
             }
         }
         self.w8_poi(c);
+    }
+    /// The block entities the decoration left in chunk `c` as saved tags (with id and position; the cell must still hold a block entity
+    /// block); merged over what the chunk had (a later tag at a cell replaces the earlier: ProtoChunk / LevelChunk.setBlockEntity).
+    fn w8_take_bes(&mut self, g: &mut Gen, c: (i32, i32)) {
+        if let Some(list) = g.pending_bes.remove(&c) {
+            let mut tags: Vec<N> = vec![];
+            for (p, mut n) in list {
+                // a later block entity at the same cell replaces the earlier (ProtoChunk.setBlockEntity)
+                tags.retain(|t| ["x", "y", "z"].iter().map(|k| t.get(k).map_or(i32::MIN, |v| v.int() as i32)).collect::<Vec<_>>() != p.to_vec());
+                let Some(b) = self.s.blk(p[0], p[1], p[2]) else { continue };
+                // the cell must still hold a block with a block entity (a later write replaced it: LevelChunk.setBlockState removes it)
+                let Some(id) = be_type(&self.d.block(b).name) else { continue };
+                if !matches!(&n, N::Comp(_)) { n = N::Comp(vec![]); }
+                if n.get("id").is_none() { n.put("id", N::Str(id)); }
+                n.put("x", N::Int(p[0])); n.put("y", N::Int(p[1])); n.put("z", N::Int(p[2]));
+                tags.push(n);
+            }
+            if tags.is_empty() { return; }
+            let e = g.bes.entry(c).or_default();
+            let pos = |t: &N| ["x", "y", "z"].map(|k| t.get(k).map_or(i32::MIN, |v| v.int() as i32));
+            for t in tags { let p = pos(&t); e.retain(|o| pos(o) != p); e.push(t); }
+        }
+    }
+    /// The cells where the decorated copy `f` of saved chunk `c` differs from the level: the decoration's writes into it.
+    pub(super) fn w8_diff(&self, f: &crate::wg::feature::region::FChunk, c: (i32, i32)) -> Vec<([i32; 3], u16)> {
+        let b = crate::wg::feature::bs::bs();
+        let same = b.d.blocks.len() == self.d.blocks.len();
+        let mut out = vec![];
+        for y in f.min_y..f.min_y + f.height { for z in 0..16 { for x in 0..16 {
+            let (ax, az) = (c.0 * 16 + x, c.1 * 16 + z);
+            let Some(now) = self.s.blk(ax, y, az) else { continue };
+            let s = f.get(x, y, z);
+            let id = if same { s } else { match self.parse_state(&b.to_str(s)) { Some(i) => i, None => continue } };
+            if id != now && (same || b.from_str(&format!("minecraft:{}", self.d.block(now).name)) != Some(s)) { out.push(([ax, y, az], id)); }
+        } } }
+        out
+    }
+    /// Vanilla's WorldGenRegion writes into the 3 x 3 around the decorated chunk even where a neighbour is a FULL LevelChunk (a saved
+    /// chunk the level holds): LevelChunk.setBlockState with its heightmaps, light check, onRemove / onPlace, and the level's
+    /// onBlockStateChange (POI), no neighbour or shape updates and nothing sent to clients: Level.setBlock with UPDATE_KNOWN_SHAPE (16)
+    /// alone. The final state of each changed cell is written, in (y, z, x) order. Block entities the decoration left there are merged
+    /// into what the chunk saves; entities are dropped (LevelChunk.addEntity does nothing).
+    pub(super) fn w8_write_saved(&mut self, g: &mut Gen, writes: &[([i32; 3], u16)], chunks: &[(i32, i32)]) {
+        for &(p, id) in writes { crate::redstone::level_set(&mut self.s, p, id, 16); }
+        for &c in chunks { self.w8_take_bes(g, c); g.pending_ents.remove(&c); }
     }
     /// PoiManager.updateFromSection for the sections of chunk `c` that may hold a POI state (once the level's POI manager is built).
     fn w8_poi(&mut self, c: (i32, i32)) {
@@ -219,6 +250,38 @@ mod tests {
         // at the tile's edge (x 15 -> 16 unloaded): the decorator holds nothing there, so no connection
         let got = s.w8_side_shapes(&g, st(&s, "oak_fence[east=true]"), [15, -59, 5]);
         assert_eq!(got, fence);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new chunk's decoration writes into a saved FULL neighbour: the cells its decorated copy changed are set in the level (flags 16:
+    /// no neighbour updates), the block entities it left there are saved with that chunk, its entities are dropped.
+    #[test]
+    fn wg8_decoration_writes_into_saved_neighbours() {
+        let (mut s, dir) = flat("nb", &[("minecraft:bedrock", 1), ("minecraft:stone", 3)]);
+        gen_spawn(&mut s);
+        let mut g = Gen::new(0, 42, Source::Noise("minecraft:overworld".into()), true);
+        assert!(g.init().is_ok());
+        let Some(wg) = g.wg else { panic!("no generator") };
+        let mut f = s.fchunk_of_tile((0, 0), wg).expect("copy");
+        assert!(s.w8_diff(&f, (0, 0)).is_empty(), "an unchanged copy writes nothing");
+        let b = crate::wg::feature::bs::bs();
+        f.set_raw(3, -60, 3, b.id("chest"));
+        f.set_raw(4, -61, 3, b.air);
+        let w = s.w8_diff(&f, (0, 0));
+        assert_eq!(w.len(), 2);
+        g.pending_bes.insert((0, 0), vec![([3, -60, 3], comp(vec![("LootTable", N::Str("minecraft:chests/simple_dungeon".into())), ("LootTableSeed", N::Long(5))]))]);
+        g.pending_ents.insert((0, 0), vec![("minecraft:witch".into(), [1.5, -60.0, 1.5])]);
+        let before = s.ents.live().count();
+        s.w8_write_saved(&mut g, &w, &[(0, 0)]);
+        assert_eq!(s.name_at([3, -60, 3]), "chest");
+        assert_eq!(s.name_at([4, -61, 3]), "air");
+        assert_eq!(s.ents.live().count(), before, "LevelChunk.addEntity does nothing");
+        assert_eq!(g.be_tags(0, 0).map(|v| v.len()), Some(1));
+        s.wgen = Some(Box::new(g));
+        let tag = s.chunk_tag(0, 0, 0, Some(comp(vec![("block_entities", N::List(vec![]))])));
+        let be = tag.get("block_entities").map(|l| l.list().to_vec()).unwrap_or_default();
+        assert_eq!(be.len(), 1);
+        assert_eq!(be[0].get("LootTableSeed").map(|x| x.int()), Some(5));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

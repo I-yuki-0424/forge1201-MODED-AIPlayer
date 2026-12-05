@@ -25,6 +25,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 #[path = "wgen_w8.rs"]
 mod w8;
+pub use w8::be_type;
 
 const RAW: &str = include_str!("../../data/wg6-1.21.1.json");
 /// data/wg6-1.21.1.json (gen_wg6.py): the biomes' creature_spawn_probability, the noise settings' disable_mob_generation, the flat default.
@@ -275,6 +276,8 @@ impl Server {
         let saved = |c: (i32, i32)| -> bool { c.0 >= cx0 && c.1 >= cz0 && c.0 < cx0 + w && c.1 < cz0 + h && present[((c.1 - cz0) * w + c.0 - cx0) as usize] };
         type Made = ((i32, i32), Chunk, (i32, i32, Vec<String>), Vec<(i32, i32, i32)>, Vec<i32>);
         let mut made: Vec<Made> = vec![];
+        // unit W8: what the decoration wrote into saved FULL neighbours (WorldGenRegion.setBlock into a LevelChunk), and those chunks
+        let (mut writes, mut neighbours): (Vec<([i32; 3], u16)>, Vec<(i32, i32)>) = (vec![], vec![]);
         {
             let features = g.features;
             let Some(dec) = g.dec.as_mut() else { return 0 };
@@ -322,8 +325,10 @@ impl Server {
                 let hm = f.heightmap(Hm::MotionBlockingNoLeaves);
                 made.push((c, ch, (f.min_y, f.height, biomes), std::mem::take(&mut f.post), hm));
             }
-            for c in loaded { dec.w.chunks.remove(&c); }
+            for &c in &loaded { if let Some(f) = dec.w.chunks.get(&c) { writes.extend(self.w8_diff(f, c)); } }
+            for c in loaded { dec.w.chunks.remove(&c); neighbours.push(c); }
         }
+        self.w8_write_saved(g, &writes, &neighbours);
         // FULL: the chunks into the tile, their structures, then light, spawn and post in the same order
         let t2 = std::time::Instant::now();
         let mut rest = vec![];
