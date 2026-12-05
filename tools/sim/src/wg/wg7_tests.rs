@@ -1,7 +1,7 @@
 //! Unit W7 tests: the whole FEATURES stage (units W3a, W3b, W4, W5, W7) against every oracle set under SIM_WG_ORACLE, with nothing masked
 //! but the cells proven non-deterministic in vanilla (docs/proposed/fabric-engine/unit-W7.md): `ORACLE wg-all <set> <exact cells>/<cells>
 //! (<chunks exact>/<chunks>)` per set and a total line. Details: W7_VERBOSE=1 (most frequent differences, per chunk counts, the structure
-//! a differing cell lies in), W7_DEBUG=<set>:<cx>,<cz> (its differing cells), W7_ONLY=<set>[,<set>...] (only those sets).
+//! a differing cell lies in), W7_DEBUG=<set>:<cx>,<cz>[;...] (their differing cells), W7_ONLY=<set>[,<set>...] (only those sets).
 use super::feature::bs::bs;
 use super::feature::Decorator;
 use super::structure::place::Placer;
@@ -73,7 +73,7 @@ fn set_oracle(root: &str, name: &str) -> Option<SetResult> {
         let min_y = o.get("minY").i() as i32;
         let secs = o.get("sections").arr();
         let mut bad = 0u64;
-        let show = dbg == format!("{name}:{cx},{cz}");
+        let show = dbg.split(';').any(|d| d == format!("{name}:{cx},{cz}"));
         for (si, sec) in secs.iter().enumerate() { for i in 0..4096i32 {
             let (x, y, z) = ((cx << 4) + (i & 15), min_y + si as i32 * 16 + (i >> 8), (cz << 4) + ((i >> 4) & 15));
             if NONDET.iter().any(|&(s, a, b2, c2)| s == name && (a, b2, c2) == (x, y, z)) { continue; }
