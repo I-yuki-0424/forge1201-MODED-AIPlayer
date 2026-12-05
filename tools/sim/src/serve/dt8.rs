@@ -201,6 +201,61 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn run(sc: &str) -> Vec<crate::json::J> {
+        let d = super::super::tests::d();
+        super::super::dt::run_one(d, &crate::json::parse(sc).unwrap()).get("steps").arr().to_vec()
+    }
+    fn ent<'a>(st: &'a crate::json::J, ty: &str) -> Option<&'a crate::json::J> { st.get("entities").arr().iter().find(|e| e.get("type").s() == ty).map(|e| e.get("nbt")) }
+    fn blk(st: &crate::json::J, k: &str) -> String { st.get("blocks").get(k).s().to_string() }
+    /// BaseFireBlock.entityInside: remainingFireTicks + 1, ignited only when that makes it 0 (a summoned mob has 0: it stays at 1).
+    #[test]
+    fn dte_fire_block_adds_a_tick_before_igniting() {
+        let st = run(r#"{"id":"t","box":[-1,-1,-1,3,3,3],"setup":["fill -1 -1 -1 3 2 3 minecraft:glass hollow","fill 0 -1 0 2 -1 2 minecraft:netherrack","setblock 1 0 1 minecraft:fire"],
+            "steps":[{"run":["summon minecraft:pig 1 0 1"]},{"ticks":3}]}"#);
+        let pig = ent(&st[2], "minecraft:pig").unwrap();
+        assert_eq!(pig.get("Fire").i(), 1);
+    }
+    /// SummonCommand centres 4 0 4; AbstractHorse.randomizeAttributes leaves the health at 53 until the tick's refreshDirtyAttributes.
+    #[test]
+    fn dte_horse_health_waits_for_the_tick() {
+        let st = run(r#"{"id":"t","box":[-1,-1,-1,10,4,10],"setup":[],"steps":[{"run":["summon minecraft:horse 4 0 4"]},{"ticks":1}]}"#);
+        let h = ent(&st[1], "minecraft:horse").unwrap();
+        assert_eq!(h.get("Health").f(), 53.0); assert_eq!(h.get("Pos").arr()[0].f(), 4.5);
+        let h = ent(&st[2], "minecraft:horse").unwrap();
+        assert!(h.get("Health").f() <= 30.0);
+    }
+    /// A mob killed by /kill is still saved while it dies (DeathTime counting), as the real server's dump shows.
+    #[test]
+    fn dte_dying_mob_is_saved() {
+        let st = run(r#"{"id":"t","box":[-1,-1,-1,8,3,8],"setup":[],"steps":[{"run":["summon minecraft:cow 4 0 4"]},{"run":["kill @e[type=minecraft:cow]"]},{"ticks":5},{"ticks":20}]}"#);
+        assert_eq!(ent(&st[2], "minecraft:cow").unwrap().get("Health").f(), 0.0);
+        assert_eq!(ent(&st[3], "minecraft:cow").unwrap().get("DeathTime").i(), 5);
+        assert!(ent(&st[4], "minecraft:cow").is_none());
+    }
+    /// AxeItem strips and scrapes, HoneycombItem waxes, CauldronInteraction fills and lowers, ShovelItem flattens, a pumpkin is carved.
+    #[test]
+    fn dte_tools_convert_blocks() {
+        let st = run(r#"{"id":"t","box":[0,-1,0,7,4,7],"setup":["setblock 1 0 1 minecraft:oak_log","setblock 3 0 1 minecraft:oxidized_copper","setblock 5 0 1 minecraft:copper_block",
+            "setblock 1 0 4 minecraft:cauldron","setblock 3 -1 4 minecraft:grass_block","setblock 5 0 4 minecraft:pumpkin"],
+            "steps":[{"use_on":{"item":"minecraft:iron_axe","pos":[1,0,1],"face":"south","player":[1.5,0,3.5],"yaw":180}},
+              {"use_on":{"item":"minecraft:iron_axe","pos":[3,0,1],"face":"south","player":[3.5,0,3.5],"yaw":180}},
+              {"use_on":{"item":"minecraft:honeycomb","pos":[5,0,1],"face":"south","player":[5.5,0,3.5],"yaw":180}},
+              {"use_on":{"item":"minecraft:water_bucket","pos":[1,0,4],"face":"up","player":[1.5,0,6.5],"yaw":180}},
+              {"use_on":{"item":"minecraft:glass_bottle","pos":[1,0,4],"face":"up","player":[1.5,0,6.5],"yaw":180}},
+              {"use_on":{"item":"minecraft:iron_shovel","pos":[3,-1,4],"face":"up","player":[3.5,0,6.5],"yaw":180}},
+              {"use_on":{"item":"minecraft:shears","pos":[5,0,4],"face":"south","player":[5.5,0,6.5],"yaw":180}}]}"#);
+        let last = &st[7];
+        assert_eq!(blk(last, "1,0,1"), "minecraft:stripped_oak_log[axis=y]"); assert_eq!(blk(last, "3,0,1"), "minecraft:weathered_copper");
+        assert_eq!(blk(last, "5,0,1"), "minecraft:waxed_copper_block"); assert_eq!(blk(last, "1,0,4"), "minecraft:water_cauldron[level=2]");
+        assert_eq!(blk(last, "3,-1,4"), "minecraft:dirt_path"); assert_eq!(blk(last, "5,0,4"), "minecraft:carved_pumpkin[facing=south]");
+        assert!(ent(last, "minecraft:item").is_some());
+    }
+    /// SkullBlock: the rotation segment of the player's yaw (no half turn, unlike signs).
+    #[test]
+    fn dte_skull_rotation_follows_the_yaw() {
+        let r = super::super::place::placement("skeleton_skull", "up", 0.5, 135.0, 0.0, &|_| true).unwrap();
+        assert_eq!(r.1, vec![("rotation".to_string(), "6".to_string())]);
+    }
     #[test]
     fn dte_summon_centres_whole_block_coordinates() {
         assert_eq!(coord_centered("4", 0.0), Some(4.5)); assert_eq!(coord_centered("-3", 0.0), Some(-2.5));
