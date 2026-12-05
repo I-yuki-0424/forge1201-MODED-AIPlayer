@@ -80,3 +80,21 @@ fn bench_host_sim() {
         case(mode, bots, ticks);
     }
 }
+
+/// Idle CPU of the live scheduler: worker passes in one second with no bot (each pass is a wake-up of a worker thread).
+#[test]
+#[ignore]
+fn bench_idle_workers() {
+    let host = aipbot::host::sched::Host::new(4);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let passes = host
+        .metrics
+        .passes
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let t = std::time::Instant::now();
+    host.stop();
+    println!(
+        "BENCH idle_workers workers=4 secs=1 passes={passes} stop_ms={:.2}",
+        t.elapsed().as_secs_f64() * 1e3
+    );
+}
