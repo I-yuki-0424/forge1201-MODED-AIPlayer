@@ -114,6 +114,7 @@ impl Server {
     // ---- one level ----
     /// ServerLevel.save: the chunks (region), the entities, the POI and the level's saved data, from the active level's fields.
     fn save_level(&mut self, src_root: &str, out_root: &str, d: u8, stamp: u32) -> Result<(), String> {
+        self.presave();                                                         // getOffers of the level's villagers (save_keys.rs)
         let out = level_dir(out_root, d);
         let src = if src_root.is_empty() { None } else { Some(level_dir(src_root, d)) };
         let same = src.as_ref().map_or(false, |s| same_dir(s, &out));

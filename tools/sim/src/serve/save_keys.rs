@@ -6,9 +6,16 @@
 //!   `BurnTime`, `CookTime`, `CookTimeTotal` (shorts, 0 at first) and `RecipesUsed` (recipesUsed: recipe id -> count, setRecipeUsed on every
 //!   smelt, cleared by awardUsedRecipesAndPopExperience when a player takes the result); a container block the server holds no state for yet
 //!   (placed, never filled) saves the same defaults; LevelChunk.getBlockEntityNbtForSaving adds `keepPacked` false.
+//! - Arrows (Arrow, 1.21.1): the potion lives in the pickup item (getPickupItemStackOrigin's potion_contents): a dispensed tipped arrow saves
+//!   its tipped_arrow item, a stray's or bogged's arrow a plain arrow with custom_effects (Arrow.addEffect -> withEffectAdded); a loaded
+//!   arrow takes its effects back from the item (doPostHurtEffects: the potion's at duration / 8, at least 1, custom ones as they are); 600
+//!   ticks in the ground turn a potion arrow into a plain one (Arrow.tick: setPickupItemStack(new ItemStack(ARROW))).
+//! - Projectile.getOwner: an owner UUID not found when the arrow loads is kept and looked up again (each tick here, as checkLeftOwner asks
+//!   every tick), and saved as it was.
 //! - The summon command's tag load (Entity.load -> readAdditionalSaveData): Zombie (and its subclasses) and Piglin call setBaby, whose
 //!   getAttribute(MOVEMENT_SPEED) makes the instance, so AttributeMap.save writes it from the first dump on.
-use super::items::Slot;
+use super::effect::Inst;
+use super::items::{Item, Nbt, Slot};
 use super::mob::{Kind, Mob};
 use super::Server;
 use crate::nbt::{comp, N};
@@ -16,7 +23,11 @@ use std::collections::HashMap;
 
 /// AbstractFurnaceBlockEntity.recipesUsed of every furnace, blast furnace and smoker (Object2IntOpenHashMap; insertion order here).
 #[derive(Default)]
-pub struct Keys { pub rec_used: HashMap<[i32; 3], Vec<(String, i32)>> }
+pub struct Keys {
+    pub rec_used: HashMap<[i32; 3], Vec<(String, i32)>>,
+    /// Projectile.ownerUUID of arrows whose owner was not loaded yet (cachedOwner null), by arrow id.
+    pub owners: HashMap<i32, u128>,
+}
 
 /// The 1.21.1 cooking recipes (data/minecraft/recipe, from the server jar): furnace type (0 smelting, 1 blasting, 2 smoking), recipe id,
 /// experience (float), the ingredient's items (tags expanded).
@@ -185,6 +196,93 @@ impl Server {
     }
 }
 
+/// The effects an arrow's pickup item gives on a hit (Arrow.doPostHurtEffects): the potion's at max(duration / 8, 1), then custom_effects.
+pub fn arrow_effects(it: &Item) -> Vec<Inst> {
+    let mut v: Vec<Inst> = super::mob::potion::of_item(it).map_or(vec![], |p| p.effects.iter().map(|e| Inst::new(e.0, (e.1 / 8).max(1), e.2)).collect());
+    if let Some(t) = it.c.extra.iter().find(|e| e.0 == "potion_contents").and_then(|e| super::save_ents::snbt(&e.1)) {
+        for e in t.get("custom_effects").map_or(&[][..], |l| l.list()) { if let Some(i) = super::save_ents::effect_read(e) { v.push(i); } }
+    }
+    v
+}
+/// MobEffectInstance.CODEC with Details' optional fields left out at their defaults (amplifier 0, duration 0, ambient false,
+/// show_particles true, show_icon = show_particles), as SNBT.
+fn effect_snbt(i: &Inst) -> String {
+    let mut f = vec![format!("id:\"{}\"", crate::anvil_save::ns(i.eff.name()))];
+    if i.amp != 0 { f.push(format!("amplifier:{}b", i.amp)); }
+    if i.dur != 0 { f.push(format!("duration:{}", i.dur)); }
+    if i.ambient { f.push("ambient:1b".into()); }
+    if !i.visible { f.push("show_particles:0b".into()); }
+    if i.icon != i.visible { f.push(format!("show_icon:{}b", i.icon as u8)); }
+    format!("{{{}}}", f.join(","))
+}
+
+/// PotionContents.CODEC of a parsed potion_contents component (the full form or a bare potion id): potion, custom_color, custom_effects, as
+/// typed SNBT for Comps.extra (items.rs keeps it; ItemStack.save writes it back).
+pub fn potion_snbt(v: &Nbt) -> String {
+    if let Some(p) = v.str() { return format!("{{potion:\"{}\"}}", crate::anvil_save::ns(super::items::bare(p))); }
+    let mut f = vec![];
+    if let Some(p) = v.get("potion").and_then(|x| x.str()) { f.push(format!("potion:\"{}\"", crate::anvil_save::ns(super::items::bare(p)))); }
+    if let Some(c) = v.get("custom_color") { f.push(format!("custom_color:{}", c.num() as i64 as i32)); }
+    if let Some(Nbt::List(l)) = v.get("custom_effects") {
+        let fx: Vec<String> = l.iter().filter_map(|e| {
+            let eff = super::effect::Eff::of(e.get("id")?.str()?)?;
+            let g = |k: &str, d: f64| e.get(k).map_or(d, |x| x.num());
+            let vis = g("show_particles", 1.0) != 0.0;
+            Some(effect_snbt(&Inst::full(eff, g("duration", 0.0) as i32, g("amplifier", 0.0) as i32, g("ambient", 0.0) != 0.0, vis, g("show_icon", if vis { 1.0 } else { 0.0 }) != 0.0)))
+        }).collect();
+        f.push(format!("custom_effects:[{}]", fx.join(",")));
+    }
+    format!("{{{}}}", f.join(","))
+}
+
+impl Server {
+    /// What saving a mob does to it before its tag is written (AbstractVillager.addAdditionalSaveData's getOffers: a villager whose offers
+    /// were never asked for makes them now, Villager.updateTrades on its own random). Called before every save and every DT dump.
+    pub fn presave(&mut self) {
+        for m in self.ents.mobs.iter_mut().flatten() { if m.vil.is_some() && m.vil.as_ref().map_or(false, |v| v.offers.is_none()) { super::mob::villager::trades::get_offers(m); } }
+    }
+    /// AbstractArrow.getPickupItemStackOrigin: a dispensed arrow's own item, a trident, or a plain arrow carrying a mob arrow's custom effects.
+    pub fn arrow_item(&self, a: &super::mob::arrow::Arrow) -> Item {
+        if let Some((_, it)) = self.ents.disp.arrows.get(&a.id) { return it.clone(); }
+        if a.trident { return Item::new("trident", 1); }
+        let mut it = Item::new("arrow", 1);
+        if !a.fx.is_empty() { it.c.extra.push(("potion_contents".into(), format!("{{custom_effects:[{}]}}", a.fx.iter().map(effect_snbt).collect::<Vec<_>>().join(",")))); }
+        it
+    }
+    /// Arrow.tick after AbstractArrow.tick: an arrow with a potion in the ground for 600 ticks (inGroundTime: `life` counts the same ticks
+    /// while it stays in) gets a plain arrow as its pickup item, so its effects are gone (broadcastEntityEvent 0: particles only).
+    pub fn arrow_in_ground(&mut self, i: usize) {
+        let Some(a) = self.ents.arrows.get(i) else { return };
+        if !a.in_ground || a.trident || a.life < 600 { return; }
+        let id = a.id;
+        let potion = match self.ents.disp.arrows.get(&id) { Some((_, it)) => it.c.extra.iter().any(|e| e.0 == "potion_contents"), None => !a.fx.is_empty() };
+        if !potion { return; }
+        self.ents.arrows[i].fx.clear();
+        if let Some(e) = self.ents.disp.arrows.get_mut(&id) { e.1 = Item::new("arrow", 1); }
+    }
+    /// AbstractArrow.readAdditionalSaveData of a loaded arrow (id): pickup and item (the effects from the item), the owner's UUID kept when
+    /// no loaded entity has it.
+    pub fn arrow_loaded(&mut self, id: i32, t: &N) {
+        let d = self.d.clone();
+        let pickup = t.get("pickup").map_or(0, |v| v.int()) as u8;
+        let item = t.get("item").and_then(|e| Item::from_nbt(&super::saved::to_item_nbt(e), &d));
+        let Some(i) = self.ents.arrows.iter().position(|a| a.id == id) else { return };
+        if let Some(it) = item {
+            self.ents.arrows[i].fx = arrow_effects(&it);
+            // a mob's arrow (pickup DISALLOWED, an arrow or trident) is rebuilt from its effects (arrow_item); the others keep their item
+            if pickup != 0 || (it.id != "arrow" && it.id != "trident") { self.ents.disp.arrows.insert(id, (pickup, it)); }
+        }
+        if self.ents.arrows[i].owner.is_none() { if let Some(u) = uuid_ints_read(t.get("Owner")) { self.keys.owners.insert(id, u); } }
+    }
+    /// Projectile.getOwner for an arrow whose owner was not loaded: found by UUID once it is.
+    pub fn arrow_owner_resolve(&mut self, i: usize) {
+        let Some(id) = self.ents.arrows.get(i).map(|a| a.id) else { return };
+        let Some(&u) = self.keys.owners.get(&id) else { return };
+        if let Some(o) = self.entity_by_uuid(u) { self.ents.arrows[i].owner = Some(o); self.keys.owners.remove(&id); }
+    }
+}
+fn uuid_ints_read(n: Option<&N>) -> Option<u128> { match n? { N::Ints(v) if v.len() == 4 => Some(v.iter().fold(0u128, |a, &x| (a << 32) | x as u32 as u128)), _ => None } }
+
 /// Entity.load of the summon command's tag: readAdditionalSaveData's getAttribute calls (Zombie.setBaby, Piglin.setBaby make the movement
 /// speed instance; the other types make none there).
 pub fn summon_load(m: &mut Mob) {
@@ -257,6 +355,64 @@ mod tests {
         assert_eq!(t.keys.rec_used.get(&[2, 0, 1]).map(|v| v.clone()), Some(vec![("minecraft:iron_ingot_from_smelting_raw_iron".to_string(), 2)]));
         s.drop_be([2, 0, 1]);
         assert!(s.keys.rec_used.is_empty());
+    }
+    fn arrow_tags(s: &Server) -> Vec<N> { s.more_entity_tags().into_iter().map(|x| x.1).filter(|t| t.get("id").map(|v| v.str()) == Some("minecraft:arrow")).collect() }
+    /// A dispensed tipped arrow keeps its tipped_arrow item with potion_contents (Arrow: the potion lives in the pickup item); its effects on
+    /// a hit are the potion's at duration / 8; 600 ticks in the ground make it a plain arrow (Arrow.tick).
+    #[test]
+    fn sv2_tipped_arrow_keeps_potion() {
+        let mut s = dtw();
+        s.command("setblock 1 0 2 minecraft:dispenser[facing=east]");
+        s.command("fill 6 0 0 6 3 4 minecraft:stone");
+        s.command("item replace block 1 0 2 container.0 with minecraft:tipped_arrow[potion_contents={potion:\"minecraft:slowness\"}] 1");
+        s.command("setblock 0 0 2 minecraft:redstone_block");
+        for _ in 0..10 { s.tick(); }
+        let t = arrow_tags(&s);
+        assert_eq!(t.len(), 1);
+        let it = t[0].get("item").expect("item");
+        assert_eq!(it.get("id").map(|v| v.str()), Some("minecraft:tipped_arrow"));
+        let pc = it.get("components").and_then(|c| c.get("minecraft:potion_contents")).expect("potion_contents");
+        assert_eq!(pc.get("potion").map(|v| v.str()), Some("minecraft:slowness"));
+        assert!(matches!(t[0].get("pickup"), Some(N::Byte(1))));
+        let fx = &s.ents.arrows[0].fx;
+        assert!(fx.len() == 1 && fx[0].dur == 1800 / 8);
+        for _ in 0..620 { s.tick(); }
+        let t = arrow_tags(&s);
+        assert_eq!(t[0].get("item").and_then(|i| i.get("id")).map(|v| v.str()), Some("minecraft:arrow"));
+        assert!(t[0].get("item").and_then(|i| i.get("components")).is_none());
+        assert!(s.ents.arrows[0].fx.is_empty());
+    }
+    /// A stray's arrow saves a plain arrow with custom_effects (Arrow.addEffect), read back as the same effect; an arrow loaded before its
+    /// owner keeps the owner's UUID (saved again) and finds the owner once it is there (Projectile.getOwner).
+    #[test]
+    fn sv2_mob_arrow_effects_and_lazy_owner() {
+        let mut s = dtw();
+        let owner: u128 = 0x1234_5678_9abc_def0_1111_2222_3333_4444;
+        let tag = comp(vec![("id", N::Str("minecraft:arrow".into())), ("Pos", N::List(vec![N::Double(2.5), N::Double(0.0), N::Double(2.5)])), ("Owner", N::Ints(vec![0x1234_5678, 0x9abc_def0u32 as i32, 0x1111_2222, 0x3333_4444])),
+            ("pickup", N::Byte(0)), ("inGround", N::Byte(1)),
+            ("item", comp(vec![("id", N::Str("minecraft:arrow".into())), ("count", N::Int(1)), ("components", comp(vec![("minecraft:potion_contents", comp(vec![("custom_effects", N::List(vec![comp(vec![("id", N::Str("minecraft:slowness".into())), ("duration", N::Int(600))])]))]))]))]))]);
+        s.load_more_entity(&tag);
+        assert_eq!(s.ents.arrows.len(), 1);
+        assert!(s.ents.arrows[0].owner.is_none());
+        assert!(s.ents.arrows[0].fx.len() == 1 && s.ents.arrows[0].fx[0].dur == 600);
+        let t = arrow_tags(&s);
+        assert!(matches!(t[0].get("Owner"), Some(N::Ints(v)) if v[0] == 0x1234_5678));
+        let ce = t[0].get("item").and_then(|i| i.get("components")).and_then(|c| c.get("minecraft:potion_contents")).and_then(|p| p.get("custom_effects")).expect("custom_effects");
+        assert_eq!(ce.list()[0].get("duration").map(|v| v.int()), Some(600));
+        assert!(ce.list()[0].get("amplifier").is_none());
+        let id = super::super::mob::spawn::summon(&mut s, Kind::Skeleton, [8.5, 0.0, 8.5]);
+        if let Some(m) = s.ents.get_mut(id) { m.uuid = owner; }
+        s.arrow_owner_resolve(0);
+        assert_eq!(s.ents.arrows[0].owner, Some(id));
+        assert!(s.keys.owners.is_empty());
+    }
+    /// Mth.atan2 with the JVM's ASIN_TAB / COS_TAB: bits of the Java method for four inputs (JDK 21, the code of Mth copied).
+    #[test]
+    fn sv2_mth_atan2_matches_java() {
+        let at = super::super::mob::atan2;
+        for (y, x, bits) in [(0.2, 0.98, 4596421187665464806i64), (0.9, 0.3, 4608304020715660216), (-0.05, 1.1, -4636665021923310424), (0.3, 0.04, 4609156094186578483)] {
+            assert_eq!(at(y, x).to_bits() as i64, bits, "{} {}", y, x);
+        }
     }
     /// Zombie.readAdditionalSaveData -> setBaby(false) -> getAttribute(MOVEMENT_SPEED): a summoned zombie saves the movement speed instance
     /// before its first tick (mob_zombie's step 1 on the real server); a summoned skeleton does not.

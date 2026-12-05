@@ -54,7 +54,8 @@ pub fn state_str(d: &Data, id: u16) -> String {
 }
 
 /// One dump of the box: blocks (not air), block entities, scheduled block and fluid ticks (the chunk's saved form), entities with their NBT.
-pub fn dump(srv: &Server, b: &[i32; 6], what: &str) -> J {
+pub fn dump(srv: &mut Server, b: &[i32; 6], what: &str) -> J {
+    srv.presave();                                                              // the save's own effects (save_keys.rs, unit SV2)
     let mut blocks = vec![];
     for y in b[1]..=b[4] { for z in b[2]..=b[5] { for x in b[0]..=b[3] {
         let Some(id) = srv.s.blk(x, y, z) else { continue };
@@ -154,17 +155,17 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     srv.s.rt.phantom = Some([(b[0] + b[3]) as f64 / 2.0 + 0.5, b[1] as f64, (b[2] + b[5]) as f64 / 2.0 + 0.5]);
     for (k, v) in sc.get("rules").obj() { let v = match v { J::Str(s) => s.clone(), J::Bool(x) => x.to_string(), x => x.i().to_string() }; cmd(&mut srv, &format!("gamerule {} {}", k, v)); }
     for c in sc.get("setup").arr() { cmd(&mut srv, c.s()); }
-    let mut dumps = vec![dump(&srv, &b, "setup")];
+    let mut dumps = vec![dump(&mut srv, &b, "setup")];
     for st in sc.get("steps").arr() {
         if !st.get("ticks").is_null() {
             for _ in 0..st.get("ticks").i() { crate::jrand::trace_line(format!("T {}", srv.s.tick)); q(&mut srv, r#"{"op":"tick"}"#.into()); }
-            dumps.push(dump(&srv, &b, "ticks"));
+            dumps.push(dump(&mut srv, &b, "ticks"));
         } else if !st.get("run").is_null() {
             for c in st.get("run").arr() { cmd(&mut srv, c.s()); }
-            dumps.push(dump(&srv, &b, "run"));
+            dumps.push(dump(&mut srv, &b, "run"));
         } else if let Some(kind) = ["use_on", "use", "break"].into_iter().find(|k| !st.get(k).is_null()) {
             act(&mut srv, kind, st.get(kind));
-            dumps.push(dump(&srv, &b, kind));
+            dumps.push(dump(&mut srv, &b, kind));
         } else { dumps.push(J::o(vec![("error", J::st("unknown step"))])); break; }
     }
     if traced { for l in crate::jrand::trace_take(false) { eprintln!("{}", l); } }

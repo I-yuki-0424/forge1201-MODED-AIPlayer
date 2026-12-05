@@ -235,6 +235,14 @@ sc("pl_tripwire", "Two tripwire hooks with string placed between them (the CI bu
     P("use_on", item="minecraft:string", pos=[2, -1, 1], face="up", player=[2.5, 0, 3.5], yaw=180), T(1),
     P("use_on", item="minecraft:string", pos=[5, -1, 1], face="up", player=[5.5, 0, 3.5], yaw=180), T(2),
     P("break", item="minecraft:shears", pos=[3, 0, 1], player=[3.5, 0, 3.5]), T(2), T(10), P("break", pos=[6, 0, 1], player=[3.5, 0, 3.5]), T(2)])
+# ---------------- saved state (unit SV2) ----------------
+sc("sv_villager_poi", "A villager summoned next to a bed and a fletching table: it claims them (home, potential job site, job site) and saves its Brain memories.", [-12, -1, -12, 20, 6, 20],
+   ["setblock 7 0 4 minecraft:white_bed[facing=south,part=foot]", "setblock 7 0 5 minecraft:white_bed[facing=south,part=head]", "setblock 2 0 5 minecraft:fletching_table"],
+   [R("summon minecraft:villager 4.5 0 2.5"), T(1), T(20), T(60), T(100), T(200), T(400)])
+sc("sv_tipped_arrow", "A dispenser shooting tipped arrows (slowness) into a wall: the arrow keeps its potion item until 600 ticks in the ground.", [0, -1, 0, 8, 5, 4],
+   ["setblock 1 1 2 minecraft:dispenser[facing=east]", "fill 5 0 0 5 3 4 minecraft:stone",
+    "item replace block 1 1 2 container.0 with minecraft:tipped_arrow[potion_contents={potion:\"minecraft:slowness\"}] 2"],
+   [R("setblock 0 1 2 minecraft:redstone_block"), T(4), T(20), R("setblock 0 1 2 minecraft:air"), T(2), R("setblock 0 1 2 minecraft:redstone_block"), T(100), T(400), T(100), T(30)])
 for s in S:
     with open(os.path.join(OUT, s["id"] + ".json"), "w") as f: json.dump(s, f); f.write("\n")
 print(len(S))

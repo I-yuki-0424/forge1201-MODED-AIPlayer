@@ -54,7 +54,7 @@ pub mod mob;
 pub mod loot; pub mod saved; pub mod structs;
 pub mod dims; pub mod portal;
 pub mod save; pub mod save_ents; pub mod save_more;
-pub mod save_keys;
+pub mod save_keys; pub mod save_brain; pub mod mth_tab;
 pub mod wgen;
 pub mod dt;
 #[cfg(test)]
