@@ -2,7 +2,7 @@
 //! scripts/dt/run.sh, the real side tools/dt-mod). One fresh world per scenario: chunks -2..2, stone y -64..-1 (the real side's flat world,
 //! whose area x/z -16..31 it refills before each scenario), the real side's game rules, game time and day time 6000; then the scenario's seeds:
 //! Level.random.setSeed(seed), Level.randValue = seed, the mob counter (Ents.seed) seed + 1000 and the falling-block counter
-//! (rt.entity_seed) seed + 2000, a phantom player at the box's centre for the random-tick chunk loop (rt.phantom; the real side's
+//! (rt.entity_seed) seed + 2000, the entity ids from 1000, the loot random sequences from world seed 1, a phantom player at the box's centre for the random-tick chunk loop (rt.phantom; the real side's
 //! mixin.ChunkTickOrder). Then the setup commands, a dump, and every step with a dump after it; one JSON line per scenario on stdout.
 //! Steps: {"run": [commands]}, {"ticks": N}, {"use_on"|"use"|"break": {item, count, pos, face, hit, player, yaw, pitch, sneak}}: a player
 //! `dt` joins for the action only (the real side's FakePlayer is never in the level, so no mob sees it and it picks nothing up).
@@ -27,6 +27,7 @@ pub fn world(d: Rc<Data>) -> Server {
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);
     srv.spawn = [8.5, 0.0, 8.5]; srv.s.rt.pop_drops = true;
+    srv.set_world_seed(1);                                                      // the real side's level-seed: the loot tables' random sequences
     srv
 }
 

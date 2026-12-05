@@ -172,6 +172,7 @@ public class DtMod implements ModInitializer {
         ((LevelAccess) lvl).dt$setRandValue((int) seed);
         mobSeed = seed + 1000; fallSeed = seed + 2000; counter = 0; INDEX.clear();
         ai.forgeaip.dt.mixin.EntityCounter.dt$counter().set(ENTITY_BASE - 1);
+        lvl.getRandomSequences().clear();   // the loot tables' random sequences start afresh from the world seed (1) in every scenario
         active = true;
         dumps = new JsonArray();
         if (sc.has("rules")) for (Map.Entry<String, JsonElement> r : sc.getAsJsonObject("rules").entrySet()) cmd(s, "gamerule " + r.getKey() + " " + r.getValue().getAsString());
