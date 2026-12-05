@@ -122,6 +122,12 @@ So round 2 asks per location (`propose filters`): is there a sorter around this 
 neighbourhoods per blueprint, 7x7x7 cut, filter at the centre) in review.sorter from chunk row z 6, signs "F1".."F57". The verdicts label
 locations for the structure learner (`weak.py`) without built samples. 14 pale oak trapdoors (newer than 1.21.1) could not be placed.
 
+**Round 2 verdicts (owner 2026-12-06).** 2 right (F35, F37: Global_Reset_Variable_Loader), 52 wrong, 3 marked with a diamond block
+(F19-F21, 8gt_Multi_Box_Sorter_Testing: the blueprint itself holds command blocks where a version mismatch shifted ids; left out). A
+hopper holding a filter is a weak hint: in other players' circuits most are not this class. Owner's decisions: shulker-box sorters are
+not sorter.select (another principle, and they are built into the loader that fills the boxes; a label of their own later); for circuits
+the owner does not know, the verdict comes from a guessed name and principle and may be wrong.
+
 **Weak supervision from blueprints (2026-12-06, `circuits_ml/weak.py`).** Owner: no more teacher samples; CI-build holds a D3 (its 0.597
 in the "background" was a correct partial match, so CI-build is no background); iron farms must never match. Free labels: a hopper with
 >= 4 filled slots is a sorter's filter (Krebs 1 162, water-base 1 778, SuperBulk 216, CI-build 12; the iron farms have none), so its
