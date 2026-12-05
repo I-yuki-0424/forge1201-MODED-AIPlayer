@@ -184,10 +184,26 @@ fn compare(s: &Server, dir: &str, label: &str, seed: &str, chunks: &[(i32, i32)]
     let (mut cells, mut full_ok, mut post_ok, mut free_ok, mut free_cells) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut pairs: HashMap<(String, String, &str), u64> = HashMap::new();
     let mut bad_chunks = vec![];
+    let (mut post_changed, mut post_changed_ok, mut post_only, mut missed) = (0u64, 0u64, vec![], vec![]);
     for &(cx, cz) in chunks {
         let (Some(of), Some(op)) = (read(&format!("{dir}/full/{cx}_{cz}.json")), read(&format!("{dir}/post/{cx}_{cz}.json"))) else { continue };
         n += 1;
         let (mut bad, mut bad_free) = (0u64, 0u64);
+        // the cells the oracle's post-processing changed, and the cells where only the post stage differs
+        let cells_of = |o: &J| -> Vec<String> {
+            let pal: Vec<&str> = o.get("palette").arr().iter().map(|p| p.s()).collect();
+            o.get("sections").arr().iter().flat_map(|sec| (0..4096usize).map(move |i| if sec.arr().is_empty() { sec.i() } else { sec.at(i).i() })).map(|k| pal.get(k as usize).copied().unwrap_or("?").to_string()).collect()
+        };
+        let (fa, pa) = (cells_of(&of), cells_of(&op));
+        let min_y = of.get("minY").i() as i32;
+        for (i, (a, p)) in fa.iter().zip(pa.iter()).enumerate() {
+            let i = i as i32;
+            let (x, y, z) = ((cx << 4) + (i & 15), min_y + (i >> 8), (cz << 4) + ((i >> 4) & 15));
+            let full_got = s.s.tile.get(x, y, z).map(|id| b.to_str(id)).unwrap_or_default();
+            let post_got = s.s.blk(x, y, z).map(|id| b.to_str(id)).unwrap_or_default();
+            if a != p { post_changed += 1; if post_got == *p { post_changed_ok += 1; } else if missed.len() < 12 { missed.push(format!("{x} {y} {z} {a} -> {p} got {post_got}")); } }
+            if full_got == *a && post_got != *p && post_only.len() < 12 { post_only.push(format!("{x} {y} {z} want {p} got {post_got}")); }
+        }
         for (stage, o) in [("full", &of), ("post", &op)] {
             let pal: Vec<&str> = o.get("palette").arr().iter().map(|p| p.s()).collect();
             let min_y = o.get("minY").i() as i32;
@@ -209,6 +225,7 @@ fn compare(s: &Server, dir: &str, label: &str, seed: &str, chunks: &[(i32, i32)]
     pv.sort_by(|a, b| b.1.cmp(&a.1));
     for ((want, got, st), k) in pv.iter().take(25) { println!("  {label} {st}: want {want} got {got}: {k}"); }
     println!("  {label} chunks with differences: {}", bad_chunks.join(" "));
+    println!("  {label} cells the post-processing changed in the oracle: {post_changed_ok}/{post_changed} reproduced; cells right at full, wrong at post: {}; missed: {}", post_only.join("; "), missed.join("; "));
     format!("ORACLE served {seed} {exact}/{n} chunks exact ({label}; full {full_ok}/{cells} cells, post {post_ok}/{cells}; outside structure pieces {free_ok}/{free_cells} full cells, {exact_free}/{n} chunks exact)")
 }
 fn timing(s: &Server, label: &str) {
@@ -228,8 +245,8 @@ fn served_overworld() -> Vec<String> {
     s.gen_enable(&root, 0);
     if let Some(g) = s.wgen.as_mut() { g.radius = Some(2); }
     s.spawn = [0.5, f64::NAN, 0.5];
+    // the join generates the spawn area (no tick: the level's ticks would go on from there, the oracle's stop at post)
     q(&mut s, r#"{"op":"join","p":"A"}"#);
-    q(&mut s, r#"{"op":"tick","n":2}"#);
     timing(&s, "overworld 42");
     println!("  overworld 42: {} mobs spawned at generation", s.ents.live().count());
     let chunks: Vec<(i32, i32)> = (-2..=2).flat_map(|z| (-2..=2).map(move |x| (x, z))).collect();
@@ -261,7 +278,8 @@ fn served_arrival(set: &str, dim: u8, pos: [f64; 3], radius: i32, chunks: Vec<(i
     q(&mut s, r#"{"op":"join","p":"A"}"#);
     // the arrival: the level made, its generation radius, the player moved there, one tick
     assert!(s.ensure_level(dim));
-    s.with_level(dim, |l| if let Some(g) = l.wgen.as_mut() { g.radius = Some(radius); });
+    // one batch: the whole square in the arrival's tick (the oracle decorates its 5 x 5 at once)
+    s.with_level(dim, |l| if let Some(g) = l.wgen.as_mut() { g.radius = Some(radius); g.per_tick = Some(usize::MAX); });
     let pi = s.pidx("A").expect("A");
     assert!(s.change_dimension(pi, dim, pos, 0.0, 0.0, false));
     // the level's chunk loading of the tick (ServerLevel.tick would then run the dragon fight, which builds the exit portal)

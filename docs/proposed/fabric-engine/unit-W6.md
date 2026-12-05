@@ -30,7 +30,7 @@ with the oracle's `full` dump (the tile as FULL left it) and `post` dump (the le
 
 | run | chunks exact (full and post) | full cells | post cells | outside structure pieces |
 |---|---|---|---|---|
-| overworld 42, player at 0, 0 | 7/25 | 2451506/2457600 | 2451504/2457600 | 2450191/2454633 cells, 12/25 chunks |
+| overworld 42, player at 0, 0 | 9/25 | 2451506/2457600 | 2451508/2457600 | 2450191/2454633 cells, 14/25 chunks |
 | Nether arrival at 0, 0 (radius 1: the oracle's 3 x 3, 5 x 5 decorated) | 0/9 | 581526/589824 | 581526/589824 | 574491/575996 cells |
 | End arrival (the arena generated: 289 chunks; the oracle's 3 x 3 compared) | 9/9 | 589824/589824 | 589824/589824 | all |
 | the overworld saved (`save-all flush`) and opened again | 25/25 chunks equal (blocks and biomes) | | | |
@@ -38,7 +38,10 @@ with the oracle's `full` dump (the tile as FULL left it) and `post` dump (the le
 The differences outside structure pieces are exactly the library's (unit W3b's `ORACLE features-nostruct`: 4442 cells in 42's overworld
 set, 574491/575996 in the Nether set): the server reproduces the library's decoration and adds none of its own. They are the structures'
 part (unit W5, not merged here: the mineshaft's and the fortress's blocks, and features reading them: lush cave patches, cave vines,
-crimson plants on fortress bricks). Initial mobs: 17 in the overworld's 25 chunks.
+crimson plants on fortress bricks). The post-processing: of the 33 cells the oracle's postProcessGeneration changed in the overworld
+(water flowing from the aquifer's and the carvers' marks, fence shapes) the server reproduces 23 and changes no other cell; the 10 it
+misses are the mineshaft's oak fences, and the Nether's 121 the fortress's nether brick fences (unit W5 places them). Initial mobs: 5
+in the overworld's 25 chunks (the oracle dumps no entities: not compared).
 
 Time (one batch): overworld 25 FULL chunks: setting up 121 ms, structure starts and beards 3509 ms (once per world: the stronghold rings'
 biome search and the starts within 8 chunks of each chunk), CARVERS + FEATURES 2296 ms (81 chunks to CARVERS, 49 decorated), FULL,
@@ -53,8 +56,7 @@ under about 100 ms.
 - **Ticket levels**: the server makes FULL the square of `SIM_GEN_RADIUS` around a player (what the front end serves) and decorates one ring
   more; vanilla's player tickets load FULL up to the view distance + 2, the spawn chunks always, and the chunks around in between at lower
   statuses. The post-processing runs when a chunk becomes FULL (vanilla: when it becomes block-ticking, its neighbours FULL); a neighbour
-  read then that is not FULL reads as unloaded (vanilla's level.getBlockState would load it). The overworld's post has 2 cells more
-  differing than its full dump; the cause is not resolved.
+  read then that is not FULL reads as unloaded (vanilla's level.getBlockState would load it); no cell of the oracle sets shows it.
 - **Order**: the chunks decorated in one batch go by (cz, cx), the oracle's order; vanilla's order is a race between worker threads
   (wg-oracle.md: two vanilla servers differ in 1.5 % of feature cells). Splitting by `per_tick` changes the batches, deterministically.
 - **Proto chunks are not saved**: a chunk decorated but not FULL (the ring) is not written; opened again, the server generates and
