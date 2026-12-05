@@ -36,9 +36,15 @@ fn run(s: &mut Server, case: &str, n: usize) {
     let tick = json::parse(r#"{"op":"tick"}"#).unwrap();
     let t = std::time::Instant::now();
     let mut out = 0usize;
-    for _ in 0..n { let a = s.handle(&tick); out += a.get("out").arr().len() + a.get("changes").arr().len(); }
+    // E3_DIGEST=1: an FNV-1a digest of every answer's JSON (the same answers before and after a change; costs time, so off by default)
+    let dig = std::env::var("E3_DIGEST").is_ok_and(|v| v == "1");
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for _ in 0..n {
+        let a = s.handle(&tick); out += a.get("out").arr().len() + a.get("changes").arr().len();
+        if dig { for b in a.dump().bytes() { h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3); } }
+    }
     let us = t.elapsed().as_secs_f64() * 1e6 / n.max(1) as f64;
-    println!("BENCH serve {} ticks={} us_per_tick={:.1} packets={} mobs={}", case, n, us, out, s.ents.count());
+    println!("BENCH serve {} ticks={} us_per_tick={:.1} packets={} mobs={}{}", case, n, us, out, s.ents.count(), if dig { format!(" digest={:016x}", h) } else { String::new() });
 }
 
 #[test]
