@@ -824,8 +824,12 @@ impl Front {
 
     /// One game tick of serve (front.js: after the clients acted on the step); its answer delivered.
     pub fn tick(&mut self) {
-        let a = self.srv.handle(&J::o(vec![("op", J::st("tick"))]));
+        let a = self.tick_answer();
         self.deliver(&a);
+    }
+    /// serve's tick alone: its answer, not yet delivered ([`Front::tick`] = this + [`Front::deliver`]; the BENCH times them apart).
+    pub fn tick_answer(&mut self) -> J {
+        self.srv.handle(&J::o(vec![("op", J::st("tick"))]))
     }
 
     /// An RCON command: the line to serve as it is; its answer text back (server.js `rcon`).
