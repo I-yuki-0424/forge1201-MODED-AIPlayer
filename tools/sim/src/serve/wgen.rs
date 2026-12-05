@@ -25,6 +25,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 #[path = "wgen_w8.rs"]
 mod w8;
+#[path = "wgen_pool.rs"]
+mod pool;
 pub use w8::be_type;
 
 const RAW: &str = include_str!("../../data/wg6-1.21.1.json");
@@ -54,6 +56,10 @@ pub struct Gen {
     /// and the block entities of the chunks made FULL (ChunkSerializer writes them with the chunk; `be_tags`).
     pending_bes: HashMap<(i32, i32), Vec<([i32; 3], N)>>, pending_ents: HashMap<(i32, i32), Vec<(String, [f64; 3])>>,
     pub bes: HashMap<(i32, i32), Vec<N>>,
+    /// Unit W8: the CARVERS workers (wgen_pool.rs), made with the generator.
+    pool: Option<pool::Pool>,
+    /// The number of CARVERS workers (None: `pool::threads()`, SIM_GEN_THREADS).
+    pub threads: Option<usize>,
     /// The chunks this level generated into its tile (FULL), in order.
     pub full: Vec<(i32, i32)>, full_set: HashSet<(i32, i32)>,
     /// Milliseconds spent: [setting up, structures + beards, CARVERS + FEATURES, FULL (tile, light, spawn, post)], and chunks made FULL.
@@ -91,7 +97,7 @@ pub fn settings(root: &str, dim: u8, server_seed: i64) -> (i64, Source, bool) {
 
 impl Gen {
     pub fn new(dim: u8, seed: i64, source: Source, features: bool) -> Gen {
-        Gen { dim, seed, source, features, wg: None, dec: None, pending_bes: HashMap::new(), pending_ents: HashMap::new(), bes: HashMap::new(), full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None, root: String::new(), protos_read: false }
+        Gen { dim, seed, source, features, wg: None, dec: None, pending_bes: HashMap::new(), pending_ents: HashMap::new(), bes: HashMap::new(), pool: None, threads: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None, root: String::new(), protos_read: false }
     }
     fn dim_key(&self) -> &'static str { super::dims::KEYS[self.dim as usize] }
     /// The noise generator, its decorator and its structure state, made once (the WorldGen lives as long as the process: the decorator
@@ -106,6 +112,7 @@ impl Gen {
         let mut dec = Decorator::new(wg)?;
         if self.features { dec.structures = Some(crate::wg::structure::place::Placer::new(wg)); }
         self.dec = Some(dec);
+        self.pool = pool::Pool::new(self.threads.unwrap_or_else(pool::threads), self.seed, self.dim_key(), s.clone());
         self.wg = Some(wg);
         self.ms[0] += t.elapsed().as_secs_f64() * 1000.0;
         Ok(())
@@ -201,6 +208,7 @@ impl Server {
         if end && !self.players.is_empty() { for z in -9..=9 { for x in -9..=9 { if missing((x, z)) { want.push((x, z)); } } } }
         drop(t);
         if !want.is_empty() { self.gen_chunks(&want); }
+        self.w8_prefetch(&centres, r);
     }
     /// Before a player joins: the chunks around the world spawn (MinecraftServer.prepareLevels' spawn chunks, here the generation radius).
     pub fn gen_join(&mut self) {
@@ -305,10 +313,22 @@ impl Server {
             } } }
             // the oracle's procedure (wg-oracle.md "Stages", wg7's set_oracle): the chunks made FULL are at CARVERS before the first chunk
             // is decorated, so a feature reading two chunks away sees their blocks (WorldGenRegion.getChunk: the chunk at its status)
+            // unit W8: the CARVERS chunks this batch makes, on the workers (wgen_pool.rs), taken where `ensure` would make them
+            let mut cv: Vec<(i32, i32)> = todo.iter().copied().filter(|&c| !saved(c)).collect();
+            for &(cx, cz) in &order { for dz in -1..=1 { for dx in -1..=1 { let c = (cx + dx, cz + dz); if !saved(c) && !cv.contains(&c) { cv.push(c); } } } }
+            g.ask_carvers(&cv);
+            let pre: Vec<(i32, i32)> = todo.iter().copied().filter(|&c| !saved(c)).collect();
+            g.carvers_on_workers(&pre);
+            let Some(dec) = g.dec.as_mut() else { return 0 };
             for &c in todo { if !saved(c) { dec.ensure(c.0, c.1); } }
             g.ms[1] += t0.elapsed().as_secs_f64() * 1000.0;
             let t1 = std::time::Instant::now();
-            for &(cx, cz) in &order { dec.decorate(cx, cz); }
+            for &(cx, cz) in &order {
+                let nine: Vec<(i32, i32)> = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (cx + dx, cz + dz))).collect();
+                g.carvers_on_workers(&nine);
+                if let Some(dec) = g.dec.as_mut() { dec.decorate(cx, cz); }
+            }
+            let Some(dec) = g.dec.as_mut() else { return 0 };
             g.ms[2] += t1.elapsed().as_secs_f64() * 1000.0;
             // what the pieces left beside the blocks, by the chunk holding it (ProtoChunk.setBlockEntity / addEntity of the WorldGenRegion)
             for (p, n) in dec.w.bes.drain(..) { g.pending_bes.entry((p[0] >> 4, p[2] >> 4)).or_default().push((p, n)); }

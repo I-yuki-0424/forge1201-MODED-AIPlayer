@@ -284,4 +284,39 @@ mod tests {
         assert_eq!(be[0].get("LootTableSeed").map(|x| x.int()), Some(5));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A player walking over a fresh Nether (generation radius 2, one FULL chunk a tick): the CARVERS workers change nothing the level
+    /// gets (every generated cell equal with 0 and with 3 workers), and the ticks' times are printed.
+    #[test]
+    fn wg8_workers_change_nothing_walking() {
+        let run = |threads: usize| -> (Server, Vec<f64>, std::path::PathBuf) {
+            let dir = tmp(&format!("walk{threads}"));
+            let mut s = super::super::super::open(d(), &dir.join("region").display().to_string(), "", 0, 0, 6).expect("open");
+            s.set_world_seed(42);
+            s.gen_enable(&dir.display().to_string(), super::super::super::dims::NETHER);
+            if let Some(g) = s.wgen.as_mut() { g.radius = Some(2); g.per_tick = Some(1); g.threads = Some(threads); }
+            s.spawn = [0.5, 70.0, 0.5];
+            crate::serve::tests::q(&mut s, r#"{"op":"join","p":"A"}"#);
+            let mut ms = vec![];
+            for t in 0..120 {
+                s.players[0].pos = [0.5 + t as f64 * 0.4, 70.0, 0.5];
+                let t0 = std::time::Instant::now();
+                s.gen_tick();
+                ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            (s, ms, dir)
+        };
+        let (a, ma, da) = run(0);
+        let (b, mb, db) = run(3);
+        assert_eq!(a.wgen.as_ref().map(|g| g.full.clone()), b.wgen.as_ref().map(|g| g.full.clone()));
+        let full = a.wgen.as_ref().map_or(vec![], |g| g.full.clone());
+        assert!(full.len() > 25, "the walk generated {} chunks", full.len());
+        for &(cx, cz) in &full { for y in 0..128 { for z in 0..16 { for x in 0..16 {
+            assert_eq!(a.s.blk(cx * 16 + x, y, cz * 16 + z), b.s.blk(cx * 16 + x, y, cz * 16 + z), "{cx},{cz} {x} {y} {z}");
+        } } } }
+        let stat = |m: &[f64]| { let mut v = m.to_vec(); v.sort_by(|x, y| x.total_cmp(y)); (v[v.len() / 2], v[v.len() - 1], v.iter().sum::<f64>()) };
+        println!("wg8 walk ({} chunks): tick ms median / max / total without workers {:?}, with 3 {:?}", full.len(), stat(&ma), stat(&mb));
+        let _ = std::fs::remove_dir_all(&da);
+        let _ = std::fs::remove_dir_all(&db);
+    }
 }
