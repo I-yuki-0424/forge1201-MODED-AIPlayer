@@ -872,7 +872,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         while let Ok(r) = rcon_rx.try_recv() {
             if let SimReq::Rcon(line, answer) = r {
                 // an RCON command is the harness acting: back to the pace
-                if svc.gate.until().is_some() {
+                if svc.gate.until().is_some_and(|u| u > ls.now()) {
                     svc.gate.late(&format!("rcon {line}"), ls.now());
                 }
                 svc.gate.withdraw();

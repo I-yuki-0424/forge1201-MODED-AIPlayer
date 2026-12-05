@@ -1577,7 +1577,7 @@ impl Service {
         }
         // any request but `clock` is the harness acting: the simulated game goes back to its pace (clock.rs)
         if !matches!(m, Method::Clock { .. }) {
-            if self.gate.until().is_some() {
+            if self.gate.until().is_some_and(|u| u > self.clocks.real()) {
                 // a request while the game runs on a grant takes effect at a tick that depends on wall time (unit SIMDET)
                 self.gate.late(&format!("{m:?}"), self.clocks.real());
             }
