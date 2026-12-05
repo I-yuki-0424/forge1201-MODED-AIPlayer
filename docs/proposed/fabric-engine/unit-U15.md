@@ -43,10 +43,10 @@ serve sends to players, ports the sculk catalyst with the sculk spreader, and cl
 - Sculk: `Block.pushEntitiesUp` when sculk replaces a block, the sounds and particles, the advancement, the cursors in the block entity's
   saved data, SculkPatchFeature (the world comes from region files), players' deaths as catalyst food (ServerPlayer's experience
   reward), the catalyst's stored state (the current one is used for the bloom), `canAttachTo` reads the support shape only.
-- Frost walker and soul speed: not ported.
+- Frost walker and soul speed: ported by unit M (unit-M.md).
 - The horse family's owner and the fox's trusted players are still stored as entity ids (only the entity data carries the UUIDs).
-- Leashed boats; the shulker box's block event (lid animation); the item-drop and equip / unequip game events; PROJECTILE_SHOOT of
-  fireballs, skulls, snowballs, eggs, pearls, spit, bullets and wind charges.
+- The shulker box's block event (lid animation). Leashed boats, the equip / unequip events and PROJECTILE_SHOOT of fireballs, skulls,
+  snowballs, spit, bullets and wind charges: unit M (unit-M.md; item drop has no game event in 1.21.1; eggs and pearls are not thrown here).
 
 ## Tests
 
