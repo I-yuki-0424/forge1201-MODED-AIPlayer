@@ -128,6 +128,15 @@ hopper holding a filter is a weak hint: in other players' circuits most are not 
 not sorter.select (another principle, and they are built into the loader that fills the boxes; a label of their own later); for circuits
 the owner does not know, the verdict comes from a guessed name and principle and may be wrong.
 
+**Structure learner on the verdicts (2026-12-06, `circuits_ml/learn.py`).** 255 reviewed locations in 27 blueprints (202 right, 53
+wrong), plus anchors of 9 blueprints without sorters (3 iron farms, item memory, hex-to-bin, two dropper lines, IsBox_IsFull, an
+unloader). Leave one blueprint out: AUC 0.996, accuracy 0.98 at 0.5, recall of right 0.99; errors: DigSort_V4's 3 wrong locations
+called right (best 0.659), Global_Reset_Variable_Loader's 2 right ones missed (0.068). No-sorter blueprints held out one at a time: none
+over 0.5 except iron-farm-34-nether-side (1.5 % of its anchors, best 0.975). Caveat: 200 of the 202 right locations come from the owner's
+own water-base family (water-base and its drafts, CI-build), so a held-out blueprint of that family is not a held-out genre; the only
+right location of another genre was missed. The learner tells the owner's sorters from other players' filter circuits; an unseen sorter
+genre is still out of reach, and the nether-side iron farm must be a training negative in the model that is used.
+
 **Weak supervision from blueprints (2026-12-06, `circuits_ml/weak.py`).** Owner: no more teacher samples; CI-build holds a D3 (its 0.597
 in the "background" was a correct partial match, so CI-build is no background); iron farms must never match. Free labels: a hopper with
 >= 4 filled slots is a sorter's filter (Krebs 1 162, water-base 1 778, SuperBulk 216, CI-build 12; the iron farms have none), so its
