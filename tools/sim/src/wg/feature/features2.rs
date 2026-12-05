@@ -62,6 +62,15 @@ pub fn place2(c: &Cfg2, kind: &str, j: &J, w: &mut World, r: &mut Rng, p: P) -> 
         (_, "minecraft:vines") => vines(w, p),
         (_, "minecraft:end_spike") => end_spike(w, r, p),
         (_, "minecraft:end_island") => end_island(w, r, p),
+        (_, "minecraft:netherrack_replace_blobs") => replace_blobs(j, w, r, p),
+        (_, "minecraft:glowstone_blob") => glowstone(w, r, p),
+        (_, "minecraft:nether_forest_vegetation") => nether_veg(j, w, r, p),
+        (_, "minecraft:twisting_vines") => twisting(j, w, r, p),
+        (_, "minecraft:weeping_vines") => weeping(w, r, p),
+        (_, "minecraft:basalt_pillar") => basalt_pillar(w, r, p),
+        (_, "minecraft:delta_feature") => delta(j, w, r, p),
+        (_, "minecraft:basalt_columns") => basalt_columns(j, w, r, p),
+        (_, "minecraft:blue_ice") => blue_ice(w, r, p),
         _ => false,
     }
 }
@@ -582,3 +591,302 @@ fn end_island(w: &mut World, r: &mut Rng, p: P) -> bool {
 }
 #[allow(dead_code)]
 fn unused() { let _ = mark_above; }
+
+// ---------------------------------------------------------------- the nether and frozen oceans
+
+/// NoiseGeneratorSettings.seaLevel of the dimension's settings.
+pub fn sea_level(w: &World) -> i32 {
+    let id = match w.wg.dim.as_str() { "minecraft:the_nether" => "minecraft:nether", "minecraft:the_end" => "minecraft:end", _ => "minecraft:overworld" };
+    crate::wg::data().get("settings").get(id).get("sea_level").i() as i32
+}
+/// BlockPos.withinManhattan(pos, i, j, k): shells of growing Manhattan depth, x then y ascending, z and its mirror.
+pub fn within_manhattan(p: P, i: i32, j: i32, k: i32) -> Vec<P> {
+    let l = i + j + k;
+    let mut out = vec![];
+    for depth in 0..=l {
+        let mx = i.min(depth);
+        for x in -mx..=mx {
+            let my = j.min(depth - x.abs());
+            if my < 0 { continue; }
+            for y in -my..=my {
+                let kz = depth - x.abs() - y.abs();
+                if kz <= k && kz >= 0 {
+                    out.push((p.0 + x, p.1 + y, p.2 + kz));
+                    if kz != 0 { out.push((p.0 + x, p.1 + y, p.2 - kz)); }
+                }
+            }
+        }
+    }
+    out
+}
+fn manhattan(a: P, b: P) -> i32 { (a.0 - b.0).abs() + (a.1 - b.1).abs() + (a.2 - b.2).abs() }
+fn replace_blobs(j: &J, w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    let target = b.parse(j.get("target"));
+    let st = b.parse(j.get("state"));
+    let radius = IntP::parse(j.get("radius"));
+    let mut q = (p.0, p.1.clamp(w.min_y() + 1, w.max_y() - 1), p.2);
+    let found = loop {
+        if q.1 <= w.min_y() + 1 { break None; }
+        if b.is(w.get(q), target) { break Some(q); }
+        q = (q.0, q.1 - 1, q.2);
+    };
+    let Some(c) = found else { return false };
+    let i = radius.sample(r); let jj = radius.sample(r); let k = radius.sample(r);
+    let l = i.max(jj.max(k));
+    let mut bl = false;
+    for q in within_manhattan(c, i, jj, k) {
+        if manhattan(q, c) > l { break; }
+        if b.is(w.get(q), target) { w.set(q, st); bl = true; }
+    }
+    bl
+}
+fn glowstone(w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    if !w.is_empty(p) { return false; }
+    let up = b.name(w.get((p.0, p.1 + 1, p.2))).to_string();
+    if !matches!(up.as_str(), "netherrack" | "basalt" | "blackstone") { return false; }
+    let gs = b.id("glowstone");
+    w.set(p, gs);
+    for _ in 0..1500 {
+        let dx = r.next_int_b(8) - r.next_int_b(8);
+        let dy = -r.next_int_b(12);
+        let dz = r.next_int_b(8) - r.next_int_b(8);
+        let q = (p.0 + dx, p.1 + dy, p.2 + dz);
+        if !b.air(w.get(q)) { continue; }
+        let mut n = 0;
+        for d in DIRS { if b.is(w.get(rel(q, d)), gs) { n += 1; } if n > 1 { break; } }
+        if n == 1 { w.set(q, gs); }
+    }
+    true
+}
+fn nether_veg(j: &J, w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    if !b.tag(w.get((p.0, p.1 - 1, p.2)), "minecraft:nylium") { return false; }
+    if !(p.1 >= w.min_y() + 1 && p.1 + 1 < w.max_y()) { return false; }
+    let prov = Prov::parse(j.get("state_provider"));
+    let (sw, sh) = (j.get("spread_width").i() as i32, j.get("spread_height").i() as i32);
+    let mut n = 0;
+    for _ in 0..sw * sw {
+        let dx = r.next_int_b(sw) - r.next_int_b(sw);
+        let dy = r.next_int_b(sh) - r.next_int_b(sh);
+        let dz = r.next_int_b(sw) - r.next_int_b(sw);
+        let q = (p.0 + dx, p.1 + dy, p.2 + dz);
+        let s = prov.get(w, r, q);
+        if w.is_empty(q) && q.1 > w.min_y() && super::survive::can_survive(w, s, q) { w.set(q, s); n += 1; }
+    }
+    n > 0
+}
+fn twisting(j: &J, w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    let invalid = |w: &World, q: P| -> bool {
+        if !w.is_empty(q) { return true; }
+        !matches!(b.name(w.get((q.0, q.1 - 1, q.2))), "netherrack" | "warped_nylium" | "warped_wart_block")
+    };
+    if invalid(w, p) { return false; }
+    let (i, jj, k) = (j.get("spread_width").i() as i32, j.get("spread_height").i() as i32, j.get("max_height").i() as i32);
+    for _ in 0..i * i {
+        let dx = super::place::mth_next_int(r, -i, i);
+        let dy = super::place::mth_next_int(r, -jj, jj);
+        let dz = super::place::mth_next_int(r, -i, i);
+        let mut q = (p.0 + dx, p.1 + dy, p.2 + dz);
+        // findFirstAirBlockAboveGround
+        let ok = loop {
+            q = (q.0, q.1 - 1, q.2);
+            if w.outside(q.1) { break false; }
+            if !b.air(w.get(q)) { q = (q.0, q.1 + 1, q.2); break true; }
+        };
+        if ok && !invalid(w, q) {
+            let mut m = super::place::mth_next_int(r, 1, k);
+            if r.next_int_b(6) == 0 { m *= 2; }
+            if r.next_int_b(5) == 0 { m = 1; }
+            vines_column(w, r, q, m, Dir::Up, "twisting_vines");
+        }
+    }
+    true
+}
+/// TwistingVinesFeature / WeepingVinesFeature.placeWeepingVinesColumn (twisting counts from 1, weeping from 0).
+fn vines_column(w: &mut World, r: &mut Rng, mut q: P, i: i32, d: Dir, head: &str) {
+    let b = bs();
+    let head_s = b.id(head);
+    let body = b.id(&format!("{head}_plant"));
+    let start = if d == Dir::Up { 1 } else { 0 };
+    for l in start..=i {
+        if w.is_empty(q) {
+            if l == i || !w.is_empty(rel(q, d)) {
+                let age = super::place::mth_next_int(r, 17, 25);
+                w.set(q, b.set_int(head_s, "age", age));
+                break;
+            }
+            w.set(q, body);
+        }
+        q = rel(q, d);
+    }
+}
+fn weeping(w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    if !w.is_empty(p) { return false; }
+    let roof = |s: S| matches!(bs().name(s), "netherrack" | "nether_wart_block");
+    if !roof(w.get((p.0, p.1 + 1, p.2))) { return false; }
+    let wart = b.id("nether_wart_block");
+    w.set(p, wart);
+    for _ in 0..200 {
+        let dx = r.next_int_b(6) - r.next_int_b(6);
+        let dy = r.next_int_b(2) - r.next_int_b(5);
+        let dz = r.next_int_b(6) - r.next_int_b(6);
+        let q = (p.0 + dx, p.1 + dy, p.2 + dz);
+        if !w.is_empty(q) { continue; }
+        let mut n = 0;
+        for d in DIRS { if roof(w.get(rel(q, d))) { n += 1; } if n > 1 { break; } }
+        if n == 1 { w.set(q, wart); }
+    }
+    for _ in 0..100 {
+        let dx = r.next_int_b(8) - r.next_int_b(8);
+        let dy = r.next_int_b(2) - r.next_int_b(7);
+        let dz = r.next_int_b(8) - r.next_int_b(8);
+        let q = (p.0 + dx, p.1 + dy, p.2 + dz);
+        if !w.is_empty(q) { continue; }
+        if !roof(w.get((q.0, q.1 + 1, q.2))) { continue; }
+        let mut jj = super::place::mth_next_int(r, 1, 8);
+        if r.next_int_b(6) == 0 { jj *= 2; }
+        if r.next_int_b(5) == 0 { jj = 1; }
+        vines_column(w, r, q, jj, Dir::Down, "weeping_vines");
+    }
+    true
+}
+fn basalt_pillar(w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    let basalt = b.id("basalt");
+    if !(w.is_empty(p) && !w.is_empty((p.0, p.1 + 1, p.2))) { return false; }
+    let mut q = p;
+    let (mut b1, mut b2, mut b3, mut b4) = (true, true, true, true);
+    let hang = |w: &mut World, r: &mut Rng, q: P| -> bool { if r.next_int_b(10) != 0 { w.set(q, basalt); true } else { false } };
+    while w.is_empty(q) {
+        if w.outside(q.1) { return true; }
+        w.set(q, basalt);
+        b1 = b1 && hang(w, r, rel(q, Dir::North));
+        b2 = b2 && hang(w, r, rel(q, Dir::South));
+        b3 = b3 && hang(w, r, rel(q, Dir::West));
+        b4 = b4 && hang(w, r, rel(q, Dir::East));
+        q = (q.0, q.1 - 1, q.2);
+    }
+    q = (q.0, q.1 + 1, q.2);
+    for d in [Dir::North, Dir::South, Dir::West, Dir::East] { if r.next_bool() { w.set(rel(q, d), basalt); } }
+    q = (q.0, q.1 - 1, q.2);
+    for i in -3i32..4 { for jj in -3i32..4 {
+        let k = i.abs() * jj.abs();
+        if r.next_int_b(10) < 10 - k {
+            let mut m3 = (q.0 + i, q.1, q.2 + jj);
+            let mut l = 3;
+            while w.is_empty((m3.0, m3.1 - 1, m3.2)) { m3 = (m3.0, m3.1 - 1, m3.2); l -= 1; if l <= 0 { break; } }
+            if !w.is_empty((m3.0, m3.1 - 1, m3.2)) { w.set(m3, basalt); }
+        }
+    } }
+    true
+}
+fn delta(j: &J, w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    let contents = b.parse(j.get("contents"));
+    let rim = b.parse(j.get("rim"));
+    let size = IntP::parse(j.get("size"));
+    let rim_size = IntP::parse(j.get("rim_size"));
+    let clear = |w: &World, q: P| -> bool {
+        let s = w.get(q);
+        if b.is(s, contents) { return false; }
+        if matches!(b.name(s), "bedrock" | "nether_bricks" | "nether_brick_fence" | "nether_brick_stairs" | "nether_wart" | "chest" | "spawner") { return false; }
+        for d in DIRS {
+            let a = b.air(w.get(rel(q, d)));
+            if (a && d != Dir::Up) || (!a && d == Dir::Up) { return false; }
+        }
+        true
+    };
+    let mut bl = false;
+    let bl2 = r.next_double() < 0.9;
+    let i = if bl2 { rim_size.sample(r) } else { 0 };
+    let jj = if bl2 { rim_size.sample(r) } else { 0 };
+    let bl3 = bl2 && i != 0 && jj != 0;
+    let k = size.sample(r);
+    let l = size.sample(r);
+    let m = k.max(l);
+    for q in within_manhattan(p, k, 0, l) {
+        if manhattan(q, p) > m { break; }
+        if clear(w, q) {
+            if bl3 { bl = true; w.set(q, rim); }
+            let q3 = (q.0 + i, q.1, q.2 + jj);
+            if clear(w, q3) { bl = true; w.set(q3, contents); }
+        }
+    }
+    bl
+}
+fn basalt_columns(j: &J, w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    let sea = sea_level(w);
+    let reach = IntP::parse(j.get("reach"));
+    let height = IntP::parse(j.get("height"));
+    let basalt = b.id("basalt");
+    let cannot_on = |s: S| matches!(bs().name(s), "lava" | "bedrock" | "magma_block" | "soul_sand" | "nether_bricks" | "nether_brick_fence" | "nether_brick_stairs" | "nether_wart" | "chest" | "spawner");
+    let air_lava = |w: &World, q: P| { let s = w.get(q); b.air(s) || (b.is(s, b.lava) && q.1 <= sea) };
+    let can_place = |w: &World, q: P| { if !air_lava(w, q) { return false; } let s = w.get((q.0, q.1 - 1, q.2)); !b.air(s) && !cannot_on(s) };
+    if !can_place(w, p) { return false; }
+    let jj = height.sample(r);
+    let bl = r.next_float() < 0.9f32;
+    let k = jj.min(if bl { 5 } else { 8 });
+    let l = if bl { 50 } else { 15 };
+    let mut bl2 = false;
+    for _ in 0..l {
+        let x = super::place::mth_next_int(r, p.0 - k, p.0 + k);
+        let y = super::place::mth_next_int(r, p.1, p.1);
+        let z = super::place::mth_next_int(r, p.2 - k, p.2 + k);
+        let q = (x, y, z);
+        let m = jj - manhattan(q, p);
+        if m < 0 { continue; }
+        let kk = reach.sample(r);
+        // placeColumn
+        for zz in q.2 - kk..=q.2 + kk { for xx in q.0 - kk..=q.0 + kk {
+            let q2 = (xx, q.1, zz);
+            let ll = manhattan(q2, q);
+            let q3 = if air_lava(w, q2) {
+                let (mut c, mut n) = (q2, ll);
+                let mut res = None;
+                while c.1 > w.min_y() + 1 && n > 0 { n -= 1; if can_place(w, c) { res = Some(c); break; } c = (c.0, c.1 - 1, c.2); }
+                res
+            } else {
+                let (mut c, mut n) = (q2, ll);
+                let mut res = None;
+                while c.1 < w.max_y() && n > 0 { n -= 1; let s = w.get(c); if cannot_on(s) { break; } if b.air(s) { res = Some(c); break; } c = (c.0, c.1 + 1, c.2); }
+                res
+            };
+            let Some(mut c) = q3 else { continue };
+            let mut mm = m - ll / 2;
+            while mm >= 0 {
+                if air_lava(w, c) { w.set(c, basalt); c = (c.0, c.1 + 1, c.2); bl2 = true; }
+                else { if !b.is(w.get(c), basalt) { break; } c = (c.0, c.1 + 1, c.2); }
+                mm -= 1;
+            }
+        } }
+    }
+    bl2
+}
+fn blue_ice(w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    if p.1 > sea_level(w) - 1 { return false; }
+    if !b.is(w.get(p), b.water) && !b.is(w.get((p.0, p.1 - 1, p.2)), b.water) { return false; }
+    let (packed, blue, ice) = (b.id("packed_ice"), b.id("blue_ice"), b.id("ice"));
+    if !DIRS.iter().any(|&d| d != Dir::Down && b.is(w.get(rel(p, d)), packed)) { return false; }
+    w.set(p, blue);
+    for _ in 0..200 {
+        let jj = r.next_int_b(5) - r.next_int_b(6);
+        let mut k = 3;
+        if jj < 2 { k += jj / 2; }
+        if k >= 1 {
+            let dx = r.next_int_b(k) - r.next_int_b(k);
+            let dz = r.next_int_b(k) - r.next_int_b(k);
+            let q = (p.0 + dx, p.1 + jj, p.2 + dz);
+            let s = w.get(q);
+            if b.air(s) || b.is(s, b.water) || b.is(s, packed) || b.is(s, ice) {
+                if DIRS.iter().any(|&d| b.is(w.get(rel(q, d)), blue)) { w.set(q, blue); }
+            }
+        }
+    }
+    true
+}

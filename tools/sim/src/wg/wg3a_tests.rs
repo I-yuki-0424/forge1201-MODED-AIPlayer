@@ -211,6 +211,7 @@ fn features_oracle(name: &str, dim: &str) {
     let (mut exact_cells, mut cells, mut exact_chunks, mut chunks) = (0u64, 0u64, 0, 0);
     let mut pairs: HashMap<(String, String), u64> = HashMap::new();
     let mut per_chunk = vec![];
+    let dbg = std::env::var("W3A_DEBUG_CHUNK").unwrap_or_default();
     for c in req.get("chunks").arr() {
         let (cx, cz) = (c.at(0).i() as i32, c.at(1).i() as i32);
         let Some(o) = read(&format!("{dir}/features/{cx}_{cz}.json")) else { continue };
@@ -234,6 +235,7 @@ fn features_oracle(name: &str, dim: &str) {
             cells += 1;
             let got = b.to_str(ch.get(x, y, z));
             if got == want { exact_cells += 1; } else {
+                if dbg == format!("{cx},{cz}") && bad < 400 { println!("  DIFF {} {} {} want {want} got {got}", (cx << 4) + x, y, (cz << 4) + z); }
                 bad += 1;
                 *pairs.entry((want.to_string(), got)).or_default() += 1;
             }
