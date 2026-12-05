@@ -1582,7 +1582,13 @@ impl Server {
         // Allay.travel (mob/boss/allay.rs)
         if self.boss_travel(m, input) { return; }
         // Shulker: getDeltaMovement is always zero (shulker.rs)
-        if m.kind == Kind::Shulker { m.vel = [0.0; 3]; return; }
+        if m.kind == Kind::Shulker {
+            m.vel = [0.0; 3];
+            // Entity.move of the zero motion still ends with the fire check: no fire or lava inside, fire ticks <= 0 become -1 (unit DT8)
+            let b = m.bb(); let c = [(b[0] + 1e-6).floor() as i32, (b[1] + 1e-6).floor() as i32, (b[2] + 1e-6).floor() as i32];
+            if m.fire <= 0 && !matches!(self.s.name(c[0], c[1], c[2]), "fire" | "soul_fire" | "lava") { m.fire = -1; }
+            return;
+        }
         // Entity.isNoGravity: the flying parrot (pet/parrot.rs)
         let d = if pet::no_gravity(m) || boss::no_gravity(m) { 0.0 } else { m.a.gravity.value() };
         let bl = m.vel[1] <= 0.0;
@@ -1625,7 +1631,7 @@ impl Server {
             if (m.hcoll || m.jumping) && self.on_climbable(m) { v[1] = 0.2; }
             let q = v[1] - d;
             // LivingEntity.shouldDiscardFriction (the breeze's long jump: mob/boss/; pet::discard_friction)
-            m.vel = if boss::discard_friction(m) || pet::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64] };
+            m.vel = if boss::discard_friction(m) || pet::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, if matches!(m.kind, Kind::Bee | Kind::Parrot) { q * f as f64 } else { q * 0.98f32 as f64 }, v[2] * f as f64] };   // FlyingAnimal: q * f (unit DT8)
         }
     }
     /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).

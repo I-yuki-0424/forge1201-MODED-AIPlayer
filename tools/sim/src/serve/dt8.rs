@@ -41,6 +41,15 @@ pub fn summon_load(srv: &mut Server, m: &mut super::mob::Mob) {
     if m.kind.animal() { srv.read_family(m, &t); }
     if m.ill.is_some() { srv.read_illager(m, &t); }
 }
+/// Projectile.updateRotation: the rotation eased a fifth of the way towards the motion's (lerpRotation from the last tick's).
+pub fn update_rotation(yaw: f32, pitch: f32, v: [f64; 3]) -> (f32, f32) {
+    fn lerp_rot(mut f: f32, g: f32) -> f32 { while g - f < -180.0 { f -= 360.0; } while g - f >= 180.0 { f += 360.0; } f + 0.2 * (g - f) }
+    let d = (v[0] * v[0] + v[2] * v[2]).sqrt();
+    let pi = std::f32::consts::PI as f64;
+    let x = lerp_rot(pitch, (super::mob::atan2(v[1], d) * 180.0 / pi) as f32);
+    let y = lerp_rot(yaw, (super::mob::atan2(v[0], v[2]) * 180.0 / pi) as f32);
+    (y, x)
+}
 /// The kinds whose checkFallDamage does nothing (FlyingMob: ghast, phantom; Bat, Bee, Parrot, Allay): no fall distance, no fallOn.
 pub fn no_fall_check(k: super::mob::Kind) -> bool {
     use super::mob::Kind as K;
@@ -266,6 +275,11 @@ mod tests {
         use super::super::mob::Kind;
         assert!(no_fall_check(Kind::Bat) && no_fall_check(Kind::Ghast) && !no_fall_check(Kind::Chicken) && !no_fall_check(Kind::Blaze));
         assert!(ctor_can_pick_up(Kind::Fox) && ctor_can_pick_up(Kind::Pillager) && !ctor_can_pick_up(Kind::Cow));
+    }
+    #[test]
+    fn dte_projectile_rotation_eases_towards_the_motion() {
+        let (y, x) = update_rotation(0.0, 0.0, [0.0, -1.0, 1.0]);
+        assert_eq!(y, 0.0); assert!((x - (-9.0)).abs() < 1e-4, "{}", x);
     }
     #[test]
     fn dte_copper_names_follow_weathering_and_wax_maps() {

@@ -298,6 +298,8 @@ impl Server {
             self.ents.ill.statuses.push((s.id, 3)); s.removed = true;
         } else if block.is_some() { self.ents.ill.statuses.push((s.id, 3)); s.removed = true; }
         if !s.removed {
+            // Projectile.updateRotation (serve/dt8.rs, unit DT8)
+            (s.yaw, s.pitch) = super::super::super::dt8::update_rotation(s.yaw, s.pitch, s.vel);
             let w = crate::fluid::entity_push(&mut self.s, bb_of(s.pos, 0.25, 0.25), &mut [0.0; 3], false, 0.0).0;
             let k = if w { 0.8 } else { 0.99f32 as f64 };
             s.pos = [s.pos[0] + s.vel[0], s.pos[1] + s.vel[1], s.pos[2] + s.vel[2]];
