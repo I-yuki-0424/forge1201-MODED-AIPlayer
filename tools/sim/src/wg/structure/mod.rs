@@ -296,10 +296,14 @@ pub fn should_generate(method: &str, l: i64, i: i32, j: i32, k: i32, f: f32) -> 
     }
 }
 
+/// A concentric-rings set's positions before their biome searches, the searches' randoms and the searched positions found so far.
+struct Ring { raw: Vec<(i32, i32)>, forks: Vec<Rng>, found: Vec<Option<(i32, i32)>> }
+
 /// ChunkGeneratorStructureState with ChunkGenerator.createStructures / createReferences / Beardifier.forStructuresInChunk for one generator.
 pub struct Structures<'a> {
     pub wg: &'a WorldGen, pub seed: i64, pub sets: Vec<Set>,
     rings: RefCell<HashMap<String, Vec<(i32, i32)>>>,
+    lazy: RefCell<HashMap<String, Ring>>,
     starts: RefCell<HashMap<(i32, i32), Vec<Start>>>,
     /// The structures whose type is not ported (a placement chunk of theirs that passes the placement but is not generated), with counts.
     pub skipped: RefCell<HashMap<String, usize>>,
@@ -318,36 +322,67 @@ impl<'a> Structures<'a> {
             let ok = s.structures.iter().any(|(st, _)| d.get("structures").get(st).get("biomes").arr().iter().any(|b| possible.iter().any(|p| p == b.s())));
             if ok { sets.push(s); }
         }
-        Structures { wg, seed, sets, rings: RefCell::new(HashMap::new()), starts: RefCell::new(HashMap::new()), skipped: RefCell::new(HashMap::new()) }
+        Structures { wg, seed, sets, rings: RefCell::new(HashMap::new()), lazy: RefCell::new(HashMap::new()), starts: RefCell::new(HashMap::new()), skipped: RefCell::new(HashMap::new()) }
     }
     fn set(&self, id: &str) -> Option<&Set> { self.sets.iter().find(|s| s.id == id) }
     /// ChunkGeneratorStructureState.generateRingPositions (the futures joined in list order).
     pub fn ring_positions(&self, s: &Set) -> Vec<(i32, i32)> {
         if let Some(v) = self.rings.borrow().get(&s.id) { return v.clone(); }
-        let Placement::Rings { distance: i, spread, count: j, preferred } = &s.p else { return vec![] };
-        let mut out = Vec::with_capacity(*j as usize);
-        let mut r = Rng::legacy(self.seed);
-        let mut d = r.next_double() * std::f64::consts::PI * 2.0;
-        let (mut l, mut m, mut k) = (0, 0, *spread);
-        let i = *i;
-        for n in 0..*j {
-            let e = (4 * i + i * m * 6) as f64 + (r.next_double() - 0.5) * i as f64 * 2.5;
-            let o = super::surface::java_round(d.cos() * e) as i32;
-            let p = super::surface::java_round(d.sin() * e) as i32;
-            let mut r2 = r.fork();
-            out.push(self.find_biome_horizontal((o << 4) + 8, 0, (p << 4) + 8, 112, preferred, &mut r2).map_or((o, p), |(x, z)| (x >> 4, z >> 4)));
-            d += std::f64::consts::PI * 2.0 / k as f64;
-            l += 1;
-            if l == k {
-                m += 1;
-                l = 0;
-                k += 2 * k / (m + 1);
-                k = k.min(j - n);
-                d += r.next_double() * std::f64::consts::PI * 2.0;
-            }
-        }
+        let Placement::Rings { .. } = &s.p else { return vec![] };
+        let n = self.with_ring(s, |r| r.raw.len());
+        let out: Vec<(i32, i32)> = (0..n).map(|k| self.ring_at(s, k)).collect();
         self.rings.borrow_mut().insert(s.id.clone(), out.clone());
         out
+    }
+    /// Unit E2: generateRingPositions without the biome searches: each position's chunk before findBiomeHorizontal and the random the
+    /// search draws from (r.fork() in the loop: the main sequence does not depend on the searches), made once per set.
+    fn with_ring<T>(&self, s: &Set, f: impl FnOnce(&mut Ring) -> T) -> T {
+        let mut m = self.lazy.borrow_mut();
+        let ring = m.entry(s.id.clone()).or_insert_with(|| {
+            let mut ring = Ring { raw: vec![], forks: vec![], found: vec![] };
+            let Placement::Rings { distance: i, spread, count: j, .. } = &s.p else { return ring };
+            let mut r = Rng::legacy(self.seed);
+            let mut d = r.next_double() * std::f64::consts::PI * 2.0;
+            let (mut l, mut m, mut k) = (0, 0, *spread);
+            let i = *i;
+            for n in 0..*j {
+                let e = (4 * i + i * m * 6) as f64 + (r.next_double() - 0.5) * i as f64 * 2.5;
+                let o = super::surface::java_round(d.cos() * e) as i32;
+                let p = super::surface::java_round(d.sin() * e) as i32;
+                ring.raw.push((o, p));
+                ring.forks.push(r.fork());
+                d += std::f64::consts::PI * 2.0 / k as f64;
+                l += 1;
+                if l == k {
+                    m += 1;
+                    l = 0;
+                    k += 2 * k / (m + 1);
+                    k = k.min(j - n);
+                    d += r.next_double() * std::f64::consts::PI * 2.0;
+                }
+            }
+            ring.found = vec![None; ring.raw.len()];
+            ring
+        });
+        f(ring)
+    }
+    /// Ring position `k` (its biome search run on first use and kept).
+    fn ring_at(&self, s: &Set, k: usize) -> (i32, i32) {
+        let (raw, fork, found) = self.with_ring(s, |r| (r.raw[k], r.forks[k].clone(), r.found[k]));
+        if let Some(v) = found { return v; }
+        let Placement::Rings { preferred, .. } = &s.p else { return raw };
+        let (o, p) = raw;
+        let mut r2 = fork;
+        let v = self.find_biome_horizontal((o << 4) + 8, 0, (p << 4) + 8, 112, preferred, &mut r2).map_or((o, p), |(x, z)| (x >> 4, z >> 4));
+        self.with_ring(s, |r| r.found[k] = Some(v));
+        v
+    }
+    /// `ring_positions(s).contains(&(i, j))`, searching only the positions that can end at (i, j): a search of radius 112 blocks around
+    /// chunk (o, p)'s block (o << 4) + 8 returns a quart within 28 of quart 4o + 2, i.e. a chunk within 7 of o.
+    fn is_ring_chunk(&self, s: &Set, i: i32, j: i32) -> bool {
+        if let Some(v) = self.rings.borrow().get(&s.id) { return v.contains(&(i, j)); }
+        let near: Vec<usize> = self.with_ring(s, |r| r.raw.iter().enumerate().filter(|(_, c)| (c.0 - i).abs() <= 8 && (c.1 - j).abs() <= 8).map(|(k, _)| k).collect());
+        near.into_iter().any(|k| self.ring_at(s, k) == (i, j))
     }
     /// BiomeSource.findBiomeHorizontal(x, y, z, radius, 1, predicate, random, false): the last-drawn of the matching quarts, as a block pos.
     pub fn find_biome_horizontal(&self, i: i32, j: i32, k: i32, l: i32, pred: &[String], r: &mut Rng) -> Option<(i32, i32)> {
@@ -371,7 +406,7 @@ impl<'a> Structures<'a> {
     pub fn is_structure_chunk(&self, s: &Set, i: i32, j: i32) -> bool {
         let placed = match &s.p {
             Placement::Spread { spacing, separation, triangular } => potential_chunk(self.seed, *spacing, *separation, *triangular, s.salt, i, j) == (i, j),
-            Placement::Rings { .. } => self.ring_positions(s).contains(&(i, j)),
+            Placement::Rings { .. } => self.is_ring_chunk(s, i, j),
         };
         if !placed { return false; }
         if s.frequency < 1.0 && !should_generate(&s.reduction, self.seed, s.salt, i, j, s.frequency) { return false; }
