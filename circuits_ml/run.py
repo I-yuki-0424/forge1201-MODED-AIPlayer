@@ -46,7 +46,7 @@ def main():
     bg = [Graph(read(p)[0]["cells"]) for p in a.bg]
     m = Model(train, bg)
     label = train[0][0]
-    bgs = sorted(sc for g in bg for res in unit_scores(m, g) for _, sc, _ in res) or [0.0]
+    bgs = sorted(sc for g in bg for res in unit_scores(m, g) for _, sc, _, *_ in res) or [0.0]
     tau = a.tau if a.tau is not None else max(0.75, bgs[-1] + 0.05)
     rep = {"label": label, "train": [f"{w}:{c[0]},{c[1]}" for _, _, w, c in samples if w not in out_set], "left_out": a.leave_out, "background_centres": len(bgs),
            "background_max": round(bgs[-1], 3), "tau": round(tau, 3), "targets": {}}
@@ -56,8 +56,8 @@ def main():
         found, rest = units(m, us, tau)
         per = []
         for si, res in enumerate(us):
-            ss = sorted((s for _, s, pr in res if pr), reverse=True)
-            near = max((s for _, s, _ in res), default=0.0)
+            ss = sorted((s for _, s, pr, *_ in res if pr), reverse=True)
+            near = max((s for _, s, _, *_ in res), default=0.0)
             per.append({"sample": m_index[si], "centres": len(res), "at_tau": sum(s >= tau for s in ss), "best": round(ss[0], 3) if ss else 0, "best_any_centre": round(near, 3),
                         "hist": dict(sorted(Counter(round(s, 1) for s in ss).items()))})
         return {"anchors": len(g.anchors()), "class_centres": sum(p["at_tau"] for p in per), "nearest_unknown": round(rest, 3),

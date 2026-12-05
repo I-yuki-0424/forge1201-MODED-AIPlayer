@@ -100,6 +100,16 @@ name with its decided properties) and the full state.
   nearest look-alike's score reported. Units are counted once each, at the sample's primary part (its most telling part of a kind that
   occurs once in it).
 
+**Review loop (owner's method, 2026-12-06, `circuits_ml/propose.py`).** The classifier proposes, the owner only rejects:
+`propose` scores every gathered blueprint against the teacher samples, keeps placements >= 0.5 and groups them by what the blueprint holds
+at the sample's own cells (stand-in tokens, in the sample's frame): one candidate per way of differing from a sample, with its count.
+Each candidate is placed in a chunk of the review world (`label.sh up review.sorter`, chunks from 2,2 in rows of 16, a sign on a barrier
+at the chunk corner: number, sample, score, count, blueprint). Right: leave it; wrong: put a netherite block in its chunk. `collect`
+turns the extracted review world into verdicts (right / wrong / empty). Round 1 (29 of the owner's 30 PC blueprints; the 530w world eater
+has a region of negative size, which the litematic reader rejects): 48 candidates for 3 119 placements (scores: 0.5-0.6 18, 0.6-0.7 11,
+0.7-0.8 9, 0.8-0.9 5, 0.9-1.0 3, 1.0 2); none in the iron farms, shulker / villager farms, box loaders or world eaters. Verdicts go back
+as data: a right one is a variant of its sample's design, a wrong one a hard negative that sets the threshold above it.
+
 **Weak supervision from blueprints (2026-12-06, `circuits_ml/weak.py`).** Owner: no more teacher samples; CI-build holds a D3 (its 0.597
 in the "background" was a correct partial match, so CI-build is no background); iron farms must never match. Free labels: a hopper with
 >= 4 filled slots is a sorter's filter (Krebs 1 162, water-base 1 778, SuperBulk 216, CI-build 12; the iron farms have none), so its

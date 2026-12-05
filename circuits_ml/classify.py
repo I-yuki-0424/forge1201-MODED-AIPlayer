@@ -98,6 +98,7 @@ class Model:
                 self.df.update(g.features(a))
                 self.nbg += 1
         self.samples = []  # [(label, extent, [(kind, features, weight sum, position)])]
+        self.cells = []  # per sample: every cell's position (to cut a placement's box out of a target)
         for label, g in samples:
             ps = []
             for a in g.anchors():
@@ -110,6 +111,7 @@ class Model:
             ps.insert(0, ps.pop(first))
             ext = max(max(p[i] for p in g.n) - min(p[i] for p in g.n) for i in range(3))
             self.samples.append((label, ext, ps))
+            self.cells.append(list(g.n))
 
     def w(self, f):
         return math.log((self.nbg + 1) / (self.df.get(f, 0) + 1)) + 1.0
@@ -179,9 +181,9 @@ def unit_scores(model, g, floor=0.3, keys=3, cut=0.3):
                         continue
                     sc = sum(ps[i][2] * contain(i, q) for i, q in enumerate(at) if q is not None) / total
                     centre = at[0] or t
-                    if sc > best.get(centre, (0.0, False))[0]:
-                        best[centre] = (sc, at[0] is not None)
-        out.append([(c, s, pr) for c, (s, pr) in best.items()])
+                    if sc > best.get(centre, (0.0, False, None))[0]:
+                        best[centre] = (sc, at[0] is not None, (t, k, tm))
+        out.append([(c, s, pr, pl) for c, (s, pr, pl) in best.items()])
     return out
 
 
@@ -191,7 +193,7 @@ def units(model, us, tau):
     hot = {}
     rest = 0.0
     for si, res in enumerate(us):
-        for p, s, primary in res:
+        for p, s, primary, *_ in res:
             if not primary:
                 continue
             if s >= tau:
@@ -216,3 +218,14 @@ def units(model, us, tau):
         out.append({"label": model.samples[hot[best][1]][0], "sample": hot[best][1], "centres": len(comp), "at": list(best),
                     "score": round(hot[best][0], 3)})
     return out, rest
+
+
+def placement_box(model, si, placement):
+    """The target cells a placement of sample si covers: its box (min, max corner)."""
+    t, k, tm = placement
+    ka = model.samples[si][2][k][3]
+    pts = []
+    for a in model.cells[si]:
+        d = sym((a[0] - ka[0], a[1] - ka[1], a[2] - ka[2]), *tm)
+        pts.append((t[0] + d[0], t[1] + d[1], t[2] + d[2]))
+    return [min(p[i] for p in pts) for i in range(3)], [max(p[i] for p in pts) for i in range(3)]

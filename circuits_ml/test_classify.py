@@ -58,22 +58,22 @@ class Features(unittest.TestCase):
         m = Model([("sorter", Graph(UNIT))], [Graph(NOISE)])
         crowd = turn(UNIT) + [[x + 9, y, z, t, s] for x, y, z, t, s in UNIT] + [[0, 3, 2, "any_opaque", 0], [-1, 0, 0, "any_opaque", 0]]
         us = unit_scores(m, Graph(crowd))
-        self.assertEqual(sorted(round(s, 6) for _, s, primary in us[0] if primary), [1.0, 1.0])
+        self.assertEqual(sorted(round(s, 6) for _, s, primary, *_ in us[0] if primary), [1.0, 1.0])
         found, rest = units(m, us, 0.9)
         self.assertEqual(len(found), 2)
         # a look-alike: the comparator turned round (it reads the torch side, not the hopper)
         alike = [c if "comparator" not in c[3] else [0, 1, 1, "comparator[facing=north,mode=compare]", 0] for c in UNIT]
-        s2 = [s for _, s, _ in unit_scores(m, Graph(alike))[0]]
+        s2 = [s for _, s, _, *_ in unit_scores(m, Graph(alike))[0]]
         self.assertTrue(s2 and max(s2) < 0.9, s2)
         # the hoppers alone (no comparator, torch, wire): far below
-        s3 = [s for _, s, _ in unit_scores(m, Graph(UNIT[:2]))[0]]
+        s3 = [s for _, s, _, *_ in unit_scores(m, Graph(UNIT[:2]))[0]]
         self.assertTrue(not s3 or max(s3) < 0.6, s3)
 
     def test_a_neighbour_does_not_fill_in_a_missing_part(self):
         m = Model([("sorter", Graph(UNIT))], [Graph(NOISE)])
         cut = [c for c in UNIT if "torch" not in c[3]]
         crowd = cut + [[x + 2, y, z, t, s] for x, y, z, t, s in UNIT]
-        sc = {c: s for c, s, primary in unit_scores(m, Graph(crowd))[0] if primary}
+        sc = {c: s for c, s, primary, *_ in unit_scores(m, Graph(crowd))[0] if primary}
         self.assertEqual(round(sc[(2, 1, 0)], 6), 1.0)
         self.assertLess(sc[(0, 1, 0)], 0.95)
 
@@ -81,10 +81,20 @@ class Features(unittest.TestCase):
         m = Model([("sorter", Graph(UNIT))], [Graph(NOISE)])
         # the solid block under the wire is an observer of another unit (Krebs: a shulker loader's observer)
         shared = [c if c[3] != "any_opaque" else [*c[:3], "observer[facing=north]", 0, "minecraft:observer", ["any_opaque"]] for c in UNIT]
-        sc = [s for _, s, pr in unit_scores(m, Graph(shared))[0] if pr]
+        sc = [s for _, s, pr, *_ in unit_scores(m, Graph(shared))[0] if pr]
         self.assertEqual([round(x, 6) for x in sc], [1.0])
         plain = [c if c[3] != "any_opaque" else [*c[:3], "observer[facing=north]", 0] for c in UNIT]
-        self.assertLess(max(s for _, s, pr in unit_scores(m, Graph(plain))[0] if pr), 1.0)
+        self.assertLess(max(s for _, s, pr, *_ in unit_scores(m, Graph(plain))[0] if pr), 1.0)
+
+
+class Propose(unittest.TestCase):
+    def test_back_undoes_mirror_then_turn(self):
+        from circuits_ml.propose import back, turn_state
+        for t in range(4):
+            for m in (False, True):
+                for f in ("north", "east", "south", "west"):
+                    st = f"repeater[delay=1,facing={f}]"
+                    self.assertEqual(back(turn_state(st, t, m), t, m), st, (t, m, f))
 
 
 if __name__ == "__main__":
