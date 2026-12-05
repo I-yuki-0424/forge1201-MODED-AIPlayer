@@ -103,6 +103,35 @@ impl Server {
 }
 
 impl Server {
+    /// The biome spawnOriginalMobs reads: WorldGenRegion.getBiome = BiomeManager.getBiome (the fiddled zoom with the obfuscated seed) over
+    /// the region's noise biomes, the quart y clamped to the dimension (ChunkAccess.getNoiseBiome): a quart of a chunk the level holds from
+    /// the level's biome map, of a chunk the decorator holds from its BIOMES grid, else from the biome source.
+    pub(super) fn w8_spawn_biome(&self, g: &Gen, x: i32, y: i32, z: i32) -> String {
+        let seed = crate::rsupport::obfuscate_seed(g.seed);
+        let (i, j, k) = (x - 2, y - 2, z - 2);
+        let (l, m, n) = (i >> 2, j >> 2, k >> 2);
+        let (d, e, f) = ((i & 3) as f64 / 4.0, (j & 3) as f64 / 4.0, (k & 3) as f64 / 4.0);
+        let (mut o, mut best) = (0, f64::INFINITY);
+        for q in 0..8 {
+            let (b1, b2, b3) = (q & 4 == 0, q & 2 == 0, q & 1 == 0);
+            let v = super::super::structs::fiddled_distance(seed, if b1 { l } else { l + 1 }, if b2 { m } else { m + 1 }, if b3 { n } else { n + 1 },
+                if b1 { d } else { d - 1.0 }, if b2 { e } else { e - 1.0 }, if b3 { f } else { f - 1.0 });
+            if best > v { o = q; best = v; }
+        }
+        let (qx, qy, qz) = (if o & 4 == 0 { l } else { l + 1 }, if o & 2 == 0 { m } else { m + 1 }, if o & 1 == 0 { n } else { n + 1 });
+        let dt = super::super::dims::dim_type(g.dim);
+        let (lo, hi) = (dt.min_y >> 2, ((dt.min_y + dt.height) >> 2) - 1);
+        let qy = qy.clamp(lo, hi);
+        let c = (qx >> 2, qz >> 2);
+        if self.ents.biomes.map.contains_key(&c) { return self.ents.biomes.noise_at_quart(qx, qy, qz).to_string(); }
+        let table = &crate::wg::surface::biome_table().0;
+        let name = |b: u16| table.get(b as usize).map_or("plains".to_string(), |i| i.name.trim_start_matches("minecraft:").to_string());
+        if let Some(f) = g.dec.as_ref().and_then(|dec| dec.w.chunks.get(&c)) {
+            let flo = f.min_y >> 2;
+            if let Some(&b) = f.biomes.get((((qy - flo) * 4 + (qz & 3)) * 4 + (qx & 3)) as usize) { return name(b); }
+        }
+        match g.wg { Some(wg) => wg.biome_at(qx, qy, qz).trim_start_matches("minecraft:").to_string(), None => "plains".into() }
+    }
     /// Block.updateFromNeighbourShapes of the post-processing for the blocks whose shape the server's own rules (redstone.rs) do not
     /// model: fences (FenceBlock.updateShape: connectsTo with the neighbour's sturdy face, same fence family, a gate across), iron bars and
     /// panes (IronBarsBlock.updateShape), by the library's port (tmpl::update_shape), the sides in UPDATE_SHAPE_ORDER (W, E, N, S; the

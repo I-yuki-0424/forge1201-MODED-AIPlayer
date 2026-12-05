@@ -433,7 +433,7 @@ impl Server {
         crate::light::add_chunk(&mut self.s, c.0, c.1);
         if let (Source::Noise(set), Some(hm)) = (&g.source, hm) {
             let off = data().get("disable_mob_generation").get(set).b();
-            if !off { self.spawn_original_mobs(g.seed, g.dim, c, &hm); }
+            if !off { self.spawn_original_mobs(g, c, &hm); }
         }
         self.post_process(g, post);
     }
@@ -458,23 +458,35 @@ impl Server {
     /// LegacyRandomSource seeded with setDecorationSeed(seed, minX, minZ); the biome at the chunk's corner at the top of the build height;
     /// packs of the biome's creatures while nextFloat < its creature probability. `hm`: the chunk's MOTION_BLOCKING_NO_LEAVES heightmap
     /// (getFirstAvailable, index z * 16 + x) as generation left it.
-    fn spawn_original_mobs(&mut self, seed: i64, dim: u8, c: (i32, i32), hm: &[i32]) {
-        use super::mob::{bb_of, collides, meets, spawn, Kind};
+    fn spawn_original_mobs(&mut self, g: &Gen, c: (i32, i32), hm: &[i32]) {
+        let (seed, dim) = (g.seed, g.dim);
         let dt = super::dims::dim_type(dim);
         let (i, j) = (c.0 * 16, c.1 * 16);
-        let biome = self.ents.biomes.at([i, dt.min_y + dt.height - 1, j]).to_string();
+        let biome = self.w8_spawn_biome(g, i, dt.min_y + dt.height - 1, j);
         let list: Vec<(String, i32, i32, i32)> = self.ents.data.spawners.get(&biome).and_then(|b| b.get("creature")).cloned().unwrap_or_default();
         if list.is_empty() { return; }
         let prob = data().get("creature_probability").get(&biome).f() as f32;
         let mut r = Rng::legacy(0);
         r.set_decoration_seed(seed, i, j);
+        // unit W8: the checks and finalizeSpawn draw on the WorldGenRegion's random (RandomState.getOrCreateRandomFactory(
+        // "minecraft:worldgen_region_random").at(the chunk's world position)), standing in for the level's while the chunk's mobs spawn
+        let region = g.wg.map(|wg| wg.rs.random.from_hash_of("minecraft:worldgen_region_random").fork_positional().at(i, 0, j));
+        let had = region.is_some();
+        if let Some(rr) = region { self.s.rt.random.swap_alt(Some(rr)); }
+        self.spawn_packs(&list, prob, &mut r, c, hm, &dt);
+        if had { self.s.rt.random.swap_alt(None); }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_packs(&mut self, list: &[(String, i32, i32, i32)], prob: f32, r: &mut Rng, c: (i32, i32), hm: &[i32], dt: &super::dims::DimType) {
+        use super::mob::{bb_of, collides, meets, spawn, Kind};
+        let (i, j) = (c.0 * 16, c.1 * 16);
         let total: i32 = list.iter().map(|e| e.1).sum();
         while r.next_float() < prob {
             // WeightedRandomList.getRandom
             if total <= 0 { continue; }
             let mut w = r.next_int_b(total);
             let mut pick = None;
-            for e in &list { w -= e.1; if w < 0 { pick = Some(e.clone()); break; } }
+            for e in list.iter() { w -= e.1; if w < 0 { pick = Some(e.clone()); break; } }
             let Some((ty, _, minc, maxc)) = pick else { continue };
             let k = minc + r.next_int_b(1 + maxc - minc);
             let mut group: Option<spawn::Group> = None;
