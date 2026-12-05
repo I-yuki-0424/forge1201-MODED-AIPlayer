@@ -77,6 +77,15 @@ class Features(unittest.TestCase):
         self.assertEqual(round(sc[(2, 1, 0)], 6), 1.0)
         self.assertLess(sc[(0, 1, 0)], 0.95)
 
+    def test_a_shared_block_is_also_the_solid_block_of_its_neighbour(self):
+        m = Model([("sorter", Graph(UNIT))], [Graph(NOISE)])
+        # the solid block under the wire is an observer of another unit (Krebs: a shulker loader's observer)
+        shared = [c if c[3] != "any_opaque" else [*c[:3], "observer[facing=north]", 0, "minecraft:observer", ["any_opaque"]] for c in UNIT]
+        sc = [s for _, s, pr in unit_scores(m, Graph(shared))[0] if pr]
+        self.assertEqual([round(x, 6) for x in sc], [1.0])
+        plain = [c if c[3] != "any_opaque" else [*c[:3], "observer[facing=north]", 0] for c in UNIT]
+        self.assertLess(max(s for _, s, pr in unit_scores(m, Graph(plain))[0] if pr), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

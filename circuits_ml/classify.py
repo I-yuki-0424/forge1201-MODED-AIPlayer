@@ -51,30 +51,34 @@ def rel(f, d):
 class Graph:
     def __init__(self, cells):
         self.n = {}
-        for x, y, z, tok, slots, *_ in cells:
-            self.n[(int(x), int(y), int(z))] = node(tok, slots)
+        self.alt = {}  # shared blocks: the stand-in kinds a block also is (an observer is also a neighbour's solid block)
+        for x, y, z, tok, slots, *rest in cells:
+            p = (int(x), int(y), int(z))
+            self.n[p] = node(tok, slots)
+            if len(rest) > 1 and rest[1]:
+                self.alt[p] = tuple(rest[1])
 
     def anchors(self):
         return [p for p, (l, _) in self.n.items() if not FILLER.match(l)]
 
     def features(self, p, depth=DEPTH):
-        """Rooted path features of the block at p."""
+        """Rooted path features of the block at p. A shared block is stepped into as itself and as each stand-in kind it also is."""
         out = set()
-        root = self.n[p][0]
+        root, f0 = self.n[p]
         out.add(root)
-        stack = [(p, root, {p}, 0)]
+        stack = [(p, root, {p}, 0, f0)]
         while stack:
-            q, path, seen, k = stack.pop()
+            q, path, seen, k, f = stack.pop()
             if k == depth:
                 continue
-            f = self.n[q][1]
             for d in DIRS:
                 r = (q[0] + d[0], q[1] + d[1], q[2] + d[2])
                 if r in seen or r not in self.n:
                     continue
-                s = f"{path}>{rel(f, d)}>{self.n[r][0]}"
-                out.add(s)
-                stack.append((r, s, seen | {r}, k + 1))
+                for lab, fr in (self.n[r], *((a, None) for a in self.alt.get(r, ()))):
+                    s = f"{path}>{rel(f, d)}>{lab}"
+                    out.add(s)
+                    stack.append((r, s, seen | {r}, k + 1, fr))
         return out
 
 

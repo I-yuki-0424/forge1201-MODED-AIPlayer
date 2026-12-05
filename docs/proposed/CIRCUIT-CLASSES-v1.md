@@ -39,6 +39,14 @@ orientations and how the circuit splits into units. The intent rules that a blue
   `forgeaip-labels_data` (`label.sh up <label>` opens it, another label is saved and closed first; `label.sh list`). A barrier platform at
   the spawn (chunk 0,0) is the only thing to stand on; barriers are never part of a sample. `label.sh extract <label>` saves the world and
   writes `/mnt/data/forgeaip-play/labels/<label>.jsonl`; `label.sh match <label> <blueprint>` finds the samples in a blueprint.
+- **Designs (2026-12-05)**: `label.sh designs <label> <n>` gives a label's world n void dimensions `<label>:d01..dNN`, one per design,
+  all open at once (`/execute in sorter.select:d05 run tp @s 8 64 8`); variants of one design go in chunks of its dimension. `extract`
+  then reads the design dimensions only and the sample's `world` is the design, so the classifier is tested on a design it has not seen
+  (`ml.sh <label> <blueprint> -- --leave-out d05`). sorter.select: d01-d03 = the first samples 1-3 (cloned with their contents), d04 = the
+  Krebs sorter the owner trimmed in review.krebs, d05-d12 empty.
+- **Shared blocks (owner 2026-12-05)**: one block can serve two units: in Krebs the observer of a shulker loader is the solid block the
+  sorter needs. Observers, droppers, dispensers, crafters, note blocks, lamps and retracted pistons therefore also fit `mud_bricks`
+  (`wild::shared`), while staying themselves for their own unit.
 - **One sample per chunk**: everything non-air in a chunk column is that sample (its block entities too: the filter items of a sorter are
   part of it). Nothing may cross a chunk border.
 - **Minimal units**: a "sorter" that only decides whether an item from above is its own is one label; one that also stores into chests and
@@ -91,6 +99,11 @@ name with its decided properties) and the full state.
 - **Decision.** A unit is the class at score >= tau = max(0.75, the background's best score + 0.05); below that it is "unknown", with the
   nearest look-alike's score reported. Units are counted once each, at the sample's primary part (its most telling part of a kind that
   occurs once in it).
+
+**Second evaluation (4 designs d01-d04, shared blocks, 2026-12-05 evening).** tau 0.75, background best 0.571. Krebs: 90 units of d04
+at 1.0, nothing else above 0.31; water-base: 237 (d02) + 256 (d03), the row ends now just under tau (0.75 rounded); SuperBulk: 0 (best
+0.166). Leave one design out: d01 and d04 are recognised by no other design (0.0 / 0.535 at best), d02 by d03 0.861, d03 by d02 0.741.
+Krebs's other filter-hopper bank (y 44-56, 1 230 filter hoppers) is still unknown: a design without a sample yet.
 
 **First evaluation (label sorter.select, 3 samples, 2026-12-05).** tau 0.75; background best 0.556 (iron-farm-34).
 
