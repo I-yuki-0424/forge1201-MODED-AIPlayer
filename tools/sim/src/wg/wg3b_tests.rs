@@ -251,6 +251,23 @@ fn features_oracle(name: &str, dim: &str) {
         let mut it = k.split('_');
         if let (Some(a), Some(c)) = (it.next().and_then(|v| v.parse::<i32>().ok()), it.next().and_then(|v| v.parse::<i32>().ok())) { d.beards.insert((a, c), beard_of(&beard, k)); }
     }
+    // the chunks whose CARVERS stage (units W1, W2) already differs from the oracle's
+    let mut carv = vec![];
+    for c in req.get("chunks").arr() {
+        let (cx, cz) = (c.at(0).i() as i32, c.at(1).i() as i32);
+        let Some(o) = read(&format!("{dir}/carvers/{cx}_{cz}.json")) else { continue };
+        d.ensure(cx, cz);
+        let Some(ch) = d.w.chunks.get(&(cx, cz)) else { continue };
+        let pal: Vec<&str> = o.get("palette").arr().iter().map(|p| p.s()).collect();
+        let min_y = o.get("minY").i() as i32;
+        let mut n = 0;
+        for (si, sec) in o.get("sections").arr().iter().enumerate() { for i in 0..4096i32 {
+            let want = pal.get(if sec.arr().is_empty() { sec.i() } else { sec.at(i as usize).i() } as usize).copied().unwrap_or("?");
+            if bs().to_str(ch.get(i & 15, min_y + si as i32 * 16 + (i >> 8), (i >> 4) & 15)) != want { n += 1; }
+        } }
+        if n > 0 { carv.push(format!("{cx},{cz}:{n}")); }
+    }
+    println!("  {name} chunks whose CARVERS stage differs: {}", carv.join(" "));
     let t0 = std::time::Instant::now();
     let order = done.get("featuresOrder").arr();
     for c in order { d.decorate(c.at(0).i() as i32, c.at(1).i() as i32); }

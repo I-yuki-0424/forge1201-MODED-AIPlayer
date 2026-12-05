@@ -2,7 +2,7 @@
 //! springs, random_patch / flower, simple_block, block_column, the selectors, vegetation_patch (also waterlogged), multiface_growth,
 //! seagrass, kelp, the corals, sea_pickle, freeze_top_layer. The cave, ice, nether and End features are in features2.rs; trees, huge
 //! mushrooms, huge fungi and the rest (unit W3b) in tree.rs and w3b.rs.
-use super::bs::{bs, rel, reln, Dir, S, DIRS, HORIZ, F_LIQUID, F_SOLID, F_SOURCE};
+use super::bs::{bs, rel, Dir, S, DIRS, HORIZ, F_LIQUID, F_SOLID, F_SOURCE};
 use super::place::{blocks_of, holds, is_arr, placed_ref, shuffle, Conf, IntP, PCtx, Placed, Pred, Prov, Registry, Rule, P};
 use super::region::{Hm, World};
 use crate::json::J;
@@ -430,8 +430,9 @@ fn multiface(w: &mut World, r: &mut Rng, p: P, block: S, range: i32, chance: f32
     for &d in &list {
         let mut l2: Vec<Dir> = dirs.iter().copied().filter(|&x| x != d.opp()).collect();
         shuffle(&mut l2, r);
-        for i in 0..range {
-            let q = reln(p, d, i + 1);
+        for _ in 0..range {
+            // mutableBlockPos.setWithOffset(blockPos, direction): every round tests the cell next to the origin again (vanilla)
+            let q = rel(p, d);
             let s = w.get(q);
             if !air_or_water(s) && !b.is(s, block) { break; }
             if growth_here(w, r, q, s, block, chance, on, &l2) { return true; }
@@ -463,7 +464,7 @@ fn multiface_state(w: &World, block: S, s: S, p: P, d: Dir) -> Option<S> {
     Some(b.set_bool(base, face, true))
 }
 /// MultifaceBlock.canAttachTo: the neighbour's support (or collision) face toward us is full.
-fn can_attach(w: &World, q: P, d: Dir) -> bool { bs().sturdy(w.get(q), d.opp()) }
+fn can_attach(w: &World, q: P, d: Dir) -> bool { super::tree::can_attach_to(w.get(q), d) }
 /// MultifaceSpreader.spreadFromFaceTowardRandomDirection with the default config (markPostProcessing true).
 fn spread_random(w: &mut World, r: &mut Rng, block: S, s: S, p: P, face: Dir) {
     let b = bs();
@@ -478,7 +479,9 @@ fn spread_random(w: &mut World, r: &mut Rng, block: S, s: S, p: P, face: Dir) {
         let mut found = None;
         for (q, f) in cands {
             let st = w.get(q);
-            let replaceable = b.air(st) || b.is(st, block) || (b.is(st, b.water) && b.source(st));
+            // SculkVeinBlock.getSpreader: SculkVeinSpreaderConfig; else DefaultSpreaderConfig
+            let replaceable = if b.name(block) == "sculk_vein" { super::w3b::vein_state_can_be_replaced(w, p, q, f, st) }
+                else { b.air(st) || b.is(st, block) || (b.is(st, b.water) && b.source(st)) };
             let valid = !(b.is(st, block) && b.get(st, f.name()).as_deref() == Some("true")) && can_attach(w, rel(q, f), f);
             if replaceable && valid { found = Some((q, f)); break; }
         }
