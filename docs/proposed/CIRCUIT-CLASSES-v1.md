@@ -100,6 +100,22 @@ name with its decided properties) and the full state.
   nearest look-alike's score reported. Units are counted once each, at the sample's primary part (its most telling part of a kind that
   occurs once in it).
 
+**Third evaluation (6 designs from the owner, 2026-12-05 night, 12 samples; d04:4,0 left out as a probable leftover).** Designs:
+d01 comparator straight against the container (4 variants), d06 the same with one solid block between (2), d02 the double-speed sorter's
+two alternating slices (2), d03 those two joined, d04 the normal-speed one (2), d05 that joined. Genres: {d01, d06}, {d02, d03}, {d04, d05}.
+tau 0.75, background best 0.597.
+
+| left out | held-out samples' best score by the rest |
+|---|---|
+| one design whose genre stays in | d03 1.0 (from d02), d05 1.0 (from d04), d06 0.889 / 0.577, d01 0.849 / 0.491 / 0.34 / 0.157, d02 0.638 / 0.552, d04 0.587 / 0.507 |
+| a whole genre | {d02, d03} 0.552-0.638, {d04, d05} 0.507-0.593, {d01, d06} 0.0 |
+
+A joined design is recognised from its slices, and a variant from its nearest sibling; a sorter of a genre without samples is not: its
+best scores (0.0-0.64) overlap the non-sorter background (0.597), so no threshold separates it. Krebs: 0 units without d04:4,0 (the owner's
+d01 rebuilds of that type differ from Krebs in 6 of 14 cells), 90 with it (0.925). water-base 512 (d02) + 128 (d03), SuperBulk 0.
+The shape classifier recognises known genres and their variants, not unseen genres; that needs features of function (the comparator that
+reads the filter container and the signal path that locks the hopper below), next.
+
 **Second evaluation (4 designs d01-d04, shared blocks, 2026-12-05 evening).** tau 0.75, background best 0.571. Krebs: 90 units of d04
 at 1.0, nothing else above 0.31; water-base: 237 (d02) + 256 (d03), the row ends now just under tau (0.75 rounded); SuperBulk: 0 (best
 0.166). Leave one design out: d01 and d04 are recognised by no other design (0.0 / 0.535 at best), d02 by d03 0.861, d03 by d02 0.741.

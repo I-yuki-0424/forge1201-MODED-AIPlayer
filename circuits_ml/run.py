@@ -20,7 +20,7 @@ def load_samples(cells_path, extract_path):
         assert c["chunk"] == e["chunk"], "cells and extract out of step"
         full = {tuple(en["at"]): len(en["items"]) for en in e["entities"]}
         cells = [[x, y, z, t, full.get((x, y, z), s)] for x, y, z, t, s, *_ in c["cells"]]
-        out.append((c["label"], Graph(cells), e.get("world", "")))
+        out.append((c["label"], Graph(cells), e.get("world", ""), tuple(e["chunk"])))
     return out
 
 
@@ -30,21 +30,25 @@ def main():
     ap.add_argument("--extract", required=True)
     ap.add_argument("--bg", nargs="+", required=True)
     ap.add_argument("--target", nargs="*", default=[])
-    ap.add_argument("--leave-out", default=None, help="the design (world / dimension, e.g. d02) left out of training: all its samples")
+    ap.add_argument("--leave-out", default=None, help="designs (worlds / dimensions, comma-separated, e.g. d02,d03) left out of training")
+    ap.add_argument("--drop", default="", help="samples not used at all, as design:cx,cz;... (e.g. d04:4,0)")
     ap.add_argument("--tau", type=float, default=None)
     ap.add_argument("--out")
     a = ap.parse_args()
     samples = load_samples(a.samples, a.extract)
-    held = [s for s in samples if s[2] == a.leave_out]
+    drop = {d.strip() for d in a.drop.split(";") if d.strip()}
+    samples = [s for s in samples if f"{s[2]}:{s[3][0]},{s[3][1]}" not in drop]
+    out_set = set(a.leave_out.split(",")) if a.leave_out else set()
+    held = [s for s in samples if s[2] in out_set]
     if a.leave_out is not None and not held:
         raise SystemExit(f"no samples of design {a.leave_out}")
-    train = [(lab, g) for lab, g, w in samples if w != a.leave_out]
+    train = [(lab, g) for lab, g, w, _ in samples if w not in out_set]
     bg = [Graph(read(p)[0]["cells"]) for p in a.bg]
     m = Model(train, bg)
     label = train[0][0]
     bgs = sorted(sc for g in bg for res in unit_scores(m, g) for _, sc, _ in res) or [0.0]
     tau = a.tau if a.tau is not None else max(0.75, bgs[-1] + 0.05)
-    rep = {"label": label, "train": [w for _, _, w in samples if w != a.leave_out], "left_out": a.leave_out, "background_centres": len(bgs),
+    rep = {"label": label, "train": [f"{w}:{c[0]},{c[1]}" for _, _, w, c in samples if w not in out_set], "left_out": a.leave_out, "background_centres": len(bgs),
            "background_max": round(bgs[-1], 3), "tau": round(tau, 3), "targets": {}}
 
     def judge(g):
@@ -61,7 +65,7 @@ def main():
 
     m_index = rep["train"]
     if a.leave_out is not None:
-        rep["left_out_self"] = [judge(g) for _, g, _ in held]
+        rep["left_out_self"] = {f"{w}:{c[0]},{c[1]}": judge(g) for _, g, w, c in held}
     for t in a.target:
         name, path = t.split("=", 1)
         rep["targets"][name] = judge(Graph(read(path)[0]["cells"]))
