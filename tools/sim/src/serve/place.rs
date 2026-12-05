@@ -61,6 +61,8 @@ impl Server {
         if self.minecart_use_on(pi, slot, c, it) { return true; }
         // BoneMealItem.useOn, HoeItem.useOn (item_use.rs)
         if self.dt2_use_on(pi, slot, c, face, it) { return true; }
+        // AxeItem / ShovelItem / HoneycombItem.useOn, rooted dirt, cauldrons, carving pumpkins (dt8.rs)
+        if self.dt8_use_on(pi, slot, c, face, it) { return true; }
         // EndCrystalItem.useOn (mob/boss/crystal.rs)
         if self.crystal_use_on(pi, slot, c, it) { return true; }
         // EnderEyeItem.useOn (portal.rs)
@@ -81,7 +83,9 @@ impl Server {
             if !self.name_at(t).ends_with("air") { return true; }
             // BaseFireBlock.inPortalDimension: the overworld and the nether only (dims.rs)
             match if self.dims.dim == super::dims::END { None } else { portal_shape(self, t) } {
-                Some(cells) => { self.s.rt.random.next_float(); let st = self.d.state_of("nether_portal", &[("axis".into(), cells.0.into())]).unwrap_or(self.d.air); for q in cells.1 { self.s.set(q[0], q[1], q[2], st); } }
+                Some(cells) => { self.s.rt.random.next_float(); let st = self.d.state_of("nether_portal", &[("axis".into(), cells.0.into())]).unwrap_or(self.d.air); for q in cells.1 { self.s.set(q[0], q[1], q[2], st); }
+                    // FireBlock.onPlace after BaseFireBlock.onPlace made the portal: the fire's tick is still scheduled (unit DT8)
+                    let d = 30 + self.s.rt.random.next_int_b(10); let f = self.d.bid("fire"); crate::redstone::schedule_block(&mut self.s, t, f, d as i64); }
                 None if crate::fire::can_be_placed_at(&self.s, t) => {
                     // BaseFireBlock.getState: soul fire on soul sand / soul soil, else fire with its faces towards burnable blocks
                     self.s.rt.random.next_float();                                 // playSound's pitch: level.getRandom().nextFloat() (unit DT2)
@@ -108,6 +112,8 @@ impl Server {
         if self.start_eating(pi, slot, &it) { return; }
         // MilkBucketItem and FoodOnAStickItem (mob/breed.rs)
         if self.fam_use_item(pi, slot, &it) { return; }
+        // SnowballItem.use (dt8.rs)
+        if self.dt8_use_item(pi, slot, &it) { return; }
         if self.boat_use(pi, slot, &it) { return; }
         // potions: drinking, throwing splash and lingering ones (mob/thrown.rs)
         if self.use_potion(pi, slot, &it) { return; }

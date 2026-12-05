@@ -88,6 +88,7 @@ impl Server {
         }
         let f = super::super::wrap(v.yaw - v.yaw_o) as f64;
         if f < -170.0 || f >= 170.0 { v.yaw += 180.0; v.flipped = !v.flipped; }
+        v.yaw %= 360.0;                                                            // setRot(getYRot(), getXRot()) (unit DT8)
     }
     /// AbstractMinecart.comeOffTrack.
     fn come_off_track(&mut self, v: &mut Vehicle) {

@@ -925,7 +925,7 @@ impl Server {
             hurt_by: None, hurt_by_ts: 0, hurt_by_player: None, hurt_by_player_time: 0, last_hurt_mob: None, last_damage: None, last_damage_stamp: 0,
             xxa: 0.0, yya: 0.0, zza: 0.0, speed: 0.0, jumping: false, no_jump_delay: 0, no_action: 0, ambient: 0,
             in_water: false, fh_water: 0.0, fh_lava: 0.0, eye_water: false, was_eye_water: false, stuck: [0.0; 3], move_dist: 0.0, next_step: 1.0, walk_dist: 0.0,
-            persistent: false, baby: false, left_handed: false, aggressive: false, can_pick_up: false,
+            persistent: false, baby: false, left_handed: false, aggressive: false, can_pick_up: super::dt8::ctor_can_pick_up(kind),
             equip: Default::default(), drop_chance: [0.085; 6],
             goals: Sel::default(), targets: Sel::default(), look: goals::Look::default(), mv: goals::Move::default(), jump_ctl: false, body_ctl: (0, yaw), nav: Nav::new(follow),
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
