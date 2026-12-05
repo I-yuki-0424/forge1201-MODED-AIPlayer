@@ -248,6 +248,7 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
         "pitcher_crop" => pitcher_random_tick(s, p, st),                       // unit DT7
         "budding_amethyst" => amethyst_random_tick(s, p),                      // unit DT7
         "red_mushroom" | "brown_mushroom" => mushroom_random_tick(s, p, st, n),   // unit DT7
+        "chorus_flower" => chorus_flower_random_tick(s, p, st),                // unit DT7
         _ if copper_age(n).is_some() => copper_random_tick(s, p, st, n),        // unit DT7
         _ if crop(n) => crop_random_tick(s, p, st, n),
         _ if stem(n) => stem_random_tick(s, p, st, n),
@@ -501,6 +502,53 @@ fn copper_random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
     let mut id = s.d.bid(&next);
     for (key, v) in s.d.props_of_state(st) { id = rs::with(&s.d, id, &key, &v); }
     set(s, p, id, 3);
+}
+
+
+fn air_at(s: &Sim, q: P) -> bool { is_air(s, get(s, q)) }
+/// ChorusPlantBlock.getStateWithConnections of a chorus plant at q.
+fn chorus_plant_at(s: &Sim, q: P) -> u16 {
+    let link = |d: usize| matches!(name_at(s, add(q, d)), "chorus_plant" | "chorus_flower") || (d == DOWN && name_at(s, add(q, d)) == "end_stone");
+    let mut st = s.d.bid("chorus_plant");
+    for (d, k) in [(DOWN, "down"), (UP, "up"), (2, "north"), (5, "east"), (3, "south"), (4, "west")] { st = rs::with(&s.d, st, k, if link(d) { "true" } else { "false" }); }
+    st
+}
+/// ChorusFlowerBlock.allNeighborsEmpty.
+fn chorus_neighbors_empty(s: &Sim, q: P, except: Option<usize>) -> bool { [2usize, 5, 3, 4].iter().all(|&d| Some(d) == except || air_at(s, add(q, d))) }
+/// ChorusFlowerBlock.randomTick: grow up (a plant below of height j: grows if j < 2 or j <= nextInt(4, 5 on end stone)), else branch out
+/// nextInt(4) (+1) times in random horizontal directions (age + 1), else die (age 5).
+fn chorus_flower_random_tick(s: &mut Sim, p: P, st: u16) {
+    let up = add(p, UP);
+    if !air_at(s, up) { return; }
+    let i = int(s, st, "age");
+    if i >= 5 { return; }
+    let flower = |s: &Sim, age: i32| set_int(s, s.d.bid("chorus_flower"), "age", age);
+    let (mut bl, mut bl2) = (false, false);
+    let below = name_at(s, add(p, DOWN)).to_string();
+    if below == "end_stone" { bl = true; }
+    else if below == "chorus_plant" {
+        let mut j = 1;
+        for _ in 0..4 {
+            let b = name_at(s, [p[0], p[1] - (j + 1), p[2]]).to_string();
+            if b != "chorus_plant" { if b == "end_stone" { bl2 = true; } break; }
+            j += 1;
+        }
+        if j < 2 || j <= s.rt.random.next_int_b(if bl2 { 5 } else { 4 }) { bl = true; }
+    } else if is_air(s, get(s, add(p, DOWN))) { bl = true; }
+    if bl && chorus_neighbors_empty(s, up, None) && air_at(s, add(up, UP)) {
+        let pl = chorus_plant_at(s, p); set(s, p, pl, 2);
+        let f = flower(s, i); set(s, up, f, 2);
+    } else if i < 4 {
+        let mut j = s.rt.random.next_int_b(4);
+        if bl2 { j += 1; }
+        let mut bl3 = false;
+        for _ in 0..j {
+            let d = [2usize, 5, 3, 4][s.rt.random.next_int_b(4) as usize];
+            let q = add(p, d);
+            if air_at(s, q) && air_at(s, add(q, DOWN)) && chorus_neighbors_empty(s, q, Some(d ^ 1)) { let f = flower(s, i + 1); set(s, q, f, 2); bl3 = true; }
+        }
+        if bl3 { let pl = chorus_plant_at(s, p); set(s, p, pl, 2); } else { let f = flower(s, 5); set(s, p, f, 2); }
+    } else { let f = flower(s, 5); set(s, p, f, 2); }
 }
 
 #[cfg(test)]

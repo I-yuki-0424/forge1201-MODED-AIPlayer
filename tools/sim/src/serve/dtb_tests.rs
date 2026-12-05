@@ -112,3 +112,10 @@ fn dtb_copper_weathers_and_mushrooms_spread() {
     assert_eq!(blk(&st[2], "3,0,0"), "minecraft:red_mushroom");
     assert_eq!(blk(&st[2], "5,0,6"), "minecraft:brown_mushroom");
 }
+/// ChorusFlowerBlock.randomTick on end stone: the flower becomes a plant (getStateWithConnections) and a flower grows above.
+#[test]
+fn dtb_chorus_flower_grows() {
+    let st = scen("n1_rt_chorus_flower");
+    assert_eq!(blk(&st[1], "4,0,4"), "minecraft:chorus_plant[down=true,east=false,north=false,south=false,up=true,west=false]");
+    assert_eq!(blk(&st[1], "4,2,4"), "minecraft:chorus_flower[age=0]");
+}
