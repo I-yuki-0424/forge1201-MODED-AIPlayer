@@ -19,6 +19,7 @@ use crate::proto::codec::{Reader, Wr};
 use crate::proto::json::Json;
 use crate::proto::v767::{conf_c, logi_c, play_c, Packet, V767};
 use crate::proto::{Dir, Protocol, State};
+use aipcore::fx::FxMap;
 use forgeaip_sim::json::J;
 use forgeaip_sim::serve::Server;
 use forgeaip_sim::tile::{HEIGHT, MINY};
@@ -367,7 +368,7 @@ fn column(srv: &Server, cx: i32, cz: i32, state_bits: u32) -> Option<Vec<u8>> {
         let y0 = MINY + sy * 16;
         let mut solid = 0i16;
         let mut pal: Vec<u32> = Vec::new();
-        let mut ix: HashMap<u32, u32> = HashMap::new();
+        let mut ix: FxMap<u32, u32> = FxMap::default();
         for y in 0..16 {
             for z in 0..16 {
                 for x in 0..16 {
@@ -441,6 +442,8 @@ struct Client {
     name: String,
     pos: [f64; 3],
     sent: HashSet<(i32, i32)>,
+    /// (dim, cx, cz) of the last whole [`Front::send_chunks`] sweep: every column in view of it is in `sent` (None after `sent` is cleared)
+    swept: Option<(u8, i32, i32)>,
     joined: bool,
     /// the level the player is in (serve's dims.rs: 0 overworld, 1 nether, 2 end), set by a respawn packet naming one
     dim: u8,
@@ -768,6 +771,7 @@ impl Front {
                 name,
                 pos: [0.5, 100.0, 0.5],
                 sent: HashSet::new(),
+                swept: None,
                 joined: false,
                 dim: self.srv.dims.dim,
             });
@@ -1117,6 +1121,12 @@ impl Front {
     fn send_chunks(&mut self, ci: usize) {
         let [x, _, z] = self.clients[ci].pos;
         let (cx, cz) = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
+        // same column as the last sweep: every column in view is in `sent` already (it only grows until cleared), nothing to send
+        let here = (self.clients[ci].dim, cx, cz);
+        if self.clients[ci].swept == Some(here) {
+            return;
+        }
+        self.clients[ci].swept = Some(here);
         let r = self.view;
         for dx in -r..=r {
             for dz in -r..=r {
@@ -1135,17 +1145,20 @@ impl Front {
                     }
                 };
                 let Some(data) = data else { continue };
-                let mut m = self.cap.chunk.clone();
-                m.x = k.0;
-                m.z = k.1;
-                m.chunk_data = data.as_ref().clone();
-                m.block_entities = Vec::new();
-                m.sky_light_mask = Vec::new();
-                m.block_light_mask = Vec::new();
-                m.empty_sky_light_mask = Vec::new();
-                m.empty_block_light_mask = Vec::new();
-                m.sky_light = Vec::new();
-                m.block_light = Vec::new();
+                // the captured chunk's heightmaps; nothing else of it (its data and light are not cloned only to be replaced)
+                let m = play_c::MapChunk {
+                    x: k.0,
+                    z: k.1,
+                    heightmaps: self.cap.chunk.heightmaps.clone(),
+                    chunk_data: data.as_ref().clone(),
+                    block_entities: Vec::new(),
+                    sky_light_mask: Vec::new(),
+                    block_light_mask: Vec::new(),
+                    empty_sky_light_mask: Vec::new(),
+                    empty_block_light_mask: Vec::new(),
+                    sky_light: Vec::new(),
+                    block_light: Vec::new(),
+                };
                 self.stats.chunks += 1;
                 self.send(ci, &Packet::PlayC(play_c::Packet::MapChunk(m)));
             }
@@ -1160,9 +1173,30 @@ impl Front {
         for d in a.get("dims").arr() {
             self.deliver_changes(d.at(0).i() as u8, d.at(1));
         }
-        for o in a.get("out").arr() {
+        let out = a.get("out").arr();
+        // the first joined client of each name (what `position` finds), when the answer has enough packets to pay for the index; a
+        // client kicked meanwhile falls back to the scan (no client joins during a delivery)
+        let ix: Option<FxMap<String, usize>> = (out.len() >= 16).then(|| {
+            let mut m = FxMap::default();
+            for (ci, c) in self.clients.iter().enumerate() {
+                if c.joined {
+                    m.entry(c.name.clone()).or_insert(ci);
+                }
+            }
+            m
+        });
+        for o in out {
             let (to, name, params) = (o.at(0).s(), o.at(1).s(), o.at(2));
-            let Some(ci) = self.clients.iter().position(|c| c.joined && c.name == to) else {
+            let scan = |cs: &[Client]| cs.iter().position(|c| c.joined && c.name == to);
+            let found = match &ix {
+                Some(m) => match m.get(to) {
+                    Some(&ci) if self.clients[ci].joined => Some(ci),
+                    Some(_) => scan(&self.clients),
+                    None => None,
+                },
+                None => scan(&self.clients),
+            };
+            let Some(ci) = found else {
                 continue;
             };
             // a respawn into another level: its chunks from scratch
@@ -1173,6 +1207,7 @@ impl Front {
                     _ => 0,
                 };
                 self.clients[ci].sent.clear();
+                self.clients[ci].swept = None;
             }
             self.deliver_one(ci, name, params);
         }
