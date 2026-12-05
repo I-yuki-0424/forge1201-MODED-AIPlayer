@@ -107,12 +107,25 @@ fn wg7_oracle_all_sets() {
     let only: Vec<String> = std::env::var("W7_ONLY").map(|v| v.split(',').map(|s| s.to_string()).collect()).unwrap_or_default();
     let mut lines = vec![];
     let (mut e, mut c, mut ce, mut cn) = (0, 0, 0, 0);
-    for s in sets(&root) {
-        if !only.is_empty() && !only.contains(&s) { continue; }
-        if let Some(r) = set_oracle(&root, &s) {
-            e += r.exact; c += r.cells; ce += r.chunks_exact; cn += r.chunks;
-            lines.push(r.line);
+    // the sets are independent: decorated on worker threads (W7_THREADS, default the machine's parallelism up to 8), reported in set order
+    let todo: Vec<String> = sets(&root).into_iter().filter(|s| only.is_empty() || only.contains(s)).collect();
+    let n = std::env::var("W7_THREADS").ok().and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()).min(8)).max(1);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: std::sync::Mutex<Vec<Option<SetResult>>> = std::sync::Mutex::new((0..todo.len()).map(|_| None).collect());
+    std::thread::scope(|sc| {
+        for _ in 0..n {
+            sc.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Some(name) = todo.get(i) else { break };
+                let r = set_oracle(&root, name);
+                if let Ok(mut v) = results.lock() { v[i] = r; }
+            });
         }
+    });
+    for r in results.into_inner().unwrap_or_default().into_iter().flatten() {
+        e += r.exact; c += r.cells; ce += r.chunks_exact; cn += r.chunks;
+        lines.push(r.line);
     }
     if lines.is_empty() { println!("SKIP wg-all: no oracle set under {root}"); return; }
     lines.push(format!("ORACLE wg-all total {e}/{c} ({ce}/{cn}) {:.4} %", e as f64 * 100.0 / c.max(1) as f64));

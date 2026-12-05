@@ -45,7 +45,7 @@ set's recorded featuresOrder with our own beard and starts, compared cell by cel
 | **total** | **58294272/58294272** | **614/614** | |
 
 The ms column is from W7_VERBOSE runs (most taken before the last fixes) and includes the ring chunks' generation and the structure start search. The
-w7j figure is high because its 3 × 3 lies 180 chunks out and the start search there is not cached. A full run of all sets takes 290 s.
+w7j figure is high because its 3 × 3 lies 180 chunks out and the start search there is not cached. A full run of all sets takes about 63 s on the PC (16 threads; the sets run on up to 8 worker threads, W7_THREADS; 290 s on one).
 
 The new sets now give every structure type an oracle set: jungle pyramid, mansion, warm ocean ruin, ruined portals desert / jungle / mountain,
 villages desert / savanna / snowy / taiga. With these, every structure type of 1.21.1 is covered. W5's `wg5_find_starts` had found no
