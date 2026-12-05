@@ -198,6 +198,20 @@ fn structure_blocks(name: &str, dim: &str) -> Vec<String> {
             }
         } } }
     }
+    if let Ok(cell) = std::env::var("W5_CELL") {
+        let v: Vec<i32> = cell.split(',').filter_map(|x| x.parse().ok()).collect();
+        if v.len() == 3 {
+            let refs = pl.st.references(v[0] >> 4, v[2] >> 4);
+            let keys: Vec<i64> = refs.iter().map(|s| super::place::chunk_long(s.cx, s.cz)).collect();
+            println!("  CELL {cell} refs {:?} set order {:?}", refs.iter().map(|s| (s.id.clone(), s.cx, s.cz)).collect::<Vec<_>>(), super::place::long_set_order(&keys));
+            if let Some(ch) = d.w.chunks.get(&(v[0] >> 4, v[2] >> 4)) {
+                for dy in [-1, 0] { let q = ch.get(v[0], v[1] + dy, v[2]); println!("  CELL y{dy}: {} flags {:b}", b.to_str(q), b.flags(q)); }
+            }
+            for s in &refs { for (i, p) in s.pieces.iter().enumerate() {
+                if super::pieces::inside(&p.bb, (v[0], v[1], v[2])) || super::pieces::inside(&p.bb, (v[0], v[1] - 1, v[2])) { println!("  CELL {} ({}, {}) piece {i} {:?}", s.id, s.cx, s.cz, p); }
+            } }
+        }
+    }
     let mut lines = vec![];
     for (id, (e, n)) in &per {
         if let Some(p) = pairs.get(id) {
@@ -260,4 +274,12 @@ fn wg5_reference_set_order_is_fastutils() {
     b.sort();
     assert_eq!(a, b);
     assert_eq!(chunk_long(-1, 2), 0x0000_0002_ffff_ffff);
+}
+
+#[test]
+fn wg5_solid_render_blocks() {
+    use super::tmpl::solid_render;
+    let b = bs();
+    for n in ["stone", "oak_planks", "deepslate", "andesite", "glass"] { assert!(solid_render(b.id(n)) == (n != "glass"), "{n}"); }
+    for n in ["oak_slab", "oak_stairs", "cobweb", "rail", "air"] { assert!(!solid_render(b.id(n)), "{n}"); }
 }

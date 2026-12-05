@@ -4,7 +4,7 @@
 use super::post::Ctx;
 use super::tmpl::{mirror, rotate};
 use super::{Dir, Piece, Tx, BB, K};
-use crate::wg::feature::bs::{bs, Dir as D, S, F_LIQUID, F_SOLID_RENDER};
+use crate::wg::feature::bs::{bs, Dir as D, S, F_LIQUID};
 use crate::wg::feature::region::{Hm, World};
 use crate::wg::rand::Rng;
 
@@ -95,7 +95,7 @@ pub fn replaceable_by_structures(s: S) -> bool {
     let b = bs();
     b.air(s) || b.has(s, F_LIQUID) || matches!(b.name(s), "glow_lichen" | "seagrass" | "tall_seagrass")
 }
-fn solid_render(s: S) -> bool { bs().has(s, F_SOLID_RENDER) }
+use super::tmpl::solid_render;
 /// StructurePiece.reorient.
 pub fn reorient(w: &World, p: (i32, i32, i32), s: S) -> S {
     let b = bs();

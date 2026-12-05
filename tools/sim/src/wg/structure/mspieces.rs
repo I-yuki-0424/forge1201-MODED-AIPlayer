@@ -6,7 +6,7 @@ use super::mineshaft::Ms;
 use super::pieces::{inside, replaceable_by_structures, Sp};
 use super::post::Ctx;
 use super::{Piece, K};
-use crate::wg::feature::bs::{bs, Dir as D, S, F_LIQUID, F_SOLID_RENDER};
+use crate::wg::feature::bs::{bs, Dir as D, S, F_LIQUID};
 use crate::wg::feature::region::World;
 use crate::wg::rand::Rng;
 
@@ -67,7 +67,7 @@ pub fn post_process(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
                 let rail = x.set(x.id("rail"), "shape", "north_south");
                 for q in 0..=m {
                     let s = sp.get(w, 1, -1, q, &b);
-                    if !x.air(s) && x.has(s, F_SOLID_RENDER) {
+                    if !x.air(s) && super::tmpl::solid_render(s) {
                         let f = if sp.interior(w, 1, 0, q, &b) { 0.7 } else { 0.9 };
                         sp.maybe_block(w, &b, r, f, 1, 0, q, rail, &can);
                     }

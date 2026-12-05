@@ -325,6 +325,15 @@ fn full_shape(s: S) -> bool {
     let Some(bl) = b.d.blocks.get(s as usize) else { return false };
     b.d.shapes.get(bl.aim as usize).map_or(false, |v| v.len() == 1 && v[0] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
 }
+/// BlockState.isSolidRender: canOcclude and a full-cube occlusion shape (the dumped faces when the block uses its shape for light
+/// occlusion, else its outline shape). bs's F_SOLID_RENDER misses the second case (stone has no dumped faces): unit-W5.md.
+pub fn solid_render(s: S) -> bool {
+    let b = bs();
+    let f = b.d.fact(s);
+    if !f.can_occlude { return false; }
+    if f.occ != 0 { return b.d.occ.get(f.occ as usize).map_or(false, |o| o.iter().all(|face| face.iter().all(|&w| w == u64::MAX))); }
+    full_shape(s)
+}
 /// BlockAgeProcessor.
 fn age(m: f32, s: S, r: &mut Rng) -> Option<S> {
     let b = bs();
