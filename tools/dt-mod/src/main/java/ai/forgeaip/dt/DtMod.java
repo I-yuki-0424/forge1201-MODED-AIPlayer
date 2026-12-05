@@ -65,14 +65,31 @@ public class DtMod implements ModInitializer {
     public static final long T0 = 6000;
     public static final int ENTITY_BASE = 1000;
     public static volatile boolean active = false;
-    /** -Ddt.trace=1: log every Level.random draw of the overworld with its callers (mixin RandomTrace); off by default. */
-    public static final boolean TRACE = Boolean.getBoolean("dt.trace");
+    /** -Ddt.navtrace=true: log mob paths and MoveControl inputs (mixins NavTrace, MoveTrace: dt-nav / dt-move lines in server.log); off by default. */
+    public static final boolean TRACE = Boolean.getBoolean("dt.navtrace");
     public static volatile Object levelRandom = null;
     private static volatile ServerLevel traceLevel = null;
     public static long traceTime() { ServerLevel l = traceLevel; return l == null ? -1 : l.getGameTime(); }
     public static long mobSeed, fallSeed;
     public static int counter;
     public static final Map<Entity, Integer> INDEX = new WeakHashMap<>();
+
+    // ---- the draw trace (-Ddt.trace=id,id|all; off by default): out/<id>.trace, the same lines as the Rust runner's DT_TRACE ----
+    public static volatile Object traced;
+    private static Writer traceOut;
+    private static final java.util.Set<String> SKIP = java.util.Set.of("net.minecraft.class_5820", "net.minecraft.class_6566", "net.minecraft.class_5819",
+        "net.minecraft.class_6672", "ai.forgeaip.dt.DtMod");
+    public static void traceLine(String l) { if (traceOut == null) return; try { traceOut.write(l); traceOut.write('\n'); } catch (Exception e) { traceOut = null; } }
+    public static void traceDraw(int bits, int v) {
+        StringBuilder b = new StringBuilder("D ").append(bits).append(' ').append(v);
+        StackWalker.getInstance().walk(fs -> { fs.filter(f -> !SKIP.contains(f.getClassName()) && !f.getMethodName().startsWith("handler$")).limit(4)
+            .forEach(f -> b.append(' ').append(f.getClassName()).append('.').append(f.getMethodName()).append(':').append(f.getLineNumber())); return null; });
+        traceLine(b.toString());
+    }
+
+    /** The runner's game rules, set again before every scenario (a scenario's own "rules" would otherwise stay for the next ones). */
+    static final String[] RULES = {"gamerule doMobSpawning false", "gamerule doWeatherCycle false", "gamerule doDaylightCycle false",
+        "gamerule doTraderSpawning false", "gamerule doPatrolSpawning false", "gamerule doInsomnia false", "gamerule randomTickSpeed 3"};
 
     private JsonObject req;
     private Path out;
@@ -93,6 +110,7 @@ public class DtMod implements ModInitializer {
         } catch (Exception e) { LOG.error("dt: bad request {}", f, e); return; }
         ServerLifecycleEvents.SERVER_STARTED.register(s -> { lvl = s.overworld(); levelRandom = lvl.random; traceLevel = lvl; startNs = System.nanoTime(); });
         ServerTickEvents.END_SERVER_TICK.register(this::tick);
+        ServerTickEvents.START_SERVER_TICK.register(s -> { if (traceOut != null && lvl != null) traceLine("T " + lvl.getGameTime()); });
     }
 
     // ---- seeding (mixins) ----
@@ -116,6 +134,7 @@ public class DtMod implements ModInitializer {
     private void cmd(MinecraftServer s, String line) {
         CommandSourceStack src = s.createCommandSourceStack().withSuppressedOutput().withPermission(4);
         String l = line.startsWith("/") ? line.substring(1) : line;
+        traceLine("C " + l);
         s.getCommands().performPrefixedCommand(src, l);
     }
 
@@ -132,9 +151,8 @@ public class DtMod implements ModInitializer {
 
     private void loop(MinecraftServer s) throws Exception {
         if (phase == 0) {
-            for (String c : new String[]{"gamerule doMobSpawning false", "gamerule doWeatherCycle false", "gamerule doDaylightCycle false",
-                    "gamerule doTraderSpawning false", "gamerule doPatrolSpawning false", "gamerule doInsomnia false", "gamerule randomTickSpeed 3",
-                    "difficulty normal", "weather clear", "time set 6000", "forceload add -32 -32 47 47", "tick rate 200"}) cmd(s, c);
+            for (String c : RULES) cmd(s, c);
+            for (String c : new String[]{"difficulty normal", "weather clear", "time set 6000", "forceload add -32 -32 47 47", "tick rate 200"}) cmd(s, c);
             FakePlayer.get(lvl);   // made now, so its entity id is not drawn inside a scenario
             phase = 1; wait = 40; si = -1; next(s); return;
         }
@@ -155,7 +173,7 @@ public class DtMod implements ModInitializer {
     private boolean allTicking() {
         for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) {
             ChunkPos p = new ChunkPos(x, z);
-            if (!lvl.isNaturalSpawningAllowed(p) || !lvl.shouldTickBlocksAt(p.toLong())) return false;
+            if (!lvl.isNaturalSpawningAllowed(p) || !lvl.shouldTickBlocksAt(p.toLong()) || lvl.getChunkSource().getChunkNow(x, z) == null) return false;
         }
         return true;
     }
@@ -182,6 +200,7 @@ public class DtMod implements ModInitializer {
     private void start(MinecraftServer s) throws Exception {
         JsonObject sc = scenarios.get(si);
         long seed = sc.has("seed") ? sc.get("seed").getAsLong() : 1L;
+        for (String c : RULES) cmd(s, c);
         // anything the reset left behind (items it dropped, ticks it scheduled) goes before the seeds are set
         List<Entity> gone = new ArrayList<>();
         for (Entity e : lvl.getAllEntities()) if (!(e instanceof Player)) gone.add(e);
@@ -196,6 +215,10 @@ public class DtMod implements ModInitializer {
         ai.forgeaip.dt.mixin.EntityCounter.dt$counter().set(ENTITY_BASE - 1);
         lvl.getRandomSequences().clear();   // the loot tables' random sequences start afresh from the world seed (1) in every scenario
         active = true;
+        String tr = System.getProperty("dt.trace", "");
+        if (java.util.Arrays.asList(tr.split(",")).stream().anyMatch(x -> x.equals("all") || x.equals(id(sc)))) {
+            traceOut = Files.newBufferedWriter(out.resolve(id(sc) + ".trace"), StandardCharsets.UTF_8); traced = lvl.random;
+        }
         dumps = new JsonArray();
         if (sc.has("rules")) for (Map.Entry<String, JsonElement> r : sc.getAsJsonObject("rules").entrySet()) cmd(s, "gamerule " + r.getKey() + " " + r.getValue().getAsString());
         if (sc.has("setup")) for (JsonElement c : sc.getAsJsonArray("setup")) cmd(s, c.getAsString());
@@ -229,6 +252,7 @@ public class DtMod implements ModInitializer {
             JsonObject o = new JsonObject(); o.addProperty("id", id(sc)); o.add("steps", dumps);
             try (Writer w = Files.newBufferedWriter(out.resolve(id(sc) + ".json"), StandardCharsets.UTF_8)) { w.write(o.toString()); }
             LOG.info("dt: {} done ({} dumps)", id(sc), dumps.size());
+            if (traceOut != null) { traced = null; traceOut.close(); traceOut = null; }
             active = false; pendingTicks = false;
             next(lvl.getServer());
         } catch (Exception e) { LOG.error("dt: finish", e); phase = 3; lvl.getServer().halt(false); }

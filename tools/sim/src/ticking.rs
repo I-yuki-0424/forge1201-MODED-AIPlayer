@@ -38,8 +38,10 @@ pub struct Rt {
     pub speed: i32, pub fire_tick: bool, pub difficulty: i32, pub day: i64, pub entity_drops: bool,
     /// The non-spectator players' positions (chunk eligibility).
     pub players: Vec<[f64; 3]>,
-    /// Per section (chunk x, section index, chunk z): (randomly ticking cells, light emitters).
-    sections: HashMap<(i32, i32, i32), (u32, u32)>,
+    /// Per section (chunk x, section index, chunk z): (randomly ticking cells, light emitters, LevelChunkSection.tickingFluidCount).
+    sections: HashMap<(i32, i32, i32), (u32, u32, i32)>,
+    /// Per block state: it holds a fluid (BlockState.getFluidState is not empty), built with `sections`.
+    fluid: Vec<bool>,
     built: bool,
     /// The level's light engine (light.rs).
     pub light: crate::light::Light,
@@ -66,28 +68,35 @@ pub struct Rt {
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false }
+            players: vec![], sections: HashMap::new(), fluid: vec![], built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false }
     }
 }
 
 fn ticks_randomly(s: &Sim, id: u16) -> bool { s.d.fact(id).random || s.d.block(id).name == "lava" }
+/// FluidState.isEmpty is false: a liquid, a waterlogged block, kelp, seagrass, a bubble column.
+fn holds_fluid(s: &Sim, id: u16) -> bool {
+    matches!(s.d.block(id).name.as_str(), "water" | "lava" | "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass" | "bubble_column") || crate::redstone::pr(&s.d, id, "waterlogged") == "true"
+}
 fn sec_key(p: P) -> Option<(i32, i32, i32)> { let i = (p[1] - MINY) >> 4; if (0..SECS as i32).contains(&i) { Some((p[0] >> 4, i, p[2] >> 4)) } else { None } }
 
-/// Builds the section index from the tile's palettes, then the edits made so far.
+/// Builds the section index from the tile's palettes (LevelChunkSection.recalcBlockCounts: only randomly ticking fluids, i.e. lava, count
+/// as ticking fluids), then the edits made so far (setBlockState: every non-empty fluid counts, see `adjust`).
 fn build(s: &mut Sim) {
-    let mut m: HashMap<(i32, i32, i32), (u32, u32)> = HashMap::new();
+    let fl: Vec<bool> = (0..s.d.blocks.len()).map(|i| holds_fluid(s, i as u16)).collect();
+    s.rt.fluid = fl;
+    let mut m: HashMap<(i32, i32, i32), (u32, u32, i32)> = HashMap::new();
     let t = s.tile.clone();
     for cz in 0..t.h { for cx in 0..t.w {
         let Some(c) = t.chunks[(cz * t.w + cx) as usize].as_ref() else { continue };
         for (i, sec) in c.secs.iter().enumerate() {
-            let mut cnt = (0u32, 0u32);
-            let mut add = |id: u16, n: u32| { if ticks_randomly(s, id) { cnt.0 += n; } if s.d.fact(id).light > 0 { cnt.1 += n; } };
+            let mut cnt = (0u32, 0u32, 0i32);
+            let mut add = |id: u16, n: u32| { if ticks_randomly(s, id) { cnt.0 += n; } if s.d.fact(id).light > 0 { cnt.1 += n; } if s.d.block(id).name == "lava" { cnt.2 += n as i32; } };
             match sec {
                 crate::tile::Section::Uniform(b) => add(*b, 4096),
                 crate::tile::Section::Pal(pal, idx) => { let mut n = vec![0u32; pal.len()]; for &k in idx { n[k as usize] += 1; } for (k, &b) in pal.iter().enumerate() { if n[k] > 0 { add(b, n[k]); } } }
                 crate::tile::Section::Raw(v) => for &b in v { add(b, 1) },
             }
-            if cnt != (0, 0) { m.insert((cx + t.cx0, i as i32, cz + t.cz0), cnt); }
+            if cnt != (0, 0, 0) { m.insert((cx + t.cx0, i as i32, cz + t.cz0), cnt); }
         }
     } }
     let edits: Vec<((i32, i32, i32), u16)> = s.edits.iter().map(|(k, v)| (*k, *v)).collect();
@@ -99,9 +108,13 @@ fn build(s: &mut Sim) {
     }
     s.rt.sections = m; s.rt.built = true;
 }
-fn adjust(s: &Sim, e: &mut (u32, u32), old: u16, new: u16) {
+/// LevelChunkSection.setBlockState's counters. Vanilla counts every non-empty fluid into tickingFluidCount here (recalcBlockCounts only the
+/// randomly ticking ones), so a section a fluid was set in ticks randomly (and one whose water was replaced can go negative, as Java's short).
+fn adjust(s: &Sim, e: &mut (u32, u32, i32), old: u16, new: u16) {
     if ticks_randomly(s, old) { e.0 = e.0.saturating_sub(1); } if ticks_randomly(s, new) { e.0 += 1; }
     if s.d.fact(old).light > 0 { e.1 = e.1.saturating_sub(1); } if s.d.fact(new).light > 0 { e.1 += 1; }
+    let f = |id: u16| s.rt.fluid.get(id as usize).copied().unwrap_or(false);
+    if f(old) { e.2 -= 1; } if f(new) { e.2 += 1; }
 }
 /// LevelChunkSection.setBlockState's counters and the column's heightmap, after Sim::set wrote `new` over `old` at p.
 pub fn changed(s: &mut Sim, p: P, old: u16, new: u16) {
@@ -148,7 +161,9 @@ pub fn local_brightness(s: &mut Sim, p: P) -> i32 { let d = crate::weather::sky_
 pub fn block_random_pos(rt: &mut Rt, x: i32, y: i32, z: i32, mask: i32) -> P {
     rt.rand_value = rt.rand_value.wrapping_mul(3).wrapping_add(1013904223);
     let m = rt.rand_value >> 2;
-    [x + (m & 15), y + (m >> 16 & mask), z + (m >> 8 & 15)]
+    let p = [x + (m & 15), y + (m >> 16 & mask), z + (m >> 8 & 15)];
+    if rt.random.traced() { jrand::trace_line(format!("P {} {} {}", p[0], p[1], p[2])); }
+    p
 }
 /// ChunkMap.anyPlayerCloseEnoughForSpawning: a player within chunk distance 8 (DistanceManager.hasPlayersNearby) and less than 128 blocks
 /// (squared 16384) from the chunk's centre.
@@ -201,7 +216,7 @@ pub fn tick_chunk_rest(s: &mut Sim, cx: i32, cz: i32, speed: i32) {
     }
     if speed <= 0 { return; }
     for m in 0..SECS as i32 {                                                  // tickBlocks
-        if s.rt.sections.get(&(cx, m, cz)).map_or(true, |e| e.0 == 0) { continue; }   // LevelChunkSection.isRandomlyTicking
+        if s.rt.sections.get(&(cx, m, cz)).map_or(true, |e| e.0 == 0 && e.2 <= 0) { continue; }   // LevelChunkSection.isRandomlyTicking
         let o = MINY + 16 * m;
         for _ in 0..speed {
             let p = block_random_pos(&mut s.rt, j, o, k, 15);

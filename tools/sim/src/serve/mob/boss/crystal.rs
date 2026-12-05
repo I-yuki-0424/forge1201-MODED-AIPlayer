@@ -30,7 +30,7 @@ fn bp(p: [i32; 3]) -> J { J::o(vec![("x", J::n(p[0] as f64)), ("y", J::n(p[1] as
 impl Server {
     /// new EndCrystal(level, x, y, z) added to the level.
     pub fn add_crystal(&mut self, pos: [f64; 3], yaw: f32) -> i32 {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let time = rng.next_int_b(100000);
         let uuid = ((id as u128) << 64) | 0x4000_8000_0000_0000_0000u128 | 0xC0;

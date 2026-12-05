@@ -32,7 +32,7 @@ ds_dispense_shulker_armor, rs_rails_powered, mob_iron_golem, pl_tripwire, pl_sca
   18.43496). Changed in MoveControl, LookControl and Mob.lookAt (mob/goals.rs) and serve/dispense.rs; about 25 other places in serve/mob
   carry the same pattern (dt.md, "A decompiler trap").
 - **The harness** (tools/dt-mod): a scenario starts only when chunks -2..2 tick blocks and entities (the first scenario after startup drew
-  27 instead of 75 tickChunk draws per tick until forceload had finished, so it was not repeatable). `-Ddt.trace=true`
+  27 instead of 75 tickChunk draws per tick until forceload had finished, so it was not repeatable). `-Ddt.navtrace=true` (paths and MoveControl; the Level.random draw trace is unit DT4's `DT_TRACE`)
   (`DT_JAVA_OPTS` in scripts/dt/run.sh) logs every Level.random draw with its callers, the mobs' paths and MoveControl's inputs and
   yaw; it found the causes above.
 

@@ -20,7 +20,7 @@ pub enum Interaction { Keep, Destroy, DestroyWithDecay,
 impl Server {
     /// PrimedTnt(level, x, y, z, owner): Level.random's direction for the little hop, fuse 80.
     pub fn prime_tnt(&mut self, p: [i32; 3], owner: Option<i32>, fuse: Option<i32>) -> i32 {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let g = self.s.rt.random.next_double() * (std::f32::consts::PI * 2.0) as f64;
         let vel = [-g.sin() * 0.02, 0.2f32 as f64, -g.cos() * 0.02];
         let mut t = Tnt { id, pos: [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], vel, fuse: 80, ground: false, removed: false, owner, rng: self.ents.rng(), first: true, in_water: false, sent: false };
@@ -104,6 +104,7 @@ impl Server {
     pub fn explode_with(&mut self, source: Option<i32>, c: [f64; 3], radius: f32, inter: Interaction, owner: Option<i32>, calc: &super::boss::Calc) -> Vec<[i32; 3]> {
         // Explosion.explode: GameEvent.EXPLODE from the source (mob/boss/vibration.rs)
         self.game_event_by(super::boss::vibration::Ge::Explode, c, source);
+        if self.s.rt.random.traced() { crate::jrand::trace_line(format!("X {} {} {}", c[0], c[1], c[2])); }
         // explode(): the rays
         let mut set: std::collections::HashSet<[i32; 3]> = Default::default();
         let mut order: Vec<[i32; 3]> = vec![];
@@ -167,10 +168,25 @@ impl Server {
             let aa = (1.0 - dist) * self.seen_percent(c, bb_of(tp, 0.98, 0.98)) as f64;
             if let Some(t) = self.ents.tnt.iter_mut().find(|t| t.id == tid) { t.vel = [t.vel[0] + w * aa, t.vel[1] + x * aa, t.vel[2] + y * aa]; }
         }
+        // item entities (getEntities takes them too): ItemEntity.hurt by getEntityDamageAmount, then the knockback (eye height 0.2125F)
+        let items: Vec<(usize, [f64; 3])> = self.s.fl.items.iter().enumerate().filter(|(_, e)| e.n > 0 && meets(&crate::fluid::bbox(e.pos), &bx)).map(|(i, e)| (i, e.pos)).collect();
+        for (i, ip) in items {
+            let dist = ((ip[0] - c[0]).powi(2) + (ip[1] - c[1]).powi(2) + (ip[2] - c[2]).powi(2)).sqrt() / q as f64;
+            if dist > 1.0 { continue; }
+            let (mut w, mut x, mut y) = (ip[0] - c[0], ip[1] + 0.2125f32 as f64 - c[1], ip[2] - c[2]);
+            let z = (w * w + x * x + y * y).sqrt();
+            if z == 0.0 { continue; }
+            w /= z; x /= z; y /= z;
+            let b = crate::fluid::bbox(ip);
+            let dmg = if calc.damages { let e = (1.0 - dist) * self.seen_percent(c, b) as f64; Some(((e * e + e) / 2.0 * 7.0 * q as f64 + 1.0) as f32) } else { None };
+            let aa = (1.0 - dist) * self.seen_percent(c, b) as f64 * calc.kb.unwrap_or(1.0) as f64;
+            crate::fluid::explosion_hit(&mut self.s, i, dmg, [w * aa, x * aa, y * aa]);
+        }
         self.explode_vehicles(c, q, source, src, bx);
         if !self.ents.boss.dragon.crystals.is_empty() { self.explode_crystals(c, q, source, src, bx); }
         // toBlow.addAll(set): the HashSet<BlockPos>'s iteration order (Vec3i.hashCode spread by HashMap.hash into the final table size,
         // insertion order within a bucket), then finalizeExplosion(false)
+        if self.s.rt.random.traced() { crate::jrand::trace_line(format!("B {}", order.len())); }
         let mut cap = 16usize; while order.len() > cap * 3 / 4 { cap *= 2; }
         let bucket = |p: &[i32; 3]| { let h = (p[1].wrapping_add(p[2].wrapping_mul(31))).wrapping_mul(31).wrapping_add(p[0]); ((h ^ ((h as u32) >> 16) as i32) as u32 as usize) & (cap - 1) };
         let mut idx: Vec<(usize, usize, [i32; 3])> = order.iter().enumerate().map(|(i, p)| (bucket(p), i, *p)).collect();
@@ -213,7 +229,8 @@ impl Server {
                     }
                 }
                 crate::redstone::level_set(&mut self.s, p, self.d.air, 3);
-                for it in items.into_iter().flatten() { self.pop(p, it); }
+                // setBlock -> onRemove: a container spills through Containers.dropContentsOnDestroy (dropItemStack)
+                match super::super::containers::container_of(&name) { Some((_, n)) if !shulker => self.drop_contents(p, items, n), _ => for it in items.into_iter().flatten() { self.pop(p, it); } }
             }
             for (it, p) in drops { self.pop(p, it); }
         } else { blow.clear(); }

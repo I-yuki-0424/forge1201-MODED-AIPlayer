@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Trace (-Ddt.trace=true): every path a mob starts to follow (its nodes) and the node it is at after each PathNavigation.tick. */
+/** Trace (-Ddt.navtrace=true): every path a mob starts to follow (its nodes) and the node it is at after each PathNavigation.tick. */
 @Mixin(PathNavigation.class)
 public abstract class NavTrace {
     @Shadow @Final protected Mob mob;

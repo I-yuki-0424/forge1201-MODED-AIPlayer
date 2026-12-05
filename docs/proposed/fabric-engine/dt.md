@@ -11,7 +11,8 @@ scripts/dt/run.sh rs_dust_line pl_tripwire  # some (NAME = tools/sim/dt/NAME.jso
 REAL_DIR=/mnt/data/forgeaip-play/dt/real-<time> scripts/dt/run.sh --all   # reuse a real run, rerun only the Rust side
 RUST_FILE=/mnt/data/forgeaip-play/dt/rust-<time>.jsonl scripts/dt/run.sh X  # reuse a Rust run
 python3 scripts/dt/catalogue.py tools/sim/dt  # rewrite the catalogue from its source (edit the scenarios there)
-DT_JAVA_OPTS=-Ddt.trace=true scripts/dt/run.sh X  # the real side logs every Level.random draw with its callers ("dt-trace"), mobs' paths ("dt-nav") and MoveControl ("dt-move") in server.log
+DT_TRACE=id,id|all scripts/dt/run.sh X            # both sides write every Level.random draw with its callers (real: <id>.trace next to the dumps; Rust: stderr); unit-DT4.md
+DT_JAVA_OPTS=-Ddt.navtrace=true scripts/dt/run.sh X  # the real side logs mobs' paths ("dt-nav") and MoveControl inputs ("dt-move") in server.log
 ```
 
 - Real side: `tools/dt-mod` (Fabric mod, built by `tools/dt-mod/build.sh` in a JDK 21 container, Gradle cache in the volume
@@ -66,7 +67,7 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | ds_dispense_buckets | 17 | 618 from step 2 | 23 from step 11 |
 | ds_dispense_item | 9 | 88 from step 2 | same |
 | ds_dispense_shulker_armor | 7 | 25 from step 2 | same (DT3) |
-| ds_dispense_tnt_fire | 6 | 55 from step 2 | 20 from step 5 |
+| ds_dispense_tnt_fire | 6 | 55 from step 2 | 20 from step 5; same after unit DT4 |
 | fl_bubble_column | 8 | 58 from step 0 | same |
 | fl_cobble_obsidian | 6 | 16 from step 0 | same |
 | fl_infinite | 7 | 30 from step 0 | same |
@@ -96,7 +97,7 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | rs_button_lever | 11 | same | same |
 | rs_comparator_clock | 8 | 8 from step 0 | same |
 | rs_comparator_container | 9 | 40 from step 0 | same |
-| rs_comparator_subtract | 8 | 9 from step 0 | 11 from step 0 |
+| rs_comparator_subtract | 8 | 9 from step 0 | 11 from step 0; same after unit DT4 |
 | rs_dust_branch | 7 | same | same |
 | rs_dust_line | 7 | same | same |
 | rs_observer_clock | 8 | 22 from step 0 | same |
@@ -113,14 +114,14 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | rs_sticky_pull | 7 | 4 from step 2 | same |
 | rs_torch_burnout | 9 | same | same |
 | rs_torch_invert | 10 | same | same |
-| rt_cane_cactus | 6 | 11 from step 0 | 10 from step 1 |
-| rt_fire | 6 | 86 from step 2 | 86 from step 2 |
+| rt_cane_cactus | 6 | 11 from step 0 | 10 from step 1; same after unit DT4 |
+| rt_fire | 6 | 86 from step 2 | 86 from step 2; same after unit DT4 |
 | rt_grass_spread | 4 | same | same |
 | rt_ice_snow | 4 | 1 from step 1 | same |
 | rt_sapling | 4 | 122 from step 2 | 122 from step 2 |
-| rt_wheat | 5 | 68 from step 0 | 18 from step 1 |
-| tnt_chain | 7 | 196 from step 1 | 186 from step 2 |
-| tnt_redstone | 8 | 90 from step 1 | 58 from step 5 |
+| rt_wheat | 5 | 68 from step 0 | 18 from step 1; same after unit DT4 |
+| tnt_chain | 7 | 196 from step 1 | 186 from step 2; same after unit DT4 |
+| tnt_redstone | 8 | 90 from step 1 | 58 from step 5; same after unit DT4 |
 
 "before" is the first full run with the catalogue (10 of 62 the same, report-20261205-145946.json); "after" is the run after the fixes
 below (41 of 62 the same, report-20261205-162045.json). A count is the number of differing values (blocks, ticks, NBT values), from the
@@ -158,9 +159,9 @@ first differing step on: one cause early in a scenario shows up as many values l
 | cr_crafter | the crafter is not implemented (CrafterBlock: no crafting, no `crafting` state, no ejected item) |
 | ds_dispense_bonemeal, pl_item_use | bone meal (BoneMealItem.growCrop: grass, flowers, saplings) not implemented; pl_item_use also differs in the fire's age later |
 | rt_sapling | TreeGrower.growTree not implemented (saplings only reach stage 1) |
-| rt_wheat, rt_cane_cactus, rt_fire | the random-tick draws diverge from the first dump (crop ages, cactus/cane ages, fire spread); the growth formulas match the Java, so the order or number of Level.random draws in the chunk loop differs for these blocks; not found |
-| tnt_redstone, tnt_chain, ds_dispense_tnt_fire (step 5) | the explosion destroys (4,-1,3) instead of (4,-1,2) with the TNT at the same position; the ray code matches the Java; not found (the later item positions follow from it) |
-| rs_comparator_subtract | the real server has a comparator tick scheduled during the setup that the Rust one has not; not found |
+| rt_wheat, rt_cane_cactus, rt_fire | fixed by unit DT4 (unit-DT4.md): real-side harness (chunks -2..2 not all ticking in a first scenario, a scenario's game rules kept for the next), tickingFluidCount of placed fluids, FarmBlock.fallOn's draw for items |
+| tnt_redstone, tnt_chain, ds_dispense_tnt_fire (step 5) | fixed by unit DT4: the real side kept the previous scenario's randomTickSpeed (the rays draw after the random ticks); one entity id counter, AABB.clip from a face, items hurt and pushed by explosions, container spills through dropItemStack |
+| rs_comparator_subtract | fixed by unit DT4: `item replace` into a chest calls setChanged (only the hopper's setItem does not) |
 | mob_villager, mob_zombie_villager, dr_dropper_chain, ds_dispense_buckets | the real side is not deterministic (below) |
 
 ## A decompiler trap (unit DT3)

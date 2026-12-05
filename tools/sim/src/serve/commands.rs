@@ -1,7 +1,7 @@
 //! The commands the harnesses, the work service and the judges send over RCON, answered with vanilla 1.21.1's words where they parse them
 //! (`Found N matching`, `has the following ... data:`, `Test passed`, `has N [obj]`, `The difficulty is`, `There are N of a max of`). A command
 //! the server does not model answers "Unknown or incomplete command" (a harness's `must` then fails loudly instead of trusting a no-op).
-use super::containers::{container_of, is_shulker};
+use super::containers::{container_of, is_shulker, Kind};
 use super::items::{bare, parse_snbt, Item, Nbt, Slot};
 use super::players::Player;
 use super::world::coord;
@@ -435,8 +435,18 @@ impl Server {
             _ => return UNKNOWN.into(),
         };
         let shown = it.as_ref().map_or("Air".to_string(), |i| display(&i.id));
+        // Container.setItem: BaseContainerBlockEntity's calls setChanged (comparators told), HopperBlockEntity's does not, the furnaces' only
+        // for a new item in slot 0 (AbstractFurnaceBlockEntity.setItem)
+        let told = match &t {
+            Target::Block(c) => match container_of(&self.name_at(*c)) {
+                Some((Kind::Hopper, _)) => false,
+                Some((Kind::Furnace(_), _)) => k == 0 && !matches!((&it, self.get_slot(&t, 0)), (Some(a), Some(b)) if a.same(&b)),
+                _ => true,
+            },
+            Target::Ent(_) => false,
+        };
         self.set_slot(&t, k, it);
-        if let Target::Block(c) = t { self.container_silent(c); }
+        if let Target::Block(c) = t { if told { self.container_touched(c); } else { self.container_silent(c); } }
         match t { Target::Block(c) => format!("Replaced a slot at {}, {}, {} with [{}]", c[0], c[1], c[2], shown), Target::Ent(p) => format!("Replaced a slot on {} with [{}]", self.players[p].name, shown) }
     }
     /// The items the block at `c` drops when mined with `tool` (its loot table, serve/loot.rs): a shulker box with its contents

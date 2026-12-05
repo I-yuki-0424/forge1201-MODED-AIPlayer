@@ -76,7 +76,7 @@ impl Server {
     }
     /// new ThrownPotion(level, owner) with its item: at the owner's (x, eye y - 0.1, z).
     pub fn new_thrown(&mut self, owner: Option<i32>, at: [f64; 3], potion: &'static str, lingering: bool) -> Thrown {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let rng = self.ents.rng();
         Thrown { id, pos: at, vel: [0.0; 3], yaw: 0.0, pitch: 0.0, owner, left_owner: false, potion, lingering, rng, removed: false, in_water: false }
     }
@@ -192,7 +192,7 @@ impl Server {
     }
     /// ThrownPotion.makeAreaOfEffectCloud.
     fn make_cloud(&mut self, t: &Thrown, p: &'static Potion) {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let c = Cloud { id, pos: t.pos, owner: t.owner, potion: p.name, radius: 3.0, radius_on_use: -0.5, radius_per_tick: -3.0 / 600.0, wait: 10, duration: 600,
             duration_on_use: 0, reapply: 20, tick_count: 0, waiting: false, victims: vec![], removed: false, sent_radius: 3.0, fx: vec![] };
         self.ents.thrown.clouds.push(c);

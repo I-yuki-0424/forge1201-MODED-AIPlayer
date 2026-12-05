@@ -8,7 +8,9 @@ use crate::jrand::JRandom;
 /// The RandomSource calls the loot tables make: nextInt(bound) and nextFloat.
 pub trait Rand { fn next_int_b(&mut self, bound: i32) -> i32; fn next_float(&mut self) -> f32; }
 impl Rand for JRandom {
+    #[track_caller]
     fn next_int_b(&mut self, bound: i32) -> i32 { JRandom::next_int_b(self, bound) }
+    #[track_caller]
     fn next_float(&mut self) -> f32 { JRandom::next_float(self) }
 }
 

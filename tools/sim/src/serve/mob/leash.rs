@@ -229,7 +229,7 @@ impl Server {
     /// LeashFenceKnotEntity.getOrCreateKnot.
     pub fn knot_at(&mut self, c: [i32; 3]) -> i32 {
         if let Some(k) = self.ents.leash.knots.iter().find(|k| k.pos == c && !k.removed) { return k.id; }
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         self.ents.leash.knots.push(Knot { id, pos: c, check: 0, removed: false });
         id
     }

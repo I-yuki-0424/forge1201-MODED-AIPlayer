@@ -210,7 +210,7 @@ impl Server {
         let name = idn.trim_start_matches("minecraft:").to_string();
         let id = match name.as_str() {
             "arrow" | "trident" => {
-                let id = self.next_eid; self.next_eid += 1;
+                let id = self.alloc_eid();
                 let rng = self.ents.rng();
                 let owner = uuid_read(t.get("Owner")).and_then(|u| self.entity_by_uuid(u));
                 let last_state = t.get("inBlockState").map(|c| self.state_read(c));
@@ -224,7 +224,7 @@ impl Server {
                 id
             }
             "tnt" => {
-                let id = self.next_eid; self.next_eid += 1;
+                let id = self.alloc_eid();
                 let rng = self.ents.rng();
                 self.ents.tnt.push(super::mob::boom::Tnt { id, pos, vel, fuse: int("fuse", 80) as i32, ground, removed: false, owner: None, rng, first: false, in_water: false, sent: false });
                 self.ents.order.push(super::mob::Ent::Tnt(id));

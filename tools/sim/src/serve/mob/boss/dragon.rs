@@ -707,7 +707,7 @@ impl Server {
     /// new AreaEffectCloud(level, x, y, z) with the dragon's breath, an owner, the radius, duration, radius per tick and HARM of `amp` (wait
     /// time 20, reapplication delay 20).
     pub fn dragon_cloud(&mut self, owner: Option<i32>, at: [f64; 3], radius: f32, duration: i32, per_tick: f32, amp: i32) -> i32 {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let c = super::super::thrown::Cloud { id, pos: at, owner, potion: "", radius, radius_on_use: 0.0, radius_per_tick: per_tick, wait: 20, duration, duration_on_use: 0, reapply: 20,
             tick_count: 0, waiting: false, victims: vec![], removed: false, sent_radius: radius, fx: vec![(crate::serve::effect::Eff::InstantDamage, if amp > 0 { 1 } else { 0 }, amp)] };
         self.ents.thrown.clouds.push(c);

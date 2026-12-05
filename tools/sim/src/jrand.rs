@@ -11,19 +11,38 @@ const MASK: i64 = (1 << 48) - 1;
 
 /// LegacyRandomSource / ThreadSafeLegacyRandomSource (one sequence; the thread-safe one only differs in its compare-and-set loop).
 #[derive(Clone, Debug)]
-pub struct JRandom { seed: i64, gauss: Option<f64> }
+pub struct JRandom { seed: i64, gauss: Option<f64>, tr: bool }
+
+// ---- the differential test's draw trace (serve/dt.rs, DT_TRACE; off by default): every next(bits) of a traced random with its caller ----
+thread_local! { static TRACE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
+static TRACING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Appends a line to the trace (a tick or command marker, a getBlockRandomPos position).
+pub fn trace_line(l: String) { if TRACING.load(std::sync::atomic::Ordering::Relaxed) { TRACE.with(|t| t.borrow_mut().push(l)); } }
+/// Switches the trace on or off and returns what it holds.
+pub fn trace_take(on: bool) -> Vec<String> { TRACING.store(on, std::sync::atomic::Ordering::Relaxed); TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())) }
 
 impl JRandom {
     /// LegacyRandomSource(seed).
-    pub fn new(seed: i64) -> JRandom { let mut r = JRandom { seed: 0, gauss: None }; r.set_seed(seed); r }
+    pub fn new(seed: i64) -> JRandom { let mut r = JRandom { seed: 0, gauss: None, tr: false }; r.set_seed(seed); r }
     /// LegacyRandomSource.setSeed: scrambled with the multiplier; MarsagliaPolarGaussian.reset.
     pub fn set_seed(&mut self, seed: i64) { self.seed = (seed ^ MULT) & MASK; self.gauss = None; }
     /// LegacyRandomSource.next(bits): seed * 0x5DEECE66D + 11 mod 2^48, the top `bits` bits.
-    pub fn next(&mut self, bits: u32) -> i32 { self.seed = self.seed.wrapping_mul(MULT).wrapping_add(11) & MASK; (self.seed >> (48 - bits)) as i32 }
+    #[track_caller]
+    pub fn next(&mut self, bits: u32) -> i32 {
+        self.seed = self.seed.wrapping_mul(MULT).wrapping_add(11) & MASK;
+        let v = (self.seed >> (48 - bits)) as i32;
+        if self.tr { let l = std::panic::Location::caller(); trace_line(format!("D {} {} {}:{}", bits, v, l.file().rsplit('/').next().unwrap_or(""), l.line())); }
+        v
+    }
+    /// Marks this random as the traced one (the level's random in a traced scenario; the mark goes with moves and clones).
+    pub fn set_trace(&mut self, on: bool) { self.tr = on; }
+    pub fn traced(&self) -> bool { self.tr }
     /// BitRandomSource.nextInt().
+    #[track_caller]
     pub fn next_int(&mut self) -> i32 { self.next(32) }
     /// BitRandomSource.nextInt(bound): a power of two from the high bits, else next(31) % bound, drawn again while the draw falls into the
     /// incomplete last bucket (j - k + (bound - 1) overflows).
+    #[track_caller]
     pub fn next_int_b(&mut self, bound: i32) -> i32 {
         assert!(bound > 0, "Bound must be positive");
         if bound & (bound - 1) == 0 { return ((bound as i64 * self.next(31) as i64) >> 31) as i32; }
@@ -34,22 +53,29 @@ impl JRandom {
         }
     }
     /// RandomSource.nextInt(origin, bound): origin + nextInt(bound - origin).
+    #[track_caller]
     pub fn next_int_in(&mut self, origin: i32, bound: i32) -> i32 { assert!(origin < bound); origin + self.next_int_b(bound - origin) }
     /// RandomSource.nextIntBetweenInclusive(a, b): nextInt(b - a + 1) + a.
+    #[track_caller]
     pub fn next_int_between_inclusive(&mut self, a: i32, b: i32) -> i32 { self.next_int_b(b - a + 1) + a }
     /// BitRandomSource.nextLong: (next(32) << 32) + next(32).
+    #[track_caller]
     pub fn next_long(&mut self) -> i64 { let i = self.next(32) as i64; let j = self.next(32) as i64; (i << 32).wrapping_add(j) }
     /// BitRandomSource.nextBoolean: next(1) != 0.
+    #[track_caller]
     pub fn next_bool(&mut self) -> bool { self.next(1) != 0 }
     /// BitRandomSource.nextFloat: next(24) * 5.9604645E-8F.
+    #[track_caller]
     pub fn next_float(&mut self) -> f32 { self.next(24) as f32 * 5.9604645E-8f32 }
     /// BitRandomSource.nextDouble: ((next(26) << 27) + next(27)) * 1.110223E-16F (a float literal; widened to double it is 2^-53, so the
     /// values are java.util.Random's).
+    #[track_caller]
     pub fn next_double(&mut self) -> f64 {
         let i = self.next(26) as i64; let j = self.next(27) as i64;
         ((i << 27) + j) as f64 * (1.110223E-16f32 as f64)
     }
     /// MarsagliaPolarGaussian.nextGaussian: pairs of nextDouble in the unit disc; the second value is kept for the next call.
+    #[track_caller]
     pub fn next_gaussian(&mut self) -> f64 {
         if let Some(g) = self.gauss.take() { return g; }
         loop {
@@ -63,16 +89,20 @@ impl JRandom {
         }
     }
     /// RandomSource.triangle(mode, deviation): mode + deviation * (nextDouble - nextDouble).
+    #[track_caller]
     pub fn triangle(&mut self, mode: f64, dev: f64) -> f64 { mode + dev * (self.next_double() - self.next_double()) }
     /// RandomSource.consumeCount.
+    #[track_caller]
     pub fn consume(&mut self, n: usize) { for _ in 0..n { self.next_int(); } }
     /// The raw 48-bit state (tests).
     pub fn state(&self) -> i64 { self.seed }
 }
 
 /// Mth.nextInt(random, a, b): a when a >= b, else nextInt(b - a + 1) + a.
+#[track_caller]
 pub fn mth_next_int(r: &mut JRandom, a: i32, b: i32) -> i32 { if a >= b { a } else { r.next_int_b(b - a + 1) + a } }
 /// Util.shuffle(list, random): Fisher-Yates from the end, nextInt(j) for j = n .. 2.
+#[track_caller]
 pub fn shuffle<T>(v: &mut [T], r: &mut JRandom) { let n = v.len(); for j in (2..=n).rev() { let k = r.next_int_b(j as i32) as usize; v.swap(j - 1, k); } }
 /// Mth.frac(double): d - lfloor(d).
 pub fn frac(d: f64) -> f64 { d - d.floor() }

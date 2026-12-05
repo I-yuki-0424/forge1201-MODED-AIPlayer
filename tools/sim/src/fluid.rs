@@ -334,6 +334,17 @@ pub(crate) fn tick_scheduled(s: &mut Sim, p: [i32; 3], ty: u8) {
 pub(crate) fn tick_at(s: &mut Sim, p: [i32; 3]) { let r = R::of(s); if let Some(fs) = r.fs(s, p) { r.tick(s, p, fs); } }
 /// The item entities' part of the level's entity phase (ItemEntity.tick of each, in the order they were added).
 
+impl ItemEnt {
+    /// ItemEntity.health as saved (a short).
+    pub fn health(&self) -> i16 { self.hp as i16 }
+}
+/// Explosion.explode's hit on the item entity `i`: ItemEntity.hurt (`dmg`; health = (int)((float)health - dmg), gone at 0; a nether star
+/// is not hurt by explosions), then the knockback added to its motion.
+pub fn explosion_hit(s: &mut Sim, i: usize, dmg: Option<f32>, kb: [f64; 3]) {
+    let Some(e) = s.fl.items.get_mut(i) else { return };
+    if let Some(f) = dmg { if e.item != "nether_star" { e.hp = ((e.hp as f32 - f) as i32) as f64; if e.hp <= 0.0 { e.n = 0; } } }
+    e.vel = [e.vel[0] + kb[0], e.vel[1] + kb[1], e.vel[2] + kb[2]];
+}
 /// Block.dropResources of a block a fluid washes away: its table drop as an item entity (Block.popResource).
 fn drop_block(s: &mut Sim, p: [i32; 3]) {
     let Some(id) = s.blk(p[0], p[1], p[2]) else { return };
@@ -737,7 +748,10 @@ fn tick_a(r: &R, s: &mut Sim, i: usize) -> bool {
         if !eq(v[0], m[0]) { e.vel[0] = 0.0; }
         if !eq(v[2], m[2]) { e.vel[2] = 0.0; }
         if v[1] != m[1] { e.vel[1] = 0.0; }
-        if e.ground { e.fall = 0.0; } else if m[1] < 0.0 { e.fall -= m[1] as f32; }   // Entity.checkFallDamage(collided y, onGround)
+        // Entity.checkFallDamage(collided y, onGround): a landing with fallDistance > 0 calls fallOn of the block under it (getOnPosLegacy);
+        // FarmBlock.fallOn draws level.random.nextFloat() before it asks whether the entity is a LivingEntity (an item never tramples)
+        if e.ground && e.fall > 0.0 && s.name(e.pos[0].floor() as i32, (e.pos[1] - 0.2f32 as f64).floor() as i32, e.pos[2].floor() as i32) == "farmland" { s.rt.random.next_float(); }
+        if e.ground { e.fall = 0.0; } else if m[1] < 0.0 { e.fall -= m[1] as f32; }
         let b = bbox(e.pos);
         for x in (b[0] + 1e-7).floor() as i32..=(b[3] - 1e-7).floor() as i32 { for y in (b[1] + 1e-7).floor() as i32..=(b[4] - 1e-7).floor() as i32 { for z in (b[2] + 1e-7).floor() as i32..=(b[5] - 1e-7).floor() as i32 {
             let n = s.name(x, y, z);
