@@ -26,43 +26,76 @@ impl Legacy {
 
 /// A RandomSource: Legacy or Xoroshiro, with the calls world generation makes.
 #[derive(Clone, Debug)]
-pub enum Rng { L(Legacy), X(Xoro) }
+pub enum Rng { L(Legacy), X(Xoro), W(Box<Wr>) }
+/// Unit W3a: WorldgenRandom over a XoroshiroRandomSource (the decoration random of ChunkGenerator.applyBiomeDecoration): BitRandomSource's
+/// methods over next(bits) = (int)(xoroshiro.nextLong() >>> 64 - bits), LegacyRandomSource's Marsaglia gaussian, whose cached second value
+/// survives setSeed (WorldgenRandom.setSeed does not call super).
+#[derive(Clone, Debug)]
+pub struct Wr { x: Xoro, gauss: Option<f64> }
+impl Wr {
+    fn next(&mut self, i: u32) -> i32 { ((self.x.next_long() as u64) >> (64 - i)) as i32 }
+}
 impl Rng {
+    /// new WorldgenRandom(new XoroshiroRandomSource(seed)).
+    pub fn worldgen(seed: i64) -> Rng { Rng::W(Box::new(Wr { x: Xoro::new(seed), gauss: None })) }
+    fn bits(&mut self, i: u32) -> i32 { match self { Rng::L(r) => r.next(i), Rng::W(w) => w.next(i), Rng::X(x) => ((x.next_long() as u64) >> (64 - i)) as i32 } }
+    /// nextGaussian (MarsagliaPolarGaussian; the cached value is kept for WorldgenRandom only).
+    pub fn next_gaussian(&mut self) -> f64 {
+        if let Rng::W(w) = self { if let Some(g) = w.gauss.take() { return g; } }
+        let (d, e, f) = loop {
+            let d = 2.0 * self.next_double() - 1.0;
+            let e = 2.0 * self.next_double() - 1.0;
+            let f = d * d + e * e;
+            if f < 1.0 && f != 0.0 { break (d, e, f); }
+        };
+        let g = (-2.0 * f.ln() / f).sqrt();
+        if let Rng::W(w) = self { w.gauss = Some(e * g); }
+        d * g
+    }
     pub fn legacy(l: i64) -> Rng { Rng::L(Legacy::new(l)) }
     pub fn xoro(l: i64) -> Rng { Rng::X(Xoro::new(l)) }
-    pub fn next_int(&mut self) -> i32 { match self { Rng::L(r) => r.next(32), Rng::X(x) => x.next_long() as i32 } }
+    pub fn next_int(&mut self) -> i32 { match self { Rng::L(r) => r.next(32), Rng::W(w) => w.next(32), Rng::X(x) => x.next_long() as i32 } }
     pub fn next_long(&mut self) -> i64 {
-        match self { Rng::L(r) => { let i = r.next(32); let j = r.next(32); ((i as i64) << 32).wrapping_add(j as i64) } Rng::X(x) => x.next_long() }
+        match self { Rng::L(_) | Rng::W(_) => { let i = self.bits(32); let j = self.bits(32); ((i as i64) << 32).wrapping_add(j as i64) } Rng::X(x) => x.next_long() }
     }
     /// nextInt(bound): BitRandomSource's rejection loop, Xoroshiro's Lemire bound.
     pub fn next_int_b(&mut self, i: i32) -> i32 {
         match self {
-            Rng::L(r) => {
-                if i & (i - 1) == 0 { return ((i as i64 * r.next(31) as i64) >> 31) as i32; }
-                loop { let j = r.next(31); let k = j % i; if j - k + (i - 1) >= 0 { return k; } }
+            Rng::L(_) | Rng::W(_) => {
+                if i & (i - 1) == 0 { return ((i as i64 * self.bits(31) as i64) >> 31) as i32; }
+                loop { let j = self.bits(31); let k = j % i; if j - k + (i - 1) >= 0 { return k; } }
             }
             Rng::X(x) => crate::rsupport::Rand::next_int_b(x, i),
         }
     }
     pub fn next_float(&mut self) -> f32 {
-        match self { Rng::L(r) => r.next(24) as f32 * 5.9604645E-8f32, Rng::X(x) => crate::rsupport::Rand::next_float(x) }
+        match self { Rng::L(_) | Rng::W(_) => self.bits(24) as f32 * 5.9604645E-8f32, Rng::X(x) => crate::rsupport::Rand::next_float(x) }
     }
     pub fn next_double(&mut self) -> f64 {
         match self {
-            Rng::L(r) => { let i = r.next(26); let j = r.next(27); (((i as i64) << 27) + j as i64) as f64 * (1.110223E-16f32 as f64) }
+            Rng::L(_) | Rng::W(_) => { let i = self.bits(26); let j = self.bits(27); (((i as i64) << 27) + j as i64) as f64 * (1.110223E-16f32 as f64) }
             Rng::X(x) => x.next_double(),
         }
     }
-    pub fn next_bool(&mut self) -> bool { match self { Rng::L(r) => r.next(1) != 0, Rng::X(x) => x.next_bool() } }
+    pub fn next_bool(&mut self) -> bool { match self { Rng::L(_) | Rng::W(_) => self.bits(1) != 0, Rng::X(x) => x.next_bool() } }
     /// consumeCount: Legacy draws nextInt() n times, Xoroshiro nextLong() n times.
     pub fn consume(&mut self, n: i32) { for _ in 0..n { self.next_long_raw(); } }
-    fn next_long_raw(&mut self) { match self { Rng::L(r) => { r.next(32); } Rng::X(x) => { x.next_long(); } } }
-    pub fn set_seed(&mut self, l: i64) { match self { Rng::L(r) => r.set_seed(l), Rng::X(x) => *x = Xoro::new(l) } }
+    fn next_long_raw(&mut self) { match self { Rng::L(r) => { r.next(32); } Rng::W(w) => { w.next(32); } Rng::X(x) => { x.next_long(); } } }
+    pub fn set_seed(&mut self, l: i64) { match self { Rng::L(r) => r.set_seed(l), Rng::W(w) => w.x = Xoro::new(l), Rng::X(x) => *x = Xoro::new(l) } }
+    /// fork (WorldgenRandom forks its wrapped source).
     pub fn fork(&mut self) -> Rng {
-        match self { Rng::L(_) => Rng::legacy(self.next_long()), Rng::X(x) => { let a = x.next_long(); let b = x.next_long(); Rng::X(Xoro::from_parts(a, b)) } }
+        match self {
+            Rng::L(_) => Rng::legacy(self.next_long()),
+            Rng::X(x) => { let a = x.next_long(); let b = x.next_long(); Rng::X(Xoro::from_parts(a, b)) }
+            Rng::W(w) => { let a = w.x.next_long(); let b = w.x.next_long(); Rng::X(Xoro::from_parts(a, b)) }
+        }
     }
     pub fn fork_positional(&mut self) -> Pos {
-        match self { Rng::L(_) => Pos::L(self.next_long()), Rng::X(x) => { let a = x.next_long(); let b = x.next_long(); Pos::X(a, b) } }
+        match self {
+            Rng::L(_) => Pos::L(self.next_long()),
+            Rng::X(x) => { let a = x.next_long(); let b = x.next_long(); Pos::X(a, b) }
+            Rng::W(w) => { let a = w.x.next_long(); let b = w.x.next_long(); Pos::X(a, b) }
+        }
     }
     /// WorldgenRandom.setDecorationSeed.
     pub fn set_decoration_seed(&mut self, l: i64, i: i32, j: i32) -> i64 {
