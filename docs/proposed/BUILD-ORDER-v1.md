@@ -51,7 +51,25 @@ aipbot sequence eval <dir|file>... [--weights w.json] [--max-cells N]
 aipbot sequence train <dir|file>... --out DIR --hold CI-build [--gens 200 --pop 16 --batch 6 --sigma 0.5 --lr 0.1 --every 10]
 ```
 
-## 5. Next
+## 5. First results (2026-12-06)
+
+Dry build of CI-build (1 908 cells) with the layer policy (untrained): 16 stuck, 101 disturbed, 65 spill, 36 outside, 364 pillar blocks,
+11 s on the PC (identical with the per-cell feature cache). iron-farm-34 (9 350 cells): 1 512 stuck, 4 562 disturbed, 158 s.
+
+The builder following that order (`BUILD_ORDER`, 8 bots, CI-build on the Rust server, one run each, same binary a02dab50):
+
+| order | wrong cells at the end | ground / high |
+|---|---|---|
+| the claim loop's own (no plan) | 960 | 67 / 893 |
+| plan, window 64 | 1 155 | 44 / 1 111 |
+| plan, window 256 | 1 335 | |
+| plan, window 512 | 1 425 | |
+
+One plan is one tour; handed to 8 bots as a window it is worse than the claim loop (the height window and `top_at` are off under a plan,
+and a wide window lets bots chase ranks across the site). `BUILD_ORDER` stays off by default. The training started on the PC at 03:52
+(run-1206-0352: 50 blueprints up to 4 000 cells, CI-build held out, 16 per generation, batch 8, about 3 min per generation).
+
+## 6. Next
 
 1. The builder follows the plan: the job's claims in plan order (a cell is claimable when the cells before it within a window stand), the
    stance from the plan, one tour per bot over consecutive steps; then CI-build on the Rust server (`scripts/sim/ci.sh TESTS=build_ci`).

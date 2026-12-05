@@ -219,9 +219,11 @@ pub fn rollout(d: Rc<Data>, bp: &Blueprint, w: &[f64; N_FEAT]) -> (Vec<Step>, Sc
     };
     // cached stance per candidate; invalidated near every placement
     let mut cache: HashMap<[i32; 3], Option<([i32; 3], i32)>> = HashMap::new();
+    let mut fcache: HashMap<[i32; 3], [f64; N_FEAT]> = HashMap::new();
     let mut last = [0, 0, 0];
     let mut steps = Vec::new();
     let mut tries: HashMap<[i32; 3], u32> = HashMap::new();
+    let mut nfaults = 0usize;
     loop {
         let open: Vec<[i32; 3]> = cells
             .iter()
@@ -248,7 +250,19 @@ pub fn rollout(d: Rc<Data>, bp: &Blueprint, w: &[f64; N_FEAT]) -> (Vec<Step>, Sc
                 let st = *cache.entry(c).or_insert_with(|| stance(&dry, c));
                 let Some((sp, h)) = st else { continue };
                 let h = if support { h } else { h + SUPPORT_TEMP };
-                let f = features(&dry, c, sp, h, last, low);
+                // the cell's own features change only when something near it does (cached, dropped near every placement); the
+                // ones that follow the crew (layer lag, pillar, travel) are set fresh
+                let mut f = *fcache
+                    .entry(c)
+                    .or_insert_with(|| features(&dry, c, sp, h, last, low));
+                f[1] = -((c[1] - low) as f64) / 4.0;
+                f[2] = h as f64;
+                let t = [
+                    (sp[0] - last[0]) as f64,
+                    (sp[1] - last[1]) as f64,
+                    (sp[2] - last[2]) as f64,
+                ];
+                f[3] = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt() / 8.0;
                 let s: f64 = f.iter().zip(w.iter()).map(|(a, b)| a * b).sum();
                 if best.is_none_or(|b| s > b.0) {
                     best = Some((s, c, sp, h));
@@ -280,9 +294,23 @@ pub fn rollout(d: Rc<Data>, bp: &Blueprint, w: &[f64; N_FEAT]) -> (Vec<Step>, Sc
             pillar: h,
         });
         let r = SEARCH + 2;
-        cache.retain(|k, _| {
-            (k[0] - c[0]).abs() > r || (k[1] - c[1]).abs() > r || (k[2] - c[2]).abs() > r
+        let far = |k: &[i32; 3], at: [i32; 3]| {
+            (k[0] - at[0]).abs() > r || (k[1] - at[1]).abs() > r || (k[2] - at[2]).abs() > r
+        };
+        cache.retain(|k, _| far(k, c));
+        // the column feature looks 16 up: the cells under the placed one lose theirs too
+        fcache.retain(|k, _| {
+            far(k, c) && !(k[0] == c[0] && k[2] == c[2] && k[1] < c[1] && k[1] >= c[1] - 17)
         });
+        // a block that popped, ran or was pushed (the dry build's faults) changes what is near it too
+        for (_, at, _) in &dry.faults[nfaults..] {
+            cache.retain(|k, _| far(k, *at));
+            fcache.retain(|k, _| {
+                far(k, *at)
+                    && !(k[0] == at[0] && k[2] == at[2] && k[1] < at[1] && k[1] >= at[1] - 17)
+            });
+        }
+        nfaults = dry.faults.len();
     }
     score.stuck = cells.iter().filter(|c| !dry.standing[*c]).count();
     score.final_wrong = dry.finish();
