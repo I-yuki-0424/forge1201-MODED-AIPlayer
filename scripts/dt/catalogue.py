@@ -242,7 +242,7 @@ def room(n=8, h=4, floor="minecraft:glass", fluid=None):
     if floor != "minecraft:glass": c.append(f"fill 0 -1 0 {n - 1} -1 {n - 1} {floor}")
     if fluid: c.append(f"fill 0 0 0 {n - 1} {h - 2} {n - 1} {fluid}")
     return [-1, -1, -1, n, h - 1, n], c
-MOBT = [T(1), T(20), T(40), T(60), T(80)]
+MOBT = [T(1), T(20), T(60), T(120)]
 def mob(id, doc, kinds, n=8, h=4, floor="minecraft:glass", fluid=None, extra=(), steps=None, at=None):
     b, c = room(n, h, floor, fluid)
     xs = at or [f"{n / 2:g} 0 {n / 2:g}"] * len(kinds)

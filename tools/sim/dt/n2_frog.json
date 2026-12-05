@@ -1,1 +1,1 @@
-{"id": "n2_frog", "doc": "A frog in a closed room (brain, jumps).", "box": [-1, -1, -1, 8, 3, 8], "setup": ["fill -1 -1 -1 8 3 8 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:frog 4 0 4"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 40}, {"ticks": 60}, {"ticks": 80}]}
+{"id": "n2_frog", "doc": "A frog in a closed room (brain, jumps).", "box": [-1, -1, -1, 8, 3, 8], "setup": ["fill -1 -1 -1 8 3 8 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:frog 4 0 4"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 60}, {"ticks": 120}]}
