@@ -58,10 +58,10 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 
 | scenario | steps | before | after |
 |---|---|---|---|
-| cr_crafter | 11 | 23 from step 0 | 13 from step 3 |
+| cr_crafter | 11 | 23 from step 0 | same (unit DT2) |
 | dr_dropper_chain | 9 | 20 from step 0 | 14 from step 6 |
 | ds_dispense_arrow | 11 | 28 from step 2 | 25 from step 2 |
-| ds_dispense_bonemeal | 15 | 24 from step 4 | 24 from step 4 |
+| ds_dispense_bonemeal | 15 | 24 from step 4 | same (unit DT2) |
 | ds_dispense_buckets | 17 | 618 from step 2 | 23 from step 11 |
 | ds_dispense_item | 9 | 88 from step 2 | same |
 | ds_dispense_shulker_armor | 7 | 25 from step 2 | 15 from step 2 |
@@ -88,7 +88,7 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | mob_zombie_villager | 6 | 46 from step 1 | 48 from step 1 |
 | pl_break_drops | 7 | 11 from step 1 | same |
 | pl_buckets | 7 | same | same |
-| pl_item_use | 9 | 163 from step 1 | 157 from step 1 |
+| pl_item_use | 9 | 163 from step 1 | same (unit DT2) |
 | pl_place_states | 9 | 2 from step 6 | same |
 | pl_scaffolding | 17 | 5 from step 12 | 4 from step 15 |
 | pl_tripwire | 15 | 61 from step 1 | 25 from step 10 |
@@ -116,7 +116,7 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | rt_fire | 6 | 86 from step 2 | 86 from step 2 |
 | rt_grass_spread | 4 | same | same |
 | rt_ice_snow | 4 | 1 from step 1 | same |
-| rt_sapling | 4 | 122 from step 2 | 122 from step 2 |
+| rt_sapling | 4 | 122 from step 2 | same (unit DT2) |
 | rt_wheat | 5 | 68 from step 0 | 18 from step 1 |
 | tnt_chain | 7 | 196 from step 1 | 186 from step 2 |
 | tnt_redstone | 8 | 90 from step 1 | 58 from step 5 |
@@ -154,11 +154,8 @@ first differing step on: one cause early in a scenario shows up as many values l
 
 | scenario | cause |
 |---|---|
-| cr_crafter | the crafter is not implemented (CrafterBlock: no crafting, no `crafting` state, no ejected item) |
 | ds_dispense_arrow | projectile dispense behaviours (arrows, snowballs: AbstractProjectileDispenseBehavior) not implemented; the Rust dispenser throws them as items |
-| ds_dispense_bonemeal, pl_item_use | bone meal (BoneMealItem.growCrop: grass, flowers, saplings) not implemented; pl_item_use also differs in the fire's age later |
 | ds_dispense_shulker_armor | ShulkerBoxDispenseBehavior (placing the box) not implemented |
-| rt_sapling | TreeGrower.growTree not implemented (saplings only reach stage 1) |
 | rt_wheat, rt_cane_cactus, rt_fire | the random-tick draws diverge from the first dump (crop ages, cactus/cane ages, fire spread); the growth formulas match the Java, so the order or number of Level.random draws in the chunk loop differs for these blocks; not found |
 | tnt_redstone, tnt_chain, ds_dispense_tnt_fire (step 5) | the explosion destroys (4,-1,3) instead of (4,-1,2) with the TNT at the same position; the ray code matches the Java; not found (the later item positions follow from it) |
 | rs_comparator_subtract | the real server has a comparator tick scheduled during the setup that the Rust one has not; not found |
@@ -167,6 +164,10 @@ first differing step on: one cause early in a scenario shows up as many values l
 | pl_tripwire | the real server pops no string when shears break the tripwire (the hooks write the string back); the Rust one does; not found |
 | pl_scaffolding | an item dropped inside falling scaffolding: the real one is pushed out (moveTowardsClosestSpace), the Rust one is not; deterministic on the real side, not found |
 | mob_villager, mob_zombie_villager, dr_dropper_chain, ds_dispense_buckets | the real side is not deterministic (below) |
+
+cr_crafter, ds_dispense_bonemeal, pl_item_use and rt_sapling are identical since unit DT2 (unit-DT2.md, report-20261206-033722 and
+-040356). One cause DT2 found is the runner's: the first scenarios of a real run ticked 13 of the 25 chunks (the forced chunks were still
+loading), 48 Level.random draws a tick fewer; tools/dt-mod now waits until every chunk -2..2 ticks before the first scenario.
 
 ## Vanilla non-determinism that the runner does not seed
 
