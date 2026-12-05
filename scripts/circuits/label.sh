@@ -44,7 +44,7 @@ case ${1:-} in
   down)
     running && { rcon save-all flush >/dev/null || true; "${C[@]}" down >/dev/null; }; echo "label server stopped (worlds kept in $VOL)" ;;
   list)
-    docker run --rm -v "$VOL":/data:ro debian:bookworm-slim sh -c 'for d in /data/*/; do [ -d "$d/region" ] && basename "$d"; done' ;;
+    docker run --rm -v "$VOL":/data:ro debian:bookworm-slim sh -c 'for d in /data/*/; do [ -d "$d/region" ] && basename "$d"; done; true' ;;
   extract)
     L=${2:-}; check_label "$L"; out=${3:-$OUT/$L.jsonl}
     { running && [ "$(current)" = "$L" ]; } && rcon save-all flush >/dev/null
