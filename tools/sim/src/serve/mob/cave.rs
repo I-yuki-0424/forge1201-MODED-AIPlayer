@@ -112,6 +112,10 @@ pub fn replaceable(n: &str) -> bool {
 }
 /// Bat.isHalloween: vanilla reads LocalDate.now(); the server takes SIM_DATE (MM-DD) so a run does not depend on the clock: no date, no Halloween.
 pub fn halloween() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(halloween_env)
+}
+fn halloween_env() -> bool {
     let Ok(v) = std::env::var("SIM_DATE") else { return false };
     let mut it = v.split('-').filter_map(|x| x.trim().parse::<i32>().ok());
     let (Some(j), Some(i)) = (it.next(), it.next()) else { return false };

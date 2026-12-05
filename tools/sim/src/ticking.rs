@@ -22,7 +22,6 @@
 use crate::jrand::{self, JRandom};
 use crate::sim::Sim;
 use crate::tile::{MINY, SECS};
-use std::collections::HashMap;
 
 pub type P = [i32; 3];
 
@@ -39,7 +38,7 @@ pub struct Rt {
     /// The non-spectator players' positions (chunk eligibility).
     pub players: Vec<[f64; 3]>,
     /// Per section (chunk x, section index, chunk z): (randomly ticking cells, light emitters, LevelChunkSection.tickingFluidCount).
-    sections: HashMap<(i32, i32, i32), (u32, u32, i32)>,
+    sections: crate::wg::fx::FxMap<(i32, i32, i32), (u32, u32, i32)>,
     /// Per block state: it holds a fluid (BlockState.getFluidState is not empty), built with `sections`.
     fluid: Vec<bool>,
     built: bool,
@@ -70,7 +69,7 @@ pub struct Rt {
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: HashMap::new(), fluid: vec![], built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, item_seed: 0x1D3A_17E5, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false }
+            players: vec![], sections: Default::default(), fluid: vec![], built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, item_seed: 0x1D3A_17E5, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false }
     }
 }
 impl Rt {
@@ -90,7 +89,7 @@ fn sec_key(p: P) -> Option<(i32, i32, i32)> { let i = (p[1] - MINY) >> 4; if (0.
 fn build(s: &mut Sim) {
     let fl: Vec<bool> = (0..s.d.blocks.len()).map(|i| holds_fluid(s, i as u16)).collect();
     s.rt.fluid = fl;
-    let mut m: HashMap<(i32, i32, i32), (u32, u32, i32)> = HashMap::new();
+    let mut m: crate::wg::fx::FxMap<(i32, i32, i32), (u32, u32, i32)> = Default::default();
     let t = s.tile.clone();
     for cz in 0..t.h { for cx in 0..t.w {
         let Some(c) = t.chunks[(cz * t.w + cx) as usize].as_ref() else { continue };

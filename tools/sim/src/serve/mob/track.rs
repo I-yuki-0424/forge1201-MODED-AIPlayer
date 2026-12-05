@@ -28,8 +28,11 @@ fn damage_type_id(t: &str) -> i32 {
     T.iter().position(|x| *x == t).unwrap_or(17) as i32
 }
 
+/// SIM_VIEW (the view distance in chunks the front end serves, default 4), read once (unit E3: it was read and parsed per watcher per tick).
+pub(crate) fn sim_view() -> i32 { static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SIM_VIEW").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32) }
+
 impl Server {
-    fn view_r(&self) -> i32 { std::env::var("SIM_VIEW").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32 }
+    fn view_r(&self) -> i32 { sim_view() }
     pub(super) fn watches(&self, v: usize, pos: [f64; 3], range_chunks: i32) -> bool {
         let view = self.view_r();
         let p = &self.players[v];

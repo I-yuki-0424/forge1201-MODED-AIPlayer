@@ -26,7 +26,7 @@ pub fn chunk_tracked(view: [i32; 2], dist: i32, chunk: [i32; 2]) -> bool {
 
 impl Server {
     /// The view distance in chunks (the front end sends SIM_VIEW chunks around each player).
-    fn view_chunks(&self) -> i32 { std::env::var("SIM_VIEW").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32 }
+    fn view_chunks(&self) -> i32 { super::mob::track::sim_view() }
     fn spawn_player_to(&mut self, viewer: usize, q: usize) {
         let p = &self.players[q];
         let (eid, name, pos, yaw, pitch, sneak) = (p.eid, p.name.clone(), p.pos, p.yaw, p.pitch, p.sneak);

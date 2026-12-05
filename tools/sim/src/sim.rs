@@ -37,7 +37,7 @@ impl PartialOrd for Qn { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { S
 impl Ord for Qn { fn cmp(&self, o: &Self) -> Ordering { o.0.partial_cmp(&self.0).unwrap_or(Ordering::Equal) } }
 
 pub struct Sim {
-    pub d: Rc<Data>, pub tile: Rc<Tile>, pub edits: HashMap<(i32, i32, i32), u16>,
+    pub d: Rc<Data>, pub tile: Rc<Tile>, pub edits: crate::wg::fx::FxMap<(i32, i32, i32), u16>,
     /// The cells `set` made sculk sensors (the server's vibration listeners: serve/mob/boss/vibration.rs; the tile's own are found there).
     pub sculk: std::collections::HashSet<(i32, i32, i32)>,
     /// Column heights read by the server (vanilla keeps them as heightmaps updated by setBlock): per (x, z) the motion-blocking top and the
@@ -152,7 +152,7 @@ pub fn tool_rank(n: &str) -> i32 { ["wooden", "golden", "stone", "iron", "diamon
 
 impl Sim {
     pub fn new(d: Rc<Data>, tile: Rc<Tile>, seed: u64) -> Sim {
-        Sim { d, tile, edits: HashMap::new(), sculk: Default::default(), cols: Default::default(), pos: [0; 3], yaw: 0.0, hp: 20.0, food: 20.0, sat: 5.0, exh: 0.0, inv: vec![None; 36], tick: 0, mobs: vec![], next_id: 1, rng: Rng(seed | 1),
+        Sim { d, tile, edits: Default::default(), sculk: Default::default(), cols: Default::default(), pos: [0; 3], yaw: 0.0, hp: 20.0, food: 20.0, sat: 5.0, exh: 0.0, inv: vec![None; 36], tick: 0, mobs: vec![], next_id: 1, rng: Rng(seed | 1),
             site: [0; 3], fuel: 0.0, hostile_scale: 1.0, craft_slots: None, dead: false, mobf: None, ph: vec![], view: [0; 3], track: [0; 3], air: 300.0, hits: 0, dmg: vec![], day_seen: 0, regen_t: 0.0, kills: HashMap::new(), audit: HashMap::new(), journal: None, exact: None, ground: true, eff: HashMap::new(), vine: HashMap::new(), astar: false, atomic: false, hand: None, plan_nodes: PLAN_NODES, max_drop: 3, no_vines: false, avoid: std::collections::HashSet::new(), floor_by_other: false, own_floor: false, bodies: vec![], falling: vec![], lifting: vec![], dig_t: 0, phys: None, autopickup: false, reach: None, scan_on: false, way: None, scan_res: None, recent: vec![],
             redstone: false, rs: Default::default(), fluids: false, fl: Default::default(), rt: Default::default() }
     }
