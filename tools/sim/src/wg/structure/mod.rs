@@ -14,6 +14,7 @@ pub mod nfpieces;
 pub mod pieces;
 pub mod place;
 pub mod post;
+pub mod shpieces;
 pub mod simple;
 pub mod stronghold;
 pub mod templates;
