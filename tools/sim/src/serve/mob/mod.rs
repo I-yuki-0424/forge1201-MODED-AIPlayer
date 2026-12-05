@@ -665,7 +665,7 @@ pub fn rotate_if_necessary(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f);
 /// Mth.atan2 (the table approximation, exact to vanilla).
 pub fn atan2(mut d: f64, mut e: f64) -> f64 {
     static T: std::sync::OnceLock<(Vec<f64>, Vec<f64>)> = std::sync::OnceLock::new();
-    let (asin, cos) = T.get_or_init(|| { let a: Vec<f64> = (0..257).map(|i| (i as f64 / 256.0).asin()).collect(); let c = a.iter().map(|x| x.cos()).collect(); (a, c) });
+    let (asin, cos) = T.get_or_init(|| (crate::serve::mth_tab::MTH_ASIN_COS.iter().map(|x| f64::from_bits(x.0)).collect(), crate::serve::mth_tab::MTH_ASIN_COS.iter().map(|x| f64::from_bits(x.1)).collect()));
     let f = e * e + d * d;
     if f.is_nan() { return f64::NAN; }
     let neg_d = d < 0.0; if neg_d { d = -d; }

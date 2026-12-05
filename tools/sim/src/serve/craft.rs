@@ -117,7 +117,8 @@ impl Server {
             let Some(mut v) = self.bes.get(&c).cloned() else { return };
             let mut f = self.furn.get(&c).copied().unwrap_or_default();
             let rec = v[0].as_ref().and_then(|i| recipe(&name, &i.id));
-            f.total = rec.as_ref().map_or(if name == "furnace" { 200 } else { 100 }, |r| r.1);
+            // cookingTotalTime: getTotalCookTime when the input changes (setItem) or a smelt ends, so it stays when the input is used up (unit SV2)
+            if let Some(r) = rec.as_ref() { f.total = r.1; }
             let can = rec.as_ref().map_or(false, |(r, _)| v[2].as_ref().map_or(true, |o| o.id == *r && o.c == Default::default() && o.n < o.max(&self.d)));
             let was = f.lit > 0;
             if f.lit > 0 { f.lit -= 1; }
@@ -134,6 +135,7 @@ impl Server {
                         f.cook = 0;
                         if let Some((r, _)) = rec.as_ref() {
                             v[2] = Some(match v[2].take() { Some(o) => o.with(o.n + 1), None => Item::new(r, 1) });
+                            if let Some(i) = v[0].as_ref() { let i = i.id.clone(); self.furnace_recipe_used(c, &name, &i); }
                             if let Some(mut x) = v[0].take() { x.n -= 1; if x.n > 0 { v[0] = Some(x); } }
                         }
                     }
@@ -154,7 +156,7 @@ impl Server {
                     for k in 0..4 { if now[k] != sent[k] { self.send(pi, "craft_progress_bar", J::o(vec![("windowId", J::n(id)), ("property", J::n(k as f64)), ("value", J::n(now[k]))])); } }
                 }
             }
-            if f.lit == 0 && f.cook == 0 && f.dur == 0 { self.furn.remove(&c); } else { self.furn.insert(c, f); }
+            if f.lit == 0 && f.cook == 0 && f.dur == 0 && f.total == 0 { self.furn.remove(&c); } else { self.furn.insert(c, f); }
         }
     }
     /// The furnace values to a player who just opened its menu (AbstractContainerMenu.sendAllDataToRemote).

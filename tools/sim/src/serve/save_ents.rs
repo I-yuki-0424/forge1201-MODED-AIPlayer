@@ -121,7 +121,7 @@ impl Server {
         put("attributes", self.mob_attrs_tag(m));
         if !m.fx.list.is_empty() { put("active_effects", N::List(m.fx.list.iter().map(effect_tag).collect())); }
         put("FallFlying", b(false));
-        put("Brain", comp(vec![("memories", N::Comp(vec![]))]));
+        put("Brain", super::save_brain::brain_tag(m.brain.as_deref()));    // Brain.serializeStart (save_brain.rs)
         // Mob
         put("CanPickUpLoot", b(m.can_pick_up)); put("PersistenceRequired", b(m.persistent));
         put("ArmorItems", N::List(m.equip[2..6].iter().map(slot_tag).collect())); put("HandItems", N::List(m.equip[0..2].iter().map(slot_tag).collect()));
@@ -257,11 +257,21 @@ impl Server {
     /// Villager.addAdditionalSaveData (AbstractVillager's Offers and Inventory).
     fn villager_tags(&self, v: &super::mob::villager::Vil, t: &mut N) {
         t.put("VillagerData", comp(vec![("level", N::Int(v.level)), ("profession", ns(v.prof.name())), ("type", ns(v.ty.name()))]));
-        if let Some(offers) = &v.offers {
+        // AbstractVillager.addAdditionalSaveData: only a non-empty list (getOffers made them before the save: Server::presave, save_keys.rs);
+        // MerchantOffer.CODEC's lenientOptionalFieldOf leaves out a field at its default (uses 0, maxUses 4, rewardExp true, specialPrice 0,
+        // demand 0, priceMultiplier 0, xp 1)
+        if let Some(offers) = v.offers.as_ref().filter(|o| !o.is_empty()) {
             let r = offers.iter().map(|o| {
-                let mut x = vec![("buy", item_tag(&Item::new(&o.a.item, o.a.n))), ("sell", item_tag(&o.result)), ("uses", N::Int(o.uses)), ("maxUses", N::Int(o.max_uses)), ("rewardExp", b(o.reward_exp)),
-                    ("specialPrice", N::Int(o.special)), ("demand", N::Int(o.demand)), ("priceMultiplier", N::Float(o.pm)), ("xp", N::Int(o.xp))];
+                let mut x = vec![("buy", item_tag(&Item::new(&o.a.item, o.a.n)))];
                 if let Some(bb) = &o.b { x.push(("buyB", item_tag(&Item::new(&bb.item, bb.n)))); }
+                x.push(("sell", item_tag(&o.result)));
+                if o.uses != 0 { x.push(("uses", N::Int(o.uses))); }
+                if o.max_uses != 4 { x.push(("maxUses", N::Int(o.max_uses))); }
+                if !o.reward_exp { x.push(("rewardExp", b(false))); }
+                if o.special != 0 { x.push(("specialPrice", N::Int(o.special))); }
+                if o.demand != 0 { x.push(("demand", N::Int(o.demand))); }
+                if o.pm != 0.0 { x.push(("priceMultiplier", N::Float(o.pm))); }
+                if o.xp != 1 { x.push(("xp", N::Int(o.xp))); }
                 comp(x)
             }).collect();
             t.put("Offers", comp(vec![("Recipes", N::List(r))]));

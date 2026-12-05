@@ -13,6 +13,7 @@ RUST_FILE=/mnt/data/forgeaip-play/dt/rust-<time>.jsonl scripts/dt/run.sh X  # re
 python3 scripts/dt/catalogue.py tools/sim/dt  # rewrite the catalogue from its source (edit the scenarios there)
 DT_TRACE=id,id|all scripts/dt/run.sh X            # both sides write every Level.random draw with its callers (real: <id>.trace next to the dumps; Rust: stderr); unit-DT4.md
 DT_JAVA_OPTS=-Ddt.navtrace=true scripts/dt/run.sh X  # the real side logs mobs' paths ("dt-nav") and MoveControl inputs ("dt-move") in server.log
+STRICT=1 scripts/dt/check.sh $(cd tools/sim/dt && ls *.json | sed 's/\.json$//')  # strict: NBT keys one side alone writes count too (unit SV2)
 ```
 
 - Real side: `tools/dt-mod` (Fabric mod, built by `tools/dt-mod/build.sh` in a JDK 21 container, Gradle cache in the volume
@@ -36,7 +37,8 @@ Inside the box: every non-air block state (properties sorted), every block entit
 the Rust chunk tag; a block entity the Rust server keeps no state for is dumped with its id), the scheduled block and fluid ticks
 (LevelChunkTicks.save: delay and priority), and every non-player entity with its full saved NBT, matched by type and rank in spawn order.
 Redstone power is in the block states (`power`, `powered`, `lit`) and the comparators' `OutputSignal`. NBT keys only one side writes are
-listed apart (`nbt_only_*`) and not counted: the Rust server does not write every key vanilla saves. Not compared: UUIDs (the item
+listed apart (`nbt_only_*`) and not counted unless `STRICT=1` is set (unit SV2: then they count, and every scenario is identical in
+strict mode too). Not compared: UUIDs (the item
 entities' `Rotation` was left out until unit DT6 seeded their random; it is compared now).
 
 ### Seeding (what the runner fixes on both sides)
@@ -123,6 +125,8 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | rt_ice_snow | 4 | 1 from step 1 | same |
 | rt_sapling | 4 | 122 from step 2 | same (unit DT2) |
 | rt_wheat | 5 | 68 from step 0 | 18 from step 1; same after unit DT4 |
+| sv_tipped_arrow | 11 | new (unit SV2): item components, 600-tick conversion | same, strict (SV2) |
+| sv_villager_poi | 8 | new (unit SV2): Offers made by the save, MerchantOffer defaults | same, strict (SV2) |
 | tnt_chain | 7 | 196 from step 1 | 186 from step 2; same after unit DT4 |
 | tnt_redstone | 8 | 90 from step 1 | 58 from step 5; same after unit DT4 |
 
@@ -159,7 +163,7 @@ first differing step on: one cause early in a scenario shows up as many values l
 
 | scenario | cause |
 |---|---|
-| (none) | every scenario of the catalogue is identical once unit DT6 is merged (the seeding table above) |
+| (none) | every scenario of the catalogue is identical once unit DT6 is merged (the seeding table above); with unit SV2 also in strict mode (64 of 64, report-20261206-070002) |
 
 Fixed since the first run: units DT2 (crafter, bone meal, tree growth: unit-DT2.md), DT3 (dispenser projectiles and shulker boxes, lazy
 attributes, summoned vehicles, tripwire, scaffolding items: unit-DT3.md) and DT4 (random ticks, TNT, comparators, container spills, found
