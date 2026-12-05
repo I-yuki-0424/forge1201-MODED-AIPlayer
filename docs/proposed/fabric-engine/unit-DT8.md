@@ -15,7 +15,7 @@ unchanged. First run: 14 of 93.
   sends the `interact` / `attack` ops to that entity's id (serve/dt.rs `nearest`: mobs, vehicles, end crystals).
 - The Rust dump now holds end crystals (save.rs writes them apart from `more_entity_tags`).
 
-## Fixed (tests `dte_*`, 11, in serve/dt8.rs)
+## Fixed (tests `dte_*`, 9, in serve/dt8.rs)
 
 - Summon positions: `WorldCoordinate.parseDouble(centerCorrect)` puts a whole-number x / z at the block centre (`summon cow 4 0 4` is at
   4.5, 4.5). This alone made 25 mob scenarios identical.
