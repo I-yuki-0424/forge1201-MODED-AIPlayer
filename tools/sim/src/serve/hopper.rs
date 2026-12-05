@@ -305,6 +305,8 @@ mod tests {
         cmd(&mut s, "setblock 0 64 0 minecraft:comparator[facing=east]");
         cmd(&mut s, "setblock 3 64 0 minecraft:comparator[facing=west]");
         cmd(&mut s, "item replace block 2 64 0 container.0 with minecraft:dirt 64");
+        // the item command tells no comparator (ItemCommands.setBlockItem: no setChanged; the real server, scripts/dt): a block beside each does
+        cmd(&mut s, "setblock 0 64 1 minecraft:stone"); cmd(&mut s, "setblock 3 64 1 minecraft:stone");
         tick(&mut s, 4);
         // 64 of 54 x 64: f = 1/54, level 1, on both sides
         assert_eq!(cmd(&mut s, "execute if block 0 64 0 minecraft:comparator[powered=true]"), "Test passed");
@@ -312,6 +314,7 @@ mod tests {
         // stone over the left half blocks the pair: the next change reads 0 from either side
         cmd(&mut s, "setblock 2 65 0 minecraft:stone");
         for k in 1..4 { cmd(&mut s, &format!("item replace block 2 64 0 container.{} with minecraft:dirt 64", k)); }
+        cmd(&mut s, "setblock 0 64 1 minecraft:glass"); cmd(&mut s, "setblock 3 64 1 minecraft:glass");
         tick(&mut s, 4);
         assert_eq!(cmd(&mut s, "execute if block 0 64 0 minecraft:comparator[powered=false]"), "Test passed");
         assert_eq!(cmd(&mut s, "execute if block 3 64 0 minecraft:comparator[powered=false]"), "Test passed");

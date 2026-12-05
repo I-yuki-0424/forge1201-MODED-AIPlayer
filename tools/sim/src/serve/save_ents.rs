@@ -140,7 +140,7 @@ impl Server {
         let o = &m.own;
         match m.kind.name() {
             "sheep" => { t.put("Color", N::Byte(o.color as i8)); t.put("Sheared", b(o.sheared)); }
-            "zombie" | "husk" | "drowned" | "zombie_villager" => { t.put("IsBaby", b(m.baby)); t.put("CanBreakDoors", b(o.break_doors)); t.put("InWaterTime", N::Int(o.in_water_time)); t.put("DrownedConversionTime", N::Int(if o.converting { o.conversion } else { -1 })); }
+            "zombie" | "husk" | "drowned" | "zombie_villager" => { t.put("IsBaby", b(m.baby)); t.put("CanBreakDoors", b(o.break_doors)); t.put("InWaterTime", N::Int(if m.in_water { o.in_water_time } else { -1 })); t.put("DrownedConversionTime", N::Int(if o.converting { o.conversion } else { -1 })); }
             "creeper" => { t.put("powered", b(o.powered)); t.put("ignited", b(o.ignited)); t.put("Fuse", N::Short(30)); t.put("ExplosionRadius", N::Byte(3)); }
             "chicken" => { t.put("EggLayTime", N::Int(o.egg_time)); t.put("IsChickenJockey", b(false)); }
             "iron_golem" => { t.put("PlayerCreated", b(o.player_created)); }
@@ -278,7 +278,7 @@ impl Server {
     pub fn item_ent_tag(&self, e: &crate::fluid::ItemEnt) -> N {
         let it = self.ent_items.get(&e.id).cloned().unwrap_or_else(|| Item::new(&e.item, e.n));
         let it = Item { n: e.n, ..it };
-        comp(vec![("id", s("minecraft:item")), ("Pos", dl(&e.pos)), ("Motion", dl(&e.vel)), ("Rotation", fl(&[0.0, 0.0])), ("FallDistance", N::Float(0.0)), ("Fire", N::Short(-1)), ("Air", N::Short(300)),
+        comp(vec![("id", s("minecraft:item")), ("Pos", dl(&e.pos)), ("Motion", dl(&e.vel)), ("Rotation", fl(&[0.0, 0.0])), ("FallDistance", N::Float(e.fall)), ("Fire", N::Short(-1)), ("Air", N::Short(300)),
             ("OnGround", b(e.ground)), ("Invulnerable", b(false)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(e.key as u128 | (e.id as u128) << 64)),
             ("Health", N::Short(5)), ("Age", N::Short(e.age as i16)), ("PickupDelay", N::Short(e.delay as i16)), ("Item", item_tag(&it))])
     }

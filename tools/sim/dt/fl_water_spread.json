@@ -1,0 +1,1 @@
+{"id": "fl_water_spread", "doc": "A water source on flat stone spreading (WaterFluid: 5-tick delay, slope distance 4).", "box": [-8, -1, -8, 8, 1, 8], "setup": ["setblock 0 0 0 minecraft:water"], "steps": [{"ticks": 5}, {"ticks": 5}, {"ticks": 10}, {"ticks": 20}, {"ticks": 20}]}

@@ -1,0 +1,3 @@
+{"id": "rs_dust_line", "doc": "A line of redstone dust lit by a redstone block, then unlit.", "box": [0, -1, 0, 16, 2, 2],
+ "setup": ["fill 0 0 1 15 0 1 minecraft:redstone_wire", "setblock 16 0 1 minecraft:redstone_lamp"],
+ "steps": [{"run": ["setblock 0 0 0 minecraft:redstone_block"]}, {"ticks": 1}, {"ticks": 2}, {"run": ["setblock 0 0 0 minecraft:air"]}, {"ticks": 1}, {"ticks": 4}]}

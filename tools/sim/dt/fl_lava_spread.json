@@ -1,0 +1,1 @@
+{"id": "fl_lava_spread", "doc": "A lava source spreading (30-tick delay, 3 levels in the overworld).", "box": [-5, -1, -5, 5, 1, 5], "setup": ["setblock 0 0 0 minecraft:lava"], "steps": [{"ticks": 30}, {"ticks": 30}, {"ticks": 60}, {"ticks": 60}]}

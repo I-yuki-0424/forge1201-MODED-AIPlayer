@@ -516,8 +516,15 @@ pub fn is_bush(n: &str) -> bool {
 pub fn placement_attached(name: &str, clicked: &str, replacing: bool, yaw: f64, pitch: f64, sturdy: &dyn Fn(&str, bool) -> bool) -> Option<Option<(String, Vec<(String, String)>)>> {
     let lever = name == "lever" || name.ends_with("_button");
     let lantern = name == "lantern" || name == "soul_lantern";
-    if !lever && !lantern { return None; }
     let p = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    // TripWireHookBlock.getStateForPlacement: the first horizontal looking direction whose block carries it, facing away from that block
+    if name == "tripwire_hook" {
+        for d in nearest_looking(yaw, pitch, clicked, replacing) {
+            if axis(d) != 'y' && sturdy(d, false) { return Some(Some((name.to_string(), p(&[("attached", "false"), ("facing", opp(d)), ("powered", "false")])))); }
+        }
+        return Some(None);
+    }
+    if !lever && !lantern { return None; }
     let facing = dir_of_yrot(yaw);
     for d in nearest_looking(yaw, pitch, clicked, replacing) {
         if axis(d) == 'y' {

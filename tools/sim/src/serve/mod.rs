@@ -50,6 +50,7 @@ pub mod loot; pub mod saved; pub mod structs;
 pub mod dims; pub mod portal;
 pub mod save; pub mod save_ents; pub mod save_more;
 pub mod wgen;
+pub mod dt;
 #[cfg(test)]
 mod wgen_tests;
 #[cfg(test)] mod save_tests;

@@ -47,7 +47,7 @@ impl Server {
             t.removed = true;
             self.ents.tnt[i] = t.clone();
             // Level.explode(this, x, y(0.0625), z, 4, TNT)
-            let c = [t.pos[0], t.pos[1] + 0.98 * 0.0625, t.pos[2]];
+            let c = [t.pos[0], t.pos[1] + 0.98f32 as f64 * 0.0625, t.pos[2]];       // getBbHeight() is the float 0.98F
             self.explode(Some(t.id), c, 4.0, Interaction::Destroy, t.owner);
             return;
         }

@@ -1,0 +1,197 @@
+# Differential test: the Rust server (tools/sim) against the real Fabric 1.21.1 server (unit DT1)
+
+The differential test runs one scenario file on the real Fabric 1.21.1 server and on the Rust server (tools/sim), dumps the same box after
+every step on both, and lists every difference; this page says how to run it, what it found, what was fixed and what is left.
+
+## How to run it
+
+```bash
+scripts/dt/run.sh --all                     # every scenario in tools/sim/dt/*.json (62); about 2 min real side + a PC build
+scripts/dt/run.sh rs_dust_line pl_tripwire  # some (NAME = tools/sim/dt/NAME.json, or a path)
+REAL_DIR=/mnt/data/forgeaip-play/dt/real-<time> scripts/dt/run.sh --all   # reuse a real run, rerun only the Rust side
+RUST_FILE=/mnt/data/forgeaip-play/dt/rust-<time>.jsonl scripts/dt/run.sh X  # reuse a Rust run
+python3 scripts/dt/catalogue.py tools/sim/dt  # rewrite the catalogue from its source (edit the scenarios there)
+```
+
+- Real side: `tools/dt-mod` (Fabric mod, built by `tools/dt-mod/build.sh` in a JDK 21 container, Gradle cache in the volume
+  `forgeaip-gradle`) on a throwaway docker server with no network (flat world: stone y -64..-1, plains, seed 1), only Fabric API and the
+  mod. `-Ddt.request=FILE` makes it run the scenarios one after another at END_SERVER_TICK and stop the server.
+- Rust side: `forgeaip-sim dt FILE...` (tools/sim/src/serve/dt.rs), built and run on the owner's PC through `scripts/pc/rust.sh`.
+- Output: `/mnt/data/forgeaip-play/dt/real-<time>/<id>.json`, `rust-<time>.jsonl`, `report-<time>.json` (every difference: scenario,
+  step, kind block|be|be_missing|tick|fluid_tick|entity|entity_missing|nbt_only_*, position or `type#rank`, NBT path, real value, Rust value),
+  and a summary table on stdout (`scripts/dt/compare.py`).
+
+### Scenario format
+
+`{"id", "doc", "box": [x0,y0,z0,x1,y1,z1], "seed" (default 1), "rules": {gamerule: value}, "setup": [commands], "steps": [...]}`; a step
+is `{"run": [commands]}`, `{"ticks": N}`, or a player action `{"use_on"|"use"|"break": {item, count, pos, face, hit, player, yaw, pitch,
+sneak}}` (a Fabric FakePlayer on the real side, a player `dt` that joins for the action on the Rust side; neither is in the level
+otherwise). Each command runs as its own request on the Rust side, so its drops and comparator readings happen before the next one.
+
+### What one dump holds
+
+Inside the box: every non-air block state (properties sorted), every block entity's saved NBT (ChunkSerializer.write on the real side,
+the Rust chunk tag; a block entity the Rust server keeps no state for is dumped with its id), the scheduled block and fluid ticks
+(LevelChunkTicks.save: delay and priority), and every non-player entity with its full saved NBT, matched by type and rank in spawn order.
+Redstone power is in the block states (`power`, `powered`, `lit`) and the comparators' `OutputSignal`. NBT keys only one side writes are
+listed apart (`nbt_only_*`) and not counted: the Rust server does not write every key vanilla saves. Not compared: UUIDs, the item
+entities' `Rotation` (below).
+
+### Seeding (what the runner fixes on both sides)
+
+Each scenario starts with game time and day time 6000, clear weather, the runner's game rules (no mob spawning, weather or daylight
+cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
+
+| vanilla source | real side (tools/dt-mod) | Rust side (serve/dt.rs) |
+|---|---|---|
+| Level.random | `setSeed(seed)` | `rt.random = JRandom(seed)` |
+| Level.randValue (getBlockRandomPos) | set to `seed` (LevelAccess) | `rt.rand_value = seed` |
+| Entity.random of mobs, TNT and other entities | reseeded at the end of Entity.<init> from an LCG counter `seed + 1000` (EntitySeed) | `Ents.seed = seed + 1000` |
+| Entity.random of falling blocks | LCG counter `seed + 2000` | `rt.entity_seed = seed + 2000` |
+| the chunk loop's chunk list (ChunkMap's load order) | cut to chunks -2..2, sorted by (z, x), then vanilla's shuffle (ChunkTickOrder) | the tile's order |
+| "a player near the chunk" | every chunk in -2..2 (ChunkTickOrder) | a phantom player at the box centre |
+| Entity.ENTITY_COUNTER (ids; ItemEntity moves a resting item when (tickCount + id) % 4 == 0) | set so the first entity is id 1000 (EntityCounter); the FakePlayer is made before any scenario | `next_id = next_eid = 1000` |
+| the loot tables' random sequences (block drops, survives_explosion) | `RandomSequences.clear()`: fresh from world seed 1 | `set_world_seed(1)` on a fresh world |
+| auto-pickup | none (vanilla) | `rt.pop_drops`: a dig pops its drops (the test worlds' auto-pickup mod is off) |
+
+## Results per scenario
+
+| scenario | steps | before | after |
+|---|---|---|---|
+| cr_crafter | 11 | 23 from step 0 | 13 from step 3 |
+| dr_dropper_chain | 9 | 20 from step 0 | 14 from step 6 |
+| ds_dispense_arrow | 11 | 28 from step 2 | 25 from step 2 |
+| ds_dispense_bonemeal | 15 | 24 from step 4 | 24 from step 4 |
+| ds_dispense_buckets | 17 | 618 from step 2 | 23 from step 11 |
+| ds_dispense_item | 9 | 88 from step 2 | same |
+| ds_dispense_shulker_armor | 7 | 25 from step 2 | 15 from step 2 |
+| ds_dispense_tnt_fire | 6 | 55 from step 2 | 20 from step 5 |
+| fl_bubble_column | 8 | 58 from step 0 | same |
+| fl_cobble_obsidian | 6 | 16 from step 0 | same |
+| fl_infinite | 7 | 30 from step 0 | same |
+| fl_lava_spread | 5 | 18 from step 0 | same |
+| fl_waterlog | 7 | 22 from step 0 | same |
+| fl_water_spread | 6 | 46 from step 0 | same |
+| gr_anvil_dragon_egg | 5 | 10 from step 0 | same |
+| gr_concrete | 6 | 3 from step 0 | same |
+| gr_gravel_column | 9 | 1 from step 0 | same |
+| gr_sand_fall | 7 | 33 from step 0 | same |
+| hp_hopper_chain | 8 | 6 from step 0 | same |
+| hp_hopper_furnace | 5 | 5 from step 0 | same |
+| hp_hopper_locked | 8 | 7 from step 0 | same |
+| hp_hopper_minecart_item | 6 | 33 from step 0 | same |
+| it_drop_merge | 7 | 84 from step 1 | same |
+| it_item_water | 6 | 39 from step 0 | same |
+| mob_iron_golem | 6 | 12 from step 1 | 2 from step 1 |
+| mob_villager | 6 | 11 from step 1 | 15 from step 3 |
+| mob_zombie | 6 | 27 from step 1 | same |
+| mob_zombie_villager | 6 | 46 from step 1 | 48 from step 1 |
+| pl_break_drops | 7 | 11 from step 1 | same |
+| pl_buckets | 7 | same | same |
+| pl_item_use | 9 | 163 from step 1 | 157 from step 1 |
+| pl_place_states | 9 | 2 from step 6 | same |
+| pl_scaffolding | 17 | 5 from step 12 | 4 from step 15 |
+| pl_tripwire | 15 | 61 from step 1 | 25 from step 10 |
+| rs_button_lever | 11 | same | same |
+| rs_comparator_clock | 8 | 8 from step 0 | same |
+| rs_comparator_container | 9 | 40 from step 0 | same |
+| rs_comparator_subtract | 8 | 9 from step 0 | 11 from step 0 |
+| rs_dust_branch | 7 | same | same |
+| rs_dust_line | 7 | same | same |
+| rs_observer_clock | 8 | 22 from step 0 | same |
+| rs_observer_detect | 10 | 13 from step 0 | same |
+| rs_piston_limit | 5 | 13 from step 2 | same |
+| rs_piston_push | 9 | 16 from step 2 | same |
+| rs_piston_qc | 10 | 2 from step 4 | same |
+| rs_piston_slime | 7 | 11 from step 2 | same |
+| rs_piston_zero_tick | 6 | 11 from step 3 | same |
+| rs_rails_powered | 9 | 1 from step 5 | 1 from step 5 |
+| rs_repeater_delay | 12 | same | same |
+| rs_repeater_lock | 10 | same | same |
+| rs_sticky_drop | 12 | same | same |
+| rs_sticky_pull | 7 | 4 from step 2 | same |
+| rs_torch_burnout | 9 | same | same |
+| rs_torch_invert | 10 | same | same |
+| rt_cane_cactus | 6 | 11 from step 0 | 10 from step 1 |
+| rt_fire | 6 | 86 from step 2 | 86 from step 2 |
+| rt_grass_spread | 4 | same | same |
+| rt_ice_snow | 4 | 1 from step 1 | same |
+| rt_sapling | 4 | 122 from step 2 | 122 from step 2 |
+| rt_wheat | 5 | 68 from step 0 | 18 from step 1 |
+| tnt_chain | 7 | 196 from step 1 | 186 from step 2 |
+| tnt_redstone | 8 | 90 from step 1 | 58 from step 5 |
+
+"before" is the first full run with the catalogue (10 of 62 the same, report-20261205-145946.json); "after" is the run after the fixes
+below (41 of 62 the same, report-20261205-162045.json). A count is the number of differing values (blocks, ticks, NBT values), from the
+first differing step on: one cause early in a scenario shows up as many values later.
+
+## What the test found and this unit fixed (each with a `dt_*` test in serve/dt.rs, or a vanilla-derived test updated)
+
+- Pistons ignored slime and honey: PistonStructureResolver.addBlockLine / addBranchingBlocks / reorderListAtCollision ported (redstone.rs
+  `Resolver`). A sticky piston pushing a slime block on the ground now refuses, as the slime sticks to the floor row (> 12 blocks).
+- Block entities missing from the save: moving pistons (blockState, facing, progress, extending, source) and comparators (OutputSignal)
+  are written to the chunk's block_entities (save.rs).
+- The item command told comparators: `item replace block` is Container.setItem without setChanged (ItemCommands.setBlockItem); the
+  readings are now updated silently (`container_silent`). Two older tests that relied on it now poke the comparator with a block.
+- Drops and dispensers drew from the simulator's own RNG: Block.popResource, the ItemEntity constructor's motion,
+  Containers.dropItemStack (with the constructor's two draws), DispenserBlockEntity.getRandomSlot (reservoir draw, not a uniform pick) and
+  DefaultDispenseItemBehavior.spawnItem now draw from Level.random in vanilla order.
+- Snow layers never melted: SnowLayerBlock.randomTick (block light > 11) added.
+- Tripwire hooks were placed facing north: TripWireHookBlock.getStateForPlacement (first horizontal looking direction with a sturdy face).
+- Shears did not disarm a tripwire: TripWireBlock.playerWillDestroy; the hooks now detach and write the disarmed string back.
+- Bubble columns did not exist: BubbleColumnBlock.updateColumn / updateShape / tick, SoulSandBlock and MagmaBlock onPlace / updateShape /
+  tick (components.rs).
+- Dispensers threw TNT, flint and steel and shears: they now prime TNT, light fire (or prime a TNT block) and keep shears that find
+  nothing to shear.
+- Item entities: fallDistance kept (Entity.checkFallDamage, reset in water, halved in lava) and saved; an item made during the entity phase
+  (by a mob, TNT or a falling block) waits a tick (EntityTickList iterates the list the phase began with).
+- Summoned mobs save Fire 0 until they move (Entity.load of the command's tag); zombies save InWaterTime -1 out of water.
+- The TNT explosion's centre uses the float height 0.98F.
+- Harness fixes on the Rust side: the redstone clock set to the start time (setup ticks were due at once), commands as requests (their
+  drops appeared only after the step), the auto-pickup switch.
+
+## Remaining differences and their causes
+
+| scenario | cause |
+|---|---|
+| cr_crafter | the crafter is not implemented (CrafterBlock: no crafting, no `crafting` state, no ejected item) |
+| ds_dispense_arrow | projectile dispense behaviours (arrows, snowballs: AbstractProjectileDispenseBehavior) not implemented; the Rust dispenser throws them as items |
+| ds_dispense_bonemeal, pl_item_use | bone meal (BoneMealItem.growCrop: grass, flowers, saplings) not implemented; pl_item_use also differs in the fire's age later |
+| ds_dispense_shulker_armor | ShulkerBoxDispenseBehavior (placing the box) not implemented |
+| rt_sapling | TreeGrower.growTree not implemented (saplings only reach stage 1) |
+| rt_wheat, rt_cane_cactus, rt_fire | the random-tick draws diverge from the first dump (crop ages, cactus/cane ages, fire spread); the growth formulas match the Java, so the order or number of Level.random draws in the chunk loop differs for these blocks; not found |
+| tnt_redstone, tnt_chain, ds_dispense_tnt_fire (step 5) | the explosion destroys (4,-1,3) instead of (4,-1,2) with the TNT at the same position; the ray code matches the Java; not found (the later item positions follow from it) |
+| rs_comparator_subtract | the real server has a comparator tick scheduled during the setup that the Rust one has not; not found |
+| rs_rails_powered | a summoned minecart saves Fire 0 (Entity.load of the command's tag), the Rust vehicle -1 |
+| mob_iron_golem | NBT only: a golem built from blocks has never touched its attributes, so vanilla saves `attributes: []`; the Rust server writes the base values |
+| pl_tripwire | the real server pops no string when shears break the tripwire (the hooks write the string back); the Rust one does; not found |
+| pl_scaffolding | an item dropped inside falling scaffolding: the real one is pushed out (moveTowardsClosestSpace), the Rust one is not; deterministic on the real side, not found |
+| mob_villager, mob_zombie_villager, dr_dropper_chain, ds_dispense_buckets | the real side is not deterministic (below) |
+
+## Vanilla non-determinism that the runner does not seed
+
+Compared over five real runs of the catalogue (real-20261205-145946 ... -162045, the same mod for the last four): every scenario gave
+identical dumps run after run except mob_villager, mob_zombie_villager, dr_dropper_chain, ds_dispense_buckets, ds_dispense_tnt_fire (only
+between the first mod and the later ones), hp_hopper_minecart_item and tnt_redstone (idem). The sources found in the Java:
+
+- `Entity.random` is `RandomSource.create()` (Entity.java:194), seeded from RandomSupport.generateUniqueSeed (the clock). The runner
+  reseeds it for mobs, TNT and falling blocks but not for item entities and experience orbs (tools/dt-mod EntitySeed: the Rust items have
+  no random of their own). An item's random draws its yRot in the ItemEntity constructor (so `Rotation` is not compared) and
+  `Entity.moveTowardsClosestSpace`'s push (`random.nextFloat() * 0.2F + 0.1F`) when an item is inside a block, e.g. a dispensed item or a
+  drop next to a placed fluid: ds_dispense_buckets differs between identical real runs exactly at its items.
+- `ShufflingList.random` is `RandomSource.create()` (world/entity/ai/behavior/ShufflingList.java:18): every GateBehavior with
+  OrderPolicy SHUFFLED / RunningOrder TRY_ALL in a Brain (villagers' idle, meet and work packages) shuffles its behaviours with a random
+  no entity seed reaches. mob_villager and mob_zombie_villager differ between identical real runs.
+- `Entity.ENTITY_COUNTER` (Entity.java:136) counts every entity the JVM made; the runner now sets it per scenario. ItemEntity.tick
+  uses `(tickCount + getId()) % 4`, so before that the item scenarios depended on the earlier scenarios.
+- dr_dropper_chain: the dropped item's motion (all Level.random draws) differs between identical real runs while every other Level.random
+  scenario is stable; the source was not found (the item never enters a block).
+
+The two sources the Java proves can be seeded with more mixins (an ItemEntity random from a third counter, ShufflingList's random from the
+mob's), but the Rust server would then need a random per item entity and the same ShufflingList draws; left open.
+
+## Tests
+
+`cargo test dt_` in tools/sim (12): the runner's dumps, state strings, Java float printing, the slime piston, tripwire hook placement, the
+shears and the hooks, snow melting, drops from Level.random (values from the real server), the item command and comparators, the
+dispenser's random slot (real server), bubble columns, dispensed TNT and fire. host_sim (rust/aipbot) passes.

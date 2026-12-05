@@ -289,6 +289,19 @@ impl Server {
             if let Some(h) = self.hop.get(&p) { e.put("TransferCooldown", N::Int(h.cooldown)); }
             stored.push(e);
         }
+        // PistonMovingBlockEntity and ComparatorBlockEntity (saveAdditional)
+        let mut mv: Vec<[i32; 3]> = self.s.rs.movers.keys().filter(|p| mine(**p)).copied().collect();
+        mv.sort();
+        for p in mv {
+            let Some((moved, dir, prog, ext, src)) = crate::redstone::mover_save(&self.s, p) else { continue };
+            if stored.iter().any(|e| pos_of(e) == Some(p)) { continue; }
+            stored.push(comp(vec![("id", N::Str("minecraft:piston".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("blockState", av::state_tag(&self.d, moved)),
+                ("facing", N::Int(dir as i32)), ("progress", N::Float(prog)), ("extending", N::Byte(ext as i8)), ("source", N::Byte(src as i8))]));
+        }
+        for (p, o) in crate::redstone::comparator_outputs(&self.s, cx, cz) {
+            if stored.iter().any(|e| pos_of(e) == Some(p)) || self.name_at(p) != "comparator" { continue; }
+            stored.push(comp(vec![("id", N::Str("minecraft:comparator".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("OutputSignal", N::Int(o))]));
+        }
         let mut gw: Vec<(&[i32; 3], &super::portal::Gateway)> = self.dims.gateways.iter().filter(|(k, _)| k.0 == d && mine(k.1)).map(|(k, g)| (&k.1, g)).collect();
         gw.sort_by_key(|x| *x.0);
         for (&p, g) in gw {

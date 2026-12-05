@@ -771,6 +771,13 @@ fn add_mover(s: &mut Sim, pos: P, moved: u16, dir: usize, extending: bool, sourc
     s.rs.movers.insert(pos, Mover { pos, moved, dir, extending, source, progress: 0.0, progress_o: 0.0, last_ticked: 0 });
     bind_ticker(s, pos, Bound::Mover);
 }
+/// PistonMovingBlockEntity.saveAdditional's fields of the moving piston at a cell: moved state, direction, progressO, extending, source.
+pub fn mover_save(s: &Sim, p: P) -> Option<(u16, usize, f32, bool, bool)> { s.rs.movers.get(&p).map(|m| (m.moved, m.dir, m.progress_o, m.extending, m.source)) }
+/// The comparators' block entities (ComparatorBlockEntity.output) of a chunk, sorted by cell.
+pub fn comparator_outputs(s: &Sim, cx: i32, cz: i32) -> Vec<(P, i32)> {
+    let mut v: Vec<(P, i32)> = s.rs.output.iter().filter(|(p, _)| p[0] >> 4 == cx && p[2] >> 4 == cz).map(|(p, o)| (*p, *o)).collect();
+    v.sort(); v
+}
 /// Level.removeBlockEntity of a moving piston (its ticker to NULL).
 fn remove_mover(s: &mut Sim, p: P) { s.rs.movers.remove(&p); unbind_ticker(s, p); }
 fn moving_state(d: &Data, f: usize, sticky: bool) -> u16 { state(d, "moving_piston", &[("facing", DIR[f]), ("type", if sticky { "sticky" } else { "normal" })]) }
@@ -803,27 +810,89 @@ fn pushable(s: &Sim, st: u16, q: P, mv: usize, allow_destroy: bool, piston_facin
     if d.block(st).hard < 0.0 { return false; }                                                   // getDestroySpeed == -1
     match reaction(d, st) { Push::Block => false, Push::Destroy => allow_destroy, Push::PushOnly => mv == piston_facing, Push::Normal => !d.fact(st).be }
 }
-/// PistonStructureResolver.resolve (no slime or honey): the line of blocks that moves and the ones it destroys, or None.
+/// PistonStructureResolver.isSticky.
+fn sticky_block(d: &Data, st: u16) -> bool { matches!(nm(d, st), "slime_block" | "honey_block") }
+/// PistonStructureResolver.canStickToEachOther: slime and honey never, else either one sticky.
+fn stick_together(d: &Data, a: u16, b: u16) -> bool {
+    let (x, y) = (nm(d, a), nm(d, b));
+    if (x == "honey_block" && y == "slime_block") || (x == "slime_block" && y == "honey_block") { return false; }
+    sticky_block(d, a) || sticky_block(d, b)
+}
+/// PistonStructureResolver: toPush / toDestroy built by addBlockLine and addBranchingBlocks (slime and honey drag their neighbours).
+struct Resolver<'a> { s: &'a Sim, piston: P, mv: usize, push: Vec<P>, destroy: Vec<P> }
+impl Resolver<'_> {
+    /// PistonStructureResolver.addBlockLine.
+    fn line(&mut self, bp: P, dir: usize) -> bool {
+        let (s, mv) = (self.s, self.mv);
+        let mut st = get(s, bp);
+        if air(&s.d, st) || !pushable(s, st, bp, mv, false, dir) || bp == self.piston || self.push.contains(&bp) { return true; }
+        let mut i = 1;
+        if i + self.push.len() > 12 { return false; }
+        while sticky_block(&s.d, st) {
+            let b2 = off_n(bp, opp(mv), i as i32);
+            let st2 = st;
+            st = get(s, b2);
+            if air(&s.d, st) || !stick_together(&s.d, st2, st) || !pushable(s, st, b2, mv, false, opp(mv)) || b2 == self.piston { break; }
+            i += 1;
+            if i + self.push.len() > 12 { return false; }
+        }
+        let mut j = 0;
+        for k in (0..i).rev() { self.push.push(off_n(bp, opp(mv), k as i32)); j += 1; }
+        let mut k = 1;
+        loop {
+            let b3 = off_n(bp, mv, k);
+            if let Some(l) = self.push.iter().position(|&q| q == b3) {
+                self.reorder(j, l);
+                for m in 0..=l + j {
+                    let b4 = self.push[m];
+                    if sticky_block(&s.d, get(s, b4)) && !self.branch(b4) { return false; }
+                }
+                return true;
+            }
+            st = get(s, b3);
+            if air(&s.d, st) { return true; }
+            if !pushable(s, st, b3, mv, true, mv) || b3 == self.piston { return false; }
+            if reaction(&s.d, st) == Push::Destroy { self.destroy.push(b3); return true; }
+            if self.push.len() >= 12 { return false; }
+            self.push.push(b3);
+            j += 1; k += 1;
+        }
+    }
+    /// PistonStructureResolver.reorderListAtCollision.
+    fn reorder(&mut self, i: usize, j: usize) {
+        let n = self.push.len();
+        let mut v: Vec<P> = self.push[..j].to_vec();
+        v.extend_from_slice(&self.push[n - i..]);
+        v.extend_from_slice(&self.push[j..n - i]);
+        self.push = v;
+    }
+    /// PistonStructureResolver.addBranchingBlocks: the sides off the push axis.
+    fn branch(&mut self, bp: P) -> bool {
+        let st = get(self.s, bp);
+        for &d in &ALL {
+            if d >> 1 == self.mv >> 1 { continue; }
+            let b2 = off(bp, d);
+            if stick_together(&self.s.d, get(self.s, b2), st) && !self.line(b2, d) { return false; }
+        }
+        true
+    }
+}
+/// PistonStructureResolver.resolve: the blocks that move (in toPush order) and the ones it destroys, or None.
 fn resolve(s: &Sim, p: P, f: usize, extending: bool) -> Option<(Vec<P>, Vec<P>)> {
     let (mv, start) = if extending { (f, off(p, f)) } else { (opp(f), off_n(p, f, 2)) };
-    let (mut push, mut destroy) = (vec![], vec![]);
     let st = get(s, start);
     if !pushable(s, st, start, mv, false, f) {
-        return if extending && reaction(&s.d, st) == Push::Destroy { destroy.push(start); Some((push, destroy)) } else { None };
+        return if extending && reaction(&s.d, st) == Push::Destroy { Some((vec![], vec![start])) } else { None };
     }
-    // addBlockLine(startPos, pushDirection)
-    if air(&s.d, st) || start == p { return Some((push, destroy)); }
-    push.push(start);
-    for j in 1.. {
-        let q = off_n(start, mv, j);
-        let qs = get(s, q);
-        if air(&s.d, qs) { break; }
-        if !pushable(s, qs, q, mv, true, mv) || q == p { return None; }
-        if reaction(&s.d, qs) == Push::Destroy { destroy.push(q); break; }
-        if push.len() >= 12 { return None; }
-        push.push(q);
+    let mut r = Resolver { s, piston: p, mv, push: vec![], destroy: vec![] };
+    if !r.line(start, mv) { return None; }
+    let mut i = 0;
+    while i < r.push.len() {
+        let q = r.push[i];
+        if sticky_block(&s.d, get(s, q)) && !r.branch(q) { return None; }
+        i += 1;
     }
-    Some((push, destroy))
+    Some((r.push, r.destroy))
 }
 /// PistonBaseBlock.moveBlocks.
 fn move_blocks(s: &mut Sim, p: P, f: usize, extending: bool, sticky: bool) -> bool {

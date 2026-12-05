@@ -57,11 +57,16 @@ pub struct Rt {
     pub wx: crate::weather::Weather,
     /// Bells rung by redstone this step, for the server's BellBlockEntity.onHit (serve/mob/bell.rs).
     pub bells: Vec<P>,
+    /// A non-spectator position that counts as a player for the chunk loop (the differential test's phantom, serve/dt.rs).
+    pub phantom: Option<[f64; 3]>,
+    /// A player's dig pops its drops into the world (Block.popResource) instead of the pack (the test worlds' auto-pickup mod); the
+    /// differential test's vanilla server has no such mod.
+    pub pop_drops: bool,
 }
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![] }
+            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false }
     }
 }
 

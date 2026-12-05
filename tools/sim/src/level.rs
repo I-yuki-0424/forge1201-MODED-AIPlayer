@@ -151,6 +151,8 @@ pub fn next(s: &mut Sim) -> Option<Step> {
                 if crate::redstone::run_block_event(s) { return Some(Step::Ran); }
                 s.rs.handling = false;
                 s.rs.phase = Phase::Entities;
+                // EntityTickList.forEach iterates the list as the phase began: an item a mob, a TNT or a falling block makes now waits a tick
+                crate::fluid::items_begin(s);
             }
             // entityTickList.forEach -> tickNonPassenger: falling blocks, item entities
             Phase::Entities => {
@@ -158,7 +160,6 @@ pub fn next(s: &mut Sim) -> Option<Step> {
                 s.rs.mobs_done = false;
                 // falling blocks: FallingBlockEntity.tick (gravity.rs) with the level's rules, else the RL rules' dug-column timestamps
                 if s.rt.on { crate::gravity::tick_entities(s); } else { let t = s.rs.time; s.gravity_until(t); }
-                crate::fluid::items_begin(s);
                 s.rs.phase = Phase::Items;
             }
             // the item entities, one by one (fluid.rs); a move that ends in a hopper comes back as Step::Inside (HopperBlock.entityInside)
