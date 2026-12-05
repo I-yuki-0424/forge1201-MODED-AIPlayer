@@ -194,3 +194,9 @@ fn wg2_oracle_carvers_42() { stage_oracle("carvers", "42", "minecraft:overworld"
 fn wg2_oracle_carvers_42_nether() { stage_oracle("carvers", "42-nether", "minecraft:the_nether"); }
 #[test]
 fn wg2_oracle_carvers_42_end() { stage_oracle("carvers", "42-end", "minecraft:the_end"); }
+/// Unit W2's own set (seed 42): eroded badlands, badlands, frozen and deep frozen ocean, mushroom fields, frozen peaks (scripts/wg/oracle.sh
+/// with OUT_ROOT=.../oracle/w2, chunks in unit-W2.md).
+#[test]
+fn wg2_oracle_surface_42_biomes() { stage_oracle("surface", "w2/42", "minecraft:overworld"); }
+#[test]
+fn wg2_oracle_carvers_42_biomes() { stage_oracle("carvers", "w2/42", "minecraft:overworld"); }

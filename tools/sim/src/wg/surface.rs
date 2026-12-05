@@ -188,17 +188,9 @@ impl<'a> BiomeLookup<'a> {
         let wg = self.wg;
         let grids = self.grids.as_mut()?;
         let g = grids.entry((cx, cz)).or_insert_with(|| {
-            // biome::fill_biomes's order through the biome source
-            let qh = wg.level_height / 4;
-            let mut out = vec![u16::MAX; (qh * 16) as usize];
-            let min_sec = wg.level_min_y >> 4;
-            for sec in min_sec..min_sec + wg.level_height / 16 {
-                let l = sec << 2;
-                for m in 0..4 { for n in 0..4 { for o in 0..4 {
-                    out[(((l + n - lo) * 4 + o) * 4 + m) as usize] = biome_id(&wg.biome_at((cx << 2) + m, l + n, (cz << 2) + o));
-                } } }
-            }
-            out
+            // the neighbour's BIOMES status, as ChunkStatusTasks.generateBiomes makes it (its own NoiseChunk; structures do not change climate)
+            let mut nc = wg.noise_chunk(cx, cz, super::Beard::default());
+            super::biome::fill_biomes(&wg.biomes, &mut nc, cx, cz, wg.level_min_y, wg.level_height).iter().map(|s| biome_id(s)).collect()
         });
         g.get((((j - lo) * 4 + (k & 3)) * 4 + (i & 3)) as usize).copied()
     }
