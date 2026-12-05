@@ -8,6 +8,11 @@ use crate::wg::rand::Rng;
 use crate::wg::structure::simple::template_box;
 use crate::wg::structure::tmpl::{place_in_world, template, Proc, Settings, Sink};
 
+thread_local! {
+    /// The origins of the fossils placed on this thread (wg7_find_fossils reads them to choose oracle requests).
+    pub static PLACED: std::cell::RefCell<Vec<P>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub fn fossil(j: &J, w: &mut World, r: &mut Rng, p: P) -> bool {
     let rot = r.next_int_b(4) as u8;
     let n = j.get("fossil_structures").arr().len() as i32;
@@ -44,5 +49,6 @@ pub fn fossil(j: &J, w: &mut World, r: &mut Rng, p: P) -> bool {
     st.procs = Proc::list(j.get("overlay_processors"));
     place_in_world(&t2, w, p3, p3, &mut st, &mut unused, &mut sink);
     if let Some(r2) = st.random.take() { *r = r2; }
+    PLACED.with(|v| v.borrow_mut().push(p));
     true
 }

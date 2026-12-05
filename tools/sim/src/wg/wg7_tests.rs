@@ -175,3 +175,21 @@ fn wg7_find_starts() {
         for (k, v) in &found { println!("FOUND {seed} {k} {v:?}"); }
     }
 }
+
+/// Decorates the chunks within W7_R (default 6) of the chunks W7_AT ("cx,cz;cx,cz", seed W7_SEED, default 42) and prints where fossils
+/// were placed: what the fossil oracle set was requested from.
+#[test]
+#[ignore]
+fn wg7_find_fossils() {
+    let seed: i64 = std::env::var("W7_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(42);
+    let rr: i32 = std::env::var("W7_R").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let g = WorldGen::new(seed, "minecraft:overworld", None).unwrap_or_else(|e| panic!("{e}"));
+    let mut d = Decorator::new(&g).unwrap_or_else(|e| panic!("{e}"));
+    for c in std::env::var("W7_AT").unwrap_or("0,0".into()).split(';') {
+        let v: Vec<i32> = c.split(',').filter_map(|x| x.parse().ok()).collect();
+        if v.len() != 2 { continue; }
+        for cx in v[0] - rr..=v[0] + rr { for cz in v[1] - rr..=v[1] + rr { d.decorate(cx, cz); } }
+        let found = super::feature::fossil::PLACED.with(|p| std::mem::take(&mut *p.borrow_mut()));
+        for p in found { println!("FOSSIL {seed} at {:?} chunk {},{}", p, p.0 >> 4, p.2 >> 4); }
+    }
+}
