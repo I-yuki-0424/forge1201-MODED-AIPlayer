@@ -1,0 +1,285 @@
+//! Unit W6 tests: the level's generator from level.dat, flat and debug chunks, a saved world that never makes a generator, the marks of
+//! NOISE and CARVERS, saving a generated world and opening it again, and the oracle comparison of the chunks a fresh server on seed 42
+//! serves to a player at 0, 0 (overworld, a Nether arrival, an End arrival) with the real server's `full` and `post` dumps:
+//! `ORACLE served ...`.
+use super::tests::{d, q, world};
+use super::wgen::{self, Gen, Source};
+use super::Server;
+use crate::json::{self, J};
+use crate::nbt::{comp, N};
+use crate::wg::feature::bs::bs;
+use std::collections::HashMap;
+
+fn tmp(tag: &str) -> std::path::PathBuf {
+    let p = std::env::temp_dir().join(format!("wg6-{}-{}", tag, std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+fn write_level(dir: &std::path::Path, seed: i64, generator: N) {
+    let dims = comp(vec![("minecraft:overworld", comp(vec![("type", N::Str("minecraft:overworld".into())), ("generator", generator)]))]);
+    let w = comp(vec![("seed", N::Long(seed)), ("generate_features", N::Byte(1)), ("bonus_chest", N::Byte(0)), ("dimensions", dims)]);
+    let root = comp(vec![("Data", comp(vec![("WorldGenSettings", w), ("LevelName", N::Str("wg6".into()))]))]);
+    std::fs::write(dir.join("level.dat"), crate::deflate::gzip(&crate::nbt::write(&root))).expect("level.dat");
+}
+fn flat_gen(layers: &[(&str, i32)], biome: &str) -> N {
+    let l: Vec<N> = layers.iter().map(|(b, h)| comp(vec![("block", N::Str(b.to_string())), ("height", N::Int(*h))])).collect();
+    comp(vec![("type", N::Str("minecraft:flat".into())), ("settings", comp(vec![("layers", N::List(l)), ("biome", N::Str(biome.into()))]))])
+}
+
+#[test]
+fn wg6_settings_from_level_dat() {
+    let dir = tmp("settings");
+    // no level.dat: the server's seed and the default preset
+    assert_eq!(wgen::settings(&dir.display().to_string(), 0, 99), (99, Source::Noise("minecraft:overworld".into()), true));
+    assert_eq!(wgen::settings("", 1, 5).1, Source::Noise("minecraft:nether".into()));
+    write_level(&dir, 7, flat_gen(&[("minecraft:bedrock", 1), ("minecraft:stone", 3)], "minecraft:desert"));
+    let (seed, src, f) = wgen::settings(&dir.display().to_string(), 0, 99);
+    assert_eq!((seed, f), (7, true));
+    assert_eq!(src, Source::Flat(vec![("minecraft:bedrock".into(), 1), ("minecraft:stone".into(), 3)], "minecraft:desert".into()));
+    // a dimension level.dat does not name: its default noise settings
+    assert_eq!(wgen::settings(&dir.display().to_string(), 2, 99).1, Source::Noise("minecraft:end".into()));
+    let noise = comp(vec![("type", N::Str("minecraft:noise".into())), ("settings", N::Str("minecraft:large_biomes".into()))]);
+    write_level(&dir, -3, noise);
+    assert_eq!(wgen::settings(&dir.display().to_string(), 0, 99), (-3, Source::Noise("minecraft:large_biomes".into()), true));
+    let debug = comp(vec![("type", N::Str("minecraft:debug".into()))]);
+    write_level(&dir, 1, debug);
+    assert_eq!(wgen::settings(&dir.display().to_string(), 0, 99).1, Source::Debug);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wg6_debug_grid_states() {
+    let d = d();
+    // DebugLevelSource.getBlockStateFor: odd positive x and z only, k = (x / 2) * GRID_WIDTH + z / 2 in registry order
+    let n = d.unknown as i32;
+    let w = (n as f64).sqrt().ceil() as i32;
+    assert_eq!(wgen::debug_state(&d, 1, 1), 0);
+    assert_eq!(wgen::debug_state(&d, 1, 3), 1);
+    assert_eq!(wgen::debug_state(&d, 3, 1), w as u16);
+    assert_eq!(wgen::debug_state(&d, 2, 1), d.air);
+    assert_eq!(wgen::debug_state(&d, -1, 1), d.air);
+    assert_eq!(wgen::debug_state(&d, 2 * w + 1, 2 * w + 1), d.air);
+}
+
+#[test]
+fn wg6_saved_world_never_makes_a_generator() {
+    // every chunk the player needs is loaded: no generator, no change
+    let mut s = world();
+    s.wgen = Some(Box::new(Gen::new(0, 1, Source::Noise("minecraft:overworld".into()), true)));
+    if let Some(g) = s.wgen.as_mut() { g.radius = Some(4); }
+    let before: Vec<Option<u16>> = (-16..32).flat_map(|x| (-16..32).map(move |z| (x, z))).map(|(x, z)| s.s.blk(x, 63, z)).collect();
+    q(&mut s, r#"{"op":"tick","n":3}"#);
+    assert_eq!(s.gen_around(0, 0, 5), 0);
+    let g = s.wgen.as_ref().expect("gen");
+    assert!(!g.made_generator() && g.chunks == 0);
+    let after: Vec<Option<u16>> = (-16..32).flat_map(|x| (-16..32).map(move |z| (x, z))).map(|(x, z)| s.s.blk(x, 63, z)).collect();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn wg6_flat_world_generated_saved_and_reopened() {
+    let dir = tmp("flat");
+    write_level(&dir, 11, flat_gen(&[("minecraft:bedrock", 1), ("minecraft:dirt", 2), ("minecraft:grass_block", 1)], "minecraft:plains"));
+    let regions = dir.join("region").display().to_string();
+    let mut s = super::open(d(), &regions, "", 0, 0, 2).expect("open");
+    assert!(s.wgen.is_some());
+    assert!(s.s.blk(0, -64, 0).is_none());
+    if let Some(g) = s.wgen.as_mut() { g.radius = Some(1); }
+    q(&mut s, r#"{"op":"join","p":"A"}"#);
+    assert_eq!(s.wgen.as_ref().map(|g| g.chunks), Some(9));
+    let n = |s: &Server, x, y, z| s.s.blk(x, y, z).map(|b| s.d.block(b).name.clone());
+    for (x, z) in [(-16, -16), (0, 0), (31, 31)] {
+        assert_eq!(n(&s, x, -64, z).as_deref(), Some("bedrock"));
+        assert_eq!(n(&s, x, -63, z).as_deref(), Some("dirt"));
+        assert_eq!(n(&s, x, -62, z).as_deref(), Some("dirt"));
+        assert_eq!(n(&s, x, -61, z).as_deref(), Some("grass_block"));
+        assert_eq!(n(&s, x, -60, z).as_deref(), Some("air"));
+    }
+    assert!(s.s.blk(32, -64, 0).is_none(), "outside the radius stays unloaded");
+    assert_eq!(s.ents.biomes.at([5, -60, 5]), "plains");
+    // the player stands on the generated ground
+    let p = s.players[s.pidx("A").expect("A")].pos;
+    assert_eq!(p[1], -60.0);
+    // a tick with the player at the edge: the next ring
+    if let Some(g) = s.wgen.as_mut() { g.radius = Some(2); }
+    q(&mut s, r#"{"op":"tick","n":1}"#);
+    assert_eq!(s.wgen.as_ref().map(|g| g.chunks), Some(25));
+    // saved, then opened again: the same chunks, nothing generated again
+    s.save.dir = Some(dir.display().to_string()); s.save.stamp = Some(1_700_000_000);
+    assert_eq!(s.command("save-all flush"), "Saving the game (this may take a moment!)\nSaved the game");
+    let mut s2 = super::open(d(), &regions, "", 0, 0, 2).expect("open again");
+    if let Some(g) = s2.wgen.as_mut() { g.radius = Some(2); }
+    q(&mut s2, r#"{"op":"join","p":"A"}"#);
+    assert_eq!(s2.wgen.as_ref().map(|g| g.chunks), Some(0));
+    for x in -32..48 { for z in -32..48 { for y in -64..-56 { assert_eq!(s2.s.blk(x, y, z), s.s.blk(x, y, z), "{x} {y} {z}"); } } }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wg6_noise_and_carver_postprocessing_marks() {
+    // doFill marks the aquifer's fluids it wants updated; carveBlock its fluids
+    let g = crate::wg::WorldGen::new(42, "minecraft:overworld", None).expect("wg");
+    let (mut marks, mut fluid) = (0, 0);
+    for cx in -2..=2 {
+        let (p, _, post) = g.generate_carved_post(cx, 0, Default::default());
+        for &(x, y, z) in &post {
+            assert!((x >> 4, z >> 4) == (cx, 0), "{x} {y} {z}");
+            let s = p.get(x & 15, y, z & 15);
+            marks += 1;
+            if s.starts_with("minecraft:water") || s.starts_with("minecraft:lava") { fluid += 1; }
+        }
+    }
+    // the marks are fluids (a later carver may have replaced a few: it carves stone, not fluids)
+    assert!(marks > 0 && fluid * 10 >= marks * 9, "{fluid}/{marks}");
+}
+
+#[test]
+fn wg6_new_levels_are_unloaded_until_generated() {
+    // dims.rs makes a level without regions as unloaded chunks (not air) when the world generates; the generator settings per dimension
+    let dir = tmp("levels");
+    write_level(&dir, 5, flat_gen(&[("minecraft:stone", 1)], "minecraft:plains"));
+    let regions = dir.join("region").display().to_string();
+    let mut s = super::open(d(), &regions, "", 0, 0, 2).expect("open");
+    assert!(s.ensure_level(super::dims::NETHER));
+    let (unloaded, src, seed) = s.with_level(super::dims::NETHER, |l| (l.s.blk(0, 64, 0).is_none(), l.wgen.as_ref().map(|g| g.source.clone()), l.wgen.as_ref().map(|g| g.seed))).expect("nether");
+    assert!(unloaded);
+    assert_eq!(src, Some(Source::Noise("minecraft:nether".into())));
+    assert_eq!(seed, Some(5));
+    // without world generation (SIM_WORLDGEN=0 or an in-memory world) a new level is air, as before
+    let mut w = world();
+    assert!(w.ensure_level(super::dims::END));
+    assert_eq!(w.with_level(super::dims::END, |l| l.s.blk(0, 64, 0).map(|b| l.d.block(b).name.clone())).flatten().as_deref(), Some("air"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- the oracle ----
+fn oracle_dir(name: &str) -> Option<String> {
+    let root = std::env::var("SIM_WG_ORACLE").ok()?;
+    let d = format!("{root}/{name}");
+    if std::path::Path::new(&format!("{d}/done.json")).exists() { Some(d) } else { None }
+}
+fn read(p: &str) -> Option<J> { json::parse(&std::fs::read_to_string(p).ok()?).ok() }
+/// The structure piece boxes of a set (structures.json): cells the structures unit (W5) places.
+fn piece_boxes(dir: &str) -> Vec<[i32; 6]> {
+    let sj = read(&format!("{dir}/structures.json")).unwrap_or(J::Null);
+    let mut boxes: Vec<[i32; 6]> = vec![];
+    for (_, starts) in sj.obj() { for st in starts.arr() { for pc in st.get("pieces").arr() {
+        let v = [0, 1, 2, 3, 4, 5].map(|i| pc.get("box").at(i).i() as i32);
+        if !boxes.contains(&v) { boxes.push(v); }
+    } } }
+    boxes
+}
+/// Compares the level's chunks `chunks` with the oracle's `full` (the tile: blocks as FULL left them) and `post` (the level's blocks after
+/// the post-processing) dumps. Returns the ORACLE line.
+fn compare(s: &Server, dir: &str, label: &str, seed: &str, chunks: &[(i32, i32)]) -> String {
+    let b = bs();
+    let boxes = piece_boxes(dir);
+    let in_piece = |x: i32, y: i32, z: i32| boxes.iter().any(|q| x >= q[0] && x <= q[3] && y >= q[1] && y <= q[4] && z >= q[2] && z <= q[5]);
+    let (mut exact, mut exact_free, mut n) = (0, 0, 0);
+    let (mut cells, mut full_ok, mut post_ok, mut free_ok, mut free_cells) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut pairs: HashMap<(String, String, &str), u64> = HashMap::new();
+    let mut bad_chunks = vec![];
+    for &(cx, cz) in chunks {
+        let (Some(of), Some(op)) = (read(&format!("{dir}/full/{cx}_{cz}.json")), read(&format!("{dir}/post/{cx}_{cz}.json"))) else { continue };
+        n += 1;
+        let (mut bad, mut bad_free) = (0u64, 0u64);
+        for (stage, o) in [("full", &of), ("post", &op)] {
+            let pal: Vec<&str> = o.get("palette").arr().iter().map(|p| p.s()).collect();
+            let min_y = o.get("minY").i() as i32;
+            for (si, sec) in o.get("sections").arr().iter().enumerate() { for i in 0..4096i32 {
+                let (x, y, z) = ((cx << 4) + (i & 15), min_y + si as i32 * 16 + (i >> 8), (cz << 4) + ((i >> 4) & 15));
+                let want = pal.get(if sec.arr().is_empty() { sec.i() } else { sec.at(i as usize).i() } as usize).copied().unwrap_or("?");
+                let got = if stage == "full" { s.s.tile.get(x, y, z) } else { s.s.blk(x, y, z) };
+                let got = got.map_or("unloaded".to_string(), |id| b.to_str(id));
+                let ok = got == want;
+                let piece = in_piece(x, y, z);
+                if stage == "full" { cells += 1; if ok { full_ok += 1; } if !piece { free_cells += 1; if ok { free_ok += 1; } } } else if ok { post_ok += 1; }
+                if !ok { bad += 1; if !piece { bad_free += 1; } *pairs.entry((want.to_string(), got, stage)).or_default() += 1; }
+            } }
+        }
+        if bad == 0 { exact += 1; } else { bad_chunks.push(format!("{cx},{cz}:{bad}")); }
+        if bad_free == 0 { exact_free += 1; }
+    }
+    let mut pv: Vec<_> = pairs.into_iter().collect();
+    pv.sort_by(|a, b| b.1.cmp(&a.1));
+    for ((want, got, st), k) in pv.iter().take(25) { println!("  {label} {st}: want {want} got {got}: {k}"); }
+    println!("  {label} chunks with differences: {}", bad_chunks.join(" "));
+    format!("ORACLE served {seed} {exact}/{n} chunks exact ({label}; full {full_ok}/{cells} cells, post {post_ok}/{cells}; outside structure pieces {free_ok}/{free_cells} full cells, {exact_free}/{n} chunks exact)")
+}
+fn timing(s: &Server, label: &str) {
+    if let Some(g) = s.wgen.as_ref() {
+        let n = g.chunks.max(1) as f64;
+        println!("  {label}: {} chunks FULL; ms setup {:.0}, structures+beards {:.0}, carvers+features {:.0}, full/light/spawn/post {:.0}; {:.1} ms per FULL chunk",
+            g.chunks, g.ms[0], g.ms[1], g.ms[2], g.ms[3], (g.ms[1] + g.ms[2] + g.ms[3]) / n);
+    }
+}
+fn served_overworld() -> Vec<String> {
+    let Some(dir) = oracle_dir("42") else { println!("SKIP served 42: SIM_WG_ORACLE unset"); return vec![] };
+    let world = tmp("served");
+    let regions = world.join("region").display().to_string();
+    let mut s = super::open(d(), &regions, "", 0, 0, 8).expect("open");
+    s.set_world_seed(42);
+    let root = world.display().to_string();
+    s.gen_enable(&root, 0);
+    if let Some(g) = s.wgen.as_mut() { g.radius = Some(2); }
+    s.spawn = [0.5, f64::NAN, 0.5];
+    q(&mut s, r#"{"op":"join","p":"A"}"#);
+    q(&mut s, r#"{"op":"tick","n":2}"#);
+    timing(&s, "overworld 42");
+    println!("  overworld 42: {} mobs spawned at generation", s.ents.live().count());
+    let chunks: Vec<(i32, i32)> = (-2..=2).flat_map(|z| (-2..=2).map(move |x| (x, z))).collect();
+    let mut out = vec![compare(&s, &dir, "overworld player at 0,0", "42", &chunks)];
+    // saved and opened again: the same chunks
+    s.save.dir = Some(root.clone()); s.save.stamp = Some(1_700_000_000);
+    s.command("save-all flush");
+    let s2 = super::open(d(), &regions, "", 0, 0, 8).expect("reopen");
+    let mut same = 0;
+    for &(cx, cz) in &chunks {
+        let eq = (-64..320).all(|y| (0..16).all(|z| (0..16).all(|x| s2.s.blk(cx * 16 + x, y, cz * 16 + z) == s.s.blk(cx * 16 + x, y, cz * 16 + z))));
+        let bio = s2.ents.biomes.at([cx * 16, 64, cz * 16]) == s.ents.biomes.at([cx * 16, 64, cz * 16]);
+        if eq && bio { same += 1; }
+    }
+    out.push(format!("ORACLE served-reopen 42 {same}/{} chunks equal after save and reopen", chunks.len()));
+    let _ = std::fs::remove_dir_all(&world);
+    out
+}
+fn served_arrival(set: &str, dim: u8, pos: [f64; 3], radius: i32, chunks: Vec<(i32, i32)>) -> Option<String> {
+    let Some(dir) = oracle_dir(set) else { println!("SKIP served {set}: SIM_WG_ORACLE unset"); return None };
+    let world = tmp(&format!("arrive{dim}"));
+    let regions = world.join("region").display().to_string();
+    let mut s = super::open(d(), &regions, "", 0, 0, 8).expect("open");
+    s.set_world_seed(42);
+    let root = world.display().to_string();
+    s.gen_enable(&root, 0);
+    if let Some(g) = s.wgen.as_mut() { g.radius = Some(radius); }
+    s.spawn = [0.5, f64::NAN, 0.5];
+    q(&mut s, r#"{"op":"join","p":"A"}"#);
+    // the arrival: the level made, its generation radius, the player moved there, one tick
+    assert!(s.ensure_level(dim));
+    s.with_level(dim, |l| if let Some(g) = l.wgen.as_mut() { g.radius = Some(radius); });
+    let pi = s.pidx("A").expect("A");
+    assert!(s.change_dimension(pi, dim, pos, 0.0, 0.0, false));
+    // the level's chunk loading of the tick (ServerLevel.tick would then run the dragon fight, which builds the exit portal)
+    s.with_level(dim, |l| l.gen_tick());
+    let label = format!("{set} arrival");
+    let line = s.with_level(dim, |l| { timing(l, &label); compare(l, &dir, &label, "42", &chunks) });
+    let _ = std::fs::remove_dir_all(&world);
+    line
+}
+
+/// The fresh server of seed 42 with a player at 0, 0 (generation radius 2: the oracle's 5 x 5 FULL, its 7 x 7 decorated row by row),
+/// a Nether arrival at 0, 0 (radius 1: the oracle's 3 x 3) and an End arrival (the dragon arena's ticket generates the window; the
+/// oracle's 3 x 3 of the island compared). The ORACLE lines come last, in one write.
+#[test]
+fn wg6_oracle_served_chunks() {
+    use std::io::Write;
+    let mut lines = served_overworld();
+    let three: Vec<(i32, i32)> = (-1..=1).flat_map(|z| (-1..=1).map(move |x| (x, z))).collect();
+    lines.extend(served_arrival("42-nether", super::dims::NETHER, [0.5, 70.0, 0.5], 1, three.clone()));
+    lines.extend(served_arrival("42-end", super::dims::END, [100.5, 49.0, 0.5], 1, three));
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(format!("\n{}\n", lines.join("\n")).as_bytes());
+    let _ = out.flush();
+    if !lines.is_empty() && std::env::args().skip(1).any(|a| a.starts_with("wg6_oracle")) { std::process::exit(0); }
+}

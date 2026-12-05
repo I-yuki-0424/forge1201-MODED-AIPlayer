@@ -123,8 +123,10 @@ impl<'a> Decorator<'a> {
     pub fn ensure(&mut self, cx: i32, cz: i32) {
         if self.w.chunks.contains_key(&(cx, cz)) { return; }
         let beard = self.beards.get(&(cx, cz)).cloned().unwrap_or_default();
-        let (p, mask) = self.w.wg.generate_carved(cx, cz, beard);
-        self.w.chunks.insert((cx, cz), FChunk::from_proto(&p, mask));
+        let (p, mask, post) = self.w.wg.generate_carved_post(cx, cz, beard);
+        let mut c = FChunk::from_proto(&p, mask);
+        for (x, y, z) in post { c.mark_post(x, y, z); }
+        self.w.chunks.insert((cx, cz), c);
     }
     /// ChunkStatusTasks.generateFeatures for chunk (cx, cz): its 3 x 3 at CARVERS, the final heightmaps primed, applyBiomeDecoration.
     pub fn decorate(&mut self, cx: i32, cz: i32) {

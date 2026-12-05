@@ -114,6 +114,7 @@ impl Server {
         std::mem::swap(&mut self.player_sections, &mut o.player_sections);
         std::mem::swap(&mut self.obj_sent, &mut o.obj_sent);
         if self.dims.merged.is_none() { std::mem::swap(&mut self.players, &mut o.players); }
+        std::mem::swap(&mut self.wgen, &mut o.wgen);
         std::mem::swap(&mut self.dims.dim, &mut o.dims.dim);
         self.dims.parked.insert(i, o);
     }
@@ -161,6 +162,7 @@ impl Server {
         let saved = has_regions(&dir);
         let d2 = self.d.clone();
         let (tile, biomes, disk, structs) = if saved { match super::load_regions_full(&dir, &d2, cx, cz, r) { Ok(x) => x, Err(_) => (empty_tile(&d2, &dir, cx, cz, r), Default::default(), crate::light::Disk::new(), Default::default()) } }
+            else if self.wgen.is_some() { (unloaded_tile(&dir, cx, cz, r), Default::default(), crate::light::Disk::new(), Default::default()) }
             else { (empty_tile(&d2, &dir, cx, cz, r), Default::default(), crate::light::Disk::new(), Default::default()) };
         let mut s = crate::sim::Sim::new(d2.clone(), std::rc::Rc::new(tile), 1);
         s.rt.light.disk = disk;
@@ -176,6 +178,8 @@ impl Server {
         t.saved.structs = structs;
         if let Ok(v) = self.seed.trim().parse::<i64>() { t.set_world_seed(v); } else { t.saved.seqs = super::loot::Seqs::new(self.saved.seqs.world_seed); }
         if saved { t.open_saved(&dir, cx, cz, r); }
+        // unit W6: the level generates the chunks its regions lack (wgen.rs) when the first level does
+        if self.wgen.is_some() { let root = self.dims.root.clone(); t.gen_enable(&root, d); }
         if d == END && t.ents.boss.dragon.fight.is_none() { t.start_dragon_fight([0; 3]); }
         t.dims.dim = d;
         t.out.clear();
@@ -458,7 +462,12 @@ fn has_regions(dir: &str) -> bool {
     if dir.is_empty() { return false; }
     std::fs::read_dir(dir).map_or(false, |r| r.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".mca") && e.metadata().map_or(false, |m| m.len() > 8192)))
 }
-/// A window of chunks of air (a level without saved regions).
+/// A window of chunks none of which is loaded yet (unit W6: a level that generates them, wgen.rs).
+pub fn unloaded_tile(name: &str, cx: i32, cz: i32, r: i32) -> crate::tile::Tile {
+    let (w, h) = (2 * r + 1, 2 * r + 1);
+    crate::tile::Tile { name: name.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks: (0..w * h).map(|_| None).collect() }
+}
+/// A window of chunks of air (a level without saved regions and without world generation).
 pub fn empty_tile(d: &crate::data::Data, name: &str, cx: i32, cz: i32, r: i32) -> crate::tile::Tile {
     let (w, h) = (2 * r + 1, 2 * r + 1);
     let chunk = || Some(crate::tile::Chunk { secs: vec![crate::tile::Section::Uniform(d.air); crate::tile::SECS] });

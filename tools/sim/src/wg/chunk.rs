@@ -343,9 +343,13 @@ pub struct NoiseChunk<'a> {
     aq: Option<Aq>, palette: Vec<String>, sea_level: i32,
     /// The context the aquifer samples the barrier noise in: None = this NoiseChunk, Some = a SinglePointContext (the carvers, unit W2).
     pt: Ctx,
+    /// Unit W6: ChunkAccess.markPosForPostprocessing of NOISE (doFill) and CARVERS (WorldCarver.carveBlock), in call order (block positions).
+    pub post: Vec<(i32, i32, i32)>,
 }
 
 impl<'a> NoiseChunk<'a> {
+    /// Aquifer.shouldScheduleFluidUpdate (false for a disabled aquifer).
+    pub fn should_schedule(&self) -> bool { self.aq.as_ref().map_or(false, |a| a.schedule) }
     /// new NoiseChunk(cellCountXZ, randomState, blockX, blockZ, noiseSettings, beardifier, settings, fluidPicker, Blender.empty()).
     pub fn new(cell_count_xz: i32, rs: &'a RandomState, block_x: i32, block_z: i32, beard: Beard) -> NoiseChunk<'a> {
         let s = &rs.settings;
@@ -417,7 +421,7 @@ impl<'a> NoiseChunk<'a> {
             let o = (size_x * m * size_z) as usize;
             Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false })
         } else { None };
-        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: HashMap::new(), aq, palette, sea_level: s.sea_level, pt: None }
+        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: HashMap::new(), aq, palette, sea_level: s.sea_level, pt: None, post: vec![] }
     }
 
     /// Evaluates a node of this chunk's graph at a single point (Climate.Sampler on cachedClimateSampler, the aquifer's point samples).
@@ -760,6 +764,8 @@ impl<'a> NoiseChunk<'a> {
                                 let b = self.interpolated_state().unwrap_or(DEFAULT_BLOCK);
                                 if b != AIR && v >= level_min_y && v < level_min_y + level_height {
                                     out.blocks[(((v - level_min_y) * 16 + (ac & 15)) * 16 + (z & 15)) as usize] = b;
+                                    // unit W6: doFill marks a fluid the aquifer wants updated
+                                    if self.should_schedule() && self.palette.get(b as usize).map_or(false, |n| n.starts_with("minecraft:water") || n.starts_with("minecraft:lava")) { self.post.push((z, v, ac)); }
                                 }
                             }
                         }

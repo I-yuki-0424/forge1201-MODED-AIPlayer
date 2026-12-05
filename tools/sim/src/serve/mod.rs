@@ -49,6 +49,9 @@ pub mod mob;
 pub mod loot; pub mod saved; pub mod structs;
 pub mod dims; pub mod portal;
 pub mod save; pub mod save_ents; pub mod save_more;
+pub mod wgen;
+#[cfg(test)]
+mod wgen_tests;
 #[cfg(test)] mod save_tests;
 #[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
@@ -156,6 +159,8 @@ pub struct Server {
     pub dims: dims::Dims,
     /// Saving (save.rs, unit SV): off unless a save directory is set.
     pub save: save::SaveCfg,
+    /// World generation of the level's missing chunks (wgen.rs, unit W6): None = never generates.
+    pub wgen: Option<Box<wgen::Gen>>,
 }
 
 impl Server {
@@ -176,7 +181,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default() }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -222,6 +227,7 @@ impl Server {
     }
     /// One level's part of the tick; `first`: the level that runs the clock (tickTime) and sends its own time (dims.rs for the others).
     pub(super) fn tick_level(&mut self, first: bool) {
+        if self.wgen.is_some() { self.gen_tick(); }                             // the missing chunks the level needs (wgen.rs)
         if first && self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
         if !self.frozen {
             let mut ev = vec![];
@@ -402,6 +408,7 @@ impl Server {
         match q.get("op").s() {
             "chunk" => {
                 let (cx, cz) = (i("cx"), i("cz"));
+                if self.s.blk(cx * 16, 0, cz * 16).is_none() { self.gen_chunks(&[(cx, cz)]); }
                 if self.s.blk(cx * 16, 0, cz * 16).is_none() { return J::o(vec![("cells", J::Null)]); }
                 let mut bytes = Vec::with_capacity(256 * HEIGHT as usize * 2);
                 for y in MINY..MINY + HEIGHT { for z in 0..16 { for x in 0..16 { let s = self.s.blk(cx * 16 + x, y, cz * 16 + z).unwrap_or(0); bytes.extend_from_slice(&s.to_le_bytes()); } } }
@@ -415,7 +422,7 @@ impl Server {
             "spawn" => { self.spawn = [q.get("x").f(), if q.get("y").is_null() { f64::NAN } else { q.get("y").f() }, q.get("z").f()]; if !q.get("seed").is_null() { self.seed = q.get("seed").s().to_string(); if let Ok(v) = self.seed.trim().parse::<i64>() { self.set_world_seed(v); } } }
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
             "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
-            "join" => { let p = self.join(q.get("p").s()); let e = self.players[p].eid; extra.push(("eid", J::n(e))); self.mech_join_dimension(e); }
+            "join" => { self.gen_join(); let p = self.join(q.get("p").s()); let e = self.players[p].eid; extra.push(("eid", J::n(e))); self.mech_join_dimension(e); }
             "leave" => if let Some(p) = pi { self.ride_leave(p); self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
             op => {
                 let Some(p) = pi else { return J::o(vec![("error", J::st(&format!("{}: no player {}", op, q.get("p").s())))]) };
@@ -553,6 +560,8 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
     srv.ents.biomes = biomes;
     srv.saved.structs = structs;
     if trace.is_empty() { srv.open_saved(regions, cx, cz, r); srv.dims_open(regions, cx, cz, r); }
+    // world generation of the chunks no region file holds (wgen.rs): only for a world opened from a folder
+    if trace.is_empty() && !srv.dims.root.is_empty() { let (root, d) = (srv.dims.root.clone(), srv.dims.dim); srv.gen_enable(&root, d); }
     // saving (save.rs): only with SIM_SAVE; then level.dat's times, rules, difficulty and spawn are read too
     srv.save = save::SaveCfg::from_env();
     if srv.save.dir.is_some() && !srv.dims.root.is_empty() { let root = srv.dims.root.clone(); srv.load_level_extra(&root); srv.load_saved_chunks(); }
