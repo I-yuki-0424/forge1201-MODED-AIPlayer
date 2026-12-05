@@ -76,6 +76,7 @@ pub fn place2(c: &Cfg2, kind: &str, j: &J, w: &mut World, r: &mut Rng, p: P) -> 
         (_, "minecraft:iceberg") => iceberg(j, w, r, p),
         (_, "minecraft:ice_spike") => ice_spike(w, r, p),
         (_, "minecraft:desert_well") => desert_well(w, r, p),
+        (_, "minecraft:fossil") => super::fossil::fossil(j, w, r, p),
         _ => false,
     }
 }

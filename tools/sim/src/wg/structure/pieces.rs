@@ -122,7 +122,7 @@ pub fn post_process(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
         "minecraft:tesh" => swamp_hut(w, p, c),
         "minecraft:btp" => buried_treasure(w, p, r, c),
         "minecraft:tedp" => desert_pyramid(w, p, r, c),
-        // UNIT W5 (not ported): JungleTemplePiece (unit-W5.md)
+        "minecraft:tejp" => super::jungle::post_process(w, p, r, c),
         _ => {}
     }
 }

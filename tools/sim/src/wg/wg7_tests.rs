@@ -149,3 +149,29 @@ fn wg7_every_block_tag_named_in_code_exists() {
     }
     assert!(bad.is_empty(), "unknown block tags: {bad:?}");
 }
+
+/// Lists chunks with a start of the structures W7 ports (woodland mansion, jungle temple, monument) for seeds W7_SEEDS (comma list,
+/// default 42) within W7_RADIUS chunks (default 300): what oracle requests are made from.
+#[test]
+#[ignore]
+fn wg7_find_starts() {
+    use super::structure::Structures;
+    let seeds: Vec<i64> = std::env::var("W7_SEEDS").unwrap_or("42".into()).split(',').filter_map(|s| s.parse().ok()).collect();
+    let r: i32 = std::env::var("W7_RADIUS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+    let want = ["minecraft:mansion", "minecraft:jungle_pyramid", "minecraft:monument"];
+    for seed in seeds {
+        let g = WorldGen::new(seed, "minecraft:overworld", None).unwrap_or_else(|e| panic!("{e}"));
+        let st = Structures::new(&g, seed);
+        let mut found: BTreeMap<&str, Vec<(i32, i32)>> = BTreeMap::new();
+        for s in &st.sets {
+            if !s.structures.iter().any(|(id, _)| want.contains(&id.as_str())) { continue; }
+            for cx in -r..=r { for cz in -r..=r {
+                if !st.is_structure_chunk(s, cx, cz) { continue; }
+                for x in st.starts_in(cx, cz) {
+                    if let Some(k) = want.iter().find(|w| **w == x.id) { let v = found.entry(k).or_default(); if v.len() < 3 { v.push((cx, cz)); } }
+                }
+            } }
+        }
+        for (k, v) in &found { println!("FOUND {seed} {k} {v:?}"); }
+    }
+}

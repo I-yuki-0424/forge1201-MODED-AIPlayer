@@ -6,6 +6,7 @@
 pub mod bs;
 pub mod features;
 pub mod features2;
+pub mod fossil;
 pub mod place;
 pub mod region;
 pub mod survive;

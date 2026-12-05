@@ -8,6 +8,8 @@
 //! The data (structures, structure sets, template sizes) is data/wgs-1.21.1.json, made by gen_wgs.py from the server jar.
 pub mod fortress;
 pub mod jigsaw;
+pub mod jungle;
+pub mod mansion;
 pub mod mineshaft;
 pub mod monument;
 pub mod mspieces;
@@ -225,6 +227,7 @@ pub fn generate(ctx: &mut Ctx, id: &str) -> Result<Option<Start>, String> {
         "minecraft:ruined_portal" => templates::ruined_portal(ctx, s),
         "minecraft:end_city" => templates::end_city(ctx),
         "minecraft:ocean_monument" => simple::monument(ctx),
+        "minecraft:woodland_mansion" => mansion::find(ctx),
         t => return Err(format!("structure type {t} not ported")),
     };
     let Some(stub) = stub else { return Ok(None) };
