@@ -65,6 +65,11 @@ public class DtMod implements ModInitializer {
     public static final long T0 = 6000;
     public static final int ENTITY_BASE = 1000;
     public static volatile boolean active = false;
+    /** -Ddt.trace=1: log every Level.random draw of the overworld with its callers (mixin RandomTrace); off by default. */
+    public static final boolean TRACE = Boolean.getBoolean("dt.trace");
+    public static volatile Object levelRandom = null;
+    private static volatile ServerLevel traceLevel = null;
+    public static long traceTime() { ServerLevel l = traceLevel; return l == null ? -1 : l.getGameTime(); }
     public static long mobSeed, fallSeed;
     public static int counter;
     public static final Map<Entity, Integer> INDEX = new WeakHashMap<>();
@@ -86,7 +91,7 @@ public class DtMod implements ModInitializer {
             out = Path.of(req.get("out").getAsString());
             for (JsonElement e : req.getAsJsonArray("scenarios")) scenarios.add(e.getAsJsonObject());
         } catch (Exception e) { LOG.error("dt: bad request {}", f, e); return; }
-        ServerLifecycleEvents.SERVER_STARTED.register(s -> { lvl = s.overworld(); startNs = System.nanoTime(); });
+        ServerLifecycleEvents.SERVER_STARTED.register(s -> { lvl = s.overworld(); levelRandom = lvl.random; traceLevel = lvl; startNs = System.nanoTime(); });
         ServerTickEvents.END_SERVER_TICK.register(this::tick);
     }
 
@@ -134,8 +139,25 @@ public class DtMod implements ModInitializer {
             phase = 1; wait = 40; si = -1; next(s); return;
         }
         if (wait > 0) { wait--; if (wait > 0) return; }
-        if (phase == 1) { start(s); return; }
+        if (phase == 1) {
+            // every chunk in -2..2 must tick blocks and entities (ServerChunkCache.tickChunks: isNaturalSpawningAllowed and
+            // shouldTickBlocksAt) before a scenario starts: forceload reaches entity ticking a few hundred ticks after startup, and
+            // until then tickChunk's Level.random draws depend on how far the loading got (the first scenario was not repeatable)
+            if (!allTicking() && waited++ < 4000) return;
+            if (waited >= 4000) LOG.warn("dt: chunks -2..2 not all ticking, starting anyway");
+            waited = 0;
+            start(s); return;
+        }
         if (phase == 2) { runSteps(s); }
+    }
+
+    private int waited = 0;
+    private boolean allTicking() {
+        for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) {
+            ChunkPos p = new ChunkPos(x, z);
+            if (!lvl.isNaturalSpawningAllowed(p) || !lvl.shouldTickBlocksAt(p.toLong())) return false;
+        }
+        return true;
     }
 
     /** The next scenario: reset the area, then wait. */

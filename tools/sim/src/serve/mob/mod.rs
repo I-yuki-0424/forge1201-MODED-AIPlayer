@@ -629,13 +629,15 @@ pub struct Ents {
     pub sculk: sculk::Store,
     /// Unit U15's leftovers: shulker box openers, the knots the clients have (u15.rs).
     pub u15: u15::Store,
+    /// The arrows a dispenser shot (pickup, item: serve/dispense.rs).
+    pub disp: crate::serve::dispense::Store,
     /// Unit M's per-entity state (mech.rs).
     pub mech: mech::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -1060,7 +1062,7 @@ impl Server {
     }
     /// Zombie.handleAttributes.
     fn zombie_attributes(&mut self, m: &mut Mob, special: f32) {
-        m.a.reinforce.base = m.rng.next_double() * 0.1f32 as f64;
+        m.a.reinforce.base = m.rng.next_double() * 0.1f32 as f64; m.a.reinforce.touch();
         let v = m.rng.next_double() * 0.05f32 as f64;
         m.a.kb_res.set("random_spawn_bonus", Op::Add, v);
         let d = m.rng.next_double() * 1.5 * special as f64;
@@ -1444,6 +1446,8 @@ impl Server {
         let input = [m.xxa as f64, m.yya as f64, m.zza as f64];
         // LivingEntity.aiStep: travelRidden when a player controls it (mob/breed.rs)
         if !self.travel_ridden(m, input) { if !horse::refuse_travel(m) { self.travel(m, input); } else { m.vel = [0.0, m.vel[1], 0.0]; self.travel(m, [0.0, input[1], 0.0]); } }
+        // LivingEntity.aiStep's removeFrost: getAttribute(MOVEMENT_SPEED) creates the instance (saved from then on)
+        m.a.speed.touch();
         if m.kind != Kind::Bat { self.push_entities(m); }
         if cave::mine(m.kind) { self.cave_ai_step_post(m); }
         if water::mine(m.kind) { self.water_ai_step_post(m); }

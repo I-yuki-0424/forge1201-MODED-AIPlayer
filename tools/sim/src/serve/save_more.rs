@@ -39,13 +39,15 @@ fn num(n: Option<&N>) -> Option<f64> { match n? { N::Float(x) => Some(*x as f64)
 fn b(x: bool) -> N { N::Byte(x as i8) }
 fn s(x: &str) -> N { N::Str(x.to_string()) }
 
-/// AttributeMap.save: the instances (the ones in `always`, else those whose base differs from `def` or that carry a permanent modifier).
+/// AttributeMap.save: the instances the entity has created (AttributeMap.getInstance, lazily: `made`); an instance whose base differs from
+/// `def` or that carries any modifier was necessarily created (setBaseValue and the modifiers go through getInstance); `always` lists
+/// the ones written regardless (the player's, a horse's: not ported lazily).
 pub fn attrs_tag(a: &Attrs, def: &Attrs, always: &[usize]) -> N {
     let mut out = vec![];
     for i in 0..ATTR_IDS.len() {
         let (x, d) = (attr_at(a, i), attr_at(def, i));
         let mods: Vec<N> = x.mods.iter().filter(|m| PERMANENT.contains(&m.0)).map(|m| comp(vec![("id", s(&crate::anvil_save::ns(m.0))), ("amount", N::Double(m.2)), ("operation", s(op_name(m.1)))])).collect();
-        if !always.contains(&i) && x.base == d.base && mods.is_empty() { continue; }
+        if !always.contains(&i) && !x.made && x.base == d.base && x.mods.is_empty() { continue; }
         let mut v = vec![("id", s(ATTR_IDS[i])), ("base", N::Double(x.base))];
         if !mods.is_empty() { v.push(("modifiers", N::List(mods))); }
         out.push(comp(v));
@@ -59,6 +61,7 @@ pub fn attrs_read(a: &mut Attrs, t: &N) {
         let id = e.get("id").map_or("", |x| x.str());
         let Some(i) = ATTR_IDS.iter().position(|x| *x == id || x.trim_start_matches("minecraft:") == id) else { continue };
         let x = attr_at_mut(a, i);
+        x.made = true;
         if let Some(v) = num(e.get("base")) { x.base = v; }
         for m in e.get("modifiers").map_or(&[][..], |l| l.list()) {
             let mid = m.get("id").map_or("", |v| v.str()).trim_start_matches("minecraft:");
@@ -89,9 +92,10 @@ impl Server {
         let props: Vec<(String, String)> = match c.get("Properties") { Some(N::Comp(v)) => v.iter().map(|(k, x)| (k.clone(), x.str().to_string())).collect(), _ => vec![] };
         self.d.state_of(&name, &props).unwrap_or_else(|| self.d.bid(&name))
     }
-    /// A mob's attributes (max health and speed always, a horse's jump; the rest when they differ from the type's).
+    /// A mob's attributes: the instances it has created (a horse's max health, speed and jump always: AbstractHorse.randomizeAttributes
+    /// and setOffspringAttributes are not tracked lazily).
     pub fn mob_attrs_tag(&self, m: &super::mob::Mob) -> N {
-        let always: &[usize] = if m.hb.is_some() { &[0, 1, 10] } else { &[0, 1] };
+        let always: &[usize] = if m.hb.is_some() { &[0, 1, 10] } else { &[] };
         attrs_tag(&m.a, &m.kind.attrs(), always)
     }
 
@@ -107,7 +111,7 @@ impl Server {
     }
     /// Boat / ChestBoat / the minecarts' addAdditionalSaveData.
     pub fn vehicle_tag(&self, v: &super::mob::ride::Vehicle) -> N {
-        let mut t = base(&crate::anvil_save::ns(v.kind.name()), v.pos, v.vel, [v.yaw, v.pitch], v.fall, -1, v.ground, v.uuid);
+        let mut t = base(&crate::anvil_save::ns(v.kind.name()), v.pos, v.vel, [v.yaw, v.pitch], v.fall, v.fire, v.ground, v.uuid);
         if v.kind.boat() {
             if let Some(h) = v.leash.as_ref().and_then(|d| d.holder.or(None)) {
                 let e = if let Some(k) = self.ents.leash.knots.iter().find(|k| k.id == h) { Some(N::Ints(k.pos.to_vec())) } else { self.uuid_of(h).map(|u| comp(vec![("UUID", nuuid(u))])) };
@@ -137,6 +141,7 @@ impl Server {
         t.put("shake", N::Byte(a.shake as i8)); t.put("inGround", b(a.in_ground));
         // a mob's projectile: Pickup.DISALLOWED
         t.put("pickup", N::Byte(0)); t.put("damage", N::Double(a.damage)); t.put("crit", b(false)); t.put("PierceLevel", N::Byte(0));
+        self.arrow_pickup_tag(a.id, &mut t);
         t.put("SoundEvent", s(if a.trident { "minecraft:item.trident.hit_ground" } else { "minecraft:entity.arrow.hit" }));
         t.put("item", item_tag(&Item::new(if a.trident { "trident" } else { "arrow" }, 1)));
         if a.trident { t.put("DealtDamage", b(a.dealt)); }
@@ -179,6 +184,7 @@ impl Server {
         for x in self.ents.tnt.iter().filter(|t| !t.removed) { out.push((ch(x.pos), self.tnt_tag(x))); }
         for e in self.s.rt.falling.iter().filter(|e| !e.gone) { out.push((ch(e.pos), self.falling_tag(e))); }
         for k in self.ents.leash.knots.iter().filter(|k| !k.removed) { out.push((ch(k.at()), self.knot_tag(k))); }
+        for x in self.ents.ill.snowballs.iter().filter(|x| !x.removed) { out.push((ch(x.pos), self.snowball_tag(x))); }   // serve/dispense.rs
         out
     }
     /// ServerPlayer's RootVehicle: the vehicle tree the player rides (Attach: its direct vehicle), None when it rides nothing.
@@ -242,7 +248,7 @@ impl Server {
                 let id = self.add_vehicle(k, wood, pos, yaw);
                 let d = self.d.clone();
                 if let Some(v) = self.vehicle_mut(id) {
-                    v.vel = vel; v.pitch = pitch; v.ground = ground; v.fall = fall;
+                    v.vel = vel; v.pitch = pitch; v.ground = ground; v.fall = fall; v.fire = fire;
                     if let Some(u) = uuid_read(t.get("UUID")) { v.uuid = u; }
                     if k.boat() { v.leash = super::mob::leash::read(t).map(Box::new); }
                     match k {

@@ -101,6 +101,8 @@ pub struct Vehicle {
     pub impulse: bool, pub hurt_marked: bool, pub sent_meta: Vec<(i64, &'static str, f64)>,
     /// Entity.uuid (a new vehicle's from its id, as the mobs'); Boat's Leashable.LeashData (mob/mech.rs).
     pub uuid: u128, pub leash: Option<Box<super::leash::Data>>,
+    /// Entity.remainingFireTicks (-getFireImmuneTicks() = -1 when new; Entity.load of a tag without Fire: 0, until the first move).
+    pub fire: i32,
 }
 impl Vehicle {
     pub fn w(&self) -> f32 { self.kind.dims().0 }
@@ -131,7 +133,7 @@ impl Vehicle {
             last_yd: 0.0, bubble_time: 0, above_bubble: false, bubble_down: false,
             flipped: false, on_rails: false, fuel: 0, push: [0.0; 2], enabled: true, fuse: -1,
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, sent_meta: vec![],
-            uuid: ((id as u128) << 64) | 0x4000_8000_0000_0000_0000u128, leash: None }
+            uuid: ((id as u128) << 64) | 0x4000_8000_0000_0000_0000u128, leash: None, fire: -1 }
     }
 }
 
@@ -537,7 +539,9 @@ impl Server {
     /// SummonCommand for the vehicles: None when `t` is no vehicle.
     pub fn summon_vehicle(&mut self, t: &str, pos: [f64; 3]) -> Option<String> {
         let k = VKind::of(t)?;
-        self.add_vehicle(k, 0, pos, 0.0);
+        let id = self.add_vehicle(k, 0, pos, 0.0);
+        // SummonCommand.createEntity: EntityType.loadEntityRecursive of the command's tag; Entity.load reads Fire (absent: 0)
+        if let Some(v) = self.vehicle_mut(id) { v.fire = 0; }
         let n = match k { VKind::Boat => "Oak Boat", VKind::ChestBoat => "Oak Boat with Chest", VKind::Minecart => "Minecart", VKind::ChestMinecart => "Minecart with Chest",
             VKind::FurnaceMinecart => "Minecart with Furnace", VKind::HopperMinecart => "Minecart with Hopper", VKind::TntMinecart => "Minecart with TNT" };
         Some(format!("Summoned new {}", n))

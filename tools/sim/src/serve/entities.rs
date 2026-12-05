@@ -212,6 +212,7 @@ impl Server {
                 Effect::Shriek(c) => { self.shrieker_respond(c); }
                 // turtle eggs, frogspawn, sniffer eggs (mob/hatch.rs)
                 Effect::Hatch { kind, pos, yaw, home } => self.hatch_spawn(kind, pos, yaw, home),
+                Effect::Draw => { let _ = self.s.rt.random.next_float(); }
                 Effect::Note(c) => { self.game_event(super::mob::boss::vibration::Ge::NoteBlockPlay, super::mob::boss::vibration::center(c), None, None); }
             }
         }
@@ -243,6 +244,8 @@ impl Server {
                 return;
             }
         }
+        // ProjectileDispenseBehavior, ShulkerBoxDispenseBehavior (dispense.rs)
+        if name == "dispenser" && self.dispense_more(c, f, k, &one) { self.container_touched(c); return; }
         // BoatDispenseItemBehavior, MinecartItem's DISPENSE_ITEM_BEHAVIOR (mob/ride)
         if name == "dispenser" && self.dispense_vehicle(c, f, &one.id) { take(self); self.container_touched(c); return; }
         // DispenseItemBehavior.bootStrap: TNT primes in front (PrimedTnt at the cell's bottom centre); flint and steel lights fire where

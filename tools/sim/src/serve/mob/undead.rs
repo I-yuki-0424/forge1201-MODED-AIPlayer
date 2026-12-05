@@ -246,6 +246,7 @@ impl Server {
     /// Zombie.handleAttributes with the subclasses' randomizeReinforcementsChance (ZombifiedPiglin: 0, no draw) and setCanBreakDoors.
     pub fn u1_zombie_attributes(&mut self, m: &mut Mob, special: f32) {
         if m.kind == Kind::ZombifiedPiglin { m.a.reinforce.base = 0.0; } else { m.a.reinforce.base = m.rng.next_double() * 0.1f32 as f64; }
+        m.a.reinforce.touch();
         let v = m.rng.next_double() * 0.05f32 as f64;
         m.a.kb_res.set("random_spawn_bonus", Op::Add, v);
         let d = m.rng.next_double() * 1.5 * special as f64;

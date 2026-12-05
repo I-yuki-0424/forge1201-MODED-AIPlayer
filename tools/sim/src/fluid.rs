@@ -25,6 +25,7 @@ use crate::data::{Data, Kind, NO_SHAPE};
 use crate::level::LevelTicks;
 use crate::sim::{Sim, FACES};
 use std::rc::Rc;
+use crate::serve::ctx::Ctx;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fl { Water, Lava }
@@ -607,11 +608,11 @@ fn fluids(r: &R, s: &Sim, e: &mut ItemEnt) {
 
 /// Entity.move for an item (no step-up): the box against the block collision boxes, y first, then the larger of x / z last
 /// (Direction.axisStepOrder). Returns the clipped motion.
-fn collide(r: &R, s: &Sim, b: &[f64; 6], v: [f64; 3]) -> [f64; 3] {
+fn collide(r: &R, s: &Sim, b: &[f64; 6], v: [f64; 3], ctx: &Ctx) -> [f64; 3] {
     let lo = |i: usize| (b[i] + v[i].min(0.0)).floor() as i32 - 1; let hi = |i: usize| (b[i + 3] + v[i].max(0.0)).floor() as i32 + 1;
     let mut boxes = vec![];
     for x in lo(0)..=hi(0) { for y in lo(1)..=hi(1) { for z in lo(2)..=hi(2) {
-        for c in coll(&r.d, r.id(s, [x, y, z])) { boxes.push([x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]); }
+        for c in coll_ctx(r, r.id(s, [x, y, z]), y, ctx).iter() { boxes.push([x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]); }
     } } }
     let mut bb = *b; let mut out = [0.0; 3];
     let order = if v[0].abs() < v[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
@@ -626,10 +627,17 @@ fn collide(r: &R, s: &Sim, b: &[f64; 6], v: [f64; 3]) -> [f64; 3] {
     }
     out
 }
+/// The collision boxes of state `id` at height `y` for the item's EntityCollisionContext (scaffolding and powder snow depend on it: serve/ctx.rs).
+fn coll_ctx<'a>(r: &'a R, id: u16, y: i32, ctx: &Ctx) -> std::borrow::Cow<'a, [[f64; 6]]> {
+    let st = std::borrow::Cow::Borrowed(coll(&r.d, id));
+    if Ctx::dynamic(&r.d, id) { ctx.shapes(&r.d, id, y, st) } else { st }
+}
+/// new EntityCollisionContext(item): its y, never descending (an item does not sneak), its fallDistance, no powder-snow walking.
+fn item_ctx(e: &ItemEnt) -> Ctx { Ctx { bottom: e.pos[1], descending: false, fall: e.fall, walks_on_powder: false } }
 /// !Level.noCollision for blocks: a block collision box meets `b`.
-fn blocked(r: &R, s: &Sim, b: &[f64; 6]) -> bool {
+fn blocked(r: &R, s: &Sim, b: &[f64; 6], ctx: &Ctx) -> bool {
     for x in b[0].floor() as i32 - 1..=b[3].floor() as i32 + 1 { for y in b[1].floor() as i32 - 1..=b[4].floor() as i32 + 1 { for z in b[2].floor() as i32 - 1..=b[5].floor() as i32 + 1 {
-        for c in coll(&r.d, r.id(s, [x, y, z])) { if meets(b, &[x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]) { return true; } }
+        for c in coll_ctx(r, r.id(s, [x, y, z]), y, ctx).iter() { if meets(b, &[x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]) { return true; } }
     } } }
     false
 }
@@ -715,14 +723,14 @@ fn tick_a(r: &R, s: &mut Sim, i: usize) -> bool {
     else if in_lava(&e) && e.fh[1] > 0.1f32 as f64 { let l = 0.95f32 as f64; e.vel = [e.vel[0] * l, up(e.vel[1]), e.vel[2] * l]; }
     else { e.vel[1] -= 0.04; }
     let b = bbox(e.pos);
-    let noph = blocked(r, s, &[b[0] + 1e-7, b[1] + 1e-7, b[2] + 1e-7, b[3] - 1e-7, b[4] - 1e-7, b[5] - 1e-7]);
+    let noph = blocked(r, s, &[b[0] + 1e-7, b[1] + 1e-7, b[2] + 1e-7, b[3] - 1e-7, b[4] - 1e-7, b[5] - 1e-7], &item_ctx(&e));
     if noph { to_space(r, s, &mut e); }
     let go = !e.ground || e.vel[0] * e.vel[0] + e.vel[2] * e.vel[2] > 1.0e-5f32 as f64 || (e.ticks + e.id as i64) % 4 == 0;
     let mut cells = vec![];
     if go && noph { for k in 0..3 { e.pos[k] += e.vel[k]; } }
     else if go {
         let v = e.vel;
-        let m = collide(r, s, &bbox(e.pos), v);
+        let m = collide(r, s, &bbox(e.pos), v, &item_ctx(&e));
         if m[0] * m[0] + m[1] * m[1] + m[2] * m[2] > 1e-7 { for k in 0..3 { e.pos[k] += m[k]; } }
         let eq = |a: f64, b: f64| (b - a).abs() < 1.0e-5f32 as f64;
         e.ground = v[1] != m[1] && v[1] < 0.0;

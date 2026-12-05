@@ -34,6 +34,9 @@ mod containers;
 mod craft;
 pub(crate) mod ctx;
 mod dig;
+mod dispense;
+#[cfg(test)]
+mod dt3_tests;
 pub mod effect;
 mod entities;
 mod falling;

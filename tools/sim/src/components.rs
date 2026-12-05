@@ -631,6 +631,11 @@ fn string_check(s: &mut Sim, p: P) {
     }
     if hit { schedule(s, p, st, 10, NORMAL); }
 }
+/// A sound's pitch from Level.random. Level.destroyBlock pops its drops before setBlock runs onRemove, but here the drops wait in `out`
+/// (the server pops them): with a drop waiting the draw waits behind it (Effect::Draw), so the level's random sees vanilla's order.
+fn pitch_draw(s: &mut Sim) {
+    if s.rs.out.iter().any(|e| matches!(e, Effect::Drop(..))) { s.rs.out.push(Effect::Draw); } else { let _ = s.rt.random.next_float(); }
+}
 /// TripWireHookBlock.calculateState(level, pos, state, removing, notify, i, the string at distance i).
 fn hook_calculate(s: &mut Sim, p: P, st: u16, removing: bool, notify_: bool, i: i32, string: Option<u16>) {
     let d = s.d.clone();
@@ -658,11 +663,17 @@ fn hook_calculate(s: &mut Sim, p: P, st: u16, removing: bool, notify_: bool, i: 
     att &= j > 1;
     pw &= att;
     let st4 = with(&d, with(&d, hook, "attached", tf(att)), "powered", tf(pw));
+    // TripWireHookBlock.emitState(pos, attached, powered, wasAttached, wasPowered): click on / click off / attach come first; the detach
+    // sound (and its draw) only when the power is unchanged and the hook lets go (unit DT3, the real server's Level.random trace)
+    let detach = pw == on(&d, st, "powered") && !att && was_att;
     if j > 0 {
         let q = off_n(p, dir, j);
         set_block(s, q, with(&d, st4, "facing", DIR[opp(dir)]), 3, REC);
         update_neighbors_at(s, q, hook); update_neighbors_at(s, off(q, dir), hook);           // notifyNeighbors(block, level, pos, opposite)
+        if detach { pitch_draw(s); }
     }
+    // emitState at this hook: only TRIPWIRE_DETACH's pitch draws (1.2F / (level.random.nextFloat() * 0.2F + 0.9F))
+    if detach { pitch_draw(s); }
     if !removing {
         set_block(s, p, with(&d, st4, "facing", DIR[dir]), 3, REC);
         if notify_ { update_neighbors_at(s, p, hook); update_neighbors_at(s, off(p, opp(dir)), hook); }
