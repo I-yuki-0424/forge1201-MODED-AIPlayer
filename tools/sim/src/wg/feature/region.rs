@@ -64,6 +64,11 @@ impl FChunk {
         c.prime(&[Hm::WorldSurfaceWg, Hm::OceanFloorWg]);
         c
     }
+    /// Unit DT2: a decorated chunk over the rows min_y .. min_y + height filled with `fill`, no heightmaps primed yet (a window of the live
+    /// level that a feature is placed into: grow.rs).
+    pub fn window(cx: i32, cz: i32, min_y: i32, height: i32, fill: S) -> FChunk {
+        FChunk { cx, cz, min_y, height, blocks: vec![fill; (height.max(0) * 256) as usize], biomes: vec![], hm: [None, None, None, None, None, None], carving: vec![], post: vec![], decorated: true }
+    }
     fn idx(&self, x: i32, y: i32, z: i32) -> Option<usize> {
         if y < self.min_y || y >= self.min_y + self.height { return None; }
         Some((((y - self.min_y) * 16 + (z & 15)) * 16 + (x & 15)) as usize)
@@ -147,10 +152,14 @@ pub struct World<'a> {
     src_cache: HashMap<(i32, i32, i32), u16>,
     /// writes refused by ensureCanWrite (vanilla logs them)
     pub refused: u64,
+    /// Unit DT2: every accepted write in order, when Some (a feature placed on the live level replays them: grow.rs).
+    pub log: Option<Vec<((i32, i32, i32), S)>>,
+    /// Unit DT2: the faces StructureTemplate.updateShapeAtEdge visits (cell, Direction index), when Some (tree.rs; grow.rs replays them).
+    pub faces: Option<Vec<((i32, i32, i32), usize)>>,
 }
 impl<'a> World<'a> {
     pub fn new(wg: &'a WorldGen) -> World<'a> {
-        World { wg, chunks: HashMap::new(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: HashMap::new(), refused: 0 }
+        World { wg, chunks: HashMap::new(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: HashMap::new(), refused: 0, log: None, faces: None }
     }
     pub fn min_y(&self) -> i32 { self.wg.level_min_y }
     pub fn max_y(&self) -> i32 { self.wg.level_min_y + self.wg.level_height }
@@ -167,6 +176,7 @@ impl<'a> World<'a> {
         let pp = bs().post_process(s);
         let Some(c) = self.chunks.get_mut(&(p.0 >> 4, p.2 >> 4)) else { return false };
         c.set(p.0, p.1, p.2, s);
+        if let Some(l) = self.log.as_mut() { l.push((p, s)); }
         if pp && p.1 >= c.min_y && p.1 < c.min_y + c.height { c.mark_post(p.0, p.1, p.2); }
         true
     }

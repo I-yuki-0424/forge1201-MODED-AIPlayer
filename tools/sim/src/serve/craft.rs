@@ -106,7 +106,7 @@ impl Server {
     /// A block-entity ticker of the level's list that the server owns (level.rs Step::Ticker), at its place in Level.tickBlockEntities:
     /// furnaces, blast furnaces and smokers, hoppers (hopper.rs); the other ticking block entities do nothing yet.
     pub fn tick_block_entity(&mut self, c: [i32; 3]) {
-        match self.name_at(c).as_str() { "furnace" | "blast_furnace" | "smoker" => self.tick_furnace(c), "hopper" => self.hopper_tick(c), "beehive" | "bee_nest" => self.bee_hive_tick(c), "sculk_catalyst" => self.catalyst_be_tick(c), "end_gateway" => self.gateway_tick(c), _ => {} }
+        match self.name_at(c).as_str() { "furnace" | "blast_furnace" | "smoker" => self.tick_furnace(c), "hopper" => self.hopper_tick(c), "beehive" | "bee_nest" => self.bee_hive_tick(c), "sculk_catalyst" => self.catalyst_be_tick(c), "end_gateway" => self.gateway_tick(c), "crafter" => self.crafter_tick(c), _ => {} }
     }
     /// AbstractFurnaceBlockEntity.serverTick of a furnace, blast furnace or smoker with Items: burn down, light from the fuel slot when the
     /// input can be smelted (the fuel's remainder, a bucket, stays), cook one tick, smelt at the total; unlit, the progress falls back 2 a tick;

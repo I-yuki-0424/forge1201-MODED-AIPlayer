@@ -10,7 +10,9 @@ use super::{bb_of, clip, meets, Ent, Kind, Mob, Server, Src};
 use crate::jrand::JRandom;
 
 #[derive(Clone, Debug)]
-pub struct Tnt { pub id: i32, pub pos: [f64; 3], pub vel: [f64; 3], pub fuse: i32, pub ground: bool, pub removed: bool, pub owner: Option<i32>, pub rng: JRandom, pub first: bool, pub in_water: bool, pub sent: bool }
+pub struct Tnt { pub id: i32, pub pos: [f64; 3], pub vel: [f64; 3], pub fuse: i32, pub ground: bool, pub removed: bool, pub owner: Option<i32>, pub rng: JRandom, pub first: bool, pub in_water: bool, pub sent: bool,
+    /// Entity.fallDistance (checkFallDamage: the downward moves summed, reset on the ground and in water; unit DT2).
+    pub fall: f32 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Interaction { Keep, Destroy, DestroyWithDecay,
@@ -23,7 +25,7 @@ impl Server {
         let id = self.next_eid; self.next_eid += 1;
         let g = self.s.rt.random.next_double() * (std::f32::consts::PI * 2.0) as f64;
         let vel = [-g.sin() * 0.02, 0.2f32 as f64, -g.cos() * 0.02];
-        let mut t = Tnt { id, pos: [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], vel, fuse: 80, ground: false, removed: false, owner, rng: self.ents.rng(), first: true, in_water: false, sent: false };
+        let mut t = Tnt { id, pos: [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], vel, fuse: 80, ground: false, removed: false, owner, rng: self.ents.rng(), first: true, in_water: false, sent: false, fall: 0.0 };
         if let Some(f) = fuse { t.fuse = f; }
         self.ents.tnt.push(t);
         self.ents.order.push(Ent::Tnt(id));
@@ -39,6 +41,9 @@ impl Server {
         let mut t = self.ents.tnt[i].clone();
         t.vel[1] -= 0.04;
         let (p, v, ground) = self.move_plain(t.pos, t.vel, 0.98, 0.98);
+        // Entity.checkFallDamage: on the ground the distance is reset, else a downward move adds to it
+        let dy = p[1] - t.pos[1];
+        if ground { t.fall = 0.0; } else if dy < 0.0 { t.fall -= dy as f32; }
         t.pos = p; t.vel = v; t.ground = ground;
         t.vel = [t.vel[0] * 0.98, t.vel[1] * 0.98, t.vel[2] * 0.98];
         if t.ground { t.vel = [t.vel[0] * 0.7, t.vel[1] * -0.5, t.vel[2] * 0.7]; }
@@ -54,6 +59,7 @@ impl Server {
         let b = bb_of(t.pos, 0.98, 0.98);
         let (w, _) = crate::fluid::entity_push(&mut self.s, b, &mut t.vel, false, 0.014);
         t.in_water = w;
+        if w { t.fall = 0.0; }                                                  // updateInWaterStateAndDoFluidPushing: resetFallDistance
         crate::fluid::entity_push(&mut self.s, b, &mut t.vel, true, 0.0023333333333333335);
         t.first = false;
         if let Some(x) = self.ents.tnt.iter_mut().find(|x| x.id == id) { *x = t; }

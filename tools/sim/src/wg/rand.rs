@@ -18,6 +18,8 @@ pub struct Legacy { seed: i64 }
 impl Legacy {
     pub fn new(l: i64) -> Legacy { Legacy { seed: (l ^ 25214903917) & 0xFFFF_FFFF_FFFF } }
     pub fn set_seed(&mut self, l: i64) { self.seed = (l ^ 25214903917) & 0xFFFF_FFFF_FFFF; }
+    /// The LCG's state (unit DT2: Level.random handed to a feature and back, grow.rs).
+    pub fn state(&self) -> i64 { self.seed }
     pub fn next(&mut self, i: u32) -> i32 {
         self.seed = self.seed.wrapping_mul(25214903917).wrapping_add(11) & 0xFFFF_FFFF_FFFF;
         (self.seed >> (48 - i)) as i32

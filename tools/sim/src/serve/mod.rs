@@ -32,6 +32,8 @@ mod burn;
 mod commands;
 mod containers;
 mod craft;
+mod crafter;
+mod item_use;
 pub(crate) mod ctx;
 mod dig;
 pub mod effect;
@@ -162,6 +164,8 @@ pub struct Server {
     pub save: save::SaveCfg,
     /// World generation of the level's missing chunks (wgen.rs, unit W6): None = never generates.
     pub wgen: Option<Box<wgen::Gen>>,
+    /// CrafterBlockEntity's ticks and disabled slots per cell (crafter.rs, unit DT2).
+    pub crafters: HashMap<[i32; 3], crafter::Crafter>,
 }
 
 impl Server {
@@ -182,7 +186,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, crafters: HashMap::new() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -211,7 +215,7 @@ impl Server {
         Some(v)
     }
     /// Clearable.tryClear / removeBlockEntity: the block at `c` is replaced.
-    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { self.be_dirty = true; self.furn.remove(&c); self.hop.remove(&c); self.bes.remove(&c).unwrap_or_default() }
+    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { self.be_dirty = true; self.crafters.remove(&c); self.furn.remove(&c); self.hop.remove(&c); self.bes.remove(&c).unwrap_or_default() }
 
     // ---- the clock ----
     /// One game tick (MinecraftServer.tickServer -> tickChildren): the time to every player every 20 ticks (synchronizeTime, before the level

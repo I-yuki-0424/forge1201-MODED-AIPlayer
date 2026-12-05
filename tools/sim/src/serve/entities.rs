@@ -24,7 +24,7 @@ fn vel_json(v: [f64; 3]) -> J { let q = |x: f64| J::n((x.clamp(-3.9, 3.9) * 8000
 impl Server {
     // ---- spawning (each names the vanilla call it stands for) ----
     /// The entity's stack with its components; fluid.rs merges items only with the same components (`key`).
-    fn keep(&mut self, id: u32, it: Item) {
+    pub(super) fn keep(&mut self, id: u32, it: Item) {
         if it.c != Default::default() {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -147,6 +147,7 @@ impl Server {
     /// lerpDiscrete(f, 0, 15) = floor(f * 14) + (f > 0). A blocked chest (ChestBlock.isChestBlockedAt) reads 0: redstone.rs checks that when
     /// the comparator reads.
     pub fn signal_of(&self, c: [i32; 3]) -> i32 {
+        if self.name_at(c) == "crafter" { return self.crafter_signal(c); }                // CrafterBlock.getAnalogOutputSignal (crafter.rs)
         let mut cells = vec![c];
         if let Some(o) = self.chest_partner(c) { if self.prop(c, "type") == "right" { cells.push(o); } else { cells.insert(0, o); } }
         let (mut f, mut size) = (0.0f32, 0usize);
@@ -201,8 +202,8 @@ impl Server {
                     if container_of(&name).is_some() || self.bes.contains_key(&c) { let v = self.drop_be(c); self.drop_contents(c, v); }
                 }
                 Effect::Fire(c) => self.dispense(c),
-                // CrafterBlock.dispenseFrom: no crafter Items in serve yet, so no recipe matches and nothing comes out (levelEvent 1050)
-                Effect::Craft(_) => {}
+                // CrafterBlock.dispenseFrom (crafter.rs)
+                Effect::Craft(c) => self.crafter_dispense(c),
                 Effect::LevelEvent(ty, c, data) => self.level_event(ty, c, data as i32),
                 Effect::Golem(c) => { self.spawn_player_golem(c); }
                 // the snow golem's pattern (mob/illager/snow.rs)
@@ -260,6 +261,8 @@ impl Server {
             self.container_touched(c);
             return;
         }
+        // the bone meal behaviour (OptionalDispenseItemBehavior): growCrop, else growWaterPlant in front; one used on success (bonemeal.rs)
+        if name == "dispenser" && one.id == "bone_meal" { if crate::bonemeal::dispense(&mut self.s, front) { take(self); } self.container_touched(c); return; }
         if name == "dispenser" && matches!(one.id.as_str(), "water_bucket" | "lava_bucket" | "bucket") {
             // DispenseItemBehavior of the buckets: BucketItem.emptyContents / BucketPickup.pickupBlock at the cell in front, the stack
             // consumed with the remainder (consumeWithRemainder: the slot itself when it held one, else the dispenser's first free or

@@ -144,7 +144,7 @@ impl Server {
     }
     /// PrimedTnt.addAdditionalSaveData.
     pub fn tnt_tag(&self, x: &super::mob::boom::Tnt) -> N {
-        let mut t = base("minecraft:tnt", x.pos, x.vel, [0.0, 0.0], 0.0, -1, x.ground, uuid_of_id(x.id as i64, 0xB));
+        let mut t = base("minecraft:tnt", x.pos, x.vel, [0.0, 0.0], x.fall, -1, x.ground, uuid_of_id(x.id as i64, 0xB));
         t.put("fuse", N::Short(x.fuse as i16));
         t.put("block_state", crate::anvil_save::state_tag(&self.d, self.d.bid("tnt")));
         t
@@ -220,7 +220,7 @@ impl Server {
             "tnt" => {
                 let id = self.next_eid; self.next_eid += 1;
                 let rng = self.ents.rng();
-                self.ents.tnt.push(super::mob::boom::Tnt { id, pos, vel, fuse: int("fuse", 80) as i32, ground, removed: false, owner: None, rng, first: false, in_water: false, sent: false });
+                self.ents.tnt.push(super::mob::boom::Tnt { id, pos, vel, fuse: int("fuse", 80) as i32, ground, removed: false, owner: None, rng, first: false, in_water: false, sent: false, fall: 0.0 });
                 self.ents.order.push(super::mob::Ent::Tnt(id));
                 self.ents.ev.push(super::mob::track::Ev::SpawnTnt(id));
                 id

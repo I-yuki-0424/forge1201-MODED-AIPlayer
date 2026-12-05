@@ -90,9 +90,12 @@ fn u10fam_find_flower_order() {
     cmd(&mut s, "setblock 0 64 1 minecraft:air");
     assert_eq!(bee::find_flower(&s, &m), Some([2, 64, 0]));
     cmd(&mut s, "setblock 2 64 0 minecraft:air");
-    cmd(&mut s, "setblock 1 64 1 minecraft:sunflower[half=lower]");
+    // the halves set as DoublePlantBlock.placeAt sets them, on dirt: /setblock of one half alone is undone by DoublePlantBlock.updateShape (unit DT2)
+    cmd(&mut s, "setblock 1 63 1 minecraft:dirt");
+    let half = |s: &crate::serve::Server, h: &str| s.parse_state(&format!("minecraft:sunflower[half={h}]")).unwrap_or(0);
+    let lo = half(&s, "lower"); crate::redstone::level_set(&mut s.s, [1, 64, 1], lo, 2);
     assert_eq!(bee::find_flower(&s, &m), None);
-    cmd(&mut s, "setblock 1 65 1 minecraft:sunflower[half=upper]");
+    let hi = half(&s, "upper"); crate::redstone::level_set(&mut s.s, [1, 65, 1], hi, 2);
     assert_eq!(bee::find_flower(&s, &m), Some([1, 65, 1]));
     cmd(&mut s, "setblock 1 64 1 minecraft:air"); cmd(&mut s, "setblock 1 65 1 minecraft:air");
     cmd(&mut s, "setblock 5 64 0 minecraft:poppy");

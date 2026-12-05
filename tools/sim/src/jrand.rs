@@ -68,6 +68,8 @@ impl JRandom {
     pub fn consume(&mut self, n: usize) { for _ in 0..n { self.next_int(); } }
     /// The raw 48-bit state (tests).
     pub fn state(&self) -> i64 { self.seed }
+    /// The LCG's state set as it is (the cached gaussian kept): Level.random back from a feature's RandomSource (grow.rs).
+    pub fn set_state(&mut self, st: i64) { self.seed = st & MASK; }
 }
 
 /// Mth.nextInt(random, a, b): a when a >= b, else nextInt(b - a + 1) + a.

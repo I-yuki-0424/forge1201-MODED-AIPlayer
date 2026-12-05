@@ -59,6 +59,8 @@ impl Server {
     /// Buckets have no useOn (PASS): the client follows with use_item (`use_item`). Anything else falls through to placement.
     fn item_use_on(&mut self, pi: usize, slot: usize, c: [i32; 3], face: usize, _cur: [f64; 3], it: &Item) -> bool {
         if self.minecart_use_on(pi, slot, c, it) { return true; }
+        // BoneMealItem.useOn, HoeItem.useOn (item_use.rs)
+        if self.dt2_use_on(pi, slot, c, face, it) { return true; }
         // EndCrystalItem.useOn (mob/boss/crystal.rs)
         if self.crystal_use_on(pi, slot, c, it) { return true; }
         // EnderEyeItem.useOn (portal.rs)
@@ -69,6 +71,7 @@ impl Server {
         let name = self.name_at(c);
         let lit = |s: &Server| s.prop(c, "lit") == "false" && s.prop(c, "waterlogged") != "true";
         if (name == "campfire" || name == "soul_campfire" || name.ends_with("candle") || name.ends_with("candle_cake")) && lit(self) {
+            self.s.rt.random.next_float();                                         // playSound's pitch: level.getRandom().nextFloat() (unit DT2)
             self.set_props(c, &[("lit", "true".into())]);
             // FlintAndSteelItem.useOn: BLOCK_CHANGE (mob/mech.rs)
             self.mech_player_event(pi, super::mob::boss::vibration::Ge::BlockChange, c);
@@ -78,9 +81,10 @@ impl Server {
             if !self.name_at(t).ends_with("air") { return true; }
             // BaseFireBlock.inPortalDimension: the overworld and the nether only (dims.rs)
             match if self.dims.dim == super::dims::END { None } else { portal_shape(self, t) } {
-                Some(cells) => { let st = self.d.state_of("nether_portal", &[("axis".into(), cells.0.into())]).unwrap_or(self.d.air); for q in cells.1 { self.s.set(q[0], q[1], q[2], st); } }
+                Some(cells) => { self.s.rt.random.next_float(); let st = self.d.state_of("nether_portal", &[("axis".into(), cells.0.into())]).unwrap_or(self.d.air); for q in cells.1 { self.s.set(q[0], q[1], q[2], st); } }
                 None if crate::fire::can_be_placed_at(&self.s, t) => {
                     // BaseFireBlock.getState: soul fire on soul sand / soul soil, else fire with its faces towards burnable blocks
+                    self.s.rt.random.next_float();                                 // playSound's pitch: level.getRandom().nextFloat() (unit DT2)
                     let st = crate::fire::fire_state(&self.s, t); self.s.set(t[0], t[1], t[2], st);
                 }
                 None => return true,

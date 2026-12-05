@@ -57,7 +57,7 @@ fn chunk_ix(cx: i32, cz: i32) -> usize { (cz.rem_euclid(32) * 32 + cx.rem_euclid
 fn reg_of(cx: i32, cz: i32) -> (i32, i32) { (cx.div_euclid(32), cz.div_euclid(32)) }
 /// The block entity type of a container block of the server.
 fn be_id(name: &str) -> &'static str {
-    match name { "trapped_chest" => "minecraft:trapped_chest", "barrel" => "minecraft:barrel", "hopper" => "minecraft:hopper", "dispenser" => "minecraft:dispenser", "dropper" => "minecraft:dropper",
+    match name { "trapped_chest" => "minecraft:trapped_chest", "barrel" => "minecraft:barrel", "hopper" => "minecraft:hopper", "dispenser" => "minecraft:dispenser", "dropper" => "minecraft:dropper", "crafter" => "minecraft:crafter",
         "furnace" => "minecraft:furnace", "blast_furnace" => "minecraft:blast_furnace", "smoker" => "minecraft:smoker", n if n.ends_with("shulker_box") => "minecraft:shulker_box", _ => "minecraft:chest" }
 }
 fn pos_of(t: &N) -> Option<[i32; 3]> { Some([t.get("x")?.int() as i32, t.get("y")?.int() as i32, t.get("z")?.int() as i32]) }
@@ -287,6 +287,7 @@ impl Server {
             e.put("Items", super::save_ents::items_list(&self.bes[&p]));
             if let Some(f) = self.furn.get(&p) { e.put("BurnTime", N::Short(f.lit as i16)); e.put("CookTime", N::Short(f.cook as i16)); e.put("CookTimeTotal", N::Short(f.total as i16)); }
             if let Some(h) = self.hop.get(&p) { e.put("TransferCooldown", N::Int(h.cooldown)); }
+            if name == "crafter" { self.crafter_save(p, &mut e); }
             stored.push(e);
         }
         // PistonMovingBlockEntity and ComparatorBlockEntity (saveAdditional)
