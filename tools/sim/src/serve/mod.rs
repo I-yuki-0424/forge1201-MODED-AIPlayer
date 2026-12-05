@@ -48,8 +48,9 @@ mod world;
 pub mod mob;
 pub mod loot; pub mod saved; pub mod structs;
 pub mod dims; pub mod portal;
-pub mod save; pub mod save_ents;
+pub mod save; pub mod save_ents; pub mod save_more;
 #[cfg(test)] mod save_tests;
+#[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
 pub use dig::break_progress;
 pub use place::placement;
@@ -311,7 +312,13 @@ impl Server {
         self.send(pi, "held_item_slot", J::o(vec![("slot", J::n(held as f64))]));
         self.info_join(pi);
         self.full_state(pi);
-        match saved { Some((p, yaw, pitch)) => self.teleport(pi, p[0], p[1], p[2], Some(yaw), Some(pitch)), None => self.teleport(pi, sp[0], sp[1], sp[2], Some(0.0), Some(0.0)) }
+        // a save of another level: the spawn first, that level after the join (mob/mech.rs); RootVehicle (save_more.rs)
+        let here = self.player_dim(pi);
+        match saved {
+            Some((d, p, yaw, pitch, rv)) if d == here => { self.teleport(pi, p[0], p[1], p[2], Some(yaw), Some(pitch)); if let Some(rv) = rv { self.load_root_vehicle(pi, &rv); } }
+            Some((d, p, yaw, pitch, _)) => { let e = self.players[pi].eid; self.ents.mech.pending_dim.insert(e, (d, p, yaw, pitch)); self.teleport(pi, sp[0], sp[1], sp[2], Some(0.0), Some(0.0)); }
+            None => self.teleport(pi, sp[0], sp[1], sp[2], Some(0.0), Some(0.0)),
+        }
         self.pair_items(pi);
         let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]);
         self.send(pi, "update_time", t);
@@ -408,7 +415,7 @@ impl Server {
             "spawn" => { self.spawn = [q.get("x").f(), if q.get("y").is_null() { f64::NAN } else { q.get("y").f() }, q.get("z").f()]; if !q.get("seed").is_null() { self.seed = q.get("seed").s().to_string(); if let Ok(v) = self.seed.trim().parse::<i64>() { self.set_world_seed(v); } } }
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
             "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
-            "join" => { let p = self.join(q.get("p").s()); extra.push(("eid", J::n(self.players[p].eid))); }
+            "join" => { let p = self.join(q.get("p").s()); let e = self.players[p].eid; extra.push(("eid", J::n(e))); self.mech_join_dimension(e); }
             "leave" => if let Some(p) = pi { self.ride_leave(p); self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
             op => {
                 let Some(p) = pi else { return J::o(vec![("error", J::st(&format!("{}: no player {}", op, q.get("p").s())))]) };

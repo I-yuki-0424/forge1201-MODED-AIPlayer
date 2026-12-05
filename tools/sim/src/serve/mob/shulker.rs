@@ -168,6 +168,8 @@ impl Server {
                 if let Some(d) = self.shulker_find_surface(m, p) {
                     if sv(m).face != d { st(m).face = d; }
                     m.pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5]; m.old = m.pos; m.impulse = true;
+                    // GameEvent.TELEPORT at the old cell (mech.rs)
+                    self.mech_teleported(m, super::boss::vibration::center(c));
                     st(m).peek = 0; m.dirty.own = true;
                     m.target = None;
                     return true;
@@ -264,6 +266,8 @@ impl Server {
     /// ShulkerBullet.tick.
     fn bullet_tick(&mut self, b: &mut Bullet) {
         if self.difficulty == 0 { b.removed = true; return; }
+        // Projectile.tick: PROJECTILE_SHOOT once (u15.rs)
+        self.projectile_shot(b.id, b.pos, b.owner);
         let t = b.target.and_then(|t| self.liv(t));
         if !b.left_owner {
             let bb = bullet_bb(b.pos);

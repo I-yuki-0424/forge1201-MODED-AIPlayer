@@ -59,6 +59,8 @@ pub struct Player {
     pub attack_ticker: i32,
     /// LivingEntity.activeEffects with the absorption amount (effect.rs), and the attributes the effects modify (Player.createAttributes).
     pub fx: super::effect::Effects, pub attrs: super::mob::attr::Attrs,
+    /// PlayerEnderChestContainer's 27 slots and Player.enchantmentSeed (XpSeed), saved with the player (save_more.rs).
+    pub ender: Vec<Slot>, pub xp_seed: i32,
     /// Entity.remainingFireTicks and the shared on-fire flag last set (burn.rs).
     pub fire: i32, pub fire_flag: bool,
 }
@@ -77,7 +79,7 @@ impl Player {
             inv: vec![None; 46], carried: None, held: 0, inv_state: 0, inv_remote: vec![None; 46], inv_rcarried: None, inv_qc: (0, 0, vec![]), open: None, counter: 0, spawn: None, gm: 0,
             tp_wait: None, next_tp: 1, dig: None, delayed: None, dig_last: ([0; 3], 0), invulnerable_time: 0, last_hurt: 0.0, spawn_invulnerable: 60, drop_spam: (0, 0), tick_count: 0,
             track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false, attack_ticker: 0,
-            fx: Default::default(), attrs: super::mob::attr::Attrs::player(), fire: -super::burn::FIRE_IMMUNE, fire_flag: false }
+            fx: Default::default(), attrs: super::mob::attr::Attrs::player(), fire: -super::burn::FIRE_IMMUNE, fire_flag: false, ender: vec![None; 27], xp_seed: 0 }
     }
     /// LivingEntity.getMaxHealth (20 and health boost).
     pub fn max_hp(&self) -> f64 { self.attrs.max_health.value() as f32 as f64 }

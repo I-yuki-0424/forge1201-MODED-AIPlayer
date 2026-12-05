@@ -69,9 +69,7 @@ fn mobs_round_trip_through_entity_storage_svsave() {
         let Some(id2) = s2.load_entity(&back) else { bad.push(format!("{}: not loaded", k)); continue };
         let Some(m2) = s2.ents.get(id2).cloned() else { continue };
         let t2 = s2.mob_tag(&m2);
-        // the reader takes no attributes but a horse's (saved.rs): the weak panda's max health comes back from its genes only in vanilla
-        let (mut t, mut t2) = (t, t2);
-        if *k == "panda" { t.remove("attributes"); t2.remove("attributes"); }
+        // the attributes are read back (unit M: save_more.rs)
         if let Some(dif) = nbt::diff(&t, &t2, 0.0, k) { bad.push(dif); }
     }
     assert!(bad.is_empty(), "{:#?}", bad);

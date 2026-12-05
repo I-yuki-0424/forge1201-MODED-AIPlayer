@@ -78,12 +78,16 @@ impl Server {
         self.warden_tracker_tick(pi);
         // Entity.baseTick (LivingEntity.tick -> super.tick()): updateSwimming, then checkBelowWorld -> onBelowWorld: 4 damage every tick below the
         // world in every game mode (out_of_world bypasses the creative player's invulnerability)
+        // LivingEntity.baseTick's start: EnchantmentHelper.tickEffects (mob/mech.rs)
+        if !self.players[pi].dead { self.mech_player_tick_effects(pi); }
         if !self.players[pi].dead {
             self.update_swimming(pi);
             // the fire ticks and lavaHurt (burn.rs)
             self.player_fire_tick(pi);
             if !self.players[pi].dead && self.players[pi].pos[1] < (MINY - 64) as f64 { self.hurt(pi, 4.0, "outOfWorld"); }
         }
+        // the armour's onEquipItem and the lastPos check: onChangedBlock (mob/mech.rs)
+        self.mech_player_tick(pi);
         // LivingEntity.baseTick's end: tickEffects (effect.rs)
         if !self.players[pi].dead { self.player_tick_effects(pi); }
         // a dead player's connection still ticks: the health packet with 0 health is what tells the client
@@ -127,16 +131,18 @@ impl Server {
         if left > 1 { self.players[pi].using = Some((slot, left - 1)); return; }
         self.players[pi].using = None;
         // PotionItem.finishUsingItem (mob/thrown.rs)
-        if self.finish_potion(pi, slot, &it) { return; }
+        // then stopUsingItem's ITEM_INTERACT_FINISH (mob/mech.rs), after the potion's DRINK
+        if self.finish_potion(pi, slot, &it) { self.mech_use_finish(pi, true); return; }
         // OminousBottleItem.finishUsingItem (mob/illager/raid.rs)
-        if self.finish_ominous(pi, slot, &it) { return; }
+        if self.finish_ominous(pi, slot, &it) { self.mech_use_finish(pi, false); return; }
         let eid = self.players[pi].eid;
         // MilkBucketItem.finishUsingItem (mob/breed.rs)
-        if it.id == "milk_bucket" { return self.milk_done(pi, slot, it); }
+        if it.id == "milk_bucket" { self.milk_done(pi, slot, it); self.mech_use_finish(pi, false); return; }
         self.send(pi, "entity_status", J::o(vec![("entityId", J::n(eid)), ("entityStatus", J::n(9))]));
         let (n, sat) = self.d.foods.get(it.id.as_str()).copied().unwrap_or((0.0, 0.0));
         // LivingEntity.eat: GameEvent.EAT (mob/boss/vibration.rs)
         { let l = self.player_liv(pi); self.game_event(super::mob::boss::vibration::Ge::Eat, l.pos, Some(&l), None); }
+        self.mech_use_finish(pi, false);
         let p = &mut self.players[pi];
         p.food = (p.food + n as i32).clamp(0, 20);
         p.sat = (p.sat + sat).clamp(0.0, p.food as f64);

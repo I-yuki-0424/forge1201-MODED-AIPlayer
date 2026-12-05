@@ -354,6 +354,16 @@ impl PoiManager {
         if s.1 < MIN_SECTION || s.1 >= MAX_SECTION { return; }
         if self.sections.entry(s).or_insert_with(PoiSection::new).add(p, t) { self.set_dirty(s); }
     }
+    /// SectionStorage's read of a stored record (poi/*.mca): the free tickets of the record of that type at p (the index is rebuilt from the
+    /// blocks; unit M). False when there is no such record.
+    pub fn set_free_tickets(&mut self, p: P, ty: &str, n: i32) -> bool {
+        let s = section_of(p);
+        let Some(r) = self.sections.get(&s).and_then(|x| x.records.get(&p)) else { return false };
+        if r.ty.name() != ty.trim_start_matches("minecraft:") { return false; }
+        r.free.set(n.clamp(0, r.ty.max_tickets()));
+        self.set_dirty(s);
+        true
+    }
     /// PoiManager.remove.
     pub fn remove(&mut self, p: P) {
         let s = section_of(p);

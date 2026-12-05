@@ -48,6 +48,8 @@ impl Server {
     fn ball_tick(&mut self, b: &mut Ball) {
         let owner_gone = b.owner.map_or(false, |o| self.liv(o).map_or(true, |l| !l.alive) && !self.players.iter().any(|p| p.eid == o));
         if owner_gone || self.s.blk(b.pos[0].floor() as i32, 0, b.pos[2].floor() as i32).is_none() { b.removed = true; return; }
+        // Projectile.tick: PROJECTILE_SHOOT once (u15.rs)
+        self.projectile_shot(b.id, b.pos, b.owner);
         // Projectile.checkLeftOwner
         if !b.left_owner {
             let bb = ball_bb(b.pos, b.small);

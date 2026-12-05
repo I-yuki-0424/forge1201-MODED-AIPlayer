@@ -250,6 +250,8 @@ impl Server {
         }
         let owner_gone = b.owner.map_or(false, |o| self.ents.get(o).map_or(false, |m| m.removed));
         if owner_gone || self.s.blk(b.pos[0].floor() as i32, 0, b.pos[2].floor() as i32).is_none() { b.removed = true; return; }
+        // Projectile.tick: PROJECTILE_SHOOT once (u15.rs)
+        self.projectile_shot(b.id, b.pos, b.owner);
         if !b.left_owner {
             let bb = b.bb();
             let q = expand_inflate(&bb, b.vel, 1.0);

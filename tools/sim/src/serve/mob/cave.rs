@@ -631,7 +631,11 @@ impl Server {
         let mut p = [d.floor() as i32, e.floor() as i32, f.floor() as i32];
         while p[1] > crate::tile::MINY && !self.blocks_motion(p) { p[1] -= 1; }
         if !self.blocks_motion(p) || self.bf(p).fluid == 1 { return false; }
-        self.random_teleport(m, d, e, f, true)
+        let from = m.pos;
+        let ok = self.random_teleport(m, d, e, f, true);
+        // GameEvent.TELEPORT from the old position (mech.rs)
+        if ok { self.mech_teleported(m, from); }
+        ok
     }
     /// LivingEntity.randomTeleport: down to the first cell above a motion-blocking block, there when the box is free of blocks and
     /// liquids (entity event 46, the navigation stopped), else back.

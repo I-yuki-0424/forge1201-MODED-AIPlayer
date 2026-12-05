@@ -25,6 +25,8 @@ impl Server {
                 if let Some(it) = it.filter(|i| i.id == "potion") {
                     if let Some(p) = potion::of_item(&it) { for i in p.insts() { self.mob_add_effect(m, i); } }
                 }
+                // GameEvent.DRINK (mech.rs)
+                self.mech_witch_drink(m);
                 m.a.speed.remove("drinking");
             }
         } else {

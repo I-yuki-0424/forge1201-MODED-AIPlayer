@@ -124,6 +124,8 @@ impl Server {
         self.ents.spits = list;
     }
     fn spit_tick(&mut self, sp: &mut Spit) {
+        // Projectile.tick: PROJECTILE_SHOOT once (u15.rs)
+        self.projectile_shot(sp.id, sp.pos, Some(sp.owner));
         let bb = |p: [f64; 3]| bb_of(p, 0.25, 0.25);
         // Projectile.checkLeftOwner: no entity box (inflated by 1) along the motion meets the owner's
         if !sp.left_owner {

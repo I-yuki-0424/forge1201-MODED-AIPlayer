@@ -117,9 +117,8 @@ impl Server {
         // LivingEntity
         put("Health", N::Float(m.hp)); put("HurtTime", N::Short(m.hurt_time as i16)); put("HurtByTimestamp", N::Int(m.hurt_by_ts)); put("DeathTime", N::Short(m.death_time as i16));
         put("AbsorptionAmount", N::Float(m.fx.absorption));
-        let mut attrs = vec![comp(vec![("id", s("minecraft:generic.max_health")), ("base", N::Double(m.a.max_health.base))]), comp(vec![("id", s("minecraft:generic.movement_speed")), ("base", N::Double(m.a.speed.base))])];
-        if m.hb.is_some() { attrs.push(comp(vec![("id", s("minecraft:generic.jump_strength")), ("base", N::Double(m.a.jump.base))])); }
-        put("attributes", N::List(attrs));
+        // AttributeMap.save (save_more.rs)
+        put("attributes", self.mob_attrs_tag(m));
         if !m.fx.list.is_empty() { put("active_effects", N::List(m.fx.list.iter().map(effect_tag).collect())); }
         put("FallFlying", b(false));
         put("Brain", comp(vec![("memories", N::Comp(vec![]))]));

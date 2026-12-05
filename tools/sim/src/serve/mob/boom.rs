@@ -31,7 +31,7 @@ impl Server {
         id
     }
     /// TntBlock.explode: the block goes (removeBlock) and a primed TNT takes its place.
-    pub fn tnt_lit(&mut self, p: [i32; 3]) { self.prime_tnt(p, None, None); }
+    pub fn tnt_lit(&mut self, p: [i32; 3]) { self.prime_tnt(p, None, None); self.mech_tnt_lit(p); }
     /// PrimedTnt.tick.
     pub fn tnt_tick(&mut self, id: i32) {
         let Some(i) = self.ents.tnt.iter().position(|t| t.id == id) else { return };

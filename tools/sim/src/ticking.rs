@@ -216,6 +216,7 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16) {
     match n.as_str() {
         "lava" => crate::fire::lava_random_tick(s, p),                             // LiquidBlock.randomTick -> LavaFluid.randomTick
         "turtle_egg" => crate::serve::mob::hatch::turtle_egg_random_tick(s, p, st),   // TurtleEggBlock (serve/mob/hatch.rs)
+        "frosted_ice" => crate::serve::mob::mech::frosted_random_tick(s, p, st),      // IceBlock.randomTick (serve/mob/mech.rs)
         _ => crate::plants::random_tick(s, p, st, &n),
     }
 }
@@ -226,6 +227,8 @@ pub fn tick(s: &mut Sim, p: P, st: u16) -> bool {
     // FrogspawnBlock.tick, SnifferEggBlock.tick (serve/mob/hatch.rs)
     if n == "frogspawn" { crate::serve::mob::hatch::frogspawn_tick(s, p, st); return true; }
     if n == "sniffer_egg" { crate::serve::mob::hatch::sniffer_egg_tick(s, p, st); return true; }
+    // FrostedIceBlock.tick (serve/mob/mech.rs)
+    if n == "frosted_ice" { crate::serve::mob::mech::frosted_tick(s, p, st); return true; }
     // SculkCatalystBlock.tick: the bloom ends (serve/mob/sculk.rs)
     if n == "sculk_catalyst" { crate::serve::mob::sculk::catalyst_tick(s, p, st); return true; }
     if crate::gravity::is_fallable(&n) { crate::gravity::tick(s, p, st, &n); return true; }
@@ -250,6 +253,8 @@ pub fn on_place(s: &mut Sim, p: P, st: u16, old: u16) {
     // CarvedPumpkinBlock.onPlace (jack o'lanterns too): a new block of its kind tries to make a golem (serve/mob/golem.rs)
     if n == "carved_pumpkin" || n == "jack_o_lantern" { if s.d.block(old).name != n { crate::serve::mob::golem::try_spawn_golem(s, p); } return; }
     if crate::gravity::is_fallable(&n) { crate::gravity::on_place(s, p, &n); return; }
+    // FrostedIceBlock.onPlace (serve/mob/mech.rs)
+    if n == "frosted_ice" { crate::serve::mob::mech::frosted_on_place(s, p, st); return; }
     // the hatching blocks' onPlace (serve/mob/hatch.rs)
     match n.as_str() { "turtle_egg" => return crate::serve::mob::hatch::turtle_egg_on_place(s, p, st), "frogspawn" => return crate::serve::mob::hatch::frogspawn_on_place(s, p, st), "sniffer_egg" => return crate::serve::mob::hatch::sniffer_egg_on_place(s, p, st), _ => {} }
     crate::plants::on_place(s, p, st, &n);

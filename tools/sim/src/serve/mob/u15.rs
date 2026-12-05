@@ -62,8 +62,10 @@ impl Server {
     /// Projectile.tick, first of all: PROJECTILE_SHOOT at the projectile with its owner as the source, once (hasBeenShot).
     pub fn projectile_shot(&mut self, id: i32, pos: [f64; 3], owner: Option<i32>) {
         if self.ents.u15.shot.len() > 4096 {
-            let live: HashSet<i32> = self.ents.arrows.iter().map(|a| a.id).chain(self.ents.thrown.potions.iter().map(|p| p.id)).collect();
-            self.ents.u15.shot.retain(|i| live.contains(i));
+            let live: HashSet<i32> = self.ents.arrows.iter().map(|a| a.id).chain(self.ents.thrown.potions.iter().map(|p| p.id))
+                .chain(self.ents.neth.balls.iter().map(|b| b.id)).chain(self.ents.boss.shots.iter().map(|b| b.id)).chain(self.ents.ill.snowballs.iter().map(|b| b.id))
+                .chain(self.ents.spits.iter().map(|b| b.id)).chain(self.ents.end.bullets.iter().map(|b| b.id)).collect();
+            self.ents.u15.shot.retain(|i| live.contains(i) || *i == id);
         }
         if !self.ents.u15.shot.insert(id) { return; }
         self.game_event_by(super::boss::vibration::Ge::ProjectileShoot, pos, owner);

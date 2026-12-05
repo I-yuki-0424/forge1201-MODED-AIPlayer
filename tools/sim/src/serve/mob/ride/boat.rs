@@ -153,6 +153,8 @@ impl Server {
         self.vehicle_fluids(v);
         if v.pos[1] < (crate::tile::MINY - 64) as f64 { v.removed = true; return; }
         v.first_tick = false;
+        // Entity.baseTick's end: Leashable.tickLeash (mob/mech.rs)
+        if v.leash.is_some() { self.mech_boat_tick_leash(v); }
         let ctl = self.controlling_passenger(v.id);
         let ctl_player = ctl.map_or(false, |c| self.players.iter().any(|p| p.eid == c));
         if !ctl_player {
