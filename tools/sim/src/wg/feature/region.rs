@@ -147,10 +147,12 @@ pub struct World<'a> {
     src_cache: HashMap<(i32, i32, i32), u16>,
     /// writes refused by ensureCanWrite (vanilla logs them)
     pub refused: u64,
+    /// Unit W8: the block entities features set (RandomizableContainer.setBlockEntityLootTable, SpawnerBlockEntity.setEntityId), in order
+    pub bes: Vec<([i32; 3], crate::nbt::N)>,
 }
 impl<'a> World<'a> {
     pub fn new(wg: &'a WorldGen) -> World<'a> {
-        World { wg, chunks: HashMap::new(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: HashMap::new(), refused: 0 }
+        World { wg, chunks: HashMap::new(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: HashMap::new(), refused: 0, bes: vec![] }
     }
     pub fn min_y(&self) -> i32 { self.wg.level_min_y }
     pub fn max_y(&self) -> i32 { self.wg.level_min_y + self.wg.level_height }

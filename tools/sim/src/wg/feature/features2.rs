@@ -196,14 +196,17 @@ fn monster_room(w: &mut World, r: &mut Rng, p: P) -> bool {
                 let st = reorient(w, p3, chest);
                 safe_set(w, p3, st, cr);
                 // RandomizableContainer.setBlockEntityLootTable: the loot seed when the chest (its block entity) is there
-                if b.is(w.get(p3), chest) { r.next_long(); }
+                if b.is(w.get(p3), chest) { let seed = r.next_long(); w.bes.push(([p3.0, p3.1, p3.2], crate::nbt::comp(vec![("LootTable", crate::nbt::N::Str("minecraft:chests/simple_dungeon".into())), ("LootTableSeed", crate::nbt::N::Long(seed))]))); }
                 break;
             }
         }
     }
     safe_set(w, p, spawner, cr);
     // SpawnerBlockEntity.setEntityId(Util.getRandom(MOBS, random))
-    if b.is(w.get(p), spawner) { r.next_int_b(4); }
+    if b.is(w.get(p), spawner) {
+        let mob = ["skeleton", "zombie", "zombie", "spider"][r.next_int_b(4) as usize & 3];
+        w.bes.push(([p.0, p.1, p.2], crate::nbt::comp(vec![("SpawnData", crate::nbt::comp(vec![("entity", crate::nbt::comp(vec![("id", crate::nbt::N::Str(format!("minecraft:{mob}")))]))]))])));
+    }
     true
 }
 /// StructurePiece.reorient for a chest.

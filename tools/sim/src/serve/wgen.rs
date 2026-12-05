@@ -23,6 +23,8 @@ use crate::wg::structure::Structures;
 use crate::wg::WorldGen;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+#[path = "wgen_w8.rs"]
+mod w8;
 
 const RAW: &str = include_str!("../../data/wg6-1.21.1.json");
 /// data/wg6-1.21.1.json (gen_wg6.py): the biomes' creature_spawn_probability, the noise settings' disable_mob_generation, the flat default.
@@ -47,7 +49,10 @@ pub struct Gen {
     pub dim: u8, pub seed: i64, pub source: Source, pub features: bool,
     wg: Option<&'static WorldGen>,
     dec: Option<Decorator<'static>>,
-    st: Option<Structures<'static>>,
+    /// Unit W8: what structure pieces and features left beside the blocks (block entities, entities) for chunks not FULL yet, by chunk,
+    /// and the block entities of the chunks made FULL (ChunkSerializer writes them with the chunk; `be_tags`).
+    pending_bes: HashMap<(i32, i32), Vec<([i32; 3], N)>>, pending_ents: HashMap<(i32, i32), Vec<(String, [f64; 3])>>,
+    pub bes: HashMap<(i32, i32), Vec<N>>,
     /// The chunks this level generated into its tile (FULL), in order.
     pub full: Vec<(i32, i32)>, full_set: HashSet<(i32, i32)>,
     /// Milliseconds spent: [setting up, structures + beards, CARVERS + FEATURES, FULL (tile, light, spawn, post)], and chunks made FULL.
@@ -85,7 +90,7 @@ pub fn settings(root: &str, dim: u8, server_seed: i64) -> (i64, Source, bool) {
 
 impl Gen {
     pub fn new(dim: u8, seed: i64, source: Source, features: bool) -> Gen {
-        Gen { dim, seed, source, features, wg: None, dec: None, st: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None, root: String::new(), protos_read: false }
+        Gen { dim, seed, source, features, wg: None, dec: None, pending_bes: HashMap::new(), pending_ents: HashMap::new(), bes: HashMap::new(), full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None, root: String::new(), protos_read: false }
     }
     fn dim_key(&self) -> &'static str { super::dims::KEYS[self.dim as usize] }
     /// The noise generator, its decorator and its structure state, made once (the WorldGen lives as long as the process: the decorator
@@ -95,20 +100,27 @@ impl Gen {
         let Source::Noise(s) = &self.source else { return Ok(()) };
         let t = std::time::Instant::now();
         let wg: &'static WorldGen = Box::leak(Box::new(WorldGen::new(self.seed, self.dim_key(), Some(s))?));
-        self.dec = Some(Decorator::new(wg)?);
-        self.st = Some(Structures::new(wg, self.seed));
+        // one pipeline with the library (wg7's oracle): the decorator places the structures of its own Placer (W5), whose starts give the
+        // beards, the chunk's structures and the saved starts (generate_features false: no structures)
+        let mut dec = Decorator::new(wg)?;
+        if self.features { dec.structures = Some(crate::wg::structure::place::Placer::new(wg)); }
+        self.dec = Some(dec);
         self.wg = Some(wg);
         self.ms[0] += t.elapsed().as_secs_f64() * 1000.0;
         Ok(())
     }
     pub fn is_generated(&self, c: (i32, i32)) -> bool { self.full_set.contains(&c) }
+    /// The level's structure state (the decorator's Placer).
+    fn st(&self) -> Option<&Structures<'static>> { self.dec.as_ref().and_then(|d| d.structures.as_ref()).map(|p| &p.st) }
+    /// The generated block entities of chunk (cx, cz) (None: the chunk was not generated here or has none).
+    pub fn be_tags(&self, cx: i32, cz: i32) -> Option<&Vec<N>> { self.bes.get(&(cx, cz)) }
     /// Whether the noise generator was made (a chunk was missing).
     pub fn made_generator(&self) -> bool { self.wg.is_some() }
     /// The structure starts of chunk (cx, cz) and the starts it references, as the chunk's NBT "structures" (ChunkSerializer.packStructureData:
     /// starts by structure id with id, ChunkX, ChunkZ, references 0, Children {id, BB, O, GD}; References as ChunkPos longs).
     pub fn structures_tag(&self, cx: i32, cz: i32) -> N {
         let (mut starts, mut refs): (Vec<(String, N)>, Vec<(String, N)>) = (vec![], vec![]);
-        if let Some(st) = self.st.as_ref() {
+        if let Some(st) = self.st() {
             for s in st.starts_in(cx, cz) {
                 let ch: Vec<N> = s.pieces.iter().map(|p| {
                     let mut v = vec![("id", N::Str(p.id.to_string())), ("BB", N::Ints(p.bb.to_vec())), ("GD", N::Int(p.depth))];
@@ -219,7 +231,7 @@ impl Server {
                 let t0 = std::time::Instant::now();
                 let n = todo.len();
                 for &c in &todo { let ch = self.gen_simple(&src, c); self.put_chunk(&mut g, c, ch, None); }
-                for &c in &todo { self.finish_chunk(&g, c, vec![], None); }
+                for &c in &todo { self.finish_chunk(&g, c, vec![], None); self.w8_full(&mut g, c); }
                 g.ms[3] += t0.elapsed().as_secs_f64() * 1000.0;
                 n
             }
@@ -264,7 +276,8 @@ impl Server {
         type Made = ((i32, i32), Chunk, (i32, i32, Vec<String>), Vec<(i32, i32, i32)>, Vec<i32>);
         let mut made: Vec<Made> = vec![];
         {
-            let (Some(dec), Some(st)) = (g.dec.as_mut(), g.st.as_ref()) else { return 0 };
+            let features = g.features;
+            let Some(dec) = g.dec.as_mut() else { return 0 };
             // FEATURES needs the 3 x 3 of every chunk made FULL decorated (a FULL chunk of the tile counts as decorated)
             let mut need: BTreeSet<(i32, i32)> = BTreeSet::new();
             for &(cx, cz) in todo { for dz in -1..=1 { for dx in -1..=1 {
@@ -285,12 +298,22 @@ impl Server {
                     if let Some(f) = self.fchunk_of_tile(c, dec.w.wg) { dec.w.chunks.insert(c, f); loaded.push(c); }
                     continue;
                 }
-                if g.features && !dec.beards.contains_key(&c) { dec.beards.insert(c, st.beard(c.0, c.1)); }
+                if features && !dec.beards.contains_key(&c) { if let Some(pl) = dec.structures.as_ref() { dec.beards.insert(c, pl.st.beard(c.0, c.1)); } }
             } } }
+            // the oracle's procedure (wg-oracle.md "Stages", wg7's set_oracle): the chunks made FULL are at CARVERS before the first chunk
+            // is decorated, so a feature reading two chunks away sees their blocks (WorldGenRegion.getChunk: the chunk at its status)
+            for &c in todo { if !saved(c) { dec.ensure(c.0, c.1); } }
             g.ms[1] += t0.elapsed().as_secs_f64() * 1000.0;
             let t1 = std::time::Instant::now();
             for &(cx, cz) in &order { dec.decorate(cx, cz); }
             g.ms[2] += t1.elapsed().as_secs_f64() * 1000.0;
+            // what the pieces left beside the blocks, by the chunk holding it (ProtoChunk.setBlockEntity / addEntity of the WorldGenRegion)
+            for (p, n) in dec.w.bes.drain(..) { g.pending_bes.entry((p[0] >> 4, p[2] >> 4)).or_default().push((p, n)); }
+            if let Some(pl) = dec.structures.as_ref() {
+                let mut sink = pl.sink.borrow_mut();
+                for (p, n) in sink.block_entities.drain(..) { g.pending_bes.entry((p[0] >> 4, p[2] >> 4)).or_default().push((p, n)); }
+                for (id, v) in sink.entities.drain(..) { g.pending_ents.entry(((v[0].floor() as i32) >> 4, (v[2].floor() as i32) >> 4)).or_default().push((id, v)); }
+            }
             for &c in todo {
                 let Some(mut f) = dec.w.chunks.remove(&c) else { continue };
                 dec.beards.remove(&c);
@@ -305,9 +328,9 @@ impl Server {
         let t2 = std::time::Instant::now();
         let mut rest = vec![];
         for (c, ch, bio, post, hm) in made { self.put_chunk(g, c, ch, Some(bio)); rest.push((c, post, hm)); }
-        if g.features { if let Some(st) = g.st.as_ref() { for (c, _, _) in &rest { add_structs(&mut self.saved.structs, st, *c); } } }
+        if g.features { if let Some(st) = g.st() { for (c, _, _) in &rest { add_structs(&mut self.saved.structs, st, *c); } } }
         let n = rest.len();
-        for (c, post, hm) in rest { self.finish_chunk(g, c, post, Some(hm)); }
+        for (c, post, hm) in rest { self.finish_chunk(g, c, post, Some(hm)); self.w8_full(g, c); }
         g.ms[3] += t2.elapsed().as_secs_f64() * 1000.0;
         n
     }
@@ -387,11 +410,11 @@ impl Server {
             let off = data().get("disable_mob_generation").get(set).b();
             if !off { self.spawn_original_mobs(g.seed, g.dim, c, &hm); }
         }
-        self.post_process(post);
+        self.post_process(g, post);
     }
     /// LevelChunk.postProcessGeneration: the marks section by section in their order; a cell holding a fluid ticks it, a cell that is not
     /// a LiquidBlock gets Block.updateFromNeighbourShapes, set with flags 20.
-    fn post_process(&mut self, mut post: Vec<(i32, i32, i32)>) {
+    fn post_process(&mut self, g: &Gen, mut post: Vec<(i32, i32, i32)>) {
         post.sort_by_key(|p| p.1 >> 4);
         for (x, y, z) in post {
             let p = [x, y, z];
@@ -402,6 +425,7 @@ impl Server {
             let name = self.d.block(st2).name.as_str();
             if name == "water" || name == "lava" { continue; }
             let ns = crate::redstone::shaped(&mut self.s, st2, p);
+            let ns = self.w8_side_shapes(g, ns, p);
             crate::redstone::level_set(&mut self.s, p, ns, 20);
         }
     }
