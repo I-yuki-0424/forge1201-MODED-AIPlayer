@@ -59,8 +59,9 @@ travel between them: `execute in`, `/tp` across dimensions, nether portals, end 
   arrows and other projectiles do not travel; the copy arrives after the tick, not during the level left's entity phase.
 - The tab list and `@a` see the players of other levels only inside a command; a player joining sees only its level's tab list.
 - The derived levels' weather (their rain level follows the overworld's in vanilla) is not modelled; respawn anchors in the nether are not.
-- Nothing is saved (the server does not save today); loading reads each DIM folder's regions, entities, random sequences and raids; the
-  end gateways' saved block entities (exit_portal, ExactTeleport, Age) are not read.
+- Saving is unit SV's (with a save directory: each level into its DIM folder, unit-SV.md) and unit M's (unit-M.md: a player saved in
+  another level goes back there, the End reads raids_end.dat); loading reads each DIM folder's regions, entities, random sequences and
+  raids; the end gateways' saved block entities (exit_portal, ExactTeleport, Age) are written by unit SV but not read.
 - The end gateway's block event (the beam) is not sent.
 
 ## Tests
