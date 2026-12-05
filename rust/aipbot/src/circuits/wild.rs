@@ -112,6 +112,17 @@ fn special(n: &str) -> bool {
         || n.ends_with("_glazed_terracotta") // pushed, never pulled by sticky pistons
 }
 
+/// Full cubes that are a circuit part of their own and also an ordinary solid block for a neighbouring unit (owner 2026-12-05: in Krebs Main
+/// Storage the observer of a shulker loader is the solid block a sorter needs; one block, two units). They fit the opaque stand-in and stay
+/// themselves for their own unit. A piston only while retracted (extended it is not a full cube).
+pub fn shared(name: &str, props: &[(String, String)]) -> bool {
+    match S::bare(name) {
+        "observer" | "dropper" | "dispenser" | "crafter" | "note_block" | "redstone_lamp" => true,
+        "piston" | "sticky_piston" => crate::work::js::get(props, "extended") != Some("true"),
+        _ => false,
+    }
+}
+
 /// Does a block (bare or namespaced name, its properties) fit the stand-in? `full_cube`: the block's collision shape is the full cube.
 pub fn fits(
     w: Wild,
@@ -122,7 +133,7 @@ pub fn fits(
 ) -> bool {
     let n = S::bare(name);
     match w {
-        Wild::Opaque => full_cube && !special(n),
+        Wild::Opaque => full_cube && (!special(n) || shared(n, props)),
         Wild::Transparent => glass(n),
         Wild::Slab => {
             let same =
@@ -160,7 +171,6 @@ mod tests {
             "obsidian",
             "slime_block",
             "crying_obsidian",
-            "observer",
             "sand",
             "white_stained_glass",
             "chest",
@@ -168,6 +178,12 @@ mod tests {
         ] {
             assert!(!fits(Wild::Opaque, n, &[], &[], true), "{n}");
         }
+        for n in ["observer", "dropper", "note_block"] {
+            assert!(fits(Wild::Opaque, n, &[], &[], true), "{n} (shared)");
+        }
+        let out = p(&[("extended", "true")]);
+        assert!(!fits(Wild::Opaque, "sticky_piston", &out, &[], true));
+        assert!(fits(Wild::Opaque, "sticky_piston", &[], &[], true));
         for n in ["glowstone", "packed_ice", "shroomlight"] {
             assert!(fits(Wild::Opaque, n, &[], &[], true), "{n}");
         }
