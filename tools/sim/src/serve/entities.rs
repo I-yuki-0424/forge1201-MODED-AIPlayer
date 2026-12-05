@@ -245,6 +245,21 @@ impl Server {
         }
         // BoatDispenseItemBehavior, MinecartItem's DISPENSE_ITEM_BEHAVIOR (mob/ride)
         if name == "dispenser" && self.dispense_vehicle(c, f, &one.id) { take(self); self.container_touched(c); return; }
+        // DispenseItemBehavior.bootStrap: TNT primes in front (PrimedTnt at the cell's bottom centre); flint and steel lights fire where
+        // BaseFireBlock.canBePlacedAt, else primes a TNT block, else fails (the item stays, no throw); shears with nothing to shear fail
+        if name == "dispenser" && matches!(one.id.as_str(), "tnt" | "flint_and_steel" | "shears") {
+            match one.id.as_str() {
+                "tnt" => { take(self); self.prime_tnt(front, None, None); }
+                "flint_and_steel" => {
+                    let ok = if crate::fire::can_be_placed_at(&self.s, front) { let st = crate::fire::fire_state(&self.s, front); redstone::level_set(&mut self.s, front, st, 3); true }
+                        else if self.name_at(front) == "tnt" { self.prime_tnt(front, None, None); let a = self.d.air; redstone::level_set(&mut self.s, front, a, 3); true } else { false };
+                    if ok { if let Some(v) = self.be(c) { if let Some(x) = v[k].as_mut() { x.c.damage += 1; if x.c.damage >= 64 { v[k] = None; } } } }
+                }
+                _ => {}
+            }
+            self.container_touched(c);
+            return;
+        }
         if name == "dispenser" && matches!(one.id.as_str(), "water_bucket" | "lava_bucket" | "bucket") {
             // DispenseItemBehavior of the buckets: BucketItem.emptyContents / BucketPickup.pickupBlock at the cell in front, the stack
             // consumed with the remainder (consumeWithRemainder: the slot itself when it held one, else the dispenser's first free or

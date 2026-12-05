@@ -148,6 +148,15 @@ pub(super) fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, np:
         _ if plate(n) => if dir == DOWN && !(d.sturdy_rigid(nst, UP) || sturdy(&d, nst, UP, true)) { d.air } else { st },
         // TripWireBlock.updateShape: each side connects to a string or a hook facing it
         "tripwire" => if dir >> 1 != 0 { with(&d, st, DIR[dir], tf(string_connects(&d, nst, dir))) } else { st },
+        // SoulSandBlock / MagmaBlock.updateShape: water above schedules the column's update (20 ticks)
+        "soul_sand" | "magma_block" => { if dir == UP && nm(&d, nst) == "water" { schedule_block(s, p, st, 20); } st }
+        // BubbleColumnBlock.updateShape (its water tick is fluid.rs'): no column base below, a change below, or water above to extend into
+        "bubble_column" => {
+            let below = get(s, off(p, DOWN));
+            let survive = matches!(nm(&d, below), "bubble_column" | "magma_block" | "soul_sand");
+            if !survive || dir == DOWN || (dir == UP && nm(&d, nst) != "bubble_column" && column_fits(&d, nst)) { schedule_block(s, p, st, 5); }
+            st
+        }
         // TripWireHookBlock.updateShape / canSurvive: the sturdy face behind it
         "tripwire_hook" => if dir == opp(facing(&d, st)) && !sturdy(&d, nst, facing(&d, st), false) { d.air } else { st },
         // NoteBlock.updateShape: the instrument again from above and below
@@ -183,6 +192,7 @@ pub(super) fn on_place(s: &mut Sim, p: P, st: u16, old: u16, moving: bool) {
         },
         "tripwire" => if !same { string_update_source(s, p, st); },                                 // TripWireBlock.onPlace
         "scaffolding" => schedule_block(s, p, st, 1),                                                // ScaffoldingBlock.onPlace
+        "soul_sand" | "magma_block" => schedule_block(s, p, st, 20),                                 // SoulSandBlock / MagmaBlock.onPlace
         "target" | "lightning_rod" => if !same {
             // TargetBlock / LightningRodBlock.onPlace: a powered state with no tick waiting turns off (flags 18)
             let pw = if n == "target" { power(&d, st) > 0 } else { on(&d, st, "powered") };
@@ -227,6 +237,9 @@ pub(super) fn tick(s: &mut Sim, p: P, st: u16) {
         _ if plate(n) => { let i = plate_signal(&d, st); if i > 0 { plate_check(s, p, st, i); } }
         "tripwire" => if on(&d, get(s, p), "powered") { string_check(s, p); },
         "tripwire_hook" => hook_calculate(s, p, st, false, true, -1, None),
+        // SoulSandBlock / MagmaBlock.tick: the column above; BubbleColumnBlock.tick: the column from here with the block below
+        "soul_sand" | "magma_block" => bubble_update(s, off(p, UP), st),
+        "bubble_column" => { let b = get(s, off(p, DOWN)); bubble_update(s, p, b) }
         "detector_rail" => if on(&d, st, "powered") { detector_check(s, p, st); },
         "target" => if power(&d, st) != 0 { set_block(s, p, with(&d, st, "power", "0"), 3, REC); },
         "lightning_rod" => { set_block(s, p, with(&d, st, "powered", "false"), 3, REC); update_neighbors_at(s, off(p, opp(facing(&d, st))), ty(&d, st)); }
@@ -1109,5 +1122,26 @@ mod tests {
         assert_eq!((prop(&s, [1, 0, 0], "power"), prop(&s, [3, 0, 0], "open")), ("1".into(), "false".into()));
         openers(&mut s, [0, 0, 0], false);
         assert_eq!(prop(&s, [1, 0, 0], "power"), "0");
+    }
+}
+
+/// BubbleColumnBlock.canExistIn: a bubble column or a water source.
+fn column_fits(d: &Data, st: u16) -> bool { let n = nm(d, st); n == "bubble_column" || (n == "water" && pr(d, st, "level") == "0") }
+/// BubbleColumnBlock.updateColumn(level, pos, getBlockState(pos), below): the column's state from the block below (a column keeps its own,
+/// soul sand pushes up, magma drags down, anything else is plain water) set (flags 2) here and up through every cell it fits in.
+fn bubble_update(s: &mut Sim, p: P, below: u16) {
+    let d = s.d.clone();
+    if !column_fits(&d, get(s, p)) { return; }
+    let cs = match nm(&d, below) {
+        "bubble_column" => below,
+        "soul_sand" => state(&d, "bubble_column", &[("drag", "false")]),
+        "magma_block" => state(&d, "bubble_column", &[("drag", "true")]),
+        _ => d.bid("water"),
+    };
+    set_block(s, p, cs, 2, REC);
+    let mut q = off(p, UP);
+    while column_fits(&d, get(s, q)) {
+        if !set_block(s, q, cs, 2, REC) { return; }
+        q = off(q, UP);
     }
 }

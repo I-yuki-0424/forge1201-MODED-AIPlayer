@@ -249,5 +249,23 @@ mod tests {
         assert_eq!(e.get("nbt").get("Item").get("id").s(), "minecraft:cobblestone");
     }
     #[test]
+    fn dt_bubble_columns_form_over_soul_sand_and_magma() {
+        let st = run(r#"{"id":"t","box":[0,-1,0,6,4,3],"setup":["fill 1 0 1 1 3 1 minecraft:water","fill 4 0 1 4 3 1 minecraft:water","setblock 1 -1 1 minecraft:soul_sand","setblock 4 -1 1 minecraft:magma_block"],
+            "steps":[{"ticks":19},{"ticks":2},{"run":["setblock 1 -1 1 minecraft:stone"]},{"ticks":10}]}"#);
+        assert_eq!(st[0].get("ticks").arr().iter().filter(|t| t.get("i").s() == "minecraft:soul_sand" && t.get("t").i() == 20).count(), 1);
+        assert_eq!(blk(&st[1], "1,3,1"), "minecraft:water[level=0]");
+        assert_eq!(blk(&st[2], "1,3,1"), "minecraft:bubble_column[drag=false]");
+        assert_eq!(blk(&st[2], "4,0,1"), "minecraft:bubble_column[drag=true]");
+        assert_eq!(blk(&st[4], "1,3,1"), "minecraft:water[level=0]");
+    }
+    #[test]
+    fn dt_dispenser_primes_tnt_and_lights_fire() {
+        let st = run(r#"{"id":"t","box":[0,-1,0,6,3,6],"setup":["setblock 1 0 1 minecraft:dispenser[facing=east]","item replace block 1 0 1 container.0 with minecraft:tnt 1",
+            "setblock 1 0 4 minecraft:dispenser[facing=east]","setblock 2 -1 4 minecraft:netherrack","item replace block 1 0 4 container.0 with minecraft:flint_and_steel 1"],
+            "steps":[{"run":["setblock 0 0 1 minecraft:redstone_block","setblock 0 0 4 minecraft:redstone_block"]},{"ticks":4}]}"#);
+        assert!(st[2].get("entities").arr().iter().any(|e| e.get("type").s() == "minecraft:tnt"));
+        assert!(blk(&st[2], "2,0,4").starts_with("minecraft:fire"), "{}", blk(&st[2], "2,0,4"));
+    }
+    #[test]
     fn dt_float_tags_print_as_java_floats() { assert_eq!(nj(&N::Float(0.98)).f(), 0.98); }
 }
