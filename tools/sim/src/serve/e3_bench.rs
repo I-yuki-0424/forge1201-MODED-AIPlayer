@@ -6,6 +6,8 @@ use super::tests::{cmd, put, q};
 use super::*;
 
 fn world() -> Option<String> { std::env::var("AIPBOT_SIM_WORLD").ok().filter(|w| std::path::Path::new(&format!("{}/region", w)).exists()) }
+/// E3_PLAYERS: the player counts of the idle and spawning cases (default 1,50).
+fn counts() -> Vec<usize> { std::env::var("E3_PLAYERS").ok().map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_else(|| vec![1, 50]) }
 fn ticks(n: usize) -> usize { std::env::var("E3_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(n) }
 
 /// The world as the bot host opens it (host/sim.rs: spawn (0, 77, 0) -> centre chunk (0, 0), r 16), and the time it took.
@@ -43,12 +45,14 @@ fn run(s: &mut Server, case: &str, n: usize) {
 #[ignore]
 fn e3_bench_idle() {
     let Some(w) = world() else { eprintln!("AIPBOT_SIM_WORLD not set: skipped"); return };
-    for n in [1usize, 50] {
+    for n in counts() {
         let (mut s, ms) = open_ci(&w);
-        if n == 1 { println!("BENCH serve open ms={:.1} chunks={}", ms, s.s.tile.chunks.iter().filter(|c| c.is_some()).count()); }
         cmd(&mut s, "gamerule doMobSpawning false");
         join(&mut s, n);
-        for _ in 0..20 { q(&mut s, r#"{"op":"tick"}"#); }
+        let t = std::time::Instant::now();
+        q(&mut s, r#"{"op":"tick"}"#);
+        if n == 1 { println!("BENCH serve open ms={:.1} first_tick_ms={:.1} chunks={}", ms, t.elapsed().as_secs_f64() * 1e3, s.s.tile.chunks.iter().filter(|c| c.is_some()).count()); }
+        for _ in 0..19 { q(&mut s, r#"{"op":"tick"}"#); }
         run(&mut s, &format!("idle players={}", n), ticks(400));
     }
 }
@@ -57,7 +61,7 @@ fn e3_bench_idle() {
 #[ignore]
 fn e3_bench_spawning() {
     let Some(w) = world() else { eprintln!("AIPBOT_SIM_WORLD not set: skipped"); return };
-    for n in [1usize, 50] {
+    for n in counts() {
         let (mut s, _) = open_ci(&w);
         cmd(&mut s, "difficulty normal");
         cmd(&mut s, "time set 13000");
