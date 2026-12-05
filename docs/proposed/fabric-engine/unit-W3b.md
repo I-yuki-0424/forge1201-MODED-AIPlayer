@@ -63,10 +63,11 @@ W3a's numbers for comparison (trees masked as well): 42 free chunks 6/9, w2/42 f
 
 ## Tests
 
-`cargo test --release -q wg3b -- --nocapture --test-threads 1` in tools/sim (17 tests): java.util.HashSet order with removals, every
+`cargo test --release -q wg3b -- --nocapture --test-threads 1` in tools/sim (10 tests): java.util.HashSet order with removals, every
 configured tree's configuration, an oak on grass (dirt, log, leaf distances never nearer than the true distance), every configured tree on
 flat ground (logs, leaf distances), huge mushrooms (the brown cap without corners) and fungi (the base block), the end gateway, the end
-platform, the chorus plant, the void start platform, sculk_patch and block_pile, BlockState.updateShape at the tree's edge, isSolidRender of full blocks, and eight
-`wg3b_oracle_features_*` tests that read `SIM_WG_ORACLE` (`scripts/pc/rust.sh wgfx`), decorate in done.json's order and print the
-`ORACLE features-nostruct` line, the chunks whose CARVERS stage or biomes already differ (none), the most frequent differences and
+platform, the chorus plant, the void start platform, sculk_patch and block_pile, BlockState.updateShape at the tree's edge, isSolidRender of full blocks, and
+`wg3b_oracle_features_all_sets`, which reads `SIM_WG_ORACLE` (`scripts/pc/rust.sh wgfx`), decorates each set in done.json's order and prints the
+`ORACLE features-nostruct` lines last (a run of only this test ends right after them, and tools/sim has no doc or binary tests, so
+`| tee | grep -q` cannot get SIGPIPE), the chunks whose CARVERS stage or biomes already differ (none), the most frequent differences and
 `W3B_DEBUG_CHUNK="cx,cz;..."`'s cell list.

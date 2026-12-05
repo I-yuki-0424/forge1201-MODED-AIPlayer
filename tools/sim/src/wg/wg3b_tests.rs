@@ -236,8 +236,8 @@ fn beard_of(b: &J, key: &str) -> Beard {
 
 /// Decorates the oracle's chunks in done.json's featuresOrder and compares every block of every requested chunk except the cells inside a
 /// structure piece's box (structures.json: every start every chunk references).
-fn features_oracle(name: &str, dim: &str) {
-    let Some(dir) = oracle_dir(name) else { println!("SKIP features {name}: SIM_WG_ORACLE unset or no {name}"); return };
+fn features_oracle(name: &str, dim: &str) -> Option<String> {
+    let Some(dir) = oracle_dir(name) else { println!("SKIP features {name}: SIM_WG_ORACLE unset or no {name}"); return None };
     let done = read(&format!("{dir}/done.json")).unwrap_or(J::Null);
     let seed_s = done.get("seed").s().to_string();
     let seed: i64 = seed_s.parse().unwrap_or(0);
@@ -324,29 +324,27 @@ fn features_oracle(name: &str, dim: &str) {
     println!("  {name} chunks with differences (s = a structure in the 3x3): {}", per_chunk.join(" "));
     println!("  {name} {ms:.1} ms per decorated chunk (incl. generation to CARVERS), refused writes {}, masked piece cells {masked}", d.w.refused);
     println!("  {name} chunks without structures in their 3x3: {free_exact}/{free_cells} cells ({free_ok}/{free_chunks} chunks exact)");
-    println!("\nORACLE features-nostruct {seed_s} {exact_cells}/{cells} ({exact_chunks}/{chunks}) {name} {dim}");
+    Some(format!("ORACLE features-nostruct {seed_s} {exact_cells}/{cells} ({exact_chunks}/{chunks}) {name} {dim}"))
 }
 
+/// Every oracle set: seed 42's fixed set (overworld, nether, End), the CI seed, w2/42, w4/42, and unit W3b's own sets: one chunk in each
+/// tree-bearing overworld biome of seed 42 (bamboo jungle, birch forest, cherry grove, desert, flower forest, grove, jungle, lush caves,
+/// mangrove swamp, meadow, mushroom fields, old growth pine and spruce taiga, savanna, snowy taiga, sparse jungle, swamp, windswept forest,
+/// wooded badlands) and the crimson and warped forests of the nether. The `ORACLE features-nostruct` lines come last, in one write.
 #[test]
-fn wg3b_oracle_features_42() { features_oracle("42", "minecraft:overworld"); }
-#[test]
-fn wg3b_oracle_features_ci_seed() { features_oracle("1082013240725284109", "minecraft:overworld"); }
-#[test]
-fn wg3b_oracle_features_42_nether() { features_oracle("42-nether", "minecraft:the_nether"); }
-#[test]
-fn wg3b_oracle_features_42_end() { features_oracle("42-end", "minecraft:the_end"); }
-#[test]
-fn wg3b_oracle_features_w2_42() { features_oracle("w2/42", "minecraft:overworld"); }
-#[test]
-fn wg3b_oracle_features_w4_42() { features_oracle("w4/42", "minecraft:overworld"); }
-
-/// A set of unit W3b: one chunk in each tree-bearing overworld biome of seed 42 (bamboo jungle, birch forest, cherry grove, desert,
-/// flower forest, grove, jungle, lush caves, mangrove swamp, meadow, mushroom fields, old growth pine and spruce taiga, savanna, snowy taiga,
-/// sparse jungle, swamp, windswept forest, wooded badlands) and the crimson and warped forests of the nether.
-#[test]
-fn wg3b_oracle_features_w3b_biomes() { features_oracle("w3b/42", "minecraft:overworld"); }
-#[test]
-fn wg3b_oracle_features_w3b_nether_forests() { features_oracle("w3b/42-nether", "minecraft:the_nether"); }
+fn wg3b_oracle_features_all_sets() {
+    use std::io::Write;
+    let sets = [("42", "minecraft:overworld"), ("1082013240725284109", "minecraft:overworld"), ("42-nether", "minecraft:the_nether"),
+        ("42-end", "minecraft:the_end"), ("w2/42", "minecraft:overworld"), ("w4/42", "minecraft:overworld"), ("w3b/42", "minecraft:overworld"),
+        ("w3b/42-nether", "minecraft:the_nether")];
+    let lines: Vec<String> = sets.iter().filter_map(|(n, d)| features_oracle(n, d)).collect();
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(format!("\n{}\n", lines.join("\n")).as_bytes());
+    let _ = out.flush();
+    // A run of only this test (cargo test wg3b_oracle ... | grep -q "^ORACLE"): end the process right after the lines, so nothing is
+    // written into a pipe whose reader may already have stopped (tee's SIGPIPE, exit 141). Every other run goes on as usual.
+    if !lines.is_empty() && std::env::args().skip(1).any(|a| a.starts_with("wg3b_oracle")) { std::process::exit(0); }
+}
 
 #[test]
 fn wg3b_solid_render_of_full_blocks() {
