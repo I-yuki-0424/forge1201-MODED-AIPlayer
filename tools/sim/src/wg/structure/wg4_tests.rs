@@ -2,6 +2,7 @@
 //! STRUCTURE_REFERENCES (structures.json of the real Fabric 1.21.1 server, SIM_WG_ORACLE; docs/proposed/fabric-engine/wg-oracle.md).
 use super::simple::{template_box, template_size, transform};
 use super::*;
+use crate::wg::chunk::Adapt;
 use crate::json::{self, J};
 use std::collections::BTreeMap;
 
@@ -112,11 +113,18 @@ fn wg4_mineshaft_pieces_do_not_overlap() {
     assert!(ps.iter().all(|p| p.depth <= 9));
 }
 
-fn piece_json(p: &Piece) -> (String, BB, String, i32) { (p.id.to_string(), p.bb, p.o.map_or("none", |d| d.name()).to_string(), p.depth) }
-fn oracle_piece(j: &J) -> (String, BB, String, i32) {
+type PJ = (String, BB, String, i32, String);
+fn piece_json(p: &Piece) -> PJ {
+    let el = if let K::Pool { el, .. } = &p.k { el.clone() } else { String::new() };
+    (p.id.to_string(), p.bb, p.o.map_or("none", |d| d.name()).to_string(), p.depth, el)
+}
+fn oracle_piece(j: &J) -> PJ {
     let b = j.get("box");
     let bx = [0, 1, 2, 3, 4, 5].map(|i| b.at(i).i() as i32);
-    (j.get("type").s().to_string(), bx, j.get("orientation").s().to_string(), j.get("depth").i() as i32)
+    let el = j.get("element").s();
+    // the feature and list elements print their contents with registry internals: compare their kind only
+    let el = if el.starts_with("Feature[") { "Feature" } else if el.starts_with("List[") { "List" } else { el };
+    (j.get("type").s().to_string(), bx, j.get("orientation").s().to_string(), j.get("depth").i() as i32, el.to_string())
 }
 
 /// One oracle directory: every referenced start of every dumped chunk, ours against the server's.
@@ -130,8 +138,8 @@ fn compare_dir(dir: &str, label: &str) -> (usize, usize) {
     let st = Structures::new(&wg, seed);
     let t0 = std::time::Instant::now();
     // (structure, cx, cz) -> pieces, from both sides
-    let mut want: BTreeMap<(String, i32, i32), Vec<(String, BB, String, i32)>> = BTreeMap::new();
-    let mut got: BTreeMap<(String, i32, i32), Vec<(String, BB, String, i32)>> = BTreeMap::new();
+    let mut want: BTreeMap<(String, i32, i32), Vec<PJ>> = BTreeMap::new();
+    let mut got: BTreeMap<(String, i32, i32), Vec<PJ>> = BTreeMap::new();
     let (mut ref_ok, mut ref_n) = (0, 0);
     for (key, starts) in o.obj() {
         let mut it = key.split('_').map(|s| s.parse::<i32>().unwrap_or(0));
@@ -172,6 +180,7 @@ fn compare_dir(dir: &str, label: &str) -> (usize, usize) {
             _ => {}
         }
     }
+    beard_and_noise(dir, label, &st, &wg);
     let types: Vec<String> = per_type.iter().map(|(k, (a, b))| format!("{}={a}/{b}", k.trim_start_matches("minecraft:"))).collect();
     println!("ORACLE starts {label} {exact}/{} starts exact, references {ref_ok}/{ref_n} chunks, {} ms; {}; not ported: {:?}", keys.len(),
         t0.elapsed().as_millis(), types.join(" "), st.skipped.borrow());
@@ -190,4 +199,44 @@ fn wg4_oracle_starts() {
         names.sort();
         for n in names { compare_dir(&format!("{root}/w4/{n}"), &format!("w4/{n}")); }
     }
+}
+
+fn adapt_name(a: Adapt) -> &'static str {
+    match a { Adapt::None => "none", Adapt::Bury => "bury", Adapt::BeardThin => "beard_thin", Adapt::BeardBox => "beard_box", Adapt::Encapsulate => "encapsulate" }
+}
+/// beard.json against Structures::beard (as sorted lists: vanilla's order follows a hash map over the referenced structures), then the NOISE
+/// stage of every chunk with a non-empty beard generated with our own beard against the oracle's noise dump.
+fn beard_and_noise(dir: &str, label: &str, st: &Structures, wg: &WorldGen) {
+    let Ok(text) = std::fs::read_to_string(format!("{dir}/beard.json")) else { return };
+    let b = json::parse(&text).unwrap_or(J::Null);
+    let (mut eq, mut n, mut nz, mut nexact, mut nblocks) = (0, 0, 0, 0, 0usize);
+    for (key, e) in b.obj() {
+        let mut it = key.split('_').map(|s| s.parse::<i32>().unwrap_or(0));
+        let (cx, cz) = (it.next().unwrap_or(0), it.next().unwrap_or(0));
+        let mut wr: Vec<String> = e.get("rigids").arr().iter().map(|r| format!("{:?} {} {}", [0, 1, 2, 3, 4, 5].map(|i| r.at(i).i()), r.at(6).s(), r.at(7).i())).collect();
+        let mut wj: Vec<(i64, i64, i64)> = e.get("junctions").arr().iter().map(|j| (j.at(0).i(), j.at(1).i(), j.at(2).i())).collect();
+        let ours = st.beard(cx, cz);
+        let mut gr: Vec<String> = ours.rigids.iter().map(|(bx, a, d)| format!("{:?} {} {d}", bx.map(|v| v as i64), adapt_name(*a))).collect();
+        let mut gj: Vec<(i64, i64, i64)> = ours.junctions.iter().map(|&(x, y, z)| (x as i64, y as i64, z as i64)).collect();
+        wr.sort(); gr.sort(); wj.sort(); gj.sort();
+        n += 1;
+        if wr == gr && wj == gj { eq += 1; } else { println!("  {label} beard {cx},{cz}: rigids {}/{} junctions {}/{} (want/got)", wr.len(), gr.len(), wj.len(), gj.len()); }
+        if wr.is_empty() && wj.is_empty() { continue; }
+        let Ok(t) = std::fs::read_to_string(format!("{dir}/noise/{cx}_{cz}.json")) else { continue };
+        let o = json::parse(&t).unwrap_or(J::Null);
+        nz += 1;
+        let (out, _) = wg.generate(cx, cz, ours);
+        let pal: Vec<&str> = o.get("palette").arr().iter().map(|p| p.s()).collect();
+        let min_y = o.get("minY").i() as i32;
+        let mut nb = 0;
+        for (si, sec) in o.get("sections").arr().iter().enumerate() {
+            for i in 0..4096i32 {
+                let want = pal.get(if sec.arr().is_empty() { sec.i() } else { sec.at(i as usize).i() } as usize).copied().unwrap_or("");
+                if out.get(i & 15, min_y + si as i32 * 16 + (i >> 8), (i >> 4) & 15) != want { nb += 1; }
+            }
+        }
+        if nb == 0 { nexact += 1; } else { println!("  {label} noise with our beard {cx},{cz}: {nb} blocks differ"); }
+        nblocks += nb;
+    }
+    println!("ORACLE beard {label} {eq}/{n} chunks equal; noise with our beard {nexact}/{nz} chunks exact ({nblocks} blocks differ)");
 }

@@ -7,6 +7,7 @@
 //!   ChunkGenerator.createReferences (every start within 8 chunks whose box reaches the chunk) and Beardifier.forStructuresInChunk.
 //! The data (structures, structure sets, template sizes) is data/wgs-1.21.1.json, made by gen_wgs.py from the server jar.
 pub mod fortress;
+pub mod jigsaw;
 pub mod mineshaft;
 pub mod simple;
 
@@ -77,6 +78,8 @@ pub enum K {
     Scattered { w: i32, h: i32, d: i32 },
     /// TemplateStructurePiece: the template, its position, rotation (Rotation ordinal), mirror (Mirror ordinal) and rotation pivot.
     Template { name: String, pos: [i32; 3], rot: u8, mirror: u8, pivot: [i32; 3] },
+    /// PoolElementStructurePiece: the element (as its toString), position, rotation, ground level delta, projection and junctions (x, ground y, z).
+    Pool { el: String, pos: [i32; 3], rot: u8, gld: i32, rigid: bool, junctions: Vec<[i32; 3]> },
 }
 /// A StructurePiece: its registry id, box, orientation, genDepth and the type's fields.
 #[derive(Clone, Debug, PartialEq)]
@@ -99,7 +102,7 @@ pub fn collides(pieces: &[Piece], b: &BB) -> bool { pieces.iter().any(|p| inters
 pub fn offset_vertically(pieces: &mut [Piece], i: i32) {
     for p in pieces.iter_mut() {
         p.bb = moved(&p.bb, 0, i, 0);
-        if let K::Template { pos, .. } = &mut p.k { pos[1] += i; }
+        match &mut p.k { K::Template { pos, .. } | K::Pool { pos, .. } => pos[1] += i, _ => {} }
     }
 }
 /// StructurePiecesBuilder.moveBelowSeaLevel.
@@ -173,6 +176,7 @@ pub fn generate(ctx: &mut Ctx, id: &str) -> Result<Option<Start>, String> {
         "minecraft:desert_pyramid" => simple::scattered(ctx, "minecraft:tedp", 21, 21, 21, 15, 21),
         "minecraft:jungle_temple" => simple::scattered(ctx, "minecraft:tejp", 12, 15, 12, 10, 15),
         "minecraft:igloo" => simple::igloo(ctx),
+        "minecraft:jigsaw" => jigsaw::find(ctx, s),
         t => return Err(format!("structure type {t} not ported")),
     };
     let Some(stub) = stub else { return Ok(None) };
@@ -371,14 +375,23 @@ impl<'a> Structures<'a> {
         out
     }
     /// Beardifier.forStructuresInChunk: the rigid pieces of the referenced starts that adapt the terrain, near the chunk (12 blocks).
-    /// Jigsaw pieces (with their junctions and ground level delta) come with the jigsaw port.
+    /// Jigsaw pieces add their box only when rigid (with their ground level delta) and their junctions near the chunk.
     pub fn beard(&self, cx: i32, cz: i32) -> Beard {
         let (i, j) = (cx << 4, cz << 4);
         let mut b = Beard::default();
         for s in self.references(cx, cz) {
             let a = adaptation(&s.id);
             if a == Adapt::None { continue; }
-            for p in &s.pieces { if intersects_xz(&p.bb, i - 12, j - 12, i + 15 + 12, j + 15 + 12) { b.rigids.push((p.bb, a, 0)); } }
+            for p in &s.pieces {
+                if !intersects_xz(&p.bb, i - 12, j - 12, i + 15 + 12, j + 15 + 12) { continue; }
+                match &p.k {
+                    K::Pool { gld, rigid, junctions, .. } => {
+                        if *rigid { b.rigids.push((p.bb, a, *gld)); }
+                        for &[k, y, l] in junctions { if k > i - 12 && l > j - 12 && k < i + 15 + 12 && l < j + 15 + 12 { b.junctions.push((k, y, l)); } }
+                    }
+                    _ => b.rigids.push((p.bb, a, 0)),
+                }
+            }
         }
         b
     }
