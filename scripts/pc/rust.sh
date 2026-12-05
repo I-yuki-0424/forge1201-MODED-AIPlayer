@@ -17,7 +17,10 @@ FX=/mnt/data/forgeaip-play; SEED=1082013240725284109
 env_lines() {
   printf '%s\n' '. ~/.cargo/env; set -eo pipefail' "export CARGO_TARGET_DIR=/root/aip/target/$name AIPBOT_CORPUS=/root/aip/fx/corpus" \
     "export AIPBOT_SIM_WORLD=/root/aip/fx/sim/worlds/$SEED AIPBOT_SIM_CAPTURE=/root/aip/fx/t26/out/simrec/capture-1.21.1.jsonl" \
-    "export SIM_WG_ORACLE=/root/aip/fx/wg/oracle" "cd /root/aip/src/$name"
+    "export SIM_WG_ORACLE=/root/aip/fx/wg/oracle" \
+    "mkdir -p /root/aip/target/$name && touch /root/aip/target/$name/.used" \
+    "for d in /root/aip/target/*/; do d=\${d%/}; case \${d##*/} in main-*|tmp) continue;; esac; f=\$d/.used; [ -e \$f ] || f=\$d; [ -n \"\$(find \$f -maxdepth 0 -mmin +2880)\" ] && rm -rf \$d; done; true" \
+    "cd /root/aip/src/$name"
 }
 sync() {
   # stdin of wsl.exe carries the tar (binary-safe over the Windows OpenSSH), then the script runs in a second call
