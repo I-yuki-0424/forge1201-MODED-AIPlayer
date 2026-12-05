@@ -699,6 +699,19 @@ pub fn collides(s: &Sim, b: &[f64; 6]) -> bool { !colliders(s, b).is_empty() }
 /// !Level.noCollision(entity, b) for the blocks, with the entity's collision context.
 pub fn collides_for(s: &Sim, b: &[f64; 6], ctx: &crate::serve::ctx::Ctx) -> bool { !colliders_for(s, b, Some(ctx)).is_empty() }
 
+/// AABB.getDirection with clipPoint for each axis the ray moves along (|d| > 1e-7): the entering face (min for a positive step, max for a
+/// negative one) at 0 < t < ds with the hit point inside the face's bounds widened by 1e-7; true (and ds = t) when one is closer.
+fn aabb_direction(b: &[f64; 6], from: [f64; 3], dv: [f64; 3], ds: &mut f64) -> bool {
+    let mut hit = false;
+    for a in 0..3 {
+        let (u, w) = ((a + 1) % 3, (a + 2) % 3);
+        let face = if dv[a] > 1.0E-7 { b[a] } else if dv[a] < -1.0E-7 { b[a + 3] } else { continue };
+        let o = (face - from[a]) / dv[a];
+        let p = from[u] + o * dv[u]; let q = from[w] + o * dv[w];
+        if 0.0 < o && o < *ds && b[u] - 1.0E-7 < p && p < b[u + 3] + 1.0E-7 && b[w] - 1.0E-7 < q && q < b[w + 3] + 1.0E-7 { *ds = o; hit = true; }
+    }
+    hit
+}
 /// BlockGetter.clip with ClipContext.Block.COLLIDER and Fluid.NONE (traverseBlocks, VoxelShape.clip, AABB.clip): the hit point and cell.
 pub fn clip(s: &Sim, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
     if from == to { return None; }
@@ -715,12 +728,14 @@ pub fn clip(s: &Sim, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3]
         let p = [from[0] + dv[0] * 0.001, from[1] + dv[1] * 0.001, from[2] + dv[2] * 0.001];
         let inside = sh.iter().any(|b| (0..3).all(|k| p[k] - (c[k] as f64) >= b[k] && p[k] - (c[k] as f64) < b[k + 3]));
         if inside { return Some((p, c)); }
-        let mut best: Option<f64> = None;
+        // AABB.clip(boxes, from, to, pos): only a face the ray enters, at 0 < t < the nearest so far (a start on or inside a box's face
+        // does not hit it: a ray from the top of a block upwards misses it)
+        let mut ds = 1.0f64; let mut found = false;
         for b in sh {
             let bb = [b[0] + c[0] as f64, b[1] + c[1] as f64, b[2] + c[2] as f64, b[3] + c[0] as f64, b[4] + c[1] as f64, b[5] + c[2] as f64];
-            if let Some(t) = crate::sim::ray_box(from, dv, &bb) { if t <= 1.0 && best.map_or(true, |x| t < x) { best = Some(t); } }
+            found |= aabb_direction(&bb, from, dv, &mut ds);
         }
-        best.map(|t| ([from[0] + dv[0] * t, from[1] + dv[1] * t, from[2] + dv[2] * t], c))
+        if found { Some(([from[0] + dv[0] * ds, from[1] + dv[1] * ds, from[2] + dv[2] * ds], c)) } else { None }
     };
     if let Some(r) = hit([j, k, l]) { return Some(r); }
     let (m, n, o) = (d - g, e - h, f - i);
@@ -891,7 +906,7 @@ impl Server {
     // ---- making mobs ----
     /// EntityType.create + the Mob constructor (registerGoals) at a position (Entity.moveTo with yaw and pitch).
     pub fn new_mob(&mut self, kind: Kind, pos: [f64; 3], yaw: f32) -> Mob {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let (w, h, eye) = kind.dims();
         let rng = self.ents.rng();
         let a = kind.attrs();

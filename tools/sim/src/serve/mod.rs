@@ -56,6 +56,7 @@ mod wgen_tests;
 #[cfg(test)] mod save_tests;
 #[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
+#[cfg(test)] mod dtr_tests;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -304,9 +305,12 @@ impl Server {
         for p in self.players.iter().filter(|p| p.gm != 3) { if let Some(o) = &p.open { for c in &o.cells { *v.entry(*c).or_default() += 1; } } }
         self.s.rs.viewers = v;
     }
+    /// Entity.ENTITY_COUNTER: one counter for every entity, so an item (ItemEntity.tick's `(tickCount + getId()) % 4`) gets the id after a
+    /// mob's or a player's as in vanilla; items and falling blocks count in Sim::next_id (fluid.rs, gravity.rs), the rest here: the next of both.
+    pub(crate) fn alloc_eid(&mut self) -> i32 { let id = self.next_eid.max(self.s.next_id as i32); self.next_eid = id + 1; self.s.next_id = (id + 1) as u32; id }
     fn join(&mut self, name: &str) -> usize {
         if let Some(pi) = self.pidx(name) { self.players.remove(pi); }
-        let eid = self.next_eid; self.next_eid += 1;
+        let eid = self.alloc_eid();
         self.players.push(Player::new(name, eid));
         let pi = self.players.len() - 1;
         // the player's saved data (save.rs, only with a save directory)

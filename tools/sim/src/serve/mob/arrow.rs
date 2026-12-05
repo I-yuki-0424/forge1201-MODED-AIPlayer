@@ -43,7 +43,7 @@ fn rot_of(v: [f64; 3]) -> (f32, f32) {
 impl Server {
     /// AbstractSkeleton.performRangedAttack(target, power).
     pub fn perform_ranged_attack(&mut self, m: &mut Mob, t: &Liv, power: f32) {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let pos = [m.pos[0], m.eye_y() - 0.1f32 as f64, m.pos[2]];
         let damage = (power * 2.0) as f64 + rng.triangle(self.difficulty as f64 * 0.11, 0.57425);

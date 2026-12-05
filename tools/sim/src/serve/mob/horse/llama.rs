@@ -96,7 +96,7 @@ pub fn ranged_tick(srv: &mut Server, m: &mut Mob, speed: f64, min: i32, max: i32
 impl Server {
     /// Llama.spit (performRangedAttack): a LlamaSpit beside the head shot at a third of the target's height, the sound's pitch draws, didSpit.
     pub fn llama_spit(&mut self, m: &mut Mob, t: &super::super::Liv, _power: f32) {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let r = (m.w + 1.0) as f64 * 0.5;
         let pos = [m.pos[0] - r * crate::jrand::mth_sin(m.body * super::super::DEG) as f64, m.eye_y() - 0.1f32 as f64, m.pos[2] + r * crate::jrand::mth_cos(m.body * super::super::DEG) as f64];

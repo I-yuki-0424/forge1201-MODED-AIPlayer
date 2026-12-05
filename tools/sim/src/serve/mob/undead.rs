@@ -431,7 +431,7 @@ impl Server {
     /// Drowned.performRangedAttack: a ThrownTrident from the eyes - 0.1, shot at a third of the target's height (+ 0.2 x the distance) at 1.6
     /// with the difficulty's spread; the shoot sound's pitch on the drowned's random.
     pub fn drowned_throw(&mut self, m: &mut Mob, t: &Liv) {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let pos = [m.pos[0], m.eye_y() - 0.1f32 as f64, m.pos[2]];
         let (d, e, g) = (t.pos[0] - m.pos[0], t.pos[1] + t.h as f64 * 0.3333333333333333 - pos[1], t.pos[2] - m.pos[2]);

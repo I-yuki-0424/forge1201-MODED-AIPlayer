@@ -525,7 +525,7 @@ impl Server {
     // ---- spawning ----
     /// ServerLevel.addFreshEntity of a vehicle.
     pub fn add_vehicle(&mut self, kind: VKind, wood: u8, pos: [f64; 3], yaw: f32) -> i32 {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let rng = self.ents.rng();
         let v = Vehicle::new(id, kind, wood, pos, yaw, rng);
         if kind.size() > 0 { self.bes.insert(vcell(id), vec![None; kind.size()]); }

@@ -3,6 +3,7 @@
 #   scripts/dt/run.sh --all                 every scenario in tools/sim/dt/*.json
 #   scripts/dt/run.sh NAME|FILE...          some (NAME = tools/sim/dt/NAME.json)
 # Env: DT_OUT (default /mnt/data/forgeaip-play/dt), REAL_DIR=DIR reuses a real run's dumps, RUST_FILE=FILE reuses a Rust run's dumps,
+#      DT_TRACE=id,id|all: the real side writes every Level.random draw of these scenarios to <id>.trace (the Rust side: DT_TRACE on forgeaip-sim dt),
 #      DIRTY (default 1: the working tree goes to the PC for the Rust side).
 # Real side: a throwaway server (docker, no network, a temp dir removed afterwards) with only Fabric API and tools/dt-mod, a flat world
 # (stone y -64..-1, plains); Rust side: `forgeaip-sim dt` on the owner's PC (scripts/pc/rust.sh). Output: DT_OUT/real-<time>/,
@@ -51,7 +52,7 @@ json.dump({"out": "/out", "scenarios": [json.load(open(f)) for f in sys.argv[2:]
 PY
   echo "dt: real server, ${#files[@]} scenario(s) -> $real" >&2
   docker run --rm --name "$name" --network none --memory "${MEM_LIMIT:-4g}" --cpus "${CPUS:-2}" -u 0 -v "$tmp":/srv -v "$real":/out -w /srv "$JDK" \
-    java -Xmx"${HEAP:-3G}" -Ddt.request=/srv/request.json -jar "$LAUNCHER" nogui > "$tmp/console.log" 2>&1 || true
+    java -Xmx"${HEAP:-3G}" -Ddt.request=/srv/request.json -Ddt.trace="${DT_TRACE:-}" -jar "$LAUNCHER" nogui > "$tmp/console.log" 2>&1 || true
   cp "$tmp/console.log" "$real/server.log"
   [ -f "$real/done.json" ] || { grep -E "dtmod|ERROR|Exception" "$real/server.log" | tail -30 >&2; echo "dt: no done.json (see $real/server.log)" >&2; exit 1; }
   docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$tmp"; trap - EXIT

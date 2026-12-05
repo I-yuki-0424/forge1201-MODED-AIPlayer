@@ -131,7 +131,7 @@ impl Server {
     }
     /// EntityType.LIGHTNING_BOLT.create, moveTo, setVisualOnly, addFreshEntity: the constructor's seed and flashes from its own random.
     pub fn add_bolt(&mut self, pos: [f64; 3], visual: bool, cause: Option<i32>) -> i32 {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let seed = rng.next_long();
         let flashes = rng.next_int_b(3) + 1;

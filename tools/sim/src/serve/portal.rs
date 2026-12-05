@@ -540,7 +540,7 @@ impl Server {
             }).flatten();
             let Some((to, pos, yaw, pitch, turn)) = dest else { continue };
             self.with_level(to, |s| {
-                m.id = s.next_eid; s.next_eid += 1;
+                m.id = s.alloc_eid();
                 m.pos = pos; m.old = pos; m.yaw = yaw as f32; m.yaw_o = m.yaw; m.pitch = pitch as f32; m.pitch_o = m.pitch;
                 if turn { m.vel = [m.vel[2], m.vel[1], -m.vel[0]]; }
                 m.sent = None; m.track_ticks = 0; m.target = None;

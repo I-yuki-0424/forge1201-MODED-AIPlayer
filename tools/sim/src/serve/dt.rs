@@ -94,16 +94,16 @@ pub fn dump(srv: &Server, b: &[i32; 6], what: &str) -> J {
 
 /// A command as a request (`cmd`), so what it sets off (drops, dispensers, comparator readings) is flushed before the next one, as each
 /// vanilla command's effects happen inside it.
-fn cmd(srv: &mut Server, line: &str) { let r = J::o(vec![("op", J::st("cmd")), ("line", J::st(line.trim_start_matches('/')))]).dump(); q(srv, r); }
+fn cmd(srv: &mut Server, line: &str) { crate::jrand::trace_line(format!("C {}", line.trim_start_matches('/'))); let r = J::o(vec![("op", J::st("cmd")), ("line", J::st(line.trim_start_matches('/')))]).dump(); q(srv, r); }
 fn q(srv: &mut Server, line: String) -> J { match json::parse(&line) { Ok(j) => srv.handle(&j), Err(e) => J::o(vec![("error", J::st(&e))]) } }
 
 /// A player action as the real side's FakePlayer does it: the item in the main hand, the player at `player` looking (yaw, pitch).
 fn act(srv: &mut Server, kind: &str, a: &J) {
-    let eid = srv.next_eid;                                                     // the FakePlayer's id is not drawn inside a scenario
+    let (eid, nid) = (srv.next_eid, srv.s.next_id);                              // the FakePlayer's id is not drawn inside a scenario
     q(srv, r#"{"op":"join","p":"dt"}"#.into());
     act_as(srv, kind, a);
     q(srv, r#"{"op":"leave","p":"dt"}"#.into());
-    srv.next_eid = eid;
+    srv.next_eid = eid; srv.s.next_id = nid;
 }
 fn act_as(srv: &mut Server, kind: &str, a: &J) {
     let Some(pi) = srv.pidx("dt") else { return };
@@ -141,6 +141,9 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     let seed = if sc.get("seed").is_null() { 1 } else { sc.get("seed").i() };
     srv.s.tick = 6000; srv.day = 6000; srv.s.rs.time = 6000;
     srv.s.rt.random = JRandom::new(seed); srv.s.rt.rand_value = seed as i32;
+    // DT_TRACE=id,id|all: every Level.random draw of these scenarios with its caller, on stderr (the real side's -Ddt.trace, dt.md)
+    let traced = std::env::var("DT_TRACE").is_ok_and(|v| v.split(',').any(|x| x == "all" || x == sc.get("id").s()));
+    if traced { srv.s.rt.random.set_trace(true); crate::jrand::trace_take(true); }
     srv.ents.seed = seed + 1000; srv.s.rt.entity_seed = seed + 2000;
     srv.s.next_id = 1000; srv.next_eid = 1000;                                   // the real side's Entity.ENTITY_COUNTER (dt-mod EntityCounter)
     srv.s.rt.phantom = Some([(b[0] + b[3]) as f64 / 2.0 + 0.5, b[1] as f64, (b[2] + b[5]) as f64 / 2.0 + 0.5]);
@@ -149,7 +152,7 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     let mut dumps = vec![dump(&srv, &b, "setup")];
     for st in sc.get("steps").arr() {
         if !st.get("ticks").is_null() {
-            for _ in 0..st.get("ticks").i() { q(&mut srv, r#"{"op":"tick"}"#.into()); }
+            for _ in 0..st.get("ticks").i() { crate::jrand::trace_line(format!("T {}", srv.s.tick)); q(&mut srv, r#"{"op":"tick"}"#.into()); }
             dumps.push(dump(&srv, &b, "ticks"));
         } else if !st.get("run").is_null() {
             for c in st.get("run").arr() { cmd(&mut srv, c.s()); }
@@ -159,6 +162,7 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
             dumps.push(dump(&srv, &b, kind));
         } else { dumps.push(J::o(vec![("error", J::st("unknown step"))])); break; }
     }
+    if traced { for l in crate::jrand::trace_take(false) { eprintln!("{}", l); } }
     J::o(vec![("id", sc.get("id").clone()), ("steps", J::Arr(dumps))])
 }
 

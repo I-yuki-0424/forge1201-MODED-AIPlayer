@@ -228,7 +228,7 @@ impl Server {
     /// new WitherSkull (AbstractHurtingProjectile(type, owner, direction, level)): at `at`, the motion (the direction normalised x
     /// accelerationPower 0.1), the owner's rotation.
     pub fn shoot_shot(&mut self, kind: ShotKind, owner: Option<i32>, at: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, accel: f64) -> i32 {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let rng = self.ents.rng();
         self.ents.boss.shots.push(Shot { id, kind, owner, pos: at, vel, yaw, pitch, accel, left_owner: false, removed: false, rng });
         id

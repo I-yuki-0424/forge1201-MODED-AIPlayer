@@ -280,6 +280,6 @@ impl Server {
         let it = Item { n: e.n, ..it };
         comp(vec![("id", s("minecraft:item")), ("Pos", dl(&e.pos)), ("Motion", dl(&e.vel)), ("Rotation", fl(&[0.0, 0.0])), ("FallDistance", N::Float(e.fall)), ("Fire", N::Short(-1)), ("Air", N::Short(300)),
             ("OnGround", b(e.ground)), ("Invulnerable", b(false)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(e.key as u128 | (e.id as u128) << 64)),
-            ("Health", N::Short(5)), ("Age", N::Short(e.age as i16)), ("PickupDelay", N::Short(e.delay as i16)), ("Item", item_tag(&it))])
+            ("Health", N::Short(e.health())), ("Age", N::Short(e.age as i16)), ("PickupDelay", N::Short(e.delay as i16)), ("Item", item_tag(&it))])
     }
 }

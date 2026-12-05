@@ -86,7 +86,7 @@ impl Server {
     }
     /// new ExperienceOrb(level, x, y, z, value) + addFreshEntity.
     pub fn add_orb(&mut self, pos: [f64; 3], value: i32) -> i32 {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let yaw = (rng.next_double() * 360.0) as f32;
         let vel = [(rng.next_double() * 0.2f32 as f64 - 0.1f32 as f64) * 2.0, rng.next_double() * 0.2 * 2.0, (rng.next_double() * 0.2f32 as f64 - 0.1f32 as f64) * 2.0];
