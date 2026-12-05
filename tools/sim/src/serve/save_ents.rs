@@ -272,14 +272,14 @@ impl Server {
         let g: Vec<N> = v.gossips.map.iter().flat_map(|(u, l)| l.iter().map(move |(ty, val)| comp(vec![("Target", nuuid(*u)), ("Type", s(names[super::mob::villager::gossip::GossipType::ALL.iter().position(|x| x == ty).unwrap_or(0)])), ("Value", N::Int(*val))]))).collect();
         t.put("Gossips", N::List(g));
         t.put("Xp", N::Int(v.xp)); t.put("LastRestock", N::Long(v.last_restock)); t.put("LastGossipDecay", N::Long(v.last_gossip_decay)); t.put("RestocksToday", N::Int(v.restocks_today));
-        t.put("AssignProfessionWhenSpawned", b(v.assign_when_spawned));
+        if v.assign_when_spawned { t.put("AssignProfessionWhenSpawned", b(true)); }   // Villager.addAdditionalSaveData: written only when set
     }
     /// ItemEntity.addAdditionalSaveData of an item entity of fluid.rs (with Entity's fields): Health, Age, PickupDelay, Item.
     pub fn item_ent_tag(&self, e: &crate::fluid::ItemEnt) -> N {
         let it = self.ent_items.get(&e.id).cloned().unwrap_or_else(|| Item::new(&e.item, e.n));
         let it = Item { n: e.n, ..it };
-        comp(vec![("id", s("minecraft:item")), ("Pos", dl(&e.pos)), ("Motion", dl(&e.vel)), ("Rotation", fl(&[0.0, 0.0])), ("FallDistance", N::Float(e.fall)), ("Fire", N::Short(-1)), ("Air", N::Short(300)),
+        comp(vec![("id", s("minecraft:item")), ("Pos", dl(&e.pos)), ("Motion", dl(&e.vel)), ("Rotation", fl(&[e.yrot, 0.0])), ("FallDistance", N::Float(e.fall)), ("Fire", N::Short(e.fire.clamp(-32768, 32767) as i16)), ("Air", N::Short(300)),
             ("OnGround", b(e.ground)), ("Invulnerable", b(false)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(e.key as u128 | (e.id as u128) << 64)),
-            ("Health", N::Short(5)), ("Age", N::Short(e.age as i16)), ("PickupDelay", N::Short(e.delay as i16)), ("Item", item_tag(&it))])
+            ("Health", N::Short(e.hp as i16)), ("Age", N::Short(e.age as i16)), ("PickupDelay", N::Short(e.delay as i16)), ("Item", item_tag(&it))])
     }
 }

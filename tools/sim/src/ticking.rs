@@ -49,6 +49,8 @@ pub struct Rt {
     pub falling: Vec<crate::gravity::FallingEnt>, pub fev: Vec<crate::gravity::FallEv>,
     /// Seeds of the entities' own random sources (Entity.random; vanilla seeds them from the clock).
     pub entity_seed: i64,
+    /// The item entities' and experience orbs' counter (ItemEntity / ExperienceOrb Entity.random; the DT runner's third counter, seed + 3000).
+    pub item_seed: i64,
     /// TNT lit this step (TntBlock.explode from fire or a redstone signal): the server primes it (serve/mob/boom.rs).
     pub tnt_lit: Vec<P>,
     /// The chunks of this tick's random-tick phase, shuffled, and whether the next one has had its spawning step (level.rs).
@@ -66,8 +68,12 @@ pub struct Rt {
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false }
+            players: vec![], sections: HashMap::new(), built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, item_seed: 0x1D3A_17E5, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false }
     }
+}
+impl Rt {
+    /// A new item entity's or experience orb's own random (Entity.random): the next value of the item counter (an LCG, as the DT mod's).
+    pub fn item_rng(&mut self) -> JRandom { self.item_seed = self.item_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.item_seed) }
 }
 
 fn ticks_randomly(s: &Sim, id: u16) -> bool { s.d.fact(id).random || s.d.block(id).name == "lava" }

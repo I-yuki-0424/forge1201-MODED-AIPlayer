@@ -62,7 +62,7 @@ pub enum Running { RunOne, TryAll }
 pub struct Gate { pub status: Status, pub entry: Vec<(Mem, MemSt)>, pub exit_erased: Vec<Mem>, pub order: Order, pub running: Running, pub list: Shuffling<Ctl>, pub name: &'static str }
 
 /// ShufflingList: weighted entries and the list's own random (RandomSource.create(): seeded from the clock in vanilla, here from the
-/// level's entity seed sequence when the list is made).
+/// level's shuffle counter when the list is made, Ents::shuffle_rng: the DT mod seeds the real lists the same way, mixin ShufflingSeed).
 #[derive(Clone, Debug)]
 pub struct Shuffling<T> { pub entries: Vec<(T, i32, f64)>, pub rng: JRandom }
 impl<T> Shuffling<T> {
@@ -91,7 +91,7 @@ impl Ctl {
     pub fn nothing(min: i32, max: i32) -> Ctl { Ctl::Nothing(Nothing { status: Status::Stopped, min, max, end: 0 }) }
     /// new GateBehavior(entryCondition, exitErasedMemories, orderPolicy, runningPolicy, list): its ShufflingList's random is made now.
     pub fn gate(srv: &mut Server, entry: Vec<(Mem, MemSt)>, exit_erased: Vec<Mem>, order: Order, running: Running, list: Vec<(Ctl, i32)>) -> Ctl {
-        let mut l = Shuffling::new(srv.ents.rng());
+        let mut l = Shuffling::new(srv.ents.shuffle_rng());
         for (c, w) in list { l.add(c, w); }
         Ctl::Gate(Gate { status: Status::Stopped, entry, exit_erased, order, running, list: l, name: "GateBehavior" })
     }

@@ -2,7 +2,7 @@
 //! scripts/dt/run.sh, the real side tools/dt-mod). One fresh world per scenario: chunks -2..2, stone y -64..-1 (the real side's flat world,
 //! whose area x/z -16..31 it refills before each scenario), the real side's game rules, game time and day time 6000; then the scenario's seeds:
 //! Level.random.setSeed(seed), Level.randValue = seed, the mob counter (Ents.seed) seed + 1000 and the falling-block counter
-//! (rt.entity_seed) seed + 2000, the entity ids from 1000, the loot random sequences from world seed 1, a phantom player at the box's centre for the random-tick chunk loop (rt.phantom; the real side's
+//! (rt.entity_seed) seed + 2000, the item / orb counter (rt.item_seed) seed + 3000, the ShufflingLists' (Ents.shuffle_seed) seed + 4000, Sensor.RANDOM seed + 5000, the entity ids from 1000, the loot random sequences from world seed 1, a phantom player at the box's centre for the random-tick chunk loop (rt.phantom; the real side's
 //! mixin.ChunkTickOrder). Then the setup commands, a dump, and every step with a dump after it; one JSON line per scenario on stdout.
 //! Steps: {"run": [commands]}, {"ticks": N}, {"use_on"|"use"|"break": {item, count, pos, face, hit, player, yaw, pitch, sneak}}: a player
 //! `dt` joins for the action only (the real side's FakePlayer is never in the level, so no mob sees it and it picks nothing up).
@@ -142,6 +142,8 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     srv.s.tick = 6000; srv.day = 6000; srv.s.rs.time = 6000;
     srv.s.rt.random = JRandom::new(seed); srv.s.rt.rand_value = seed as i32;
     srv.ents.seed = seed + 1000; srv.s.rt.entity_seed = seed + 2000;
+    // unit DT6: the item / orb counter, the ShufflingLists' counter and Sensor.RANDOM (dt-mod EntitySeed, ShufflingSeed, SensorAccess)
+    srv.s.rt.item_seed = seed + 3000; srv.ents.shuffle_seed = seed + 4000; srv.ents.sensor_rng = JRandom::new(seed + 5000);
     srv.s.next_id = 1000; srv.next_eid = 1000;                                   // the real side's Entity.ENTITY_COUNTER (dt-mod EntityCounter)
     srv.s.rt.phantom = Some([(b[0] + b[3]) as f64 / 2.0 + 0.5, b[1] as f64, (b[2] + b[5]) as f64 / 2.0 + 0.5]);
     for (k, v) in sc.get("rules").obj() { let v = match v { J::Str(s) => s.clone(), J::Bool(x) => x.to_string(), x => x.i().to_string() }; cmd(&mut srv, &format!("gamerule {} {}", k, v)); }
@@ -174,6 +176,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "dt6_tests.rs"]
+mod dt6_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -600,6 +600,8 @@ pub struct Ents {
     pub ev: Vec<track::Ev>,
     /// Sensor.RANDOM: the one random all sensors draw their initial offset from (vanilla: a static thread-safe RandomSource).
     pub sensor_rng: JRandom,
+    /// The counter each new ShufflingList's random is made from (vanilla: RandomSource.create(); the DT mod's fourth counter, seed + 4000).
+    pub shuffle_seed: i64,
     /// Vehicles and who rides what (ride/).
     pub ride: ride::Rides,
     /// Thrown potions, clouds, experience orbs and the players' experience (thrown.rs, xp.rs).
@@ -637,12 +639,14 @@ pub struct Ents {
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default() }
+            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
     pub fn live(&self) -> impl Iterator<Item = &Mob> { self.mobs.iter().filter_map(|m| m.as_deref()).filter(|m| !m.removed) }
     pub fn count(&self) -> usize { self.live().count() }
+    /// A new ShufflingList's random (brain/behavior.rs Shuffling::new): the next value of the shuffle counter.
+    pub fn shuffle_rng(&mut self) -> JRandom { self.shuffle_seed = self.shuffle_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.shuffle_seed) }
     /// A fresh entity random (Entity.random = RandomSource.create(): vanilla seeds from the clock; here a fixed sequence).
     pub fn rng(&mut self) -> JRandom { self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.seed) }
     fn file(&mut self, id: i32, sec: (i32, i32, i32)) -> u64 { self.stamp += 1; let st = self.stamp; self.sections.entry(sec).or_default().push((st, id)); st }

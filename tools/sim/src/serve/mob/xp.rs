@@ -87,7 +87,7 @@ impl Server {
     /// new ExperienceOrb(level, x, y, z, value) + addFreshEntity.
     pub fn add_orb(&mut self, pos: [f64; 3], value: i32) -> i32 {
         let id = self.next_eid; self.next_eid += 1;
-        let mut rng = self.ents.rng();
+        let mut rng = self.s.rt.item_rng();                                    // orbs share the items' counter (the DT mod's third)
         let yaw = (rng.next_double() * 360.0) as f32;
         let vel = [(rng.next_double() * 0.2f32 as f64 - 0.1f32 as f64) * 2.0, rng.next_double() * 0.2 * 2.0, (rng.next_double() * 0.2f32 as f64 - 0.1f32 as f64) * 2.0];
         self.ents.thrown.orbs.push(Orb { id, pos, vel, yaw, value, count: 1, age: 0, health: 5, following: None, rng, tick_count: 0, ground: false, removed: false, first: true });
