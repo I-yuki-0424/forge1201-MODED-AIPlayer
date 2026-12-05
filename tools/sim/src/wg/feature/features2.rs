@@ -530,7 +530,8 @@ fn vines(w: &mut World, p: P) -> bool {
     let b = bs();
     if !w.is_empty(p) { return false; }
     for d in DIRS {
-        if d != Dir::Down && b.sturdy(w.get(rel(p, d)), d.opp()) {
+        // VineBlock.isAcceptableNeighbour = MultifaceBlock.canAttachTo (the collision shape counts: vines hang on leaves)
+        if d != Dir::Down && super::tree::can_attach_to(w.get(rel(p, d)), d) {
             let s = b.set_bool(b.id("vine"), d.name(), true);
             w.set(p, s);
             return true;
