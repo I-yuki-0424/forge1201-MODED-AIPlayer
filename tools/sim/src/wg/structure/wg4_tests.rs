@@ -165,12 +165,19 @@ fn compare_dir(dir: &str, label: &str) -> (usize, usize) {
     keys.sort();
     keys.dedup();
     let mut exact = 0;
+    // template and scattered pieces whose height postProcess sets (the oracle dumps the starts after FEATURES): equal but for y
+    let (mut moved, moved_ids) = (0, ["minecraft:orp", "minecraft:shipwreck", "minecraft:tesh", "minecraft:tedp", "minecraft:tejp"]);
     let mut per_type: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for k in &keys {
         let e = per_type.entry(k.0.clone()).or_insert((0, 0));
         e.1 += 1;
         match (want.get(k), got.get(k)) {
             (Some(a), Some(b)) if a == b => { exact += 1; e.0 += 1; }
+            (Some(a), Some(b)) if a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| moved_ids.contains(&x.0.as_str())
+                && (x.0.clone(), [x.1[0], x.1[2], x.1[3], x.1[5], x.1[4] - x.1[1]], x.2.clone(), x.3) == (y.0.clone(), [y.1[0], y.1[2], y.1[3], y.1[5], y.1[4] - y.1[1]], y.2.clone(), y.3)) => {
+                moved += 1;
+                println!("  {label} {k:?}: equal but for the y postProcess sets");
+            }
             (Some(a), Some(b)) => {
                 let first = a.iter().zip(b.iter()).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
                 println!("  {label} {k:?}: {} pieces want, {} got, first difference at piece {first}: want {:?} got {:?}", a.len(), b.len(), a.get(first), b.get(first));
@@ -182,7 +189,7 @@ fn compare_dir(dir: &str, label: &str) -> (usize, usize) {
     }
     beard_and_noise(dir, label, &st, &wg);
     let types: Vec<String> = per_type.iter().map(|(k, (a, b))| format!("{}={a}/{b}", k.trim_start_matches("minecraft:"))).collect();
-    println!("ORACLE starts {label} {exact}/{} starts exact, references {ref_ok}/{ref_n} chunks, {} ms; {}; not ported: {:?}", keys.len(),
+    println!("ORACLE starts {label} {exact}/{} starts exact (+{moved} equal but for the y postProcess sets), references {ref_ok}/{ref_n} chunks, {} ms; {}; not ported: {:?}", keys.len(),
         t0.elapsed().as_millis(), types.join(" "), st.skipped.borrow());
     (exact, keys.len())
 }
@@ -194,10 +201,11 @@ fn wg4_oracle_starts() {
         compare_dir(&format!("{root}/{d}"), label);
     }
     // the extra sets made for unit W4 (w4/<name>: villages, outposts, monuments, strongholds, fortresses, bastions, end cities)
-    if let Ok(rd) = std::fs::read_dir(format!("{root}/w4")) {
+    for set in ["w4", "w4b"] {
+        let Ok(rd) = std::fs::read_dir(format!("{root}/{set}")) else { continue };
         let mut names: Vec<String> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
         names.sort();
-        for n in names { compare_dir(&format!("{root}/w4/{n}"), &format!("w4/{n}")); }
+        for n in names { compare_dir(&format!("{root}/{set}/{n}"), &format!("{set}/{n}")); }
     }
 }
 

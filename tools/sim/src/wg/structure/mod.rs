@@ -9,7 +9,10 @@
 pub mod fortress;
 pub mod jigsaw;
 pub mod mineshaft;
+pub mod place;
 pub mod simple;
+pub mod stronghold;
+pub mod templates;
 
 use super::chunk::{Adapt, Beard};
 use super::rand::Rng;
@@ -74,6 +77,8 @@ pub enum K {
     Ms { mesa: bool, v: mineshaft::Ms },
     /// NetherFortressPieces: the piece class, isNeedingChest, BridgeEndFiller.selfSeed.
     Nf { kind: fortress::Nf, chest: bool, seed: i32 },
+    /// StrongholdPieces: the class and the fields its constructor draws.
+    Sh(stronghold::ShData),
     /// ScatteredFeaturePiece: width, height, depth (heightPosition starts at -1 and is set in postProcess).
     Scattered { w: i32, h: i32, d: i32 },
     /// TemplateStructurePiece: the template, its position, rotation (Rotation ordinal), mirror (Mirror ordinal) and rotation pivot.
@@ -146,6 +151,12 @@ impl<'a> Ctx<'a> {
             Hm::OceanFloorWg => self.wg.base_height(x, z, &|s| !is_air(s) && !is_fluid(s)),
         }
     }
+    /// ChunkGenerator.getBaseColumn: the column's states from the noise bottom (settings min_y) up, no structures.
+    pub fn base_column(&self, x: i32, z: i32) -> Vec<String> {
+        let w = self.wg.rs.settings.cell_width;
+        let mut nc = super::chunk::NoiseChunk::new(1, &self.wg.rs, x.div_euclid(w) * w, z.div_euclid(w) * w, Beard::default());
+        nc.column(x, z, &|_| false).1
+    }
     /// ChunkGenerator.getFirstOccupiedHeight.
     pub fn first_occupied(&self, x: i32, z: i32, t: Hm) -> i32 { self.base_height(x, z, t) - 1 }
     /// Structure.getLowestY(context, x, z, width, depth): the lowest of the four corners' WORLD_SURFACE_WG heights.
@@ -177,6 +188,13 @@ pub fn generate(ctx: &mut Ctx, id: &str) -> Result<Option<Start>, String> {
         "minecraft:jungle_temple" => simple::scattered(ctx, "minecraft:tejp", 12, 15, 12, 10, 15),
         "minecraft:igloo" => simple::igloo(ctx),
         "minecraft:jigsaw" => jigsaw::find(ctx, s),
+        "minecraft:stronghold" => Some(stronghold::find(ctx)),
+        "minecraft:nether_fossil" => templates::nether_fossil(ctx, s),
+        "minecraft:shipwreck" => templates::shipwreck(ctx, s.get("is_beached").b()),
+        "minecraft:ocean_ruin" => templates::ocean_ruin(ctx, s),
+        "minecraft:ruined_portal" => templates::ruined_portal(ctx, s),
+        "minecraft:end_city" => templates::end_city(ctx),
+        "minecraft:ocean_monument" => simple::monument(ctx),
         t => return Err(format!("structure type {t} not ported")),
     };
     let Some(stub) = stub else { return Ok(None) };

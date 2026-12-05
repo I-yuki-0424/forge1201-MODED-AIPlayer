@@ -81,3 +81,24 @@ pub fn igloo<'b>(ctx: &mut Ctx) -> Option<Stub<'b>> {
         out
     }) })
 }
+
+/// OceanMonumentStructure.findGenerationPoint: every biome within 29 blocks of (blockX(9), sea level, blockZ(9)) must be in
+/// #required_ocean_monument_surrounding (BiomeSource.getBiomesWithin), then on top of the chunk centre (OCEAN_FLOOR_WG); the start is the
+/// MonumentBuilding piece alone (its rooms are its own children, not the start's pieces), 58 x 23 x 58 from (minX - 29, 39, minZ - 29).
+pub fn monument<'b>(ctx: &mut Ctx) -> Option<Stub<'b>> {
+    let (i, j, k, l) = ((ctx.cx << 4) + 9, ctx.sea_level(), (ctx.cz << 4) + 9, 29);
+    let ok = data().get("tags").get("minecraft:required_ocean_monument_surrounding");
+    let (m, n, o, p, q, r) = ((i - l) >> 2, (j - l) >> 2, (k - l) >> 2, (i + l) >> 2, (j + l) >> 2, (k + l) >> 2);
+    let mut seen: Vec<String> = vec![];
+    for v in 0..=r - o { for w in 0..=p - m { for x in 0..=q - n {
+        let b = ctx.wg.biome_at(m + w, n + x, o + v);
+        if seen.contains(&b) { continue; }
+        if !ok.arr().iter().any(|t| t.s() == b) { return None; }
+        seen.push(b);
+    } } }
+    let pos = ctx.top_of_center(Hm::OceanFloorWg);
+    Some(Stub { pos, build: Box::new(|ctx: &mut Ctx| {
+        let d = Dir::random(&mut ctx.rng);
+        vec![Piece { id: "minecraft:omb", bb: make_box((ctx.cx << 4) - 29, 39, (ctx.cz << 4) - 29, d, 58, 23, 58), o: Some(d), depth: 0, k: K::None }]
+    }) })
+}

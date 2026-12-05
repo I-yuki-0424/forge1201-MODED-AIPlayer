@@ -6,6 +6,7 @@ data/wgs-1.21.1.json:
                   "order" lists the set ids in registry order (the jar's file order, as the built-in registry loads them)
   templates       structure/**.nbt: id -> [sizeX, sizeY, sizeZ] (StructureTemplate.getSize)
   jigsaws         the templates' jigsaw blocks per palette (see jigsaws()); templates without any are left out
+  tags            biome tags read by structure code: id -> sorted biome ids
   pools           worldgen/template_pool/**.json: id -> [fallback, [[weight, element], ...]] with element as element() writes it
 Usage: python3 -I tools/sim/gen_wgs.py SERVER_JAR   (e.g. /mnt/data/forgeaip-play/fabric/1.21.1/base/versions/1.21.1/server-1.21.1.jar)"""
 import gzip, json, os, struct, sys, zipfile
@@ -124,6 +125,8 @@ def main(jar):
                 key = "minecraft:" + n[len("data/minecraft/worldgen/template_pool/"):-5]
                 j = json.loads(z.read(n).decode())
                 out["pools"][key] = [j["fallback"], [[e["weight"], element(e["element"])] for e in j["elements"]]]
+        # the biome tags structure code reads directly (OceanMonumentStructure)
+        out["tags"] = {t: sorted(resolve_biomes(z, "#" + t)) for t in ["minecraft:required_ocean_monument_surrounding"]}
     dst = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "wgs-1.21.1.json")
     with open(dst, "w") as f:
         json.dump(out, f, separators=(",", ":"), sort_keys=True)
