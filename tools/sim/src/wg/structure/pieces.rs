@@ -121,7 +121,8 @@ pub fn post_process(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
     match p.id {
         "minecraft:tesh" => swamp_hut(w, p, c),
         "minecraft:btp" => buried_treasure(w, p, r, c),
-        // UNIT W5 (not ported): DesertPyramidPiece and JungleTemplePiece (unit-W5.md)
+        "minecraft:tedp" => desert_pyramid(w, p, r, c),
+        // UNIT W5 (not ported): JungleTemplePiece (unit-W5.md)
         _ => {}
     }
 }
@@ -270,5 +271,153 @@ pub fn ruined_portal_after(w: &mut World, p: &Piece, r: &mut Rng) {
             }
             if *overgrown { leaves(w, r, q); }
         } } }
+    }
+}
+
+/// ScatteredFeaturePiece.updateHeightPositionToLowestGroundHeight.
+fn lowest_ground(w: &mut World, p: &mut Piece, i: i32) -> bool {
+    let K::Scattered { hpos, .. } = &mut p.k else { return false };
+    if *hpos >= 0 { return true; }
+    let mut j = w.max_y();
+    for z in p.bb[2]..=p.bb[5] { for x in p.bb[0]..=p.bb[3] { j = j.min(w.height(Hm::MotionBlockingNoLeaves, x, z)); } }
+    *hpos = j;
+    let dy = j - p.bb[1] + i;
+    p.bb = super::moved(&p.bb, 0, dy, 0);
+    true
+}
+
+/// DesertPyramidPiece.postProcess (the region random of WorldGenRegion for the cellar and the collapsed roof).
+pub fn desert_pyramid(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
+    let b = c.bb;
+    let off = -r.next_int_b(3);
+    if !lowest_ground(w, p, off) { return; }
+    let K::Scattered { w: width, d: depth, flags, .. } = p.k.clone() else { return };
+    let sp = Sp::new(p.bb, p.o);
+    let x = bs();
+    let t = |_: &World, _: (i32, i32, i32)| true;
+    let (ss, air, cut, chis, ot, bt) = (x.id("sandstone"), x.air, x.id("cut_sandstone"), x.id("chiseled_sandstone"), x.id("orange_terracotta"), x.id("blue_terracotta"));
+    macro_rules! bx { ($a:expr, $b2:expr, $c2:expr, $d:expr, $e:expr, $f:expr, $s1:expr, $s2:expr) => { sp.gen_box(w, &b, $a, $b2, $c2, $d, $e, $f, $s1, $s2, false, &t) };
+        ($a:expr, $b2:expr, $c2:expr, $d:expr, $e:expr, $f:expr, $s1:expr, $s2:expr, skip) => { sp.gen_box(w, &b, $a, $b2, $c2, $d, $e, $f, $s1, $s2, true, &t) }; }
+    macro_rules! pb { ($s:expr, $i:expr, $j:expr, $k:expr) => { sp.place(w, $s, $i, $j, $k, &b) }; }
+    bx!(0, -4, 0, width - 1, 0, depth - 1, ss, ss);
+    for i in 1..=9 { bx!(i, i, i, width - 1 - i, i, depth - 1 - i, ss, ss); bx!(i + 1, i, i + 1, width - 2 - i, i, depth - 2 - i, air, air); }
+    for i in 0..width { for j in 0..depth { sp.fill_column_down(w, ss, i, -5, j, &b); } }
+    let st = |f: &str| x.set(x.id("sandstone_stairs"), "facing", f);
+    let (s1, s2, s3, s4) = (st("north"), st("south"), st("east"), st("west"));
+    bx!(0, 0, 0, 4, 9, 4, ss, air); bx!(1, 10, 1, 3, 10, 3, ss, ss);
+    pb!(s1, 2, 10, 0); pb!(s2, 2, 10, 4); pb!(s3, 0, 10, 2); pb!(s4, 4, 10, 2);
+    bx!(width - 5, 0, 0, width - 1, 9, 4, ss, air); bx!(width - 4, 10, 1, width - 2, 10, 3, ss, ss);
+    pb!(s1, width - 3, 10, 0); pb!(s2, width - 3, 10, 4); pb!(s3, width - 5, 10, 2); pb!(s4, width - 1, 10, 2);
+    bx!(8, 0, 0, 12, 4, 4, ss, air); bx!(9, 1, 0, 11, 3, 4, air, air);
+    for (i, j) in [(9, 1), (9, 2), (9, 3), (10, 3), (11, 3), (11, 2), (11, 1)] { pb!(cut, i, j, 1); }
+    bx!(4, 1, 1, 8, 3, 3, ss, air); bx!(4, 1, 2, 8, 2, 2, air, air); bx!(12, 1, 1, 16, 3, 3, ss, air); bx!(12, 1, 2, 16, 2, 2, air, air);
+    bx!(5, 4, 5, width - 6, 4, depth - 6, ss, ss); bx!(9, 4, 9, 11, 4, 11, air, air);
+    bx!(8, 1, 8, 8, 3, 8, cut, cut); bx!(12, 1, 8, 12, 3, 8, cut, cut); bx!(8, 1, 12, 8, 3, 12, cut, cut); bx!(12, 1, 12, 12, 3, 12, cut, cut);
+    bx!(1, 1, 5, 4, 4, 11, ss, ss); bx!(width - 5, 1, 5, width - 2, 4, 11, ss, ss);
+    bx!(6, 7, 9, 6, 7, 11, ss, ss); bx!(width - 7, 7, 9, width - 7, 7, 11, ss, ss);
+    bx!(5, 5, 9, 5, 7, 11, cut, cut); bx!(width - 6, 5, 9, width - 6, 7, 11, cut, cut);
+    pb!(air, 5, 5, 10); pb!(air, 5, 6, 10); pb!(air, 6, 6, 10); pb!(air, width - 6, 5, 10); pb!(air, width - 6, 6, 10); pb!(air, width - 7, 6, 10);
+    bx!(2, 4, 4, 2, 6, 4, air, air); bx!(width - 3, 4, 4, width - 3, 6, 4, air, air);
+    pb!(s1, 2, 4, 5); pb!(s1, 2, 3, 4); pb!(s1, width - 3, 4, 5); pb!(s1, width - 3, 3, 4);
+    bx!(1, 1, 3, 2, 2, 3, ss, ss); bx!(width - 3, 1, 3, width - 2, 2, 3, ss, ss);
+    pb!(ss, 1, 1, 2); pb!(ss, width - 2, 1, 2);
+    let slab = x.id("sandstone_slab");
+    pb!(slab, 1, 2, 2); pb!(slab, width - 2, 2, 2); pb!(s4, 2, 1, 2); pb!(s3, width - 3, 1, 2);
+    bx!(4, 3, 5, 4, 3, 17, ss, ss); bx!(width - 5, 3, 5, width - 5, 3, 17, ss, ss);
+    bx!(3, 1, 5, 4, 2, 16, air, air); bx!(width - 6, 1, 5, width - 5, 2, 16, air, air);
+    for l in (5..=17).step_by(2) { pb!(cut, 4, 1, l); pb!(chis, 4, 2, l); pb!(cut, width - 5, 1, l); pb!(chis, width - 5, 2, l); }
+    for (i, k) in [(10, 7), (10, 8), (9, 9), (11, 9), (8, 10), (12, 10), (7, 10), (13, 10), (9, 11), (11, 11), (10, 12), (10, 13)] { pb!(ot, i, 0, k); }
+    pb!(bt, 10, 0, 10);
+    let mut l = 0;
+    while l <= width - 1 {
+        for (j, a, bb2, cc) in [(2, cut, ot, cut), (3, cut, ot, cut), (4, ot, chis, ot), (5, cut, ot, cut), (6, ot, chis, ot), (7, ot, ot, ot), (8, cut, cut, cut)] {
+            pb!(a, l, j, 1); pb!(bb2, l, j, 2); pb!(cc, l, j, 3);
+        }
+        l += width - 1;
+    }
+    let mut l = 2;
+    while l <= width - 3 {
+        for (j, a, bb2, cc) in [(2, cut, ot, cut), (3, cut, ot, cut), (4, ot, chis, ot), (5, cut, ot, cut), (6, ot, chis, ot), (7, ot, ot, ot), (8, cut, cut, cut)] {
+            pb!(a, l - 1, j, 0); pb!(bb2, l, j, 0); pb!(cc, l + 1, j, 0);
+        }
+        l += width - 3 - 2;
+    }
+    bx!(8, 4, 0, 12, 6, 0, cut, cut);
+    pb!(air, 8, 6, 0); pb!(air, 12, 6, 0); pb!(ot, 9, 5, 0); pb!(chis, 10, 5, 0); pb!(ot, 11, 5, 0);
+    bx!(8, -14, 8, 12, -11, 12, cut, cut); bx!(8, -10, 8, 12, -10, 12, chis, chis); bx!(8, -9, 8, 12, -9, 12, cut, cut);
+    bx!(8, -8, 8, 12, -1, 12, ss, ss); bx!(9, -11, 9, 11, -1, 11, air, air);
+    pb!(x.id("stone_pressure_plate"), 10, -11, 10);
+    bx!(9, -13, 9, 11, -13, 11, x.id("tnt"), air);
+    pb!(air, 8, -11, 10); pb!(air, 8, -10, 10); pb!(chis, 7, -10, 10); pb!(cut, 7, -11, 10);
+    pb!(air, 12, -11, 10); pb!(air, 12, -10, 10); pb!(chis, 13, -10, 10); pb!(cut, 13, -11, 10);
+    pb!(air, 10, -11, 8); pb!(air, 10, -10, 8); pb!(chis, 10, -10, 7); pb!(cut, 10, -11, 7);
+    pb!(air, 10, -11, 12); pb!(air, 10, -10, 12); pb!(chis, 10, -10, 13); pb!(cut, 10, -11, 13);
+    let mut fl = flags;
+    // Direction.Plane.HORIZONTAL (north, east, south, west) with get2DDataValue (south 0, west 1, north 2, east 3)
+    for (dx, dz, bit) in [(0, -1, 2), (1, 0, 3), (0, 1, 0), (-1, 0, 1)] {
+        if fl & (1 << bit) == 0 {
+            let q = sp.pos(10 + dx * 2, -11, 10 + dz * 2);
+            if Sp::create_chest_at(w, &b, r, q, c, "minecraft:chests/desert_pyramid") { fl |= 1 << bit; }
+        }
+    }
+    if let K::Scattered { flags, .. } = &mut p.k { *flags = fl; }
+    // addCellar: the stairs (WorldGenRegion's random), the room, the sand box, the collapsed roof
+    let mut rr = w.wg.rs.random.from_hash_of("minecraft:worldgen_region_random").fork_positional().at(b[0], 0, b[2]);
+    let (i, j, k) = (16, -4, 13);
+    let ccw = rotate(x.id("sandstone_stairs"), 3);
+    pb!(ccw, 13, -1, 17); pb!(ccw, 14, -2, 17); pb!(ccw, 15, -3, 17);
+    let sand = x.id("sand");
+    let bl = rr.next_bool();
+    for q in [i - 4, i - 3, i - 2, i - 1, i] { pb!(sand, q, j + 4, k + 4); }
+    pb!(sand, i - 2, j + 3, k + 4); pb!(if bl { sand } else { ss }, i - 1, j + 3, k + 4); pb!(if !bl { sand } else { ss }, i, j + 3, k + 4);
+    pb!(sand, i - 1, j + 2, k + 4); pb!(ss, i, j + 2, k + 4); pb!(sand, i, j + 1, k + 4);
+    for (y, s) in [(j + 1, cut), (j + 2, chis)] {
+        bx!(i - 3, y, k - 3, i - 3, y, k + 2, s, s, skip); bx!(i + 3, y, k - 3, i + 3, y, k + 2, s, s, skip);
+        bx!(i - 3, y, k - 3, i + 3, y, k - 2, s, s, skip); bx!(i - 3, y, k + 3, i + 3, y, k + 3, s, s, skip);
+    }
+    bx!(i - 3, -1, k - 3, i - 3, -1, k + 2, cut, cut, skip); bx!(i + 3, -1, k - 3, i + 3, -1, k + 2, cut, cut, skip);
+    bx!(i - 3, -1, k - 3, i + 3, -1, k - 2, cut, cut, skip); bx!(i - 3, -1, k + 3, i + 3, -1, k + 3, cut, cut, skip);
+    // placeSandBox: positions only (afterPlace places them)
+    for n in i - 2..=i + 2 { for o in k - 2..=k + 2 { if rr.next_float() < 0.33 { pb!(ss, n, j + 4, o); } else { pb!(sand, n, j + 4, o); } } }
+    pb!(bt, i, j, k);
+    for (a, cc) in [(i + 1, k - 1), (i + 1, k + 1), (i - 1, k - 1), (i - 1, k + 1), (i + 2, k), (i - 2, k), (i, k + 2), (i, k - 2), (i + 3, k)] { pb!(ot, a, j, cc); }
+    pb!(cut, i + 4, j + 1, k); pb!(chis, i + 4, j + 2, k);
+    pb!(ot, i - 3, j, k); pb!(cut, i - 4, j + 1, k); pb!(chis, i - 4, j + 2, k);
+    pb!(ot, i, j, k + 3); pb!(ot, i, j, k - 3);
+    pb!(cut, i, j + 1, k - 4); pb!(chis, i, -2, k - 4);
+}
+/// DesertPyramidPiece's suspicious sand candidates (placeSand calls, in order) and its collapsed roof position.
+fn pyramid_sand(p: &Piece, seed: i64) -> (Vec<(i32, i32, i32)>, (i32, i32, i32)) {
+    let sp = Sp::new(p.bb, p.o);
+    let (i, j, k) = (16, -4, 13);
+    let mut v = vec![];
+    for o in j + 1..=j + 3 { for x in i - 2..=i + 2 { for z in k - 2..=k + 2 { v.push(sp.pos(x, o, z)); } } }
+    for (a, y, c) in [(i + 3, j + 1, k), (i + 3, j + 2, k), (i - 3, j + 1, k), (i - 3, j + 2, k), (i, j + 1, k + 3), (i, j + 2, k + 3), (i, j + 1, k - 3), (i, j + 2, k - 3)] { v.push(sp.pos(a, y, c)); }
+    let q = sp.pos(i - 2, j + 4, k - 2);
+    let mut r = Rng::legacy(seed).fork_positional().at(q.0, q.1, q.2);
+    let o = r.next_int_b((i + 2) - (i - 2) + 1) + (i - 2);
+    let pp = r.next_int_b((k + 2) - (k - 2) + 1) + (k - 2);
+    (v, (sp.x(o, pp), sp.y(j + 4), sp.z(o, pp)))
+}
+/// DesertPyramidStructure.afterPlace.
+pub fn desert_after(w: &mut World, pieces: &[Piece], b: &BB) {
+    let x = bs();
+    let seed = w.wg.rs.seed;
+    let mut set: Vec<(i32, i32, i32)> = vec![];
+    for p in pieces.iter().filter(|p| p.id == "minecraft:tedp") {
+        let (v, roof) = pyramid_sand(p, seed);
+        set.extend(v);
+        if inside(b, roof) { w.set(roof, x.id("suspicious_sand")); }
+    }
+    // SortedArraySet by Vec3i.compareTo: y, then z, then x
+    set.sort_by_key(|q| (q.1, q.2, q.0));
+    set.dedup();
+    let all = super::encapsulate(pieces.iter().map(|p| &p.bb)).unwrap_or([0; 6]);
+    let c = super::center(&all);
+    let mut r = Rng::legacy(seed).fork_positional().at(c[0], c[1], c[2]);
+    crate::wg::feature::place::shuffle(&mut set, &mut r);
+    let mut i = (set.len() as i32).min(5 + r.next_int_b(3));
+    for q in set {
+        if i > 0 { i -= 1; if inside(b, q) { w.set(q, x.id("suspicious_sand")); } } else if inside(b, q) { w.set(q, x.id("sand")); }
     }
 }
