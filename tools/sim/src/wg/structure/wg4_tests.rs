@@ -240,3 +240,35 @@ fn beard_and_noise(dir: &str, label: &str, st: &Structures, wg: &WorldGen) {
     }
     println!("ORACLE beard {label} {eq}/{n} chunks equal; noise with our beard {nexact}/{nz} chunks exact ({nblocks} blocks differ)");
 }
+
+/// Not a check: lists placement chunks of every set near the origin (and what the ported types make there), to pick oracle requests.
+/// cargo test --release wg4_locate -- --ignored --nocapture
+#[test]
+#[ignore]
+fn wg4_locate() {
+    for (seed, dim, r0, r1) in [(42i64, "minecraft:overworld", -120i32, 120i32), (42, "minecraft:the_nether", -40, 40), (42, "minecraft:the_end", -120, 120)] {
+        let wg = WorldGen::new(seed, dim, None).unwrap_or_else(|e| panic!("{e}"));
+        let st = Structures::new(&wg, seed);
+        for s in &st.sets {
+            let mut found = 0;
+            let cands: Vec<(i32, i32)> = match &s.p {
+                Placement::Rings { .. } => st.ring_positions(s).into_iter().take(3).collect(),
+                Placement::Spread { spacing, separation, triangular } => {
+                    let mut v = vec![];
+                    for rx in r0.div_euclid(*spacing)..=r1.div_euclid(*spacing) { for rz in r0.div_euclid(*spacing)..=r1.div_euclid(*spacing) {
+                        v.push(potential_chunk(seed, *spacing, *separation, *triangular, s.salt, rx * spacing, rz * spacing));
+                    } }
+                    v.sort_by_key(|&(x, z)| x.abs().max(z.abs()));
+                    v
+                }
+            };
+            for (x, z) in cands {
+                if found >= 6 { break; }
+                if !st.is_structure_chunk(s, x, z) { continue; }
+                let got: Vec<String> = st.starts_in(x, z).iter().map(|s| format!("{}:{}", s.id.trim_start_matches("minecraft:"), s.pieces.len())).collect();
+                println!("LOCATE {seed} {dim} {} {x} {z} {got:?}", s.id);
+                found += 1;
+            }
+        }
+    }
+}
