@@ -117,8 +117,11 @@ impl Bs {
                 }
             };
             if solid { x |= F_SOLID; }
-            // isSolidRender: an occluding full-cube occlusion shape
-            if f.can_occlude && d.occ.get(f.occ as usize).map_or(false, |o| f.occ != 0 && o.iter().all(|face| face.iter().all(|&w| w == u64::MAX))) { x |= F_SOLID_RENDER; }
+            // isSolidRender: canOcclude and a full-cube occlusion shape. The dumped faces are LightEngine's, empty unless
+            // useShapeForLightOcclusion; the others occlude with their shape, full when every face is sturdy
+            let full_occ = if f.use_shape { d.occ.get(f.occ as usize).map_or(false, |o| f.occ != 0 && o.iter().all(|face| face.iter().all(|&w| w == u64::MAX))) }
+                else { f.full & 0x3f == 0x3f };
+            if f.can_occlude && full_occ { x |= F_SOLID_RENDER; }
             flags[i] = x;
         }
         let mut tags = HashMap::new();

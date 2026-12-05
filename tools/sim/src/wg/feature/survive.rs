@@ -1,7 +1,7 @@
 //! Unit W3a: BlockState.canSurvive for the blocks the 1.21.1 features place through SimpleBlockFeature, would_survive predicates and their own
 //! checks (BushBlock and its subclasses, DoublePlantBlock, SugarCaneBlock, CactusBlock, WaterlilyBlock, seagrass, kelp, SeaPickleBlock,
 //! SmallDripleafBlock, SporeBlossomBlock, MushroomBlock, CarpetBlock, the fires). Every other block survives (BlockBehaviour.canSurvive).
-use super::bs::{bs, rel, Dir, S, HORIZ, F_LIQUID, F_SOLID, F_SOLID_RENDER, F_SOURCE};
+use super::bs::{bs, rel, Dir, S, HORIZ, F_LIQUID, F_SOLID, F_SOURCE};
 use super::region::World;
 
 type P = (i32, i32, i32);
@@ -43,8 +43,9 @@ pub fn can_survive(w: &World, s: S, p: P) -> bool {
         "dead_bush" => b.tag(dn, "minecraft:dead_bush_may_place_on"),
         "wither_rose" => bush_on(dn) || matches!(b.name(dn), "netherrack" | "soul_sand" | "soul_soil"),
         "brown_mushroom" | "red_mushroom" => {
-            // getRawBrightness: the chunks of the features stage are not lit yet (0)
-            b.tag(dn, "minecraft:mushroom_grow_block") || b.has(dn, F_SOLID_RENDER)
+            // MushroomBlock.canSurvive: #mushroom_grow_block, or getRawBrightness < 13 and a solid-render block below. At FEATURES the
+            // oracle never shows a mushroom off #mushroom_grow_block (on stone, under snow): the light read there is 13 or more
+            b.tag(dn, "minecraft:mushroom_grow_block")
         }
         "lily_pad" => {
             let up = w.get(p);
