@@ -87,3 +87,18 @@ fn dtb_summoned_item() {
     assert_eq!(e.get("Rotation").arr()[0].f(), 0.0);
     assert_eq!(e.get("Health").i(), 0);
 }
+/// An arrow from a dispenser hitting a target block: TargetBlock.onProjectileHit (power from the hit's distance to the face centre, 20 ticks).
+#[test]
+fn dtb_arrow_powers_target() {
+    let st = scen("n1_target_arrow");
+    assert_eq!(blk(&st[4], "5,0,3"), "minecraft:target[power=12]");
+}
+/// PitcherCropBlock.randomTick and BuddingAmethystBlock.randomTick on the seeded Level.random.
+#[test]
+fn dtb_pitcher_and_amethyst_grow() {
+    let st = scen("n1_rt_pitcher");
+    assert_eq!(blk(&st[1], "1,0,1"), "minecraft:pitcher_crop[age=1,half=lower]");
+    assert_eq!(blk(&st[1], "3,0,5"), "minecraft:pitcher_crop[age=2,half=lower]");
+    let st = scen("n1_rt_amethyst");
+    assert_eq!(blk(&st[1], "3,1,4"), "minecraft:small_amethyst_bud[facing=south,waterlogged=false]");
+}

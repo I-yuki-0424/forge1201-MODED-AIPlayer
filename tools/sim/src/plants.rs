@@ -245,6 +245,8 @@ fn coral_survives(s: &Sim, p: P, st: u16, kind: usize) -> bool {
 pub fn random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
     match n {
         "beetroots" | "torchflower_crop" => if s.rt.random.next_int_b(3) != 0 { crop_random_tick(s, p, st, n) },
+        "pitcher_crop" => pitcher_random_tick(s, p, st),                       // unit DT7
+        "budding_amethyst" => amethyst_random_tick(s, p),                      // unit DT7
         _ if crop(n) => crop_random_tick(s, p, st, n),
         _ if stem(n) => stem_random_tick(s, p, st, n),
         "nether_wart" => { let i = int(s, st, "age"); if i < 3 && s.rt.random.next_int_b(10) == 0 { let u = set_int(s, st, "age", i + 1); set(s, p, u, 2); } }
@@ -411,6 +413,41 @@ pub fn update_shape(s: &mut Sim, p: P, st: u16, n: &str, dir: usize, nst: u16) -
 /// Block.onPlace of the blocks here (the coral plants and fans check for water).
 pub fn on_place(s: &mut Sim, p: P, st: u16, n: &str) {
     if let Some(k) = coral(n) { if k > 0 { coral_die_check(s, p, st, k); } }
+}
+
+
+/// PitcherCropBlock.randomTick (lower half, not at age 4): grow by one with chance 1 / ((int) (25 / growthSpeed) + 1); grow: age + 1 when
+/// the light is 8 or more and, from age 3 on (isDouble), the cell above is air or pitcher crop; the lower half with flags 2, the upper with 3.
+fn pitcher_random_tick(s: &mut Sim, p: P, st: u16) {
+    if rs::pr(&s.d, st, "half") != "lower" { return; }
+    let f = growth_speed(s, p, "pitcher_crop");
+    if s.rt.random.next_int_b((25.0f32 / f) as i32 + 1) != 0 { return; }
+    let age = int(s, st, "age");
+    let j = (age + 1).min(4);
+    let up = add(p, UP);
+    let double = j >= 3;
+    let ok = age < 4 && raw_brightness(s, p, 0) >= 8 && (!double || { let u = get(s, up); is_air(s, u) || nm(s, u) == "pitcher_crop" });
+    if !ok { return; }
+    let st2 = set_int(s, st, "age", j);
+    set(s, p, st2, 2);
+    if double { let u = rs::with(&s.d, st2, "half", "upper"); set(s, up, u, 3); }
+}
+/// BuddingAmethystBlock.randomTick: 1 in 5, a random Direction: air or a full water source becomes a small bud, a bud facing that way grows
+/// one stage (setBlockAndUpdate, waterlogged from the cell's water).
+fn amethyst_random_tick(s: &mut Sim, p: P) {
+    if s.rt.random.next_int_b(5) != 0 { return; }
+    let dir = s.rt.random.next_int_b(6) as usize;
+    let q = add(p, dir);
+    let qs = get(s, q);
+    let n = nm(s, qs).to_string();
+    let facing = rs::pr(&s.d, qs, "facing") == ["down", "up", "north", "south", "west", "east"][dir];
+    let water = n == "water" && rs::pr(&s.d, qs, "level") == "0";
+    let next = if is_air(s, qs) || water { "small_amethyst_bud" } else if !facing { return } else {
+        match n.as_str() { "small_amethyst_bud" => "medium_amethyst_bud", "medium_amethyst_bud" => "large_amethyst_bud", "large_amethyst_bud" => "amethyst_cluster", _ => return }
+    };
+    let wl = crate::fluid::fluid_at(s, q).map_or(false, |x| x.f == crate::fluid::Fl::Water);
+    let b = rs::state(&s.d, next, &[("facing", ["down", "up", "north", "south", "west", "east"][dir]), ("waterlogged", if wl { "true" } else { "false" })]);
+    set(s, q, b, 3);
 }
 
 #[cfg(test)]

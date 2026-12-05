@@ -137,3 +137,13 @@ fn waxed(n: &str) -> Option<String> {
     let copper = n.contains("copper") && !n.ends_with("copper_ore") && n != "raw_copper_block";
     if copper { Some(format!("waxed_{}", n)) } else { None }
 }
+/// BlockHitResult.getDirection from the hit point on cell `c`'s surface: the face whose plane the point lies on (Direction 3D data order).
+pub fn hit_face(hp: [f64; 3], c: [i32; 3]) -> usize {
+    let mut best = (f64::MAX, 2usize);
+    for (k, faces) in [(0usize, [4usize, 5]), (1, [0, 1]), (2, [2, 3])] {
+        let lo = (hp[k] - c[k] as f64).abs(); let hi = (hp[k] - c[k] as f64 - 1.0).abs();
+        if lo < best.0 { best = (lo, faces[0]); }
+        if hi < best.0 { best = (hi, faces[1]); }
+    }
+    best.1
+}
