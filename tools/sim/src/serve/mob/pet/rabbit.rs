@@ -184,7 +184,7 @@ impl Server {
 /// RabbitMoveControl.setWantedPosition: 1.5 in water; a positive speed is the next jump's.
 fn rabbit_wanted(m: &mut Mob, w: [f64; 3], mut d: f64) { if m.in_water { d = 1.5; } set_wanted(m, w, d); if d > 0.0 { st(m).next_jump_speed = d; } }
 /// Rabbit.facePoint.
-fn face_point(m: &mut Mob, x: f64, z: f64) { m.yaw = (super::super::atan2(z - m.pos[2], x - m.pos[0]) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0; }
+fn face_point(m: &mut Mob, x: f64, z: f64) { m.yaw = crate::deg::to_deg(super::super::atan2(z - m.pos[2], x - m.pos[0])) - 90.0; }
 /// RabbitJumpControl.jump (the base MoveControl's jump request).
 pub fn want_jump(m: &mut Mob) { st(m).rjump = true; }
 pub fn _k(_: Kind) {}

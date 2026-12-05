@@ -97,8 +97,8 @@ fn head_yaw(srv: &Server, id: i32) -> f32 {
 pub fn look_at(m: &mut Mob, t: [f64; 3]) {
     let (d, e, f) = (t[0] - m.pos[0], t[1] - m.eye_y(), t[2] - m.pos[2]);
     let g = (d * d + f * f).sqrt();
-    m.pitch = super::super::wrap(-((super::super::atan2(e, g) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32));
-    m.yaw = super::super::wrap((super::super::atan2(f, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0);
+    m.pitch = super::super::wrap(-(crate::deg::to_deg(super::super::atan2(e, g))));
+    m.yaw = super::super::wrap(crate::deg::to_deg(super::super::atan2(f, d)) - 90.0);
     m.head = m.yaw; m.pitch_o = m.pitch; m.yaw_o = m.yaw;
 }
 /// Vec3.directionFromRotation(x, y).

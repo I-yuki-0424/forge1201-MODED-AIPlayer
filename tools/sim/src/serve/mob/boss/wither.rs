@@ -206,13 +206,13 @@ pub fn fly_move_control(m: &mut Mob) {
         let (d, e, f) = (m.mv.wanted[0] - m.pos[0], m.mv.wanted[1] - m.pos[1], m.mv.wanted[2] - m.pos[2]);
         let g = d * d + e * e + f * f;
         if g < 2.5000003E-7f32 as f64 { m.yya = 0.0; m.zza = 0.0; return; }
-        let h = (super::super::atan2(f, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+        let h = crate::deg::to_deg(super::super::atan2(f, d)) - 90.0;
         m.yaw = mc_rotlerp(m.yaw, h, 90.0);
         let i = if m.ground { (m.mv.speed * m.a.speed.value()) as f32 } else { (m.mv.speed * m.a.fly.value()) as f32 };
         m.speed = i; m.zza = i;
         let j = (d * d + f * f).sqrt();
         if e.abs() > 1.0E-5 || j.abs() > 1.0E-5 {
-            let k = -((super::super::atan2(e, j) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32);
+            let k = -(crate::deg::to_deg(super::super::atan2(e, j)));
             m.pitch = mc_rotlerp(m.pitch, k, 10.0);
             m.yya = if e > 0.0 { i } else { -i };
         }
@@ -285,8 +285,8 @@ impl Server {
                 let (e, f, g) = (head_x(m, i + 1), head_y(m, i + 1), head_z(m, i + 1));
                 let (h, k, l) = (tp[0] - e, eye - f, tp[2] - g);
                 let mm = (h * h + l * l).sqrt();
-                let n = (super::super::atan2(l, h) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
-                let o = -((super::super::atan2(k, mm) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32);
+                let n = crate::deg::to_deg(super::super::atan2(l, h)) - 90.0;
+                let o = -(crate::deg::to_deg(super::super::atan2(k, mm)));
                 let b = st(m);
                 b.x_heads[i] = rotlerp(b.x_heads[i], o, 40.0);
                 b.y_heads[i] = rotlerp(b.y_heads[i], n, 10.0);

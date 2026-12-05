@@ -364,7 +364,7 @@ impl Server {
                 let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
                 let (dx, dz) = if l < 1.0E-4 { (0.0, 0.0) } else { (d[0] / l, d[2] / l) };
                 m.pos = v;
-                m.yaw = super::wrap((super::atan2(dz, dx) * 180.0 / std::f32::consts::PI as f64 - 90.0) as f32);
+                m.yaw = crate::deg::wrap_degrees(crate::deg::to_deg_d(super::atan2(dz, dx)) - 90.0) as f32;
                 m.pitch = 0.0;
             }
         }

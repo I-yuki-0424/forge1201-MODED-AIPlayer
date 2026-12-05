@@ -53,8 +53,8 @@ pub fn shoot(rng: &mut JRandom, d: [f64; 3], v: f32, inacc: f32) -> ([f64; 3], f
     let w = [n[0] + rng.triangle(0.0, s), n[1] + rng.triangle(0.0, s), n[2] + rng.triangle(0.0, s)];
     let w = [w[0] * v as f64, w[1] * v as f64, w[2] * v as f64];
     let h = (w[0] * w[0] + w[2] * w[2]).sqrt();
-    let yaw = (super::atan2(w[0], w[2]) * 57.2957763671875) as f32;
-    let pitch = (super::atan2(w[1], h) * 57.2957763671875) as f32;
+    let yaw = crate::deg::to_deg(super::atan2(w[0], w[2]));
+    let pitch = crate::deg::to_deg(super::atan2(w[1], h));
     (w, yaw, pitch)
 }
 
@@ -124,8 +124,8 @@ impl Server {
         // Projectile.updateRotation: lerp 0.2 towards the motion's angles
         let h = (v[0] * v[0] + v[2] * v[2]).sqrt();
         let lr = |o: f32, n: f32| { let mut o = o; while n - o < -180.0 { o -= 360.0; } while n - o >= 180.0 { o += 360.0; } o + 0.2 * (n - o) };
-        t.pitch = lr(t.pitch, (super::atan2(v[1], h) * 57.2957763671875) as f32);
-        t.yaw = lr(t.yaw, (super::atan2(v[0], v[2]) * 57.2957763671875) as f32);
+        t.pitch = lr(t.pitch, crate::deg::to_deg(super::atan2(v[1], h)));
+        t.yaw = lr(t.yaw, crate::deg::to_deg(super::atan2(v[0], v[2])));
         let k = if t.in_water { 0.8f32 } else { 0.99 } as f64;
         t.vel = [v[0] * k, v[1] * k - 0.05, v[2] * k];
         t.pos = np;

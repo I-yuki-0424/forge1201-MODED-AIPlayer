@@ -346,13 +346,13 @@ pub fn fly_move_control(m: &mut Mob, max_turn: f32, hovers: bool) {
         let (d, e, f) = (m.mv.wanted[0] - m.pos[0], m.mv.wanted[1] - m.pos[1], m.mv.wanted[2] - m.pos[2]);
         let g = d * d + e * e + f * f;
         if g < 2.5000003E-7f32 as f64 { m.yya = 0.0; m.zza = 0.0; return; }
-        let h = (atan2(f, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+        let h = crate::deg::to_deg(atan2(f, d)) - 90.0;
         m.yaw = rotlerp(m.yaw, h, 90.0);
         let i = if m.ground { (m.mv.speed * m.a.speed.value()) as f32 } else { (m.mv.speed * m.a.fly.value()) as f32 };
         m.speed = i; m.zza = i;
         let j = (d * d + f * f).sqrt();
         if e.abs() > 1.0E-5f32 as f64 || j.abs() > 1.0E-5f32 as f64 {
-            let k = -((atan2(e, j) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32);
+            let k = -(crate::deg::to_deg(atan2(e, j)));
             m.pitch = rotlerp(m.pitch, k, max_turn);
             m.yya = if e > 0.0 { i } else { -i };
         }
