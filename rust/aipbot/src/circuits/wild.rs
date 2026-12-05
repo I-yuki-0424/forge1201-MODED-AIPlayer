@@ -7,9 +7,10 @@
 //! | `prismarine_brick_slab` | any slab with the same `type` (bottom / top / double) and `waterlogged` |
 //! | `purple_stained_glass` | any glass block (plain, stained, tinted): a full cube that does not conduct redstone |
 //!
-//! "Moves like stone" excludes what behaves differently in a circuit: immovable or breaking blocks (obsidian, bedrock, block entities),
-//! sticky or slippery ones (slime, honey, ice), gravity blocks, redstone parts and power sources, light sources that do not conduct
-//! (glowstone, sea lantern), soul sand / magma (bubble columns) and leaves (updates). Pure: no registry; the full-cube test is the caller's.
+//! "Moves like stone" excludes what plays another part in a circuit: immovable or breaking blocks (obsidian, bedrock, block entities),
+//! sticky ones (slime, honey), gravity blocks, redstone parts and power sources, soul sand / magma (bubble columns), leaves, melting ice.
+//! Decoration that only looks different is in (glowstone, shroomlight, sea lantern, packed / blue ice, pumpkins: the owner's main storage
+//! has them where a teacher sample has the stand-in, sorter.select 2026-12-05). Pure: no registry; the full-cube test is the caller's.
 
 use crate::build::state as S;
 
@@ -58,9 +59,6 @@ fn special(n: &str) -> bool {
         "end_portal_frame",
         "slime_block",
         "honey_block",
-        "ice",
-        "packed_ice",
-        "blue_ice",
         "redstone_block",
         "observer",
         "piston",
@@ -72,9 +70,6 @@ fn special(n: &str) -> bool {
         "target",
         "redstone_lamp",
         "tnt",
-        "glowstone",
-        "sea_lantern",
-        "shroomlight",
         "soul_sand",
         "magma_block",
         "sand",
@@ -105,12 +100,7 @@ fn special(n: &str) -> bool {
         "vault",
         "budding_amethyst",
         "frosted_ice",
-        "pumpkin",
-        "carved_pumpkin",
-        "jack_o_lantern",
-        "melon",
-        "dried_kelp_block",
-        "hay_block",
+        "ice",
     ];
     NAMES.contains(&n)
         || glass(n)
