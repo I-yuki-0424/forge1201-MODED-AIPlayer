@@ -211,6 +211,10 @@ fn features_oracle(name: &str, dim: &str) {
     let (mut exact_cells, mut cells, mut exact_chunks, mut chunks) = (0u64, 0u64, 0, 0);
     let mut pairs: HashMap<(String, String), u64> = HashMap::new();
     let mut per_chunk = vec![];
+    // chunks with no structure start referenced in the requested chunks of their 3 x 3 (structure pieces are unit W4)
+    let sj = read(&format!("{dir}/structures.json")).unwrap_or(J::Null);
+    let has_ref = |x: i32, z: i32| !sj.get(&format!("{x}_{z}")).arr().is_empty();
+    let (mut free_exact, mut free_cells, mut free_chunks, mut free_ok) = (0u64, 0u64, 0, 0);
     let dbg = std::env::var("W3A_DEBUG_CHUNK").unwrap_or_default();
     for c in req.get("chunks").arr() {
         let (cx, cz) = (c.at(0).i() as i32, c.at(1).i() as i32);
@@ -227,6 +231,8 @@ fn features_oracle(name: &str, dim: &str) {
             pal.get(if sec.arr().is_empty() { sec.i() } else { sec.at(i).i() } as usize).copied().unwrap_or("?")
         };
         let mut bad = 0u64;
+        let free = (-1..=1).all(|dx| (-1..=1).all(|dz| !has_ref(cx + dx, cz + dz)));
+        let (e0, c0) = (exact_cells, cells);
         for si in 0..secs.len() as i32 { for i in 0..4096i32 {
             let (x, y, z) = (i & 15, min_y + si * 16 + (i >> 8), (i >> 4) & 15);
             let want = at(x, y, z);
@@ -235,19 +241,21 @@ fn features_oracle(name: &str, dim: &str) {
             cells += 1;
             let got = b.to_str(ch.get(x, y, z));
             if got == want { exact_cells += 1; } else {
-                if dbg == format!("{cx},{cz}") && bad < 400 { println!("  DIFF {} {} {} want {want} got {got}", (cx << 4) + x, y, (cz << 4) + z); }
+                if dbg == format!("{cx},{cz}") && bad < 3000 { println!("  DIFF {} {} {} want {want} got {got}", (cx << 4) + x, y, (cz << 4) + z); }
                 bad += 1;
                 *pairs.entry((want.to_string(), got)).or_default() += 1;
             }
         } }
         if bad == 0 { exact_chunks += 1; } else { per_chunk.push(format!("{cx},{cz}:{bad}")); }
+        if free { free_chunks += 1; free_exact += exact_cells - e0; free_cells += cells - c0; if bad == 0 { free_ok += 1; } }
     }
     let mut pv: Vec<_> = pairs.into_iter().collect();
     pv.sort_by(|a, b| b.1.cmp(&a.1));
     for ((want, got), n) in pv.iter().take(40) { println!("  {name} want {want} got {got}: {n}"); }
     println!("  {name} chunks with differences: {}", per_chunk.join(" "));
     println!("  {name} {ms:.1} ms per decorated chunk (incl. generation to CARVERS), refused writes {}", d.w.refused);
-    println!("\nORACLE features-nontree {seed_s} {exact_cells}/{cells} ({exact_chunks}/{chunks})");
+    println!("  {name} chunks without structures in their 3x3: {free_exact}/{free_cells} cells ({free_ok}/{free_chunks} chunks exact)");
+    println!("\nORACLE features-nontree {seed_s} {exact_cells}/{cells} ({exact_chunks}/{chunks}) {name} {dim}");
 }
 
 #[test]

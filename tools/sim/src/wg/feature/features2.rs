@@ -1,7 +1,8 @@
 //! Unit W3a: the cave, ice and End features of 1.21.1 (configurations read from `Conf::cfg` when placed): geode, monster_room,
 //! dripstone_cluster, large_dripstone, pointed_dripstone, bamboo, forest_rock (BlockBlobFeature), underwater_magma, vines, end_spike,
-//! end_island. The remaining types (nether vegetation and terrain, icebergs, ice spikes, sculk, fossils, wells, chorus, gateways,
-//! platforms, root systems, block piles) place nothing yet: docs/proposed/fabric-engine/unit-W3a.md.
+//! end_island, the nether features (replace blobs, glowstone, forest vegetation, twisting and weeping vines, basalt pillar, delta, basalt
+//! columns), blue_ice, iceberg, ice_spike, desert_well. The remaining types (sculk_patch, fossil, chorus_plant, end_gateway, end_platform,
+//! void_start_platform, root_system, block_pile, bonus_chest) place nothing yet: docs/proposed/fabric-engine/unit-W3a.md.
 use super::bs::{bs, rel, Dir, S, DIRS, HORIZ, F_SOLID, F_SOLID_RENDER};
 use super::features::mark_above;
 use super::place::{between, shuffle, FloatP, IntP, Prov, Registry, P};
@@ -11,7 +12,8 @@ use crate::wg::noise::{clamped_map, floor, Normal};
 use crate::wg::rand::{Legacy, Rng};
 
 /// The feature types of unit W3b (trees, huge mushrooms, huge fungi): `features::trees_w3b`.
-pub const TREES_W3B: &[&str] = &["minecraft:tree", "minecraft:huge_brown_mushroom", "minecraft:huge_red_mushroom", "minecraft:huge_fungus"];
+/// root_system places its tree (the configured tree feature) before the roots, so it goes with the trees.
+pub const TREES_W3B: &[&str] = &["minecraft:tree", "minecraft:huge_brown_mushroom", "minecraft:huge_red_mushroom", "minecraft:huge_fungus", "minecraft:root_system"];
 
 #[derive(Debug)]
 pub enum Cfg2 {
@@ -72,6 +74,8 @@ pub fn place2(c: &Cfg2, kind: &str, j: &J, w: &mut World, r: &mut Rng, p: P) -> 
         (_, "minecraft:basalt_columns") => basalt_columns(j, w, r, p),
         (_, "minecraft:blue_ice") => blue_ice(w, r, p),
         (_, "minecraft:iceberg") => iceberg(j, w, r, p),
+        (_, "minecraft:ice_spike") => ice_spike(w, r, p),
+        (_, "minecraft:desert_well") => desert_well(w, r, p),
         _ => false,
     }
 }
@@ -1020,5 +1024,75 @@ fn iceberg(j: &J, w: &mut World, r: &mut Rng, p: P) -> bool {
             q -= 1;
         }
     }
+    true
+}
+
+fn ice_spike(w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    let (snow_block, ice, packed) = (b.id("snow_block"), b.id("ice"), b.id("packed_ice"));
+    let mut p = p;
+    while w.is_empty(p) && p.1 > w.min_y() + 2 { p = (p.0, p.1 - 1, p.2); }
+    if !b.is(w.get(p), snow_block) { return false; }
+    p = (p.0, p.1 + r.next_int_b(4), p.2);
+    let i = r.next_int_b(4) + 7;
+    let j = i / 4 + r.next_int_b(2);
+    if j > 1 && r.next_int_b(60) == 0 { p = (p.0, p.1 + 10 + r.next_int_b(30), p.2); }
+    let ok = |s: S| b.air(s) || b.tag(s, "minecraft:dirt") || b.is(s, snow_block) || b.is(s, ice);
+    for k in 0..i {
+        let f = (1.0f32 - k as f32 / i as f32) * j as f32;
+        let l = f.ceil() as i32;
+        for m in -l..=l {
+            let g = m.abs() as f32 - 0.25f32;
+            for n in -l..=l {
+                let h = n.abs() as f32 - 0.25f32;
+                if (m == 0 && n == 0 || !(g * g + h * h > f * f)) && (m != -l && m != l && n != -l && n != l || !(r.next_float() > 0.75f32)) {
+                    let q = (p.0 + m, p.1 + k, p.2 + n);
+                    if ok(w.get(q)) { w.set(q, packed); }
+                    if k != 0 && l > 1 {
+                        let q = (p.0 + m, p.1 - k, p.2 + n);
+                        if ok(w.get(q)) { w.set(q, packed); }
+                    }
+                }
+            }
+        }
+    }
+    let k = (j - 1).clamp(0, 1);
+    for o in -k..=k { for l in -k..=k {
+        let mut q = (p.0 + o, p.1 - 1, p.2 + l);
+        let mut pp = 50;
+        if o.abs() == 1 && l.abs() == 1 { pp = r.next_int_b(5); }
+        while q.1 > 50 {
+            let s = w.get(q);
+            if !b.air(s) && !b.tag(s, "minecraft:dirt") && !b.is(s, snow_block) && !b.is(s, ice) && !b.is(s, packed) { break; }
+            w.set(q, packed);
+            q = (q.0, q.1 - 1, q.2);
+            pp -= 1;
+            if pp <= 0 { q = (q.0, q.1 - (r.next_int_b(5) + 1), q.2); pp = r.next_int_b(5); }
+        }
+    } }
+    true
+}
+fn desert_well(w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    let (sand, slab, sandstone, water) = (b.id("sand"), b.id("sandstone_slab"), b.id("sandstone"), b.water);
+    let mut p = (p.0, p.1 + 1, p.2);
+    while w.is_empty(p) && p.1 > w.min_y() + 2 { p = (p.0, p.1 - 1, p.2); }
+    if !b.is(w.get(p), sand) { return false; }
+    for i in -2..=2 { for j in -2..=2 { if w.is_empty((p.0 + i, p.1 - 1, p.2 + j)) && w.is_empty((p.0 + i, p.1 - 2, p.2 + j)) { return false; } } }
+    let o = |dx: i32, dy: i32, dz: i32| (p.0 + dx, p.1 + dy, p.2 + dz);
+    for i in -2..=0 { for j in -2..=2 { for k in -2..=2 { w.set(o(j, i, k), sandstone); } } }
+    w.set(p, water);
+    for d in HORIZ { w.set(rel(p, d), water); }
+    let p2 = o(0, -1, 0);
+    w.set(p2, sand);
+    for d in HORIZ { w.set(rel(p2, d), sand); }
+    for j in -2..=2 { for k in -2..=2 { if j == -2 || j == 2 || k == -2 || k == 2 { w.set(o(j, 1, k), sandstone); } } }
+    for (dx, dz) in [(2, 0), (-2, 0), (0, 2), (0, -2)] { w.set(o(dx, 1, dz), slab); }
+    for j in -1..=1 { for k in -1..=1 { w.set(o(j, 4, k), if j == 0 && k == 0 { sandstone } else { slab }); } }
+    for j in 1..=3 { for (dx, dz) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] { w.set(o(dx, j, dz), sandstone); } }
+    let list = [p, rel(p, Dir::East), rel(p, Dir::South), rel(p, Dir::West), rel(p, Dir::North)];
+    let sus = b.id("suspicious_sand");
+    let a = list[r.next_int_b(5) as usize]; w.set((a.0, a.1 - 1, a.2), sus);
+    let c = list[r.next_int_b(5) as usize]; w.set((c.0, c.1 - 2, c.2), sus);
     true
 }
