@@ -54,6 +54,8 @@ pub struct Gen {
     pub ms: [f64; 4], pub chunks: usize,
     /// The generation radius around a player (None: `radius()`), and the chunks a tick makes FULL for the players (None: `per_tick()`).
     pub radius: Option<i32>, pub per_tick: Option<usize>,
+    /// The world folder, and whether the level's saved proto chunks were read (once, before the first generation).
+    pub root: String, protos_read: bool,
 }
 
 /// WorldGenSettings of `root`/level.dat (the seed, generate_features, the dimension's generator), else the server's seed and the default
@@ -83,7 +85,7 @@ pub fn settings(root: &str, dim: u8, server_seed: i64) -> (i64, Source, bool) {
 
 impl Gen {
     pub fn new(dim: u8, seed: i64, source: Source, features: bool) -> Gen {
-        Gen { dim, seed, source, features, wg: None, dec: None, st: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None }
+        Gen { dim, seed, source, features, wg: None, dec: None, st: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None, root: String::new(), protos_read: false }
     }
     fn dim_key(&self) -> &'static str { super::dims::KEYS[self.dim as usize] }
     /// The noise generator, its decorator and its structure state, made once (the WorldGen lives as long as the process: the decorator
@@ -161,7 +163,9 @@ impl Server {
         if std::env::var("SIM_WORLDGEN").map_or(false, |v| v == "0") { return; }
         let seed = self.seed.trim().parse::<i64>().unwrap_or(self.saved.seqs.world_seed);
         let (seed, src, features) = settings(root, dim, seed);
-        self.wgen = Some(Box::new(Gen::new(dim, seed, src, features)));
+        let mut g = Gen::new(dim, seed, src, features);
+        g.root = root.to_string();
+        self.wgen = Some(Box::new(g));
     }
     /// The chunks a level needs this tick (ChunkMap's tickets): each player's square of the generation radius, nearest first and at most
     /// `per_tick` of them (vanilla generates them on worker threads; they arrive over the next ticks), then the forced chunks and the
@@ -210,7 +214,7 @@ impl Server {
         todo.sort_by_key(|c| (c.1, c.0));
         let Some(mut g) = self.wgen.take() else { return 0 };
         let made = match g.source.clone() {
-            Source::Noise(_) => match g.init() { Ok(()) => self.gen_noise(&mut g, &todo), Err(_) => 0 },
+            Source::Noise(_) => match g.init() { Ok(()) => { if !g.protos_read { self.load_protos(&mut g); } self.gen_noise(&mut g, &todo) } Err(_) => 0 },
             src => {
                 let t0 = std::time::Instant::now();
                 let n = todo.len();
@@ -475,6 +479,130 @@ impl Server {
         if kind == super::mob::Kind::Strider { return [x, y, z]; }
         let below = self.s.blk(x, y - 1, z).unwrap_or(self.d.air);
         if !crate::fluid::full_cube(&self.d, below) { [x, y - 1, z] } else { [x, y, z] }
+    }
+}
+
+// ---- proto chunks on disk ----
+/// The level's region folder under the world folder.
+fn region_dir(root: &str, dim: u8) -> String {
+    let f = super::dims::FOLDERS[dim as usize];
+    if f.is_empty() { format!("{}/region", root) } else { format!("{}/{}/region", root, f) }
+}
+/// Heightmap's packed longs (SimpleBitStorage: ceillog2(height + 1) bits, values not spanning two longs) read back as first-available y.
+fn unpack_heightmap(l: &[i64], min_y: i32, height: i32) -> Vec<i32> {
+    let bits = (32 - (height as u32).leading_zeros()) as usize;
+    let per = 64 / bits;
+    (0..256).map(|i| (((l.get(i / per).copied().unwrap_or(0) as u64) >> ((i % per) * bits)) & ((1u64 << bits) - 1)) as i32 + min_y).collect()
+}
+const HMS: [Hm; 6] = [Hm::WorldSurfaceWg, Hm::WorldSurface, Hm::OceanFloorWg, Hm::OceanFloor, Hm::MotionBlocking, Hm::MotionBlockingNoLeaves];
+
+impl Server {
+    /// ChunkSerializer.write of the generated ProtoChunks that are not FULL (decorated: Status features; at CARVERS: Status carvers with
+    /// CarvingMasks.AIR) into the level's region folder `dir`: sections (block states, biomes), Heightmaps (those the chunk keeps),
+    /// PostProcessing, structures. A slot that holds a FULL chunk is never replaced.
+    pub fn save_protos(&self, dir: &str, stamp: u32) -> Result<(), String> {
+        let Some(g) = self.wgen.as_ref() else { return Ok(()) };
+        let Some(dec) = g.dec.as_ref() else { return Ok(()) };
+        let t = &self.s.tile;
+        let loaded = |c: (i32, i32)| c.0 >= t.cx0 && c.1 >= t.cz0 && c.0 < t.cx0 + t.w && c.1 < t.cz0 + t.h && t.chunks[((c.1 - t.cz0) * t.w + c.0 - t.cx0) as usize].is_some();
+        let mut by_reg: HashMap<(i32, i32), Vec<(i32, i32)>> = HashMap::new();
+        for &c in dec.w.chunks.keys() { if !loaded(c) { by_reg.entry((c.0.div_euclid(32), c.1.div_euclid(32))).or_default().push(c); } }
+        let b = bs();
+        let same = b.d.blocks.len() == self.d.blocks.len();
+        for ((rx, rz), list) in by_reg {
+            let path = format!("{}/r.{}.{}.mca", dir, rx, rz);
+            let mut raw = crate::anvil_save::read_raw(&path).unwrap_or_else(|| vec![None; 1024]);
+            for c in list {
+                let Some(f) = dec.w.chunks.get(&c) else { continue };
+                let i = (c.1.rem_euclid(32) * 32 + c.0.rem_euclid(32)) as usize;
+                if let Some(old) = raw[i].as_ref().and_then(|r| crate::anvil_save::decompress(&r.0)) {
+                    if old.get("Status").map_or("", |s| s.str()) == "minecraft:full" { continue; }
+                }
+                let (min_s, max_s) = (f.min_y >> 4, (f.min_y + f.height) >> 4);
+                let names: Vec<String> = crate::wg::surface::biome_table().0.iter().map(|i| i.name.clone()).collect();
+                let mut secs = vec![];
+                for sy in min_s..max_s {
+                    let blocks: Vec<u16> = (0..4096).map(|k| { let s = f.get((k & 15) as i32, sy * 16 + (k >> 8) as i32, ((k >> 4) & 15) as i32); if same { s } else { self.parse_state(&b.to_str(s)).unwrap_or(self.d.air) } }).collect();
+                    let q0 = ((sy * 16 - f.min_y) >> 2) as usize;
+                    let cells: Vec<u16> = (0..64).map(|k| f.biomes.get((q0 + (k >> 4)) * 16 + (k & 15)).copied().unwrap_or(0)).collect();
+                    secs.push(comp(vec![("Y", N::Byte(sy as i8)), ("block_states", crate::anvil_save::states_tag(&self.d, &blocks)), ("biomes", crate::anvil_save::biomes_tag(&names, &cells))]));
+                }
+                let mut hms = vec![];
+                for h in HMS { if let Some(v) = f.hm_kept(h) { let mut a = [0i32; 256]; a.copy_from_slice(&v[..256]); hms.push((h.name(), crate::anvil_save::heightmap(&a, f.min_y, f.height))); } }
+                let mut post: Vec<Vec<N>> = vec![vec![]; (max_s - min_s) as usize];
+                for &(x, y, z) in &f.post { if let Some(l) = post.get_mut(((y >> 4) - min_s) as usize) { l.push(N::Short(((x & 15) | (y & 15) << 4 | (z & 15) << 8) as i16)); } }
+                let mut v = vec![("DataVersion", N::Int(super::save::DATA_VERSION)), ("xPos", N::Int(c.0)), ("yPos", N::Int(min_s)), ("zPos", N::Int(c.1)),
+                    ("LastUpdate", N::Long(self.s.tick)), ("InhabitedTime", N::Long(0)),
+                    ("Status", N::Str(if f.decorated { "minecraft:features" } else { "minecraft:carvers" }.into())), ("sections", N::List(secs)),
+                    ("Heightmaps", comp(hms)), ("PostProcessing", N::List(post.into_iter().map(N::List).collect())), ("structures", g.structures_tag(c.0, c.1))];
+                if !f.decorated {
+                    let mut words = vec![0i64; f.carving.len().div_ceil(64)];
+                    for (k, &on) in f.carving.iter().enumerate() { if on { words[k / 64] |= 1 << (k % 64); } }
+                    while words.last() == Some(&0) { words.pop(); }
+                    v.push(("CarvingMasks", comp(vec![("AIR", N::Longs(words))])));
+                }
+                raw[i] = Some((crate::anvil_save::compress(&comp(v)), stamp));
+            }
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            crate::anvil_save::write_region(&path, &raw)?;
+        }
+        Ok(())
+    }
+    /// The level's saved ProtoChunks at CARVERS or FEATURES within its window (ChunkSerializer.read), into the decorator: generation goes
+    /// on from them as from the chunks it made itself (vanilla never decorates a chunk twice).
+    fn load_protos(&mut self, g: &mut Gen) {
+        g.protos_read = true;
+        let Some(dec) = g.dec.as_mut() else { return };
+        let dir = region_dir(&g.root, g.dim);
+        if g.root.is_empty() || !std::path::Path::new(&dir).exists() { return; }
+        let t = self.s.tile.clone();
+        let (min_y, h) = (dec.w.wg.level_min_y, dec.w.wg.level_height);
+        let mut regs: HashMap<(i32, i32), Option<crate::anvil::Region>> = HashMap::new();
+        for z in 0..t.h { for x in 0..t.w {
+            if t.chunks[(z * t.w + x) as usize].is_some() { continue; }
+            let c = (t.cx0 + x, t.cz0 + z);
+            let reg = regs.entry((c.0.div_euclid(32), c.1.div_euclid(32))).or_insert_with(|| crate::anvil::Region::open(&format!("{}/r.{}.{}.mca", dir, c.0.div_euclid(32), c.1.div_euclid(32))).ok());
+            let Some(reg) = reg.as_mut() else { continue };
+            let (lx, lz) = (c.0.rem_euclid(32) as usize, c.1.rem_euclid(32) as usize);
+            if !reg.has(lx, lz) { continue; }
+            let Ok(Some(mut root)) = reg.chunk_nbt(lx, lz) else { continue };
+            let status = root.get("Status").map_or("", |s| s.str()).to_string();
+            if status != "minecraft:features" && status != "minecraft:carvers" { continue; }
+            root.put("Status", N::Str("minecraft:full".into()));
+            let mut unknown = HashMap::new();
+            let Some(ch) = crate::anvil::chunk_sections(&root, &self.d, &mut unknown) else { continue };
+            let mut names = vec![];
+            let bio = crate::anvil::chunk_biomes(&root, &mut names).unwrap_or_default();
+            let n = crate::wg::chunk::NoiseOut { min_y, height: h, palette: vec!["minecraft:air".into()], blocks: vec![0; (h * 256) as usize] };
+            let p = crate::wg::surface::Proto::from_noise(c.0, c.1, &n, vec![]);
+            let mut f = FChunk::from_proto(&p, vec![false; (h * 256) as usize]);
+            let b = bs();
+            let same = b.d.blocks.len() == self.d.blocks.len();
+            for y in min_y..min_y + h {
+                let (si, yy) = (((y - MINY) >> 4) as usize, (y - MINY) & 15);
+                let Some(sec) = ch.secs.get(si) else { continue };
+                for k in 0..256usize {
+                    let id = sec.get(((yy as usize) << 8) | k);
+                    let s = if same { id } else { b.from_str(&format!("minecraft:{}", self.d.block(id).name)).unwrap_or(b.air) };
+                    f.set_raw((k & 15) as i32, y, (k >> 4) as i32, s);
+                }
+            }
+            f.biomes = (0..(h >> 2) * 16).map(|i| {
+                let y = min_y + (i / 16) * 4;
+                let (si, k) = (((y - MINY) >> 4).clamp(0, SECS as i32 - 1) as usize, ((((y - MINY) & 15) >> 2) << 4 | (i % 16)) as usize);
+                bio.get(si).and_then(|s| names.get(s[k] as usize)).map_or(u16::MAX, |nm| crate::wg::surface::biome_id(&format!("minecraft:{nm}")))
+            }).collect();
+            if let Some(N::Comp(hm)) = root.get("Heightmaps") { for (k, v) in hm { if let (Some(t), N::Longs(l)) = (Hm::parse(k), v) { f.set_hm(t, unpack_heightmap(l, min_y, h)); } } }
+            f.post.clear();
+            for (si, l) in root.get("PostProcessing").map_or(&[][..], |l| l.list()).iter().enumerate() {
+                for v in l.list() { let k = v.int() as i32; f.post.push((c.0 * 16 + (k & 15), (min_y >> 4) * 16 + si as i32 * 16 + ((k >> 4) & 15), c.1 * 16 + ((k >> 8) & 15))); }
+            }
+            if let Some(N::Longs(w)) = root.get("CarvingMasks").and_then(|m| m.get("AIR")) {
+                for (k, on) in f.carving.iter_mut().enumerate() { *on = w.get(k / 64).map_or(false, |x| (*x >> (k % 64)) & 1 != 0); }
+            }
+            f.decorated = status == "minecraft:features";
+            dec.w.chunks.insert(c, f);
+        } }
     }
 }
 

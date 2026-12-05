@@ -132,6 +132,8 @@ impl Server {
             let src = old.and_then(|r| av::decompress(&r.0));
             Some(Some(s.chunk_tag(cx, cz, d, src)))
         })?;
+        // unit W6: the generated proto chunks that are not FULL yet (wgen.rs)
+        if self.wgen.is_some() { self.save_protos(&format!("{}/region", out), stamp)?; }
         // entities/: the loaded chunks and every chunk holding a modelled entity
         let mut ent_chunks: HashMap<(i32, i32), Vec<N>> = loaded.iter().map(|&c| (c, vec![])).collect();
         // the mobs and vehicles with their passengers, arrows, primed TNT, falling blocks, knots (save_more.rs)

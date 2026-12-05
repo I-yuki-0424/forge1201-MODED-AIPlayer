@@ -101,6 +101,9 @@ impl FChunk {
         if self.hm[t.slot()].is_none() { self.prime(&[t]); }
         self.hm[t.slot()].clone().unwrap_or_default()
     }
+    /// Unit W6 (saving a proto chunk): a heightmap as kept (None when not primed), and one read back.
+    pub fn hm_kept(&self, t: Hm) -> Option<&Vec<i32>> { self.hm[t.slot()].as_ref() }
+    pub fn set_hm(&mut self, t: Hm, v: Vec<i32>) { if v.len() == 256 { self.hm[t.slot()] = Some(v); } }
     /// LevelChunkSection.setBlockState only (BulkSectionAccess writers such as OreFeature): no heightmap update.
     pub fn set_raw(&mut self, x: i32, y: i32, z: i32, s: S) { if let Some(i) = self.idx(x, y, z) { self.blocks[i] = s; } }
     /// ProtoChunk.setBlockState at CARVERS or FEATURES (heightmapsAfter = the final heightmaps: primed when missing, then

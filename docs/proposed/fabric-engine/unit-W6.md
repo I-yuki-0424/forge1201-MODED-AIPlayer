@@ -14,6 +14,7 @@ or making levels of air (dims.rs for the Nether and the End).
 | `serve/wgen.rs` `post_process` | LevelChunk.postProcessGeneration: the marks section by section in their call order (ProtoChunk's ShortLists, repeats kept); a cell with a fluid runs FluidState.tick (`fluid::tick_at`), a cell that is not a LiquidBlock gets Block.updateFromNeighbourShapes (`redstone::shaped`), set with flags 20. |
 | `wg/chunk.rs`, `wg/carver.rs` | The marks of NoiseBasedChunkGenerator.doFill (a fluid the aquifer wants updated: shouldScheduleFluidUpdate) and WorldCarver.carveBlock (the carved fluid with the aquifer's last answer, which the lava level does not renew; the fluid top material). `FChunk.post` keeps the call order (it was a set). |
 | `serve/wgen.rs` flat, debug | FlatLevelSource.fillFromNoise (the layers from the bottom of the dimension), its fixed biome; DebugLevelSource.getBlockStateFor (every state in registry order on the odd x and z at y 70, GRID_WIDTH = ceil(sqrt(states)), barrier at y 60). |
+| `serve/wgen.rs` `save_protos`, `load_protos` | ChunkSerializer.write / read of the generated ProtoChunks below FULL (Status features or carvers): sections, Heightmaps, PostProcessing (packOffsetCoordinates), CarvingMasks.AIR (BitSet.toLongArray), structures; saved next to the FULL chunks (`save.rs` calls it), read into the decorator before the level's first generation. |
 | hooks | the level's tick (`tick_level`: the players' chunks, nearest first, at most `per_tick` a tick, as vanilla's worker threads deliver them over the next ticks; forced chunks; the End's TicketType.DRAGON arena, radius 9 at 0, 0, while a player is there), a client's `chunk` request, a player's `join` (the spawn area, as prepareLevels), a nether portal's destination (radius 3 around the target before the portal search and createPortal), the End arrival's platform. dims.rs makes a new level's window unloaded (not air) when the world generates, so the Nether and the End are generated where a player goes; the End's spikes and gateways come from W3's features, its exit portal from the dragon fight (unit U16). Saving (`save.rs`) writes a generated chunk's structure starts (id, ChunkX, ChunkZ, Children with id, BB, O, GD) and References. |
 
 A world opened from a folder (`serve::open`) gets a level generator (`Server.wgen`); nothing is read or made until a chunk is missing: the
@@ -34,6 +35,7 @@ with the oracle's `full` dump (the tile as FULL left it) and `post` dump (the le
 | Nether arrival at 0, 0 (radius 1: the oracle's 3 x 3, 5 x 5 decorated) | 0/9 | 581526/589824 | 581526/589824 | 574491/575996 cells |
 | End arrival (the arena generated: 289 chunks; the oracle's 3 x 3 compared) | 9/9 | 589824/589824 | 589824/589824 | all |
 | the overworld saved (`save-all flush`) and opened again | 25/25 chunks equal (blocks and biomes) | | | |
+| the next ring (24 chunks) generated after reopening and in the server that saved | 24/24 chunks equal | | | |
 
 The differences outside structure pieces are exactly the library's (unit W3b's `ORACLE features-nostruct`: 4442 cells in 42's overworld
 set, 574491/575996 in the Nether set): the server reproduces the library's decoration and adds none of its own. They are the structures'
@@ -59,10 +61,10 @@ under about 100 ms.
   read then that is not FULL reads as unloaded (vanilla's level.getBlockState would load it); no cell of the oracle sets shows it.
 - **Order**: the chunks decorated in one batch go by (cz, cx), the oracle's order; vanilla's order is a race between worker threads
   (wg-oracle.md: two vanilla servers differ in 1.5 % of feature cells). Splitting by `per_tick` changes the batches, deterministically.
-- **Proto chunks are not saved**: a chunk decorated but not FULL (the ring) is not written; opened again, the server generates and
-  decorates it anew. Its writes into saved FULL neighbours are dropped (a saved FULL chunk is read as a decorated proto chunk), so the
-  saved chunks stay as saved, but the ring chunk itself does not see what its saved neighbours' earlier decoration wrote into it. A
-  region chunk with a status below FULL is treated as missing.
+- **Proto chunks**: the generated chunks that are not FULL (the decorated ring: Status features; the chunks at CARVERS with their
+  CarvingMasks.AIR) are saved with their sections, the heightmaps they keep, PostProcessing and structures, and read back before the
+  first generation of a reopened level, so generation goes on as in the server that saved them (`ORACLE served-continue`). Not saved
+  with them: proto chunk entities, block ticks, blending data. A region chunk at an earlier status (noise, surface) is generated again.
 - **Mixed worlds**: a new chunk's decoration does not change saved FULL neighbours (vanilla would write into them).
 - **Structures**: `feature::place_structures` stays W5's hook; a saved generated start holds only its pieces' id, box, orientation and
   depth (not the pieces' own fields). With `generate_features` false no structures are made at all.
@@ -83,4 +85,5 @@ under about 100 ms.
 with large_biomes, debug, a dimension level.dat does not name, no level.dat), DebugLevelSource's grid, a saved world that never makes a
 generator, a flat world generated on join and by the tick budget then saved and opened again (the same blocks, nothing generated again),
 the post-processing marks of NOISE and CARVERS, a new level unloaded (not air) when the world generates, and `wg6_oracle_served_chunks`
+(also saving the overworld, reopening it and generating the next ring in both servers)
 (reads `SIM_WG_ORACLE`, `scripts/pc/rust.sh wgfx`), which prints the `ORACLE served` lines above last.

@@ -254,7 +254,7 @@ fn served_overworld() -> Vec<String> {
     // saved and opened again: the same chunks
     s.save.dir = Some(root.clone()); s.save.stamp = Some(1_700_000_000);
     s.command("save-all flush");
-    let s2 = super::open(d(), &regions, "", 0, 0, 8).expect("reopen");
+    let mut s2 = super::open(d(), &regions, "", 0, 0, 8).expect("reopen");
     let mut same = 0;
     for &(cx, cz) in &chunks {
         let eq = (-64..320).all(|y| (0..16).all(|z| (0..16).all(|x| s2.s.blk(cx * 16 + x, y, cz * 16 + z) == s.s.blk(cx * 16 + x, y, cz * 16 + z))));
@@ -262,6 +262,17 @@ fn served_overworld() -> Vec<String> {
         if eq && bio { same += 1; }
     }
     out.push(format!("ORACLE served-reopen 42 {same}/{} chunks equal after save and reopen", chunks.len()));
+    // generation goes on from the saved proto chunks (the decorated ring, the chunks at CARVERS) as in the server that made them
+    if let Some(g) = s2.wgen.as_mut() { g.radius = Some(3); g.per_tick = Some(usize::MAX); }
+    q(&mut s2, r#"{"op":"join","p":"B"}"#);
+    s.gen_around(0, 0, 3);
+    let ring: Vec<(i32, i32)> = (-3..=3).flat_map(|z| (-3..=3).map(move |x| (x, z))).filter(|c: &(i32, i32)| c.0.abs() == 3 || c.1.abs() == 3).collect();
+    let mut cont = 0;
+    for &(cx, cz) in &ring {
+        let eq = (-64..320).all(|y| (0..16).all(|z| (0..16).all(|x| { let (a, b) = (s2.s.blk(cx * 16 + x, y, cz * 16 + z), s.s.blk(cx * 16 + x, y, cz * 16 + z)); a.is_some() && a == b })));
+        if eq { cont += 1; }
+    }
+    out.push(format!("ORACLE served-continue 42 {cont}/{} chunks of the next ring equal, generated after reopening and in the server that saved", ring.len()));
     let _ = std::fs::remove_dir_all(&world);
     out
 }
