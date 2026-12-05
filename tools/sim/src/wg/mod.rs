@@ -10,6 +10,7 @@ pub mod density;
 pub mod feature;
 pub mod noise;
 pub mod rand;
+pub mod structure;
 pub mod surface;
 #[cfg(test)]
 mod wg1_tests;

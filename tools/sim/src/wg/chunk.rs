@@ -17,7 +17,7 @@ impl Adapt {
 }
 /// The Beardifier's inputs (Beardifier.forStructuresInChunk): rigid pieces (box minX, minY, minZ, maxX, maxY, maxZ; adaptation; ground
 /// level delta) and jigsaw junctions (x, ground y, z), in vanilla's order.
-// UNIT structures: collect these from the chunk's structure starts (StructureManager.startsForStructure with terrain adaptation != NONE).
+// Unit W4 collects these from the chunk's structure starts: wg::structure::Structures::beard (Beardifier.forStructuresInChunk).
 #[derive(Clone, Debug, Default)]
 pub struct Beard { pub rigids: Vec<([i32; 6], Adapt, i32)>, pub junctions: Vec<(i32, i32, i32)> }
 

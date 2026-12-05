@@ -56,6 +56,10 @@ Density samples cover every chunk corner of these areas: every 16 blocks horizon
 Unit W2 added `w2/42/` (seed 42, overworld, 54 chunks in eroded badlands, badlands, frozen and deep frozen oceans, mushroom fields and
 frozen peaks; the list is in `unit-W2.md`), made with `OUT_ROOT=/mnt/data/forgeaip-play/wg/oracle/w2`.
 
+Unit W4 added `w4/42`, `w4/42-nether`, `w4/42-end` and `w4b/42` (seed 42: chunks on structure placement positions, made with
+`OUT_ROOT=/mnt/data/forgeaip-play/wg/oracle/w4` resp. `w4b` and `--request`; the chunk lists are each set's `request.json`, the structures
+found are listed in `unit-W4.md`). These requests have no density samples.
+
 ## Output format
 
 Each directory holds `request.json` (the request), `server.log`, `done.json` (`seed` as a string, `dimension`, counts, `featuresOrder` = the
