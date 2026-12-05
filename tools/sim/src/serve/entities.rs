@@ -160,7 +160,8 @@ impl Server {
         for k in &cells {
             let Some((_, n)) = container_of(&self.name_at(*k)) else { continue };
             size += n;
-            if let Some(v) = self.bes.get(k) { for it in v.iter().flatten() { f += it.n as f32 / it.max(&self.d).min(99) as f32; } }
+            let peek = if self.wgen.is_some() { self.loot_peek(*k) } else { None };   // packed loot (unit W9)
+            if let Some(v) = peek.as_ref().or(self.bes.get(k)) { for it in v.iter().flatten() { f += it.n as f32 / it.max(&self.d).min(99) as f32; } }
         }
         if size == 0 { return 0; }
         f /= size as f32;

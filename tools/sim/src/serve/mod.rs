@@ -51,7 +51,7 @@ mod place;
 mod players;
 mod world;
 pub mod mob;
-pub mod loot; pub mod saved; pub mod structs;
+pub mod loot; pub mod loot_fill; pub mod saved; pub mod structs;
 pub mod dims; pub mod portal;
 pub mod save; pub mod save_ents; pub mod save_more;
 pub mod save_keys; pub mod save_brain; pub mod mth_tab;
@@ -214,6 +214,7 @@ impl Server {
     // ---- block entities ----
     /// The Items of the container block at `c`, made empty when the block has none yet; None when the block keeps no Items.
     pub fn be(&mut self, c: [i32; 3]) -> Option<&mut Vec<Slot>> {
+        if self.wgen.is_some() { self.unpack_loot(c); }   // RandomizableContainerBlockEntity.getItem / setItem: a generated container's loot (unit W9)
         let (_, n) = container_of(&self.name_at(c))?;
         self.be_dirty = true;
         if !self.bes.contains_key(&c) { crate::redstone::register_ticker(&mut self.s, c); }
@@ -222,7 +223,7 @@ impl Server {
         Some(v)
     }
     /// Clearable.tryClear / removeBlockEntity: the block at `c` is replaced.
-    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { self.be_dirty = true; self.crafters.remove(&c); self.furn.remove(&c); self.hop.remove(&c); self.keys.rec_used.remove(&c); self.bes.remove(&c).unwrap_or_default() }
+    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { if self.wgen.is_some() { self.unpack_loot(c); } self.be_dirty = true; self.crafters.remove(&c); self.furn.remove(&c); self.hop.remove(&c); self.keys.rec_used.remove(&c); self.bes.remove(&c).unwrap_or_default() }
 
     // ---- the clock ----
     /// One game tick (MinecraftServer.tickServer -> tickChildren): the time to every player every 20 ticks (synchronizeTime, before the level

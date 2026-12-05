@@ -47,6 +47,7 @@ fn suck_box(c: P) -> [f64; 6] { [c[0] as f64, c[1] as f64 + 0.6875, c[2] as f64,
 impl Server {
     /// The Items of the block entity at `c` (made empty when new), without marking anything changed.
     fn items_at(&mut self, c: P, n: usize) -> &mut Vec<Slot> {
+        if self.wgen.is_some() { self.unpack_loot(c); }   // a generated container's loot on the hopper's first access (unit W9)
         if !self.bes.contains_key(&c) { crate::redstone::register_ticker(&mut self.s, c); }
         let v = self.bes.entry(c).or_insert_with(|| vec![None; n]);
         if v.len() != n { *v = vec![None; n]; }

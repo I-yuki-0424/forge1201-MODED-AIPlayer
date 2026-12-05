@@ -99,6 +99,8 @@ fn num_f(j: &J, r: &mut dyn Rand) -> f32 {
         _ => j.get("value").f() as f32,
     }, _ => 0.0 }
 }
+/// NumberProvider.getInt (for loot_fill.rs).
+pub fn num_int(j: &J, r: &mut dyn Rand) -> i32 { num_i(j, r) }
 fn num_i(j: &J, r: &mut dyn Rand) -> i32 {
     match j { J::Obj(_) => match bare(j.get("type").s()) {
         "uniform" => { let a = num_i(j.get("min"), r); let b = num_i(j.get("max"), r); if a >= b { a } else { r.next_int_b(b - a + 1) + a } }
@@ -276,7 +278,7 @@ fn func(f: &J, mut s: St, x: &Ctx, r: &mut dyn Rand) -> St {
             let pool: Vec<&str> = if o.is_empty() { super::mob::enchant_data::ALL.iter().map(|d| d.name).collect() } else { o };
             super::mob::enchant::enchant_item(r, &mut s.it, lv, &pool);
         }
-        _ => {}   // set_components: not modelled
+        _ => super::loot_fill::func_more(f, &mut s.it, x, r),   // the chest tables' functions (unit W9); set_components: not modelled
     }
     s
 }
