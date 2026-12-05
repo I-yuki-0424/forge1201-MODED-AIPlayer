@@ -13,17 +13,94 @@ use std::collections::HashMap;
 /// vanilla 1.21.1's names: no registry needed to read a blueprint.
 pub fn partial(n: &str) -> bool {
     const SUFFIX: &[&str] = &[
-        "_slab", "_stairs", "_wall", "_fence", "_fence_gate", "_pane", "_carpet", "_button", "_pressure_plate", "_door", "_trapdoor",
-        "_sign", "_banner", "_torch", "_rail", "_bed", "_candle", "_head", "_skull", "_coral", "_coral_fan", "_sapling", "_flower",
-        "_mushroom", "_tulip", "_lantern", "_pot",
+        "_slab",
+        "_stairs",
+        "_wall",
+        "_fence",
+        "_fence_gate",
+        "_pane",
+        "_carpet",
+        "_button",
+        "_pressure_plate",
+        "_door",
+        "_trapdoor",
+        "_sign",
+        "_banner",
+        "_torch",
+        "_rail",
+        "_bed",
+        "_candle",
+        "_head",
+        "_skull",
+        "_coral",
+        "_coral_fan",
+        "_sapling",
+        "_flower",
+        "_mushroom",
+        "_tulip",
+        "_lantern",
+        "_pot",
     ];
     const NAMES: &[&str] = &[
-        "rail", "redstone_wire", "repeater", "comparator", "lever", "hopper", "ladder", "chain", "lantern", "torch", "candle", "cake",
-        "anvil", "chipped_anvil", "damaged_anvil", "bell", "brewing_stand", "cauldron", "enchanting_table", "end_rod", "lightning_rod",
-        "grindstone", "stonecutter", "campfire", "soul_campfire", "composter", "daylight_detector", "chest", "trapped_chest", "ender_chest",
-        "snow", "dirt_path", "farmland", "mud", "soul_sand", "cactus", "bamboo", "scaffolding", "cobweb", "tripwire", "tripwire_hook",
-        "lectern", "conduit", "heavy_core", "decorated_pot", "flower_pot", "sea_pickle", "turtle_egg", "pointed_dripstone", "piston_head",
-        "moving_piston", "honey_block", "water", "lava", "bubble_column", "fire", "soul_fire", "nether_portal", "end_portal",
+        "rail",
+        "redstone_wire",
+        "repeater",
+        "comparator",
+        "lever",
+        "hopper",
+        "ladder",
+        "chain",
+        "lantern",
+        "torch",
+        "candle",
+        "cake",
+        "anvil",
+        "chipped_anvil",
+        "damaged_anvil",
+        "bell",
+        "brewing_stand",
+        "cauldron",
+        "enchanting_table",
+        "end_rod",
+        "lightning_rod",
+        "grindstone",
+        "stonecutter",
+        "campfire",
+        "soul_campfire",
+        "composter",
+        "daylight_detector",
+        "chest",
+        "trapped_chest",
+        "ender_chest",
+        "snow",
+        "dirt_path",
+        "farmland",
+        "mud",
+        "soul_sand",
+        "cactus",
+        "bamboo",
+        "scaffolding",
+        "cobweb",
+        "tripwire",
+        "tripwire_hook",
+        "lectern",
+        "conduit",
+        "heavy_core",
+        "decorated_pot",
+        "flower_pot",
+        "sea_pickle",
+        "turtle_egg",
+        "pointed_dripstone",
+        "piston_head",
+        "moving_piston",
+        "honey_block",
+        "water",
+        "lava",
+        "bubble_column",
+        "fire",
+        "soul_fire",
+        "nether_portal",
+        "end_portal",
     ];
     SUFFIX.iter().any(|s| n.ends_with(s)) || NAMES.contains(&n)
 }
@@ -79,13 +156,23 @@ pub fn variants(s: &Sample) -> Vec<Variant> {
             let cells = cells_of(&bp);
             let key = |c: &[PCell]| -> Vec<String> {
                 c.iter()
-                    .map(|p| format!("{:?}{}", p.at, S::str_of(&p.st.name, &S::decided_props(&p.st.name, &p.st.props))))
+                    .map(|p| {
+                        format!(
+                            "{:?}{}",
+                            p.at,
+                            S::str_of(&p.st.name, &S::decided_props(&p.st.name, &p.st.props))
+                        )
+                    })
                     .collect()
             };
             if out.iter().any(|o| key(&o.cells) == key(&cells)) {
                 continue;
             }
-            out.push(Variant { turns, mirrored, cells });
+            out.push(Variant {
+                turns,
+                mirrored,
+                cells,
+            });
         }
     }
     out
@@ -150,9 +237,15 @@ pub fn find(s: &Sample, ix: &Index<'_>) -> Vec<Hit> {
             .filter(|c| c.wild.is_none())
             .min_by_key(|c| ix.by_name.get(c.st.name.as_str()).map_or(0, Vec::len));
         let Some(anchor) = anchor else { continue };
-        let Some(cands) = ix.by_name.get(anchor.st.name.as_str()) else { continue };
+        let Some(cands) = ix.by_name.get(anchor.st.name.as_str()) else {
+            continue;
+        };
         for &t in cands {
-            let o = [t[0] - anchor.at[0], t[1] - anchor.at[1], t[2] - anchor.at[2]];
+            let o = [
+                t[0] - anchor.at[0],
+                t[1] - anchor.at[1],
+                t[2] - anchor.at[2],
+            ];
             let at = |c: &PCell| [o[0] + c.at[0], o[1] + c.at[1], o[2] + c.at[2]];
             if v.cells.iter().all(|c| fits(c, ix.state(at(c)))) {
                 out.push(Hit {
@@ -172,14 +265,19 @@ mod tests {
     use super::*;
     use crate::work::jobs::blueprint::{BpBlock, PState};
 
-    fn bp(cells: &[([i32; 3], &str, &[(&str, &str)])]) -> Blueprint {
+    type Cells<'a> = [([i32; 3], &'a str, &'a [(&'a str, &'a str)])];
+
+    fn bp(cells: &Cells<'_>) -> Blueprint {
         let mut palette: Vec<PState> = Vec::new();
         let mut blocks = Vec::new();
         let mut hi = [0; 3];
         for (at, n, p) in cells {
             palette.push(PState {
                 name: format!("minecraft:{n}"),
-                props: p.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+                props: p
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
             });
             blocks.push(BpBlock {
                 x: at[0],
@@ -215,8 +313,16 @@ mod tests {
     /// The sample: a hopper facing east into a dropper, an any-opaque block on the dropper.
     fn hopper_line() -> Sample {
         sample(bp(&[
-            ([0, 0, 0], "hopper", &[("facing", "east"), ("enabled", "true")]),
-            ([1, 0, 0], "dropper", &[("facing", "down"), ("triggered", "false")]),
+            (
+                [0, 0, 0],
+                "hopper",
+                &[("facing", "east"), ("enabled", "true")],
+            ),
+            (
+                [1, 0, 0],
+                "dropper",
+                &[("facing", "down"), ("triggered", "false")],
+            ),
             ([1, 1, 0], "mud_bricks", &[]),
         ]))
     }
@@ -225,8 +331,16 @@ mod tests {
     fn found_under_a_turn_with_its_stand_in_filled_by_concrete() {
         // the same unit turned a quarter (east -> south), with white concrete for the stand-in, powered differently, among other blocks
         let t = bp(&[
-            ([5, 2, 5], "hopper", &[("facing", "south"), ("enabled", "false")]),
-            ([5, 2, 6], "dropper", &[("facing", "down"), ("triggered", "true")]),
+            (
+                [5, 2, 5],
+                "hopper",
+                &[("facing", "south"), ("enabled", "false")],
+            ),
+            (
+                [5, 2, 6],
+                "dropper",
+                &[("facing", "down"), ("triggered", "true")],
+            ),
             ([5, 3, 6], "white_concrete", &[]),
             ([0, 0, 0], "stone", &[]),
         ]);
@@ -239,14 +353,30 @@ mod tests {
     #[test]
     fn a_stand_in_does_not_take_a_block_that_behaves_otherwise() {
         let t = bp(&[
-            ([0, 0, 0], "hopper", &[("facing", "east"), ("enabled", "true")]),
-            ([1, 0, 0], "dropper", &[("facing", "down"), ("triggered", "false")]),
+            (
+                [0, 0, 0],
+                "hopper",
+                &[("facing", "east"), ("enabled", "true")],
+            ),
+            (
+                [1, 0, 0],
+                "dropper",
+                &[("facing", "down"), ("triggered", "false")],
+            ),
             ([1, 1, 0], "obsidian", &[]),
         ]);
         assert!(find(&hopper_line(), &Index::new(&t)).is_empty());
         let wrong_way = bp(&[
-            ([0, 0, 0], "hopper", &[("facing", "west"), ("enabled", "true")]),
-            ([1, 0, 0], "dropper", &[("facing", "down"), ("triggered", "false")]),
+            (
+                [0, 0, 0],
+                "hopper",
+                &[("facing", "west"), ("enabled", "true")],
+            ),
+            (
+                [1, 0, 0],
+                "dropper",
+                &[("facing", "down"), ("triggered", "false")],
+            ),
             ([1, 1, 0], "white_concrete", &[]),
         ]);
         assert!(find(&hopper_line(), &Index::new(&wrong_way)).is_empty());

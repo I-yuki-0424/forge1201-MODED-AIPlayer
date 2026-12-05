@@ -5,7 +5,7 @@
 use super::wild;
 use crate::proto::json::Json;
 use crate::proto::nbt::Nbt;
-use crate::work::jobs::blueprint::{BpBlock, Blueprint, PState};
+use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
 use crate::work::nbtfile::{js_number, js_string, list};
 use crate::work::pat::is_air_ns;
 use crate::work::world::mca::{entry_at, read_chunk, Sec};
@@ -27,15 +27,23 @@ pub struct Sample {
 /// The block states of a chunk's NBT: (world x, y, z, state) for every non-air block.
 pub fn chunk_blocks(v: &Nbt, cx: i32, cz: i32) -> Vec<(i32, i32, i32, PState)> {
     let mut out = Vec::new();
-    let Some(secs) = v.get("sections") else { return out };
+    let Some(secs) = v.get("sections") else {
+        return out;
+    };
     for s in list(secs) {
-        let Some(bs) = s.get("block_states") else { continue };
-        let Some(y) = s.get("Y").map(js_number) else { continue };
+        let Some(bs) = s.get("block_states") else {
+            continue;
+        };
+        let Some(y) = s.get("Y").map(js_number) else {
+            continue;
+        };
         let mut palette: Vec<PState> = Vec::new();
         for p in list(bs.get("palette").unwrap_or(&Nbt::End)) {
             let name = p.get("Name").map(js_string).unwrap_or_default();
             let props = match p.get("Properties") {
-                Some(Nbt::Compound(m)) => m.iter().map(|(k, v)| (k.clone(), js_string(v))).collect(),
+                Some(Nbt::Compound(m)) => {
+                    m.iter().map(|(k, v)| (k.clone(), js_string(v))).collect()
+                }
                 _ => Vec::new(),
             };
             palette.push(PState { name, props });
@@ -130,7 +138,11 @@ pub fn sample_of(v: &Nbt, cx: i32, cz: i32, label: &str, world: &str) -> Option<
 
 /// Every sample of a world: `dir` is the world folder (its `region/` is read) or a region folder itself.
 pub fn read_world(dir: &Path, label: Option<&str>) -> Result<Vec<Sample>, String> {
-    let region = if dir.join("region").is_dir() { dir.join("region") } else { dir.to_path_buf() };
+    let region = if dir.join("region").is_dir() {
+        dir.join("region")
+    } else {
+        dir.to_path_buf()
+    };
     let world = dir
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -138,7 +150,11 @@ pub fn read_world(dir: &Path, label: Option<&str>) -> Result<Vec<Sample>, String
     let label = label.map_or_else(|| world.clone(), str::to_string);
     let mut files: Vec<(i32, i32)> = Vec::new();
     for e in std::fs::read_dir(&region).map_err(|e| format!("{}: {e}", region.display()))? {
-        let n = e.map_err(|e| e.to_string())?.file_name().to_string_lossy().to_string();
+        let n = e
+            .map_err(|e| e.to_string())?
+            .file_name()
+            .to_string_lossy()
+            .to_string();
         let parts: Vec<&str> = n.split('.').collect();
         if parts.len() == 4 && parts[0] == "r" && parts[3] == "mca" {
             if let (Ok(a), Ok(b)) = (parts[1].parse(), parts[2].parse()) {
@@ -152,7 +168,9 @@ pub fn read_world(dir: &Path, label: Option<&str>) -> Result<Vec<Sample>, String
         for lz in 0..32 {
             for lx in 0..32 {
                 let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
-                let Some(v) = read_chunk(&region, cx * 16, cz * 16)? else { continue };
+                let Some(v) = read_chunk(&region, cx * 16, cz * 16)? else {
+                    continue;
+                };
                 if let Some(s) = sample_of(&v, cx, cz, &label, &world) {
                     out.push(s);
                 }
@@ -175,12 +193,20 @@ pub fn items_of(e: &Nbt) -> Vec<Json> {
     for it in list(e.get("Items").unwrap_or(&Nbt::End)) {
         let slot = it.get("Slot").map_or(f64::NAN, js_number);
         let id = it.get("id").map(js_string).unwrap_or_default();
-        let count = it.get("count").or_else(|| it.get("Count")).map_or(1.0, js_number);
+        let count = it
+            .get("count")
+            .or_else(|| it.get("Count"))
+            .map_or(1.0, js_number);
         let name = it
             .get("components")
             .and_then(|c| c.get("minecraft:custom_name"))
             .map(js_string);
-        out.push(Json::Arr(vec![n(slot), s(&id), n(count), name.map_or(Json::Null, |v| s(&v))]));
+        out.push(Json::Arr(vec![
+            n(slot),
+            s(&id),
+            n(count),
+            name.map_or(Json::Null, |v| s(&v)),
+        ]));
     }
     out
 }
@@ -204,18 +230,27 @@ pub fn to_json(sm: &Sample) -> Json {
         if let Some(e) = &b.nbt {
             let id = e.get("id").map(js_string).unwrap_or_default();
             ents.push(Json::Obj(vec![
-                ("at".into(), Json::Arr(vec![n(b.x as f64), n(b.y as f64), n(b.z as f64)])),
+                (
+                    "at".into(),
+                    Json::Arr(vec![n(b.x as f64), n(b.y as f64), n(b.z as f64)]),
+                ),
                 ("id".into(), s(&id)),
                 ("items".into(), Json::Arr(items_of(e))),
             ]));
         }
     }
-    let mut w: Vec<(String, Json)> = wilds.into_iter().map(|(k, v)| (k.to_string(), n(v))).collect();
+    let mut w: Vec<(String, Json)> = wilds
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), n(v)))
+        .collect();
     w.sort_by(|a, b| a.0.cmp(&b.0));
     Json::Obj(vec![
         ("label".into(), s(&sm.label)),
         ("world".into(), s(&sm.world)),
-        ("chunk".into(), Json::Arr(vec![n(sm.chunk.0 as f64), n(sm.chunk.1 as f64)])),
+        (
+            "chunk".into(),
+            Json::Arr(vec![n(sm.chunk.0 as f64), n(sm.chunk.1 as f64)]),
+        ),
         (
             "origin".into(),
             Json::Arr(sm.origin.iter().map(|v| n(*v as f64)).collect()),
@@ -283,7 +318,10 @@ pub fn parse_state(s: &str) -> (String, Vec<(String, String)>) {
     };
     let props = s[i + 1..s.len().saturating_sub(1)]
         .split(',')
-        .filter_map(|kv| kv.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+        .filter_map(|kv| {
+            kv.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
         .collect();
     (s[..i].to_string(), props)
 }
@@ -297,7 +335,12 @@ mod tests {
         if !props.is_empty() {
             m.push((
                 "Properties".into(),
-                Nbt::Compound(props.iter().map(|(k, v)| (k.to_string(), Nbt::String(v.to_string()))).collect()),
+                Nbt::Compound(
+                    props
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), Nbt::String(v.to_string())))
+                        .collect(),
+                ),
             ));
         }
         Nbt::Compound(m)
@@ -323,7 +366,10 @@ mod tests {
                             10,
                             vec![
                                 st("minecraft:air", &[]),
-                                st("minecraft:hopper", &[("facing", "north"), ("enabled", "true")]),
+                                st(
+                                    "minecraft:hopper",
+                                    &[("facing", "north"), ("enabled", "true")],
+                                ),
                                 st("minecraft:mud_bricks", &[]),
                             ],
                         ),
@@ -365,7 +411,10 @@ mod tests {
         assert_eq!(sm.bp.blocks.len(), 2);
         let j = to_json(&sm);
         let line = j.to_string();
-        assert!(line.contains("minecraft:hopper[facing=north,enabled=true]"), "{line}");
+        assert!(
+            line.contains("minecraft:hopper[facing=north,enabled=true]"),
+            "{line}"
+        );
         assert!(line.contains("sea_pickle"), "{line}");
         assert!(line.contains("\"any_opaque\":1"), "{line}");
         let back = from_json(&Json::parse(&line).unwrap()).unwrap();

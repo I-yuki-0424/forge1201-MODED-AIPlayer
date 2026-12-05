@@ -15,7 +15,11 @@ use std::path::Path;
 pub fn main(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("extract") if args.len() >= 2 => {
-            let label = args.iter().position(|a| a == "--label").and_then(|i| args.get(i + 1)).map(String::as_str);
+            let label = args
+                .iter()
+                .position(|a| a == "--label")
+                .and_then(|i| args.get(i + 1))
+                .map(String::as_str);
             match sample::read_world(Path::new(&args[1]), label) {
                 Ok(v) => {
                     for s in &v {
@@ -50,12 +54,17 @@ pub fn main(args: &[String]) -> i32 {
 fn run_match(samples: &str, target: &str) -> Result<Json, String> {
     let text = std::fs::read_to_string(samples).map_err(|e| format!("{samples}: {e}"))?;
     let mut list = Vec::new();
-    for (i, l) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+    for (i, l) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
         let j = Json::parse(l).map_err(|e| format!("{samples}:{}: {e:?}", i + 1))?;
         list.push(sample::from_json(&j)?);
     }
     let buf = std::fs::read(target).map_err(|e| format!("{target}: {e}"))?;
-    let bp = crate::work::jobs::litematic::read(&buf, false).map_err(|e| format!("{target}: {e:?}"))?;
+    let bp =
+        crate::work::jobs::litematic::read(&buf, false).map_err(|e| format!("{target}: {e:?}"))?;
     let ix = matcher::Index::new(&bp);
     let mut by: BTreeMap<String, (f64, std::collections::HashSet<[i32; 3]>)> = BTreeMap::new();
     for s in &list {
@@ -75,7 +84,15 @@ fn run_match(samples: &str, target: &str) -> Result<Json, String> {
             "labels".into(),
             Json::Obj(
                 by.into_iter()
-                    .map(|(k, (h, c))| (k, Json::Obj(vec![("hits".into(), n(h)), ("cells".into(), n(c.len() as f64))])))
+                    .map(|(k, (h, c))| {
+                        (
+                            k,
+                            Json::Obj(vec![
+                                ("hits".into(), n(h)),
+                                ("cells".into(), n(c.len() as f64)),
+                            ]),
+                        )
+                    })
                     .collect(),
             ),
         ),

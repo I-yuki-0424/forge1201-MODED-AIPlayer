@@ -123,13 +123,20 @@ fn special(n: &str) -> bool {
 }
 
 /// Does a block (bare or namespaced name, its properties) fit the stand-in? `full_cube`: the block's collision shape is the full cube.
-pub fn fits(w: Wild, name: &str, props: &[(String, String)], want_props: &[(String, String)], full_cube: bool) -> bool {
+pub fn fits(
+    w: Wild,
+    name: &str,
+    props: &[(String, String)],
+    want_props: &[(String, String)],
+    full_cube: bool,
+) -> bool {
     let n = S::bare(name);
     match w {
         Wild::Opaque => full_cube && !special(n),
         Wild::Transparent => glass(n),
         Wild::Slab => {
-            let same = |k: &str| crate::work::js::get(props, k) == crate::work::js::get(want_props, k);
+            let same =
+                |k: &str| crate::work::js::get(props, k) == crate::work::js::get(want_props, k);
             n.ends_with("_slab") && same("type") && same("waterlogged")
         }
     }
@@ -139,7 +146,9 @@ pub fn fits(w: Wild, name: &str, props: &[(String, String)], want_props: &[(Stri
 mod tests {
     use super::*;
     fn p(kv: &[(&str, &str)]) -> Vec<(String, String)> {
-        kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        kv.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
@@ -148,19 +157,46 @@ mod tests {
         assert_eq!(wild_of("prismarine_brick_slab"), Some(Wild::Slab));
         assert_eq!(wild_of("purple_stained_glass"), Some(Wild::Transparent));
         assert_eq!(wild_of("white_concrete"), None);
-        for n in ["white_concrete", "cobblestone", "white_wool", "oak_planks", "stone_bricks"] {
+        for n in [
+            "white_concrete",
+            "cobblestone",
+            "white_wool",
+            "oak_planks",
+            "stone_bricks",
+        ] {
             assert!(fits(Wild::Opaque, n, &[], &[], true), "{n}");
         }
-        for n in ["obsidian", "slime_block", "observer", "glowstone", "sand", "white_stained_glass", "chest", "packed_ice"] {
+        for n in [
+            "obsidian",
+            "slime_block",
+            "observer",
+            "glowstone",
+            "sand",
+            "white_stained_glass",
+            "chest",
+            "packed_ice",
+        ] {
             assert!(!fits(Wild::Opaque, n, &[], &[], true), "{n}");
         }
         assert!(!fits(Wild::Opaque, "oak_slab", &[], &[], false));
         assert!(fits(Wild::Transparent, "glass", &[], &[], true));
-        assert!(fits(Wild::Transparent, "white_stained_glass", &[], &[], true));
+        assert!(fits(
+            Wild::Transparent,
+            "white_stained_glass",
+            &[],
+            &[],
+            true
+        ));
         assert!(!fits(Wild::Transparent, "glass_pane", &[], &[], false));
         let bottom = p(&[("type", "bottom"), ("waterlogged", "false")]);
         let top = p(&[("type", "top"), ("waterlogged", "false")]);
-        assert!(fits(Wild::Slab, "smooth_stone_slab", &bottom, &bottom, false));
+        assert!(fits(
+            Wild::Slab,
+            "smooth_stone_slab",
+            &bottom,
+            &bottom,
+            false
+        ));
         assert!(!fits(Wild::Slab, "smooth_stone_slab", &top, &bottom, false));
         assert!(!fits(Wild::Slab, "smooth_stone", &[], &bottom, true));
     }
