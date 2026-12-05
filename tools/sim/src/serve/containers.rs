@@ -784,7 +784,10 @@ impl Server {
         let Menu { items, carried, offhand, drops, qc, .. } = m;
         match &mut p.open { Some(o) => o.qc = qc, None => p.inv_qc = qc }
         if kind != Kind::Inventory { p.inv[45] = offhand; }
+        // FurnaceResultSlot.onTake -> checkTakeAchievements: a player took from the result slot (save_keys.rs)
+        let took = matches!(kind, Kind::Furnace(_)) && before.get(2).map_or(0, |s| s.as_ref().map_or(0, |x| x.n)) > items.get(2).map_or(0, |s| s.as_ref().map_or(0, |x| x.n));
         self.put_menu_items(pi, items, carried);
+        if took { if let Some(c) = self.players[pi].open.as_ref().and_then(|o| o.cells.first().copied()) { self.furnace_taken(pi, c); } }
         for it in drops { self.throw(pi, it); }
         let p = &mut self.players[pi];
         let (remote, rc) = match &mut p.open { Some(o) => (&mut o.remote, &mut o.rcarried), None => (&mut p.inv_remote, &mut p.inv_rcarried) };
