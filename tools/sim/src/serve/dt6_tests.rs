@@ -8,6 +8,7 @@ fn d() -> Rc<Data> { super::super::tests::d() }
 fn lcg(s: i64, n: usize) -> i64 { (0..n).fold(s, |s, _| s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)) }
 fn steps(sc: &str) -> Vec<J> { run_one(d(), &json::parse(sc).unwrap()).get("steps").arr().to_vec() }
 fn nums(v: &J) -> Vec<f64> { v.arr().iter().map(|x| x.f()).collect() }
+/// An entity's NBT as the dump prints it (floats as Java prints them, so a Rotation reads back as the decimal the real server wrote).
 fn ent(st: &J, i: usize) -> J { st.get("entities").arr()[i].get("nbt").clone() }
 
 #[test]
@@ -22,7 +23,7 @@ fn dtu_item_yrot_is_the_second_draw_of_its_own_random() {
     assert_eq!(e.map(|e| (e.yrot, e.fire)), Some((r.next_float() * 360.0, -1)));
     // the real server's dropped cobblestone of dr_dropper_chain (the scenario's only item)
     let st = steps(include_str!("../../dt/dr_dropper_chain.json"));
-    assert_eq!(nums(&ent(&st[8], 0).get("Rotation")), vec![138.28053f32 as f64, 0.0]);
+    assert_eq!(nums(&ent(&st[8], 0).get("Rotation")), vec![138.28053, 0.0]);
 }
 
 #[test]
@@ -52,7 +53,7 @@ fn dtu_villager_wanders_as_the_real_server() {
     let st = steps(include_str!("../../dt/mob_villager.json"));
     let v = ent(&st[5], 0);
     assert_eq!(nums(&v.get("Pos")), vec![-1.299884110883168, 0.0, 10.299902405015414]);
-    assert_eq!(nums(&v.get("Rotation")), vec![45.000397f32 as f64, 0.0]);
+    assert_eq!(nums(&v.get("Rotation")), vec![45.000397, 0.0]);
 }
 
 #[test]
@@ -65,6 +66,6 @@ fn dtu_item_pushed_out_of_a_block_and_splashing_draws_its_own_random() {
     assert_eq!(e.get("Fire").i(), 0);
     let e = ent(&st[16], 0);
     assert_eq!(nums(&e.get("Pos")), vec![3.870351435124347, 0.0, 0.07001957367543098]);
-    assert_eq!(nums(&e.get("Rotation")), vec![335.0605f32 as f64, 0.0]);
+    assert_eq!(nums(&e.get("Rotation")), vec![335.0605, 0.0]);
     assert_eq!(e.get("Fire").i(), -1);
 }
