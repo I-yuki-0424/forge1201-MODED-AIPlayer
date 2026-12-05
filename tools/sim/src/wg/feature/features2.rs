@@ -71,6 +71,7 @@ pub fn place2(c: &Cfg2, kind: &str, j: &J, w: &mut World, r: &mut Rng, p: P) -> 
         (_, "minecraft:delta_feature") => delta(j, w, r, p),
         (_, "minecraft:basalt_columns") => basalt_columns(j, w, r, p),
         (_, "minecraft:blue_ice") => blue_ice(w, r, p),
+        (_, "minecraft:iceberg") => iceberg(j, w, r, p),
         _ => false,
     }
 }
@@ -886,6 +887,137 @@ fn blue_ice(w: &mut World, r: &mut Rng, p: P) -> bool {
             if b.air(s) || b.is(s, b.water) || b.is(s, packed) || b.is(s, ice) {
                 if DIRS.iter().any(|&d| b.is(w.get(rel(q, d)), blue)) { w.set(q, blue); }
             }
+        }
+    }
+    true
+}
+
+// ---------------------------------------------------------------- IcebergFeature
+
+struct Ice { st: S, packed: S, snow_block: S, blue: S, ice: S, snow: S }
+impl Ice {
+    fn new(st: S) -> Ice { let b = bs(); Ice { st, packed: b.id("packed_ice"), snow_block: b.id("snow_block"), blue: b.id("blue_ice"), ice: b.id("ice"), snow: b.id("snow") } }
+    fn berg(&self, s: S) -> bool { let b = bs(); b.is(s, self.packed) || b.is(s, self.snow_block) || b.is(s, self.blue) }
+}
+fn ellipse(i: i32, j: i32, k: i32, l: i32, d: f64) -> f64 {
+    let (x, z) = (i as f64, j as f64);
+    let a = (x * d.cos() - z * d.sin()) / k as f64;
+    let c = (x * d.sin() + z * d.cos()) / l as f64;
+    a * a + c * c - 1.0
+}
+fn radius_round(r: &mut Rng, i: i32, j: i32, k: i32) -> i32 {
+    let f = 3.5f32 - r.next_float();
+    let mut g = (1.0f32 - (i * i) as f32 / (j as f32 * f)) * k as f32;
+    if j > 15 + r.next_int_b(5) {
+        let l = if i < 3 + r.next_int_b(6) { i / 2 } else { i };
+        g = (1.0f32 - l as f32 / (j as f32 * f * 0.4f32)) * k as f32;
+    }
+    (g / 2.0f32).ceil() as i32
+}
+fn radius_ellipse(i: i32, j: i32, k: i32) -> i32 { let g = (1.0f32 - (i * i) as f32 / (j as f32 * 1.0f32)) * k as f32; (g / 2.0f32).ceil() as i32 }
+fn radius_steep(r: &mut Rng, i: i32, j: i32, k: i32) -> i32 {
+    let f = 1.0f32 + r.next_float() / 2.0f32;
+    let g = (1.0f32 - i as f32 / (j as f32 * f)) * k as f32;
+    (g / 2.0f32).ceil() as i32
+}
+#[allow(clippy::too_many_arguments)]
+fn berg_block(ic: &Ice, w: &mut World, r: &mut Rng, p: P, i: i32, j: i32, k: i32, l: i32, m: i32, n: i32, bl: bool, o: i32, d: f64, bl2: bool) {
+    let e = if bl {
+        let c = if k > 0 && i - k <= 3 { o - (4 - (i - k)) } else { o };
+        ellipse(j, l, n, c, d)
+    } else {
+        let f = 10.0f32 * crate::wg::noise::clamp_f(r.next_float(), 0.2f32, 0.8f32) / m as f32;
+        f as f64 + (j as f64) * (j as f64) + (l as f64) * (l as f64) - (m as f64) * (m as f64)
+    };
+    if e >= 0.0 { return; }
+    let q = (p.0 + j, p.1 + k, p.2 + l);
+    let f = if bl { -0.5 } else { (-6 - r.next_int_b(3)) as f64 };
+    if e > f && r.next_double() > 0.9 { return; }
+    // setIcebergBlock
+    let b = bs();
+    let s2 = w.get(q);
+    let (ii, jj) = (i - k, i);
+    if b.air(s2) || b.is(s2, ic.snow_block) || b.is(s2, ic.ice) || b.is(s2, b.water) {
+        let bl3 = !bl || r.next_double() > 0.05;
+        let kk = if bl { 3 } else { 2 };
+        if bl2 && !b.is(s2, b.water) && (ii as f64) <= r.next_int_b(1.max(jj / kk)) as f64 + jj as f64 * 0.6 && bl3 { w.set(q, ic.snow_block); } else { w.set(q, ic.st); }
+    }
+}
+fn iceberg(j: &J, w: &mut World, r: &mut Rng, p: P) -> bool {
+    let b = bs();
+    let ic = Ice::new(b.parse(j.get("state")));
+    let p = (p.0, sea_level(w), p.2);
+    let bl = r.next_double() > 0.7;
+    let d = r.next_double() * 2.0 * std::f64::consts::PI;
+    let i = 11 - r.next_int_b(5);
+    let jj = 3 + r.next_int_b(3);
+    let bl2 = r.next_double() > 0.7;
+    let mut l = if bl2 { r.next_int_b(6) + 6 } else { r.next_int_b(15) + 3 };
+    if !bl2 && r.next_double() > 0.9 { l += r.next_int_b(19) + 7; }
+    let m = (l + r.next_int_b(11)).min(18);
+    let n = (l + r.next_int_b(7) - r.next_int_b(5)).min(11);
+    let o = if bl2 { i } else { 11 };
+    for pp in -o..o { for q in -o..o { for rr in 0..l {
+        let s = if bl2 { radius_ellipse(rr, l, n) } else { radius_round(r, rr, l, n) };
+        if bl2 || pp < s { berg_block(&ic, w, r, p, l, pp, rr, q, s, o, bl2, jj, d, bl); }
+    } } }
+    // smooth
+    let ll = if bl2 { i } else { n / 2 };
+    for mm in -ll..=ll { for nn in -ll..=ll { for oo in 0..=l {
+        let q2 = (p.0 + mm, p.1 + oo, p.2 + nn);
+        let s = w.get(q2);
+        if ic.berg(s) || b.is(s, ic.snow) {
+            if b.air(w.get((q2.0, q2.1 - 1, q2.2))) { w.set(q2, b.air); w.set((q2.0, q2.1 + 1, q2.2), b.air); }
+            else if ic.berg(s) {
+                let cnt = [Dir::West, Dir::East, Dir::North, Dir::South].iter().filter(|&&d| !ic.berg(w.get(rel(q2, d)))).count();
+                if cnt >= 3 { w.set(q2, b.air); }
+            }
+        }
+    } } }
+    for pp in -o..o { for q in -o..o { let mut rx = -1; while rx > -m {
+        let s = if bl2 { ((o as f32) * (1.0f32 - (rx * rx) as f32 / (m as f32 * 8.0f32))).ceil() as i32 } else { o };
+        let t = radius_steep(r, -rx, m, n);
+        if pp < t { berg_block(&ic, w, r, p, m, pp, rx, q, t, s, bl2, jj, d, bl); }
+        rx -= 1;
+    } } }
+    let bl3 = if bl2 { r.next_double() > 0.1 } else { r.next_double() > 0.7 };
+    if bl3 {
+        // generateCutOut(random, level, n, l, pos, bl2, i, d, jj)
+        let (ci, cj, k) = (n, l, i);
+        let mm = if r.next_bool() { -1 } else { 1 };
+        let nn = if r.next_bool() { -1 } else { 1 };
+        let mut oo = r.next_int_b(1.max(ci / 2 - 2));
+        if r.next_bool() { oo = ci / 2 + 1 - r.next_int_b(1.max(ci - ci / 2 - 1)); }
+        let mut pq = r.next_int_b(1.max(ci / 2 - 2));
+        if r.next_bool() { pq = ci / 2 + 1 - r.next_int_b(1.max(ci - ci / 2 - 1)); }
+        if bl2 { oo = r.next_int_b(1.max(k - 5)); pq = oo; }
+        let c2 = (mm * oo, 0, nn * pq);
+        let e = if bl2 { d + std::f64::consts::PI / 2.0 } else { r.next_double() * 2.0 * std::f64::consts::PI };
+        let carve = |w: &mut World, i: i32, jy: i32, under: bool| {
+            let m = i + 1 + k / 3;
+            let n = (i - 3).min(3) + jj / 2 - 1;
+            for o in -m..m { for pz in -m..m {
+                if ellipse(o - c2.0, pz - c2.2, m, n, e) < 0.0 {
+                    let q3 = (p.0 + o, p.1 + jy, p.2 + pz);
+                    let s = w.get(q3);
+                    if ic.berg(s) || b.is(s, ic.snow_block) {
+                        if under { w.set(q3, b.water); } else {
+                            w.set(q3, b.air);
+                            let up = (q3.0, q3.1 + 1, q3.2);
+                            if b.is(w.get(up), ic.snow) { w.set(up, b.air); }
+                        }
+                    }
+                }
+            } }
+        };
+        for q in 0..cj - 3 { let rr = radius_round(r, q, cj, ci); carve(w, rr, q, false); }
+        let mut q = -1;
+        loop {
+            let lim = -cj + r.next_int_b(5);
+            if !(q > lim) { break; }
+            let rr = radius_steep(r, -q, cj, ci);
+            carve(w, rr, q, true);
+            q -= 1;
         }
     }
     true
