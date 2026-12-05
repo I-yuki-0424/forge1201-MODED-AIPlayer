@@ -140,7 +140,7 @@ minecarts, falling blocks on torches and slabs, and the tool conversions and pla
 cauldrons, doors, beds, signs, banners, skulls, portals, vehicles, hanging entities, end crystals, infested blocks, bone meal, pumpkins,
 flower pots). Two new step kinds: `{"interact"|"attack": {item, target: entity type, player, yaw, pitch}}` (Player.interactOn /
 Player.attack on the entity of that type nearest to the player; tools/dt-mod and serve/dt.rs). Every scenario's real dumps change
-between steps (checked on real-20261206-070009). 69 of 93 identical (report-20261206-074107.json); the first run had 14
+between steps (checked on real-20261206-070009). 70 of 93 identical (report-20261206-074838.json, real-20261206-074838); the first run had 14
 (report-20261206-064454.json, mobs then ran 80 ticks). Causes fixed and the rest: unit-DT8.md.
 
 | scenario | steps | first run (diffs, first step) | now |
@@ -174,7 +174,7 @@ between steps (checked on real-20261206-070009). 69 of 93 identical (report-2026
 | n2_dolphin | 6 | 35 from step 1 | same |
 | n2_drown | 6 | same | same |
 | n2_drowned | 6 | 12 from step 1 | same |
-| n2_end_crystal | 5 | 1 from step 1 | 3 from step 2: dump and attack lookup lacked crystals (fixed in the runner after the last run: expected identical) |
+| n2_end_crystal | 5 | 1 from step 1 | same (the runner now dumps and targets crystals) |
 | n2_enderman | 6 | 12 from step 1 | same |
 | n2_endermite | 6 | 12 from step 1 | same |
 | n2_fall_damage | 7 | 12 from step 1 | same |

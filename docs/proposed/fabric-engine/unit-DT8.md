@@ -5,7 +5,7 @@ they found in tools/sim, and lists here every difference that remains with its c
 
 ## Result
 
-69 of 93 scenarios identical at every step (report-20261206-074107.json); the 62 scenarios of catalogue 1 stay identical; host_sim passes
+70 of 93 scenarios identical at every step (report-20261206-074838.json); the 62 scenarios of catalogue 1 stay identical; host_sim passes
 unchanged. First run: 14 of 93.
 
 ## Harness
@@ -15,7 +15,7 @@ unchanged. First run: 14 of 93.
   sends the `interact` / `attack` ops to that entity's id (serve/dt.rs `nearest`: mobs, vehicles, end crystals).
 - The Rust dump now holds end crystals (save.rs writes them apart from `more_entity_tags`).
 
-## Fixed (vanilla source in brackets; tests `dte_*`, 11, in serve/dt8.rs)
+## Fixed (tests `dte_*`, 11, in serve/dt8.rs)
 
 - Summon positions: `WorldCoordinate.parseDouble(centerCorrect)` puts a whole-number x / z at the block centre (`summon cow 4 0 4` is at
   4.5, 4.5). This alone made 25 mob scenarios identical.
@@ -45,7 +45,6 @@ unchanged. First run: 14 of 93.
 
 | scenario | first step | cause |
 |---|---|---|
-| n2_end_crystal | 1 | the runner did not dump or target crystals; fixed after the last run (expected identical) |
 | n2_fire_charge | 3 | a dispensed fire charge is no SmallFireball on the Rust side (missing dispense behaviour) |
 | n2_firework | 3 | no FireworkRocketEntity (missing entity) |
 | n2_throw_egg | 1 | no ThrownEgg (missing entity: chick chance 1/8, 1/32 four) |
