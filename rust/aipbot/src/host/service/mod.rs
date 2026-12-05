@@ -441,6 +441,11 @@ impl Service {
         }
         let mut c = lock(&self.clients);
         c.retain(|x| x.alive());
+        // follow: the game time at once, so the harness's clock follows this connection from its start (unit SIMDET: until its first clock
+        // line the other connection's time moved the clock, and a timer could fire before this connection's views of that time were read)
+        if self.gate.follows() {
+            o.send(&clock::event(self.clocks.real()));
+        }
         c.push(o);
     }
     pub fn clients(&self) -> usize {
