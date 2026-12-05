@@ -451,10 +451,16 @@ impl Service {
     pub fn broadcast(&self, line: &str) {
         // an event the harness may act on (a finished command, a script's end, a state change) ends a grant: the game waits at its pace
         // for the harness's answer instead of running on to its next timer (clock.rs); views, notes and the clock itself do not
+        let mut c = lock(&self.clients);
         if clock::acts_on(line) {
             self.gate.withdraw();
+            // follow: the game time first, so the harness handles the event with its clock at the event's tick on every connection,
+            // however the lines are split into reads (unit SIMDET: before, a handler could run at the previous clock event's time)
+            if self.gate.follows() {
+                let t = clock::event(self.clocks.real());
+                c.retain(|x| x.send(&t));
+            }
         }
-        let mut c = lock(&self.clients);
         c.retain(|x| x.send(line));
     }
 
