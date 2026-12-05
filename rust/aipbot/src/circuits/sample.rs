@@ -189,7 +189,28 @@ fn n(v: f64) -> Json {
     Json::Num(v)
 }
 
-/// The items a block entity holds: [slot, item id, count, custom name or null].
+/// A custom name as the save holds it (a JSON text component: `"filter"`, `{"text":"filter"}`) -> the plain text.
+pub fn plain_name(raw: &str) -> String {
+    match Json::parse(raw) {
+        Ok(Json::Str(t)) => t,
+        Ok(j) if j.get("text").str().is_some() => j.get("text").str().unwrap_or("").to_string(),
+        _ => raw.to_string(),
+    }
+}
+
+/// What an item in a container is to a class (owner 2026-12-05): `filter` (any item renamed: its name differs from the item's own),
+/// `sorted` (the stand-in item mud bricks: the item the unit sorts, any item) or `item` (that exact item).
+pub fn item_role(id: &str, name: Option<&str>) -> &'static str {
+    if name.is_some_and(|n| !n.is_empty()) {
+        "filter"
+    } else if crate::build::state::bare(id) == "mud_bricks" {
+        "sorted"
+    } else {
+        "item"
+    }
+}
+
+/// The items a block entity holds: [slot, role, item id, count, custom name or null] (role: `item_role`).
 pub fn items_of(e: &Nbt) -> Vec<Json> {
     let mut out = Vec::new();
     for it in list(e.get("Items").unwrap_or(&Nbt::End)) {
@@ -202,9 +223,10 @@ pub fn items_of(e: &Nbt) -> Vec<Json> {
         let name = it
             .get("components")
             .and_then(|c| c.get("minecraft:custom_name"))
-            .map(js_string);
+            .map(|v| plain_name(&js_string(v)));
         out.push(Json::Arr(vec![
             n(slot),
+            s(item_role(&id, name.as_deref())),
             s(&id),
             n(count),
             name.map_or(Json::Null, |v| s(&v)),
@@ -417,7 +439,14 @@ mod tests {
             line.contains("minecraft:hopper[facing=north,enabled=true]"),
             "{line}"
         );
-        assert!(line.contains("sea_pickle"), "{line}");
+        assert!(
+            line.contains("[0,\"item\",\"minecraft:sea_pickle\",17,null]"),
+            "{line}"
+        );
+        assert_eq!(plain_name("\"filter\""), "filter");
+        assert_eq!(plain_name("{\"text\":\"Filter\"}"), "Filter");
+        assert_eq!(item_role("minecraft:stick", Some("filter")), "filter");
+        assert_eq!(item_role("minecraft:mud_bricks", None), "sorted");
         assert!(line.contains("\"any_opaque\":1"), "{line}");
         let back = from_json(&Json::parse(&line).unwrap()).unwrap();
         assert_eq!(back.bp.blocks.len(), 2);
