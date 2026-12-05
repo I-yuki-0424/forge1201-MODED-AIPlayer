@@ -232,7 +232,7 @@ fn wg5_oracle_structure_blocks() {
     let mut any = 0;
     for (name, dim) in [("1082013240725284109", "minecraft:overworld"), ("42", "minecraft:overworld"), ("42-nether", "minecraft:the_nether"),
         ("w4/42", "minecraft:overworld"), ("w4/42-nether", "minecraft:the_nether"), ("w4/42-end", "minecraft:the_end"), ("w4b/42", "minecraft:overworld"),
-        ("w5/42", "minecraft:overworld")] {
+        ("w5/42", "minecraft:overworld"), ("w5/1082013240725284109", "minecraft:overworld")] {
         any += structure_blocks(name, dim).len();
     }
     println!("structure-blocks: {any} lines");
@@ -243,8 +243,9 @@ fn wg5_oracle_structure_blocks() {
 #[test]
 #[ignore]
 fn wg5_find_starts() {
-    let g = WorldGen::new(42, "minecraft:overworld", None).unwrap_or_else(|e| panic!("{e}"));
-    let st = Structures::new(&g, 42);
+    let seed: i64 = std::env::var("W5_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(42);
+    let g = WorldGen::new(seed, "minecraft:overworld", None).unwrap_or_else(|e| panic!("{e}"));
+    let st = Structures::new(&g, seed);
     let want = ["minecraft:buried_treasure", "minecraft:desert_pyramid", "minecraft:jungle_temple", "minecraft:igloo", "minecraft:swamp_hut", "minecraft:shipwreck_beached"];
     let mut found: BTreeMap<&str, Vec<(i32, i32)>> = BTreeMap::new();
     let r = std::env::var("W5_RADIUS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);

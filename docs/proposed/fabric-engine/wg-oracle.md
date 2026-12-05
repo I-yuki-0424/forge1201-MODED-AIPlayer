@@ -61,7 +61,8 @@ Unit W4 added `w4/42`, `w4/42-nether`, `w4/42-end` and `w4b/42` (seed 42: chunks
 found are listed in `unit-W4.md`). These requests have no density samples.
 
 Unit W5 added `w5/42` (seed 42, 36 chunks: three buried treasures, three desert pyramids, three swamp huts and a beached shipwreck, the starts
-found by `wg5_find_starts`; `OUT_ROOT=/mnt/data/forgeaip-play/wg/oracle/w5`, `--request`; the list is its `request.json`).
+found by `wg5_find_starts`) and `w5/1082013240725284109` (the CI seed, 27 chunks around three igloos); `OUT_ROOT=/mnt/data/forgeaip-play/wg/oracle/w5`,
+`--request`; the lists are their `request.json`.
 
 ## Output format
 

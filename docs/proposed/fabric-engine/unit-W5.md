@@ -37,8 +37,9 @@ structure, compared with the oracle's FEATURES dump. The sets are decorated in t
 | w4/42-end | end_city 7611/7611 |
 | w4b/42 | mineshaft 5824/5834, monument 6273/11776 (not ported), shipwreck 2895/2895, trial_chambers 8491/8494 |
 | w5/42 (new) | buried_treasure 3/3, desert_pyramid 19845/19845, mineshaft 3117/3121, shipwreck_beached 2268/2268, swamp_hut 1303/1323 |
+| w5/1082013240725284109 (new, three igloos without basement) | igloo 822/840, mineshaft 4513/4513 |
 
-Total 149134/154896 cells; without the monument 142861/143120 (99.82 %). Exact: fortress, bastion, end city, trail ruins, desert pyramid,
+Total 154469/160249 cells; without the monument 148196/148473 (99.81 %). Exact: fortress, bastion, end city, trail ruins, desert pyramid,
 shipwrecks, nether fossil, ocean ruin, buried treasure, the nether and ocean ruined portals.
 
 Every remaining difference, by cause:
@@ -51,10 +52,13 @@ Every remaining difference, by cause:
   (mineshaft 43 + 24 + 4 + 10 + 4 cells, trial chambers 12 + 7 + 3). These appear in W3a's own comparison too; the structure's blocks around
   them match.
 - Stronghold: 2 glow lichen cells (W3a).
+- Igloo: 18 cells at the edge of one igloo (x 1552..1558, the start chunk's west border) where we have a snow layer on snowy grass and
+  vanilla has air on plain grass: SnowAndFreezeFeature (top_layer_modification, W3a) snowed there in our run and not in vanilla's. The
+  igloo's own blocks match; the cause (the freeze feature's shouldSnow / heightmap at those columns after the template) is not found yet.
 - Ocean monument: not ported (5503 cells; the building's room graph is drawn by its constructor, which W4 did not port either).
 
-No set holds a jungle temple, igloo or woodland mansion start (`wg5_find_starts` found none within 250 chunks of seed 42's origin), so the
-igloo's port is untested and there is no set for the other two.
+No set holds a jungle temple or woodland mansion start (`wg5_find_starts` found none within 250 chunks of seed 42's origin nor within 200 of
+seeds 1082013240725284109 and 7); igloos were found for the CI seed (set `w5/1082013240725284109`), none with a basement.
 
 Timing: decorating a chunk with its structures takes about 100 ms in the overworld sets (W3a's features and W1/W2's generation of the ring
 included; the overworld start search for the references dominates), 20 to 27 ms in the nether, 13 ms in the End.
