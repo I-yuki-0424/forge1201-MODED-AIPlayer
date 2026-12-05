@@ -118,6 +118,12 @@ start whose box reaches into the chunk, including the chunk's own starts):
 "minecraft:mscorridor", "box": [...], "orientation": "west"|"none", "depth": genDepth, "element": "..." (jigsaw pieces only)}, ...]}`.
 Starts are sorted by structure id, then by start chunk; pieces are in the start's own order.
 
+**entities.json** (unit W8): `{"cx_cz": [{"id": "minecraft:sheep", "pos": [x, y, z], "rot": [yRot, xRot], "nbt": "<SNBT>"}, ...], ...}`. The
+entities generation put into each requested chunk (structure pieces at FEATURES, spawnOriginalMobs at SPAWN), as the ProtoChunk holds them
+at SPAWN, before FULL hands them to the level; a rider is inside its vehicle's `Passengers`. Written between the features and full stages
+(getChunk(SPAWN) of each requested chunk, which also lights them). Sets made before 2026-12-06 lack it; `42` and `42-nether` got it from a
+rerun of their request files whose full and post dumps were byte-identical to the old ones.
+
 ## Stages
 
 Stages are taken breadth-first. Every requested chunk is brought to NOISE (`ServerChunkCache.getChunk(x, z, status, true)` on the server
