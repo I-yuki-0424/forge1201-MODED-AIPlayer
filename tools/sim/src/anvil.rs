@@ -58,13 +58,20 @@ pub fn chunk_sections(root: &N, data: &Data, unknown_names: &mut HashMap<String,
         let bits = (usize::BITS - (pal.len() - 1).leading_zeros()).max(4) as usize;
         let per = 64 / bits;
         let mask = (1u64 << bits) - 1;
+        // unit E2: Section::from_blocks's result (the ids in first-occurrence order, equal ids merged; more than 256: raw) built from the
+        // stored indices, each stored palette entry looked up once
         let mut blocks = vec![0u16; 4096];
+        let mut remap = vec![u16::MAX; pal.len()];
+        let mut npal: Vec<u16> = vec![];
+        let mut ix = vec![0u8; 4096];
         for (i, b) in blocks.iter_mut().enumerate() {
             let w = longs.get(i / per).copied().unwrap_or(0) as u64;
-            let idx = ((w >> ((i % per) * bits)) & mask) as usize;
-            *b = pal[idx.min(pal.len() - 1)];
+            let k = (((w >> ((i % per) * bits)) & mask) as usize).min(pal.len() - 1);
+            *b = pal[k];
+            if remap[k] == u16::MAX { remap[k] = match npal.iter().position(|&p| p == pal[k]) { Some(j) => j as u16, None => { npal.push(pal[k]); (npal.len() - 1) as u16 } }; }
+            ix[i] = remap[k] as u8;
         }
-        secs[si as usize] = Section::from_blocks(&blocks);
+        secs[si as usize] = if npal.len() > 256 { Section::Raw(blocks) } else if npal.len() == 1 { Section::Uniform(npal[0]) } else { Section::Pal(npal, ix) };
     }
     Some(Chunk { secs })
 }

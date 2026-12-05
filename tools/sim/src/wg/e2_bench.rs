@@ -190,4 +190,16 @@ fn light(w: &str) {
         crate::light::build(&mut s);
         put(format!("light build {case}"), "ms_per_chunk", ms(t) / n, format!("chunks={}", n));
     }
+    // a chunk generated after the build (serve/wgen.rs finish_chunk): the centre 5 x 5 taken out, the build, then each put back and lit
+    let mut t0 = (*tile).clone();
+    let mut held = vec![];
+    for z in 6..11 { for x in 6..11 { let i = (z * t0.w + x) as usize; held.push(((t0.cx0 + x, t0.cz0 + z), i, t0.chunks[i].take())); } }
+    let mut s = crate::sim::Sim::new(d.clone(), std::rc::Rc::new(t0), 1);
+    crate::light::build(&mut s);
+    let t = Instant::now();
+    for (c, i, ch) in held {
+        std::rc::Rc::make_mut(&mut s.tile).chunks[i] = ch;
+        crate::light::add_chunk(&mut s, c.0, c.1);
+    }
+    put("light add_chunk".to_string(), "ms_per_chunk", ms(t) / 25.0, "chunks=25".to_string());
 }
