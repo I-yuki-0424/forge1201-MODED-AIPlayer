@@ -260,6 +260,77 @@ pub fn find(s: &Sample, ix: &Index<'_>) -> Vec<Hit> {
     out
 }
 
+/// A partial placement: how many of the sample's cells fit, and what the target has where they do not.
+#[derive(Clone, Debug)]
+pub struct Near {
+    pub at: [i32; 3],
+    pub turns: u32,
+    pub mirrored: bool,
+    pub fit: usize,
+    pub of: usize,
+    /// (the target cell, what the sample wants there, what the target has)
+    pub misses: Vec<([i32; 3], String, String)>,
+}
+
+/// The best partial placements of the sample (a diagnosis when there is no exact hit): each concrete cell of each variant is tried as
+/// the anchor, so one wrong cell does not hide a near match. At most `top`, best first, one per target position.
+pub fn near(s: &Sample, ix: &Index<'_>, top: usize) -> Vec<Near> {
+    let mut best: HashMap<([i32; 3], u32, bool), Near> = HashMap::new();
+    for v in variants(s) {
+        for anchor in v.cells.iter().filter(|c| c.wild.is_none()) {
+            let Some(cands) = ix.by_name.get(anchor.st.name.as_str()) else {
+                continue;
+            };
+            for &t in cands {
+                let o = [
+                    t[0] - anchor.at[0],
+                    t[1] - anchor.at[1],
+                    t[2] - anchor.at[2],
+                ];
+                let key = (o, v.turns, v.mirrored);
+                if best.contains_key(&key) {
+                    continue;
+                }
+                let mut fit = 0;
+                let mut misses = Vec::new();
+                for c in &v.cells {
+                    let at = [o[0] + c.at[0], o[1] + c.at[1], o[2] + c.at[2]];
+                    let have = ix.state(at);
+                    if fits(c, have) {
+                        fit += 1;
+                    } else {
+                        let want = match c.wild {
+                            Some(w) => w.name().to_string(),
+                            None => {
+                                S::str_of(&c.st.name, &S::decided_props(&c.st.name, &c.st.props))
+                            }
+                        };
+                        let has = have.map_or("air".to_string(), |(n, p)| {
+                            S::str_of(n, &S::decided_props(n, p))
+                        });
+                        misses.push((at, want, has));
+                    }
+                }
+                best.insert(
+                    key,
+                    Near {
+                        at: o,
+                        turns: v.turns,
+                        mirrored: v.mirrored,
+                        fit,
+                        of: v.cells.len(),
+                        misses,
+                    },
+                );
+            }
+        }
+    }
+    let mut out: Vec<Near> = best.into_values().collect();
+    out.sort_by(|a, b| b.fit.cmp(&a.fit).then(a.at.cmp(&b.at)));
+    out.truncate(top);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,6 +451,27 @@ mod tests {
             ([1, 1, 0], "white_concrete", &[]),
         ]);
         assert!(find(&hopper_line(), &Index::new(&wrong_way)).is_empty());
+    }
+
+    #[test]
+    fn near_reports_the_one_cell_that_differs() {
+        let t = bp(&[
+            (
+                [0, 0, 0],
+                "hopper",
+                &[("facing", "east"), ("enabled", "true")],
+            ),
+            (
+                [1, 0, 0],
+                "dropper",
+                &[("facing", "down"), ("triggered", "false")],
+            ),
+            ([1, 1, 0], "obsidian", &[]),
+        ]);
+        let n = near(&hopper_line(), &Index::new(&t), 1);
+        assert_eq!((n[0].fit, n[0].of), (2, 3));
+        assert_eq!(n[0].misses[0].1, "any_opaque");
+        assert_eq!(n[0].misses[0].2, "obsidian");
     }
 
     #[test]

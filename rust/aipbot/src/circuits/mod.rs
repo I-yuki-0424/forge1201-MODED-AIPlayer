@@ -34,6 +34,13 @@ pub fn main(args: &[String]) -> i32 {
                 }
             }
         }
+        Some("near") if args.len() >= 3 => match run_near(&args[1], &args[2]) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("circuits near: {e}");
+                1
+            }
+        },
         Some("match") if args.len() >= 3 => match run_match(&args[1], &args[2]) {
             Ok(j) => {
                 println!("{j}");
@@ -49,6 +56,48 @@ pub fn main(args: &[String]) -> i32 {
             2
         }
     }
+}
+
+fn read_samples(samples: &str) -> Result<Vec<sample::Sample>, String> {
+    let text = std::fs::read_to_string(samples).map_err(|e| format!("{samples}: {e}"))?;
+    let mut list = Vec::new();
+    for (i, l) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        let j = Json::parse(l).map_err(|e| format!("{samples}:{}: {e:?}", i + 1))?;
+        list.push(sample::from_json(&j)?);
+    }
+    Ok(list)
+}
+
+/// `aipbot circuits near <samples.jsonl> <blueprint.litematic>`: per sample its three best partial placements and the cells that differ.
+fn run_near(samples: &str, target: &str) -> Result<(), String> {
+    let list = read_samples(samples)?;
+    let buf = std::fs::read(target).map_err(|e| format!("{target}: {e}"))?;
+    let bp =
+        crate::work::jobs::litematic::read(&buf, false).map_err(|e| format!("{target}: {e:?}"))?;
+    let ix = matcher::Index::new(&bp);
+    for (i, s) in list.iter().enumerate() {
+        println!(
+            "sample {} ({} chunk {},{}):",
+            i + 1,
+            s.label,
+            s.chunk.0,
+            s.chunk.1
+        );
+        for n in matcher::near(s, &ix, 3) {
+            println!(
+                "  {}/{} at {:?} turns {} mirrored {}",
+                n.fit, n.of, n.at, n.turns, n.mirrored
+            );
+            for (at, want, has) in n.misses.iter().take(12) {
+                println!("    {at:?} wants {want}, has {has}");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn run_match(samples: &str, target: &str) -> Result<Json, String> {
