@@ -232,6 +232,8 @@ impl Server {
     pub fn mech_mob_changed_block(&mut self, m: &mut Mob, landed: bool) {
         let c = m.cell();
         let fresh = landed || { let p = self.per(m.id); let f = p.last != Some(c); p.last = Some(c); f };
+        let worn = m.equip[2].as_ref().map_or(false, |b| !b.c.ench.is_empty());
+        if !worn && self.ents.mech.per.get(&m.id).map_or(true, |p| p.ss == 0) { return; }
         let boots = m.equip[2].clone();
         let had = self.ents.mech.per.get(&m.id).map_or(0, |p| p.ss);
         let Some(b) = boots.filter(|b| b.level("frost_walker") > 0 || b.level("soul_speed") > 0) else { if had != 0 { let mut sp = m.a.speed.clone(); self.stop_location(m.id, &mut sp); m.a.speed = sp; } return };
@@ -261,6 +263,8 @@ impl Server {
     pub fn mech_chicken_flap(&mut self, m: &Mob) { let g = m.ground; let p = self.per(m.id); p.flap_speed = (p.flap_speed + if g { -1.0 } else { 4.0 } * 0.3).clamp(0.0, 1.0); }
     /// LivingEntity.onEquipItem for every slot that changed since the mob was last seen (not before its first tick ends).
     pub fn mech_mob_equip(&mut self, m: &Mob) {
+        // the common case first: nothing changed, nothing cloned
+        if self.ents.mech.per.get(&m.id).and_then(|p| p.equip.as_ref()).map_or(false, |o| o.iter().zip(m.equip.iter()).all(|(a, b)| a == b)) { return; }
         let now: Vec<Slot> = m.equip.to_vec();
         let old = self.per(m.id).equip.replace(now.clone());
         let Some(old) = old else { return };
@@ -319,8 +323,9 @@ impl Server {
         let eid = self.players[pi].eid;
         // the ender chest menu's slots are the player's own
         if let Some(v) = self.bes.get(&ender_cell(eid)) { if v.len() == 27 { self.players[pi].ender = v.clone(); } }
-        let now: Vec<Slot> = self.players[pi].inv[5..9].to_vec();
-        if let Some(old) = self.per(eid).equip.replace(now.clone()) {
+        let same_now = self.ents.mech.per.get(&eid).and_then(|p| p.equip.as_ref()).map_or(false, |o| o.iter().zip(self.players[pi].inv[5..9].iter()).all(|(a, b)| a == b));
+        let now: Vec<Slot> = if same_now { vec![] } else { self.players[pi].inv[5..9].to_vec() };
+        if same_now {} else if let Some(old) = self.per(eid).equip.replace(now.clone()) {
             if self.players[pi].gm != 3 {
                 for k in 0..4 {
                     if same(&old[k], &now[k]) { continue; }
