@@ -26,15 +26,15 @@ the same) by logging every Level.random draw on both sides and fixing the first 
 | tnt_redstone, tnt_chain | resting items' motion | Entity.ENTITY_COUNTER is one counter: items took ids from Sim::next_id, mobs and TNT from Server::next_eid, so ItemEntity's `(tickCount + id) % 4` ran out of phase. `Server::alloc_eid` takes the next of both |
 | tnt_chain | the third explosion's centre | getSeenPercent's rays from the grid points on the ground: AABB.clip takes only faces the ray enters at t > 0, so a ray leaving the top of a block misses it; mob::clip counted a start on the face as a hit (t = 0), less knockback |
 | tnt_chain | item Health | Explosion.explode hurts and pushes item entities (ItemEntity.hurt, Health saved) (boom.rs, fluid.rs) |
-| ds_dispense_tnt_fire | nextInt(21) where Rust drew the ItemEntity motion | a container destroyed by an explosion spills through Containers.dropItemStack (onRemove), not Block.popResource (boom.rs) |
+| ds_dispense_tnt_fire | nextInt(21) where Rust drew the ItemEntity motion | a container destroyed by an explosion spills through Containers.dropItemStack (onRemove), not Block.popResource (boom.rs); and dropContents calls dropItemStack for every slot, whose three position draws come before the loop that skips an empty stack (entities.rs drop_contents) |
 
 The previous unit's "the explosion destroys (4,-1,3) instead of (4,-1,2)" was the leftover randomTickSpeed on the real side: the rays
 draw from Level.random after the random ticks of the same tick.
 
 ## Tests
 
-`cargo test dtr_` in tools/sim (serve/dtr_tests.rs, 8): the chest and furnace comparator notice, the fluid section count, the farmland
-draw, items in explosions, the shared entity counter, the ray from a block's top, the trace switch.
+`cargo test dtr_` in tools/sim (serve/dtr_tests.rs, 9): the chest and furnace comparator notice, the fluid section count, the farmland
+draw, items in explosions, the shared entity counter, the ray from a block's top, the trace switch, the position draws of empty slots.
 
 ## What is left
 

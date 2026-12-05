@@ -47,10 +47,16 @@ impl Server {
         self.keep(id, it);
     }
     /// Containers.dropContents(level, pos, container): every slot's stack through Containers.dropItemStack at the cell (10..30 a piece, no
-    /// pickup delay).
-    pub fn drop_contents(&mut self, c: [i32; 3], items: Vec<super::items::Slot>) {
-        for it in items.into_iter().flatten() {
-            for (id, n) in fluid::drop_item_stack(&mut self.s, [c[0] as f64, c[1] as f64, c[2] as f64], &it.id, it.n) { self.keep(id, it.with(n)); }
+    /// pickup delay); an empty slot of the container's `size` draws its position too (dropItemStack draws it before its loop).
+    pub fn drop_contents(&mut self, c: [i32; 3], items: Vec<super::items::Slot>, size: usize) {
+        let n = items.len().max(size);
+        let mut items = items.into_iter();
+        for _ in 0..n {
+            let at = [c[0] as f64, c[1] as f64, c[2] as f64];
+            match items.next().flatten() {
+                Some(it) => for (id, n) in fluid::drop_item_stack(&mut self.s, at, &it.id, it.n) { self.keep(id, it.with(n)); },
+                None => { fluid::drop_item_stack(&mut self.s, at, "air", 0); }
+            }
         }
     }
     /// The give command's rest that did not fit (GiveCommand: an item entity at the player, no pickup delay).
@@ -198,7 +204,7 @@ impl Server {
                 Effect::Drop(c, st) => {
                     let name = self.d.block(st).name.clone();
                     if let Some(dr) = self.d.block(st).drops.first().cloned() { if self.d.item_ix.contains_key(dr.as_str()) { self.pop(c, Item::new(&dr, 1)); } }
-                    if container_of(&name).is_some() || self.bes.contains_key(&c) { let v = self.drop_be(c); self.drop_contents(c, v); }
+                    if container_of(&name).is_some() || self.bes.contains_key(&c) { let v = self.drop_be(c); let n = container_of(&name).filter(|_| !super::containers::is_shulker(&name)).map_or(0, |k| k.1); self.drop_contents(c, v, n); }
                 }
                 Effect::Fire(c) => self.dispense(c),
                 // CrafterBlock.dispenseFrom: no crafter Items in serve yet, so no recipe matches and nothing comes out (levelEvent 1050)

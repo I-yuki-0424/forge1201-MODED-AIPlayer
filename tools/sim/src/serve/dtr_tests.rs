@@ -94,3 +94,17 @@ fn dtr_trace_records_level_random_draws() {
     assert_eq!(t.len(), 1, "{:?}", t);
     assert!(t[0].starts_with("D 31 ") && t[0].contains("dtr_tests.rs:"), "{:?} {}", t, v);
 }
+
+#[test]
+fn dtr_a_spilled_container_draws_a_position_for_every_slot() {
+    // Containers.dropContents calls dropItemStack for every slot; its three position draws come before the loop that skips an empty stack
+    let mut srv = world(d());
+    let mut r = srv.s.rt.random.clone();
+    srv.drop_contents([2, 0, 2], vec![Some(super::items::Item::new("stone", 5))], 9);
+    for _ in 0..3 { r.next_double(); }
+    r.next_int_b(21);
+    for _ in 0..2 { r.next_double(); }
+    for _ in 0..3 { r.triangle(0.0, 1.0); }
+    for _ in 0..8 * 3 { r.next_double(); }
+    assert_eq!(r.state(), srv.s.rt.random.state());
+}

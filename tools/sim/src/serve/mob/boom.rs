@@ -230,7 +230,7 @@ impl Server {
                 }
                 crate::redstone::level_set(&mut self.s, p, self.d.air, 3);
                 // setBlock -> onRemove: a container spills through Containers.dropContentsOnDestroy (dropItemStack)
-                if super::super::containers::container_of(&name).is_some() { self.drop_contents(p, items); } else { for it in items.into_iter().flatten() { self.pop(p, it); } }
+                match super::super::containers::container_of(&name) { Some((_, n)) if !shulker => self.drop_contents(p, items, n), _ => for it in items.into_iter().flatten() { self.pop(p, it); } }
             }
             for (it, p) in drops { self.pop(p, it); }
         } else { blow.clear(); }
