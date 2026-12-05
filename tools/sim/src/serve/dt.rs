@@ -79,6 +79,8 @@ pub fn dump(srv: &Server, b: &[i32; 6], what: &str) -> J {
     } } }
     let mut tags: Vec<N> = srv.more_entity_tags().into_iter().map(|(_, t)| t).collect();
     for e in srv.s.fl.items.iter().filter(|e| e.n > 0) { tags.push(srv.item_ent_tag(e)); }
+    // the end crystals (written by save.rs beside the other entities; unit DT8)
+    for c in srv.ents.boss.dragon.crystals.iter().filter(|c| !c.removed) { if let Some(t) = srv.save_crystal(c.id) { tags.push(t); } }
     let mut ents = vec![];
     for (k, t) in tags.iter().enumerate() {
         let p: Vec<f64> = t.get("Pos").map_or(vec![], |l| l.list().iter().map(|v| if let N::Double(x) = v { *x } else { 0.0 }).collect());
@@ -145,7 +147,8 @@ fn nearest(srv: &Server, ty: &str, p: [f64; 3]) -> Option<i32> {
     let d2 = |q: [f64; 3]| (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>();
     let mobs = srv.ents.live().filter(|m| m.kind.name() == ty).map(|m| (d2(m.pos), m.id));
     let carts = srv.ents.ride.vehicles.iter().flatten().filter(|v| !v.removed && v.kind.name() == ty).map(|v| (d2(v.pos), v.id));
-    mobs.chain(carts).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1)
+    let crystals = srv.ents.boss.dragon.crystals.iter().filter(|c| !c.removed && ty == "end_crystal").map(|c| (d2(c.pos), c.id));
+    mobs.chain(carts).chain(crystals).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1)
 }
 
 /// One scenario: the dumps after the setup and after every step.

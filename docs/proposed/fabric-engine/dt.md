@@ -130,6 +130,115 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 below (41 of 62 the same, report-20261205-162045.json). A count is the number of differing values (blocks, ticks, NBT values), from the
 first differing step on: one cause early in a scenario shows up as many values later.
 
+## Catalogue 2: entities and player actions (unit DT8)
+
+93 scenarios with ids `n2_` (scripts/dt/catalogue.py, section "catalogue 2"): one mob kind per closed glass room for 200 ticks (cow ...
+ravager, water rooms for the aquatic ones), breeding, shearing, dyeing, saddling and a creeper lit by a player, a player's hits, fall,
+fire, lava, magma, cactus, berry bush, drowning, suffocation and /kill deaths, thrown snowballs / eggs / experience bottles, dispensed
+arrows, fire charges and fireworks, boats on water and ice, minecarts on slopes, powered rails and in collision, hopper and TNT
+minecarts, falling blocks on torches and slabs, and the tool conversions and placements of a player (strip, path, till, wax, scrape,
+cauldrons, doors, beds, signs, banners, skulls, portals, vehicles, hanging entities, end crystals, infested blocks, bone meal, pumpkins,
+flower pots). Two new step kinds: `{"interact"|"attack": {item, target: entity type, player, yaw, pitch}}` (Player.interactOn /
+Player.attack on the entity of that type nearest to the player; tools/dt-mod and serve/dt.rs). Every scenario's real dumps change
+between steps (checked on real-20261206-070009). 69 of 93 identical (report-20261206-074107.json); the first run had 14
+(report-20261206-064454.json, mobs then ran 80 ticks). Causes fixed and the rest: unit-DT8.md.
+
+| scenario | steps | first run (diffs, first step) | now |
+|---|---|---|---|
+| n2_allay | 6 | 14 from step 1 | same |
+| n2_armadillo | 6 | 18 from step 1 | 5 from step 5: brain movement (its walk target) after 120 ticks: not traced |
+| n2_arrow_zombie | 7 | same | same |
+| n2_axolotl | 6 | 37 from step 1 | 24 from step 3: swimming brain (random swim target) from step 3: not traced |
+| n2_bat | 6 | 38 from step 1 | same |
+| n2_bee_hive | 6 | 28 from step 1 | 7 from step 5: bee wander / pollinate goal targets from step 5: not traced |
+| n2_berry_bush | 6 | same | same |
+| n2_blaze | 6 | 12 from step 1 | same |
+| n2_boat_ice | 5 | 8 from step 1 | same |
+| n2_boat_water | 6 | 10 from step 1 | same |
+| n2_bonemeal_sapling | 6 | same | same |
+| n2_cactus | 6 | same | same |
+| n2_camel | 6 | 27 from step 1 | 5 from step 5: camel brain walk from step 5: not traced |
+| n2_cart_collide | 6 | 4 from step 2 | same |
+| n2_cart_powered | 7 | 2 from step 3 | same |
+| n2_cart_slope | 7 | 4 from step 3 | same |
+| n2_cat | 6 | 12 from step 1 | same |
+| n2_cauldron | 6 | 8 from step 1 | same |
+| n2_cave_spider | 6 | 12 from step 1 | same |
+| n2_chicken | 6 | 12 from step 1 | same |
+| n2_cod | 6 | 27 from step 1 | 19 from step 3: FishSwimGoal / flopping motion from step 3 (real moves 0.001, Rust none): not traced |
+| n2_copper_wax_scrape | 6 | 12 from step 1 | same |
+| n2_cow | 6 | 12 from step 1 | same |
+| n2_cow_attack | 7 | 22 from step 1 | 5 from step 6: panic path after the hit from step 6 (the hit itself is identical): not traced |
+| n2_cow_breed | 7 | 31 from step 1 | 8 from step 6: BreedGoal approach from step 6 (love mode identical): not traced |
+| n2_creeper_ignite | 8 | 203 from step 1 | same |
+| n2_dolphin | 6 | 35 from step 1 | same |
+| n2_drown | 6 | same | same |
+| n2_drowned | 6 | 12 from step 1 | same |
+| n2_end_crystal | 5 | 1 from step 1 | 3 from step 2: dump and attack lookup lacked crystals (fixed in the runner after the last run: expected identical) |
+| n2_enderman | 6 | 12 from step 1 | same |
+| n2_endermite | 6 | 12 from step 1 | same |
+| n2_fall_damage | 7 | 12 from step 1 | same |
+| n2_falling_torch | 6 | same | same |
+| n2_fire_block | 6 | 16 from step 2 | 12 from step 4: panic path while burning from step 4 (fire ticks identical): not traced |
+| n2_fire_charge | 6 | 8 from step 3 | 8 from step 3: a dispensed fire charge is not a small fireball on the Rust side (it drops as an item): missing dispense behaviour |
+| n2_firework | 6 | 5 from step 3 | 5 from step 3: no firework rocket entity on the Rust side (dispensed as an item): missing entity |
+| n2_fox | 6 | 25 from step 1 | 6 from step 4: fox sleeps at step 4 on the Rust side (FoxSleepGoal / Fox.canSleep): not traced |
+| n2_frog | 6 | 12 from step 1 | same |
+| n2_ghast | 6 | 15 from step 1 | same |
+| n2_goat | 6 | 14 from step 1 | 4 from step 5: goat brain walk / long jump from step 5: not traced |
+| n2_guardian | 6 | 12 from step 1 | same |
+| n2_hoe_till | 6 | 6 from step 3 | same |
+| n2_hoglin | 6 | 15 from step 1 | same |
+| n2_hopper_cart_chest | 6 | same | same |
+| n2_horse | 6 | 13 from step 1 | same |
+| n2_husk | 6 | 12 from step 1 | same |
+| n2_kill_drops | 8 | 17 from step 1 | same |
+| n2_lava | 6 | same | same |
+| n2_llama | 6 | 13 from step 1 | same |
+| n2_magma_cube | 6 | 18 from step 1 | 14 from step 2: jump direction draw from step 2 (Slime MoveControl yRot): not traced |
+| n2_magma_floor | 6 | same | same |
+| n2_panda | 6 | 20 from step 1 | same |
+| n2_parrot | 6 | 28 from step 1 | 2 from step 4: yaw differs at 1e-5 at step 4 (rotation float precision in the fly look): not traced |
+| n2_phantom | 6 | 40 from step 1 | same |
+| n2_pig | 6 | 12 from step 1 | same |
+| n2_pig_saddle | 6 | 10 from step 1 | same |
+| n2_piglin | 6 | 15 from step 1 | same |
+| n2_pillager | 6 | 18 from step 1 | same |
+| n2_place_door_bed | 5 | same | same |
+| n2_place_hanging | 6 | 12 from step 1 | 12 from step 1: item frames, paintings and armor stands are not modelled entities: missing subsystem |
+| n2_place_sign_banner_head | 7 | 3 from step 4 | same |
+| n2_place_vehicles | 7 | same | same |
+| n2_portal_ignite | 4 | 3 from step 1 | same |
+| n2_pumpkin_carve | 5 | 11 from step 1 | same |
+| n2_rabbit | 6 | 25 from step 1 | 16 from step 2: Rotation 90 vs 0 at step 2 (RabbitJumpControl / RabbitMoveControl look): not traced |
+| n2_ravager | 6 | 12 from step 1 | same |
+| n2_sheep_dye | 6 | 10 from step 1 | same |
+| n2_sheep_grass | 6 | 10 from step 1 | same |
+| n2_sheep_shear | 6 | 24 from step 1 | same |
+| n2_shovel_path | 6 | 12 from step 1 | same |
+| n2_shulker | 6 | 17 from step 1 | same |
+| n2_silverfish_block | 5 | same | same |
+| n2_skeleton_golem | 6 | same | same |
+| n2_slime | 7 | 14 from step 1 | 14 from step 2: jump direction draw from step 2 (same cause as magma_cube) |
+| n2_sniffer | 6 | 16 from step 1 | same |
+| n2_snow_golem | 6 | 42 from step 1 | same |
+| n2_spider | 6 | 12 from step 1 | same |
+| n2_squid | 6 | 12 from step 1 | same |
+| n2_strip_log | 6 | 12 from step 1 | same |
+| n2_suffocate | 7 | same | same |
+| n2_throw_egg | 7 | 5 from step 1 | 5 from step 1: no thrown egg entity on the Rust side (ThrownEgg, chick chance): missing entity |
+| n2_throw_snowball | 5 | 3 from step 1 | same |
+| n2_throw_xp_bottle | 6 | 9 from step 1 | 9 from step 1: no ThrownExperienceBottle entity on the Rust side: missing entity |
+| n2_tnt_cart | 6 | 34 from step 4 | 34 from step 4: MinecartTNT explosion from step 4: fewer blocks destroyed and drops in one merged stack on the real side: not traced |
+| n2_turtle | 6 | 12 from step 1 | same |
+| n2_vex | 6 | 23 from step 1 | 9 from step 2: Vex NoGravity / its charge-free fly motion from step 2: not traced |
+| n2_vindicator | 6 | 12 from step 1 | same |
+| n2_witch | 6 | 12 from step 1 | same |
+| n2_wither_skeleton | 6 | 22 from step 1 | 2 from step 3: sun burn (isSunBurnTick draw) at step 3: the mob random order differs, not traced |
+| n2_wolf | 6 | 12 from step 1 | same |
+| n2_zoglin | 6 | 19 from step 1 | same |
+| n2_zombie_sword | 7 | 27 from step 1 | 15 from step 3: damage of the FakePlayer's hit: the FakePlayer never ticks, so its held sword's attribute and attack strength differ from the Rust player (harness artifact, step 3) |
+
 ## What the test found and this unit fixed (each with a `dt_*` test in serve/dt.rs, or a vanilla-derived test updated)
 
 - Pistons ignored slime and honey: PistonStructureResolver.addBlockLine / addBranchingBlocks / reorderListAtCollision ported (redstone.rs
