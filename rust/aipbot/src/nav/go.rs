@@ -1389,7 +1389,8 @@ async fn feed(env: &mut dyn Env) {
         };
         let Some(food) = food else { return };
         let hp = health.map_or(f64::NAN, f64::from);
-        if !(food <= 14 || (hp < 12.0 && food < 20)) {
+        // vanilla heals only from 18 food up: a hurt bot below it eats (move_b's bot lost its last 13 health to arrows at 17 food)
+        if !(food <= 14 || (hp < 12.0 && food < 20) || (hp < 20.0 && food < 18)) {
             return;
         }
         let r = exec(env, "eat", j::o(vec![]), ticks(200)).await;
