@@ -110,6 +110,19 @@ impl Server {
                 }
                 true
             }
+            // CARVED_PUMPKIN: into an empty cell that completes a golem's base (CarvedPumpkinBlock.canSpawnGolem), setBlock flags 3 (its onPlace
+            // builds the golem), BLOCK_PLACE; otherwise the armour behaviour as before
+            "carved_pumpkin" => {
+                use super::mob::golem;
+                if !self.name_at(front).ends_with("air") { return false; }
+                let snow = golem::Builder::start().aisle(&[" ", "#", "#"]).where_('#', golem::snow_block).build();
+                if snow.find(&self.s, front).is_none() && golem::iron_golem_base().find(&self.s, front).is_none() { return false; }
+                let st = self.d.bid("carved_pumpkin");
+                crate::redstone::level_set(&mut self.s, front, st, 3);
+                self.game_event(super::mob::boss::vibration::Ge::BlockPlace, [front[0] as f64 + 0.5, front[1] as f64 + 0.5, front[2] as f64 + 0.5], None, Some(st));
+                self.take_one(c, k);
+                true
+            }
             _ => false,
         }
     }

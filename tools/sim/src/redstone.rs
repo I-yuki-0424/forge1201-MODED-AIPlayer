@@ -943,6 +943,7 @@ fn trigger_event(s: &mut Sim, p: P, st: u16, id: u8, param: u8) -> bool {
     if id == 0 {
         if !move_blocks(s, p, f, true, sticky) { return false; }
         set_block(s, p, ext, 67, REC);
+        support::pitch_draw(s);   // playSound(PISTON_EXTEND, level.random pitch) (unit DT7)
         return true;
     }
     let front = off(p, f);
@@ -953,13 +954,15 @@ fn trigger_event(s: &mut Sim, p: P, st: u16, id: u8, param: u8) -> bool {
     add_mover(s, p, base, f, false, true);
     update_neighbors_at(s, p, ty(&d, mp));
     neighbour_shapes(s, mp, p, 2, REC);
-    if !sticky { remove_block(s, front, false); return true; }
+    // playSound(PISTON_CONTRACT, level.random pitch) after every retract branch (unit DT7)
+    if !sticky { remove_block(s, front, false); support::pitch_draw(s); return true; }
     let b2 = off_n(p, f, 2); let s2 = get(s, b2);
     if nm(&d, s2) == "moving_piston" {
-        if let Some(m) = s.rs.movers.get(&b2).copied() { if m.dir == f && m.extending { final_tick(s, b2); return true; } }
+        if let Some(m) = s.rs.movers.get(&b2).copied() { if m.dir == f && m.extending { final_tick(s, b2); support::pitch_draw(s); return true; } }
     }
     let pull = id == 1 && !air(&d, s2) && pushable(s, s2, b2, opp(f), false, f) && (reaction(&d, s2) == Push::Normal || piston(nm(&d, s2)));
     if pull { move_blocks(s, p, f, false, sticky); } else { remove_block(s, front, false); }
+    support::pitch_draw(s);
     true
 }
 /// PistonMovingBlockEntity.finalTick of the moving piston at `p`: the move ends now (a retract cuts an extension short): the block entity

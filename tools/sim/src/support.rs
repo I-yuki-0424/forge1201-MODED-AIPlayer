@@ -202,3 +202,8 @@ fn absorb_cell(s: &mut Sim, start: P, c: P) -> bool {
     set_block(s, c, d.air, 3, REC);
     true
 }
+/// A sound's pitch from Level.random (PistonBaseBlock.triggerEvent): behind any drop still waiting in `out` (the server pops drops after
+/// the block step; vanilla pops them inside moveBlocks, before the sound), as components.rs's pitch_draw.
+pub(super) fn pitch_draw(s: &mut Sim) {
+    if s.rs.out.iter().any(|e| matches!(e, Effect::Drop(..))) { s.rs.out.push(Effect::Draw); } else { let _ = s.rt.random.next_float(); }
+}

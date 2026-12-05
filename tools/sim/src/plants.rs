@@ -247,6 +247,8 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
         "beetroots" | "torchflower_crop" => if s.rt.random.next_int_b(3) != 0 { crop_random_tick(s, p, st, n) },
         "pitcher_crop" => pitcher_random_tick(s, p, st),                       // unit DT7
         "budding_amethyst" => amethyst_random_tick(s, p),                      // unit DT7
+        "red_mushroom" | "brown_mushroom" => mushroom_random_tick(s, p, st, n),   // unit DT7
+        _ if copper_age(n).is_some() => copper_random_tick(s, p, st, n),        // unit DT7
         _ if crop(n) => crop_random_tick(s, p, st, n),
         _ if stem(n) => stem_random_tick(s, p, st, n),
         "nether_wart" => { let i = int(s, st, "age"); if i < 3 && s.rt.random.next_int_b(10) == 0 { let u = set_int(s, st, "age", i + 1); set(s, p, u, 2); } }
@@ -448,6 +450,57 @@ fn amethyst_random_tick(s: &mut Sim, p: P) {
     let wl = crate::fluid::fluid_at(s, q).map_or(false, |x| x.f == crate::fluid::Fl::Water);
     let b = rs::state(&s.d, next, &[("facing", ["down", "up", "north", "south", "west", "east"][dir]), ("waterlogged", if wl { "true" } else { "false" })]);
     set(s, q, b, 3);
+}
+
+
+/// MushroomBlock.canSurvive: on BlockTags.MUSHROOM_GROW_BLOCK, else raw brightness under 13 on a solid-render block.
+fn mushroom_survives(s: &mut Sim, q: P) -> bool {
+    let b = get(s, add(q, DOWN));
+    if matches!(nm(s, b), "mycelium" | "podzol" | "crimson_nylium" | "warped_nylium") { return true; }
+    raw_brightness(s, q, 0) < 13 && s.d.fact(b).can_occlude && crate::fluid::full_cube(&s.d, b)
+}
+/// MushroomBlock.randomTick: 1 in 25; at most 4 of the same mushroom within (4, 1, 4); a random walk of 4 steps over empty cells it
+/// survives in, then a copy at the last offset (flags 2).
+fn mushroom_random_tick(s: &mut Sim, mut p: P, st: u16, n: &str) {
+    if s.rt.random.next_int_b(25) != 0 { return; }
+    let mut i = 5;
+    for z in -4..=4 { for y in -1..=1 { for x in -4..=4 {
+        if name_at(s, [p[0] + x, p[1] + y, p[2] + z]) == n { i -= 1; if i <= 0 { return; } }
+    } } }
+    let step = |s: &mut Sim, p: P| { let r = &mut s.rt.random; let x = r.next_int_b(3) - 1; let y = r.next_int_b(2) - r.next_int_b(2); let z = r.next_int_b(3) - 1; [p[0] + x, p[1] + y, p[2] + z] };
+    let mut q = step(s, p);
+    for _ in 0..4 {
+        if is_air(s, get(s, q)) && mushroom_survives(s, q) { p = q; }
+        q = step(s, p);
+    }
+    if is_air(s, get(s, q)) && mushroom_survives(s, q) { set(s, q, st, 2); }
+}
+/// WeatheringCopper's age (WeatherState ordinal) of an unwaxed copper block, and its stem (the name without the age prefix).
+fn copper_age(n: &str) -> Option<(usize, &str)> {
+    if n.starts_with("waxed_") || !n.contains("copper") || n.ends_with("_ore") || n.starts_with("raw_") { return None; }
+    for (k, pre) in ["exposed_", "weathered_", "oxidized_"].iter().enumerate() { if let Some(r) = n.strip_prefix(pre) { return Some((k + 1, r)); } }
+    let ok = matches!(n, "copper_block" | "cut_copper" | "cut_copper_slab" | "cut_copper_stairs" | "chiseled_copper" | "copper_door" | "copper_trapdoor" | "copper_grate" | "copper_bulb");
+    if ok { Some((0, if n == "copper_block" { "copper" } else { n })) } else { None }
+}
+/// ChangeOverTimeBlock.changeOverTime / getNextState of the copper family: chance 0.05688889, then none if a neighbour within Manhattan 4
+/// is younger; (older + 1) / (all + 1) squared, times 0.75 when unaffected; the next age with the same properties (setBlockAndUpdate).
+fn copper_random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
+    let Some((age, stem)) = copper_age(n) else { return };
+    if age >= 3 || s.rt.random.next_float() >= 0.05688889f32 { return; }
+    let (mut j, mut k) = (0, 0);
+    for dz in -4i32..=4 { for dy in -4i32..=4 { for dx in -4i32..=4 {
+        if dx.abs() + dy.abs() + dz.abs() > 4 || (dx, dy, dz) == (0, 0, 0) { continue; }
+        let Some((m, _)) = copper_age(name_at(s, [p[0] + dx, p[1] + dy, p[2] + dz])) else { continue };
+        if m < age { return; }
+        if m > age { k += 1; } else { j += 1; }
+    } } }
+    let f = (k + 1) as f32 / (k + j + 1) as f32;
+    let g = f * f * if age == 0 { 0.75f32 } else { 1.0 };
+    if s.rt.random.next_float() >= g { return; }
+    let next = format!("{}{}", ["", "exposed_", "weathered_", "oxidized_"][age + 1], stem);
+    let mut id = s.d.bid(&next);
+    for (key, v) in s.d.props_of_state(st) { id = rs::with(&s.d, id, &key, &v); }
+    set(s, p, id, 3);
 }
 
 #[cfg(test)]

@@ -102,3 +102,13 @@ fn dtb_pitcher_and_amethyst_grow() {
     let st = scen("n1_rt_amethyst");
     assert_eq!(blk(&st[1], "3,1,4"), "minecraft:small_amethyst_bud[facing=south,waterlogged=false]");
 }
+/// WeatheringCopper (ChangeOverTimeBlock.changeOverTime) and MushroomBlock.randomTick on the seeded Level.random (real-20261206-072346).
+#[test]
+fn dtb_copper_weathers_and_mushrooms_spread() {
+    let st = scen("n1_rt_copper");
+    assert_eq!(["0,0,0", "6,0,0", "0,0,6", "6,0,6"].map(|p| blk(&st[1], p)),
+        ["minecraft:weathered_copper", "minecraft:weathered_cut_copper", "minecraft:weathered_copper", "minecraft:exposed_copper"].map(String::from));
+    let st = scen("n1_rt_mushroom");
+    assert_eq!(blk(&st[2], "3,0,0"), "minecraft:red_mushroom");
+    assert_eq!(blk(&st[2], "5,0,6"), "minecraft:brown_mushroom");
+}
