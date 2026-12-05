@@ -751,7 +751,22 @@ impl Front {
         *self.sent.entry(p.name()).or_insert(0) += 1;
         if self.trace {
             if let Some(c) = self.clients.get(ci) {
-                eprintln!("[sim] t{} {} < {}", self.now, c.name, p.name());
+                // the packets that tell a fight (who appeared, who was hurt, how much health is left) with their fields
+                let more = matches!(
+                    p.name(),
+                    "update_health" | "spawn_entity" | "damage_event" | "death_combat_event"
+                );
+                if more {
+                    eprintln!(
+                        "[sim] t{} {} < {} {}",
+                        self.now,
+                        c.name,
+                        p.name(),
+                        V767::to_json(p)
+                    );
+                } else {
+                    eprintln!("[sim] t{} {} < {}", self.now, c.name, p.name());
+                }
             }
         }
         let b = body(p);
