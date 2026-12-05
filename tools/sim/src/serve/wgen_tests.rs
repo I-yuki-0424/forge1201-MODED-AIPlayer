@@ -102,8 +102,12 @@ fn wg6_flat_world_generated_saved_and_reopened() {
     let p = s.players[s.pidx("A").expect("A")].pos;
     assert_eq!(p[1], -60.0);
     // a tick with the player at the edge: the next ring
-    if let Some(g) = s.wgen.as_mut() { g.radius = Some(2); }
+    if let Some(g) = s.wgen.as_mut() { g.radius = Some(2); g.per_tick = Some(4); }
     q(&mut s, r#"{"op":"tick","n":1}"#);
+    assert_eq!(s.wgen.as_ref().map(|g| g.chunks), Some(13), "at most per_tick chunks a tick, nearest first");
+    // distance 2, then north to south, west to east: the first four are -2..1 of row -2
+    assert!(s.s.blk(-32, -64, -32).is_some() && s.s.blk(16, -64, -32).is_some() && s.s.blk(32, -64, -32).is_none() && s.s.blk(-32, -64, 0).is_none());
+    q(&mut s, r#"{"op":"tick","n":3}"#);
     assert_eq!(s.wgen.as_ref().map(|g| g.chunks), Some(25));
     // saved, then opened again: the same chunks, nothing generated again
     s.save.dir = Some(dir.display().to_string()); s.save.stamp = Some(1_700_000_000);

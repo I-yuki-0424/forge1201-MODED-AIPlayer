@@ -52,8 +52,8 @@ pub struct Gen {
     pub full: Vec<(i32, i32)>, full_set: HashSet<(i32, i32)>,
     /// Milliseconds spent: [setting up, structures + beards, CARVERS + FEATURES, FULL (tile, light, spawn, post)], and chunks made FULL.
     pub ms: [f64; 4], pub chunks: usize,
-    /// The generation radius around a player (None: `radius()`).
-    pub radius: Option<i32>,
+    /// The generation radius around a player (None: `radius()`), and the chunks a tick makes FULL for the players (None: `per_tick()`).
+    pub radius: Option<i32>, pub per_tick: Option<usize>,
 }
 
 /// WorldGenSettings of `root`/level.dat (the seed, generate_features, the dimension's generator), else the server's seed and the default
@@ -83,7 +83,7 @@ pub fn settings(root: &str, dim: u8, server_seed: i64) -> (i64, Source, bool) {
 
 impl Gen {
     pub fn new(dim: u8, seed: i64, source: Source, features: bool) -> Gen {
-        Gen { dim, seed, source, features, wg: None, dec: None, st: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None }
+        Gen { dim, seed, source, features, wg: None, dec: None, st: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None }
     }
     fn dim_key(&self) -> &'static str { super::dims::KEYS[self.dim as usize] }
     /// The noise generator, its decorator and its structure state, made once (the WorldGen lives as long as the process: the decorator
@@ -149,6 +149,9 @@ pub fn debug_state(d: &crate::data::Data, x: i32, z: i32) -> u16 {
 }
 
 /// The generation radius around a player in chunks: SIM_GEN_RADIUS, else SIM_VIEW (the chunks the front end serves), else 4.
+/// The chunks one tick makes FULL around the players: SIM_GEN_PER_TICK, else 1 (a chunk costs about 50 to 100 ms; a walking player
+/// enters a new row of chunks about every 60 ticks).
+pub fn per_tick() -> usize { std::env::var("SIM_GEN_PER_TICK").ok().and_then(|v| v.parse().ok()).unwrap_or(1) }
 pub fn radius() -> i32 { std::env::var("SIM_GEN_RADIUS").ok().or_else(|| std::env::var("SIM_VIEW").ok()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32 }
 
 impl Server {
@@ -160,19 +163,27 @@ impl Server {
         let (seed, src, features) = settings(root, dim, seed);
         self.wgen = Some(Box::new(Gen::new(dim, seed, src, features)));
     }
-    /// The chunks a level needs this tick (ChunkMap's tickets): each player's square of the generation radius, the forced chunks, the
-    /// dragon arena of the End (TicketType.DRAGON, radius 9 at 0, 0) while a player is there; then generated where missing.
+    /// The chunks a level needs this tick (ChunkMap's tickets): each player's square of the generation radius, nearest first and at most
+    /// `per_tick` of them (vanilla generates them on worker threads; they arrive over the next ticks), then the forced chunks and the
+    /// dragon arena of the End (TicketType.DRAGON, radius 9 at 0, 0) while a player is there, all of them; generated where missing.
     pub fn gen_tick(&mut self) {
         let Some(g) = self.wgen.as_ref() else { return };
-        let r = g.radius.unwrap_or_else(radius);
-        let mut want: Vec<(i32, i32)> = vec![];
-        for p in &self.players {
-            let (cx, cz) = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
-            for z in cz - r..=cz + r { for x in cx - r..=cx + r { want.push((x, z)); } }
-        }
-        want.extend(self.forced.iter().copied());
-        if g.dim == super::dims::END && !self.players.is_empty() { for z in -9..=9 { for x in -9..=9 { want.push((x, z)); } } }
-        self.gen_chunks(&want);
+        let (r, budget, end) = (g.radius.unwrap_or_else(radius), g.per_tick.unwrap_or_else(per_tick), g.dim == super::dims::END);
+        let t = self.s.tile.clone();
+        let missing = |c: (i32, i32)| c.0 >= t.cx0 && c.1 >= t.cz0 && c.0 < t.cx0 + t.w && c.1 < t.cz0 + t.h && t.chunks[((c.1 - t.cz0) * t.w + c.0 - t.cx0) as usize].is_none();
+        let centres: Vec<(i32, i32)> = self.players.iter().map(|p| ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4)).collect();
+        let mut near: Vec<(i32, (i32, i32))> = vec![];
+        for &(cx, cz) in &centres { for z in cz - r..=cz + r { for x in cx - r..=cx + r {
+            if !missing((x, z)) || near.iter().any(|e| e.1 == (x, z)) { continue; }
+            let dist = centres.iter().map(|&(a, b)| (x - a).abs().max((z - b).abs())).min().unwrap_or(0);
+            near.push((dist, (x, z)));
+        } } }
+        near.sort_by_key(|e| (e.0, e.1 .1, e.1 .0));
+        let mut want: Vec<(i32, i32)> = near.into_iter().take(budget).map(|e| e.1).collect();
+        want.extend(self.forced.iter().copied().filter(|&c| missing(c)));
+        if end && !self.players.is_empty() { for z in -9..=9 { for x in -9..=9 { if missing((x, z)) { want.push((x, z)); } } } }
+        drop(t);
+        if !want.is_empty() { self.gen_chunks(&want); }
     }
     /// Before a player joins: the chunks around the world spawn (MinecraftServer.prepareLevels' spawn chunks, here the generation radius).
     pub fn gen_join(&mut self) {

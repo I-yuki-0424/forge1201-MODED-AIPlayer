@@ -18,7 +18,7 @@
 //! logical height of 128, fixed time 18000; the end no sky light, fixed time 6000, y 0..256.
 //!
 //! Differences: the levels share the tile format (y -64..320) whatever their dimension type's height; a level made without saved regions is
-//! empty (air: no world generation); the tab list and the commands' `@a` see the players of every level only inside a command; mobs and
+//! generated where needed (wgen.rs, unit W6; air without world generation); the tab list and the commands' `@a` see the players of every level only inside a command; mobs and
 //! items do not travel (only players); the other differences are in docs/proposed/fabric-engine/unit-U16.md.
 use super::players::Player;
 use super::Server;
