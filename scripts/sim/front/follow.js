@@ -15,7 +15,7 @@
 // Order: the host writes the views and the finished commands of a reached grant before its clock event, on every connection. The test's
 // RemoteWorkService has its own connection; it forwards the clock events it reads (`process.emit('aipbot:clock', t)`), and this clock
 // follows that connection's time once it is attached (this connection's before), so a timer never fires before the mirror it reads holds
-// that time, and an event is handled at its own tick (the host writes the time before every event the harness acts on).
+// that time; the events of a tick come before its clock line and are handled before the clock moves (`later`).
 // Determinism (unit SIMDET, docs/proposed/efficiency/unit-SIMDET.md): the host's game stands still unless a grant runs (no paced ticks
 // while the harness acts), so a request takes effect at the tick the game stopped at, and every tick depends only on the game state.
 // A host that goes away: the clock goes on at SIM_SPEED x wall by itself (the test then fails on its requests, it does not hang).
@@ -52,6 +52,11 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
         });
     };
     const moved = () => { const t = now(); if (t > clk.game) clk.advance(t); if (granted && clk.game >= granted) granted = 0; check(); };
+    // A clock line ends the host's output of its tick (views, events, then the time). The clock moves (and the timers fire) only after
+    // everything read before it is handled, its promise chains included: a timer at t then sees the events of t however the lines were
+    // split into reads (unit SIMDET: moved at once, a poll at t saw a command still running or done depending on the read boundary).
+    let pend = false;
+    const later = () => { if (pend) return; pend = true; setImmediate(() => { pend = false; moved(); }); };
     clk.onTimer(check);
 
     // in-flight requests of the harness: RCON (src/rl/rcon.js) and the host's socket (src/work/service/remote.js)
@@ -72,7 +77,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     process.on('aipbot:clock', (t) => {
         // attached (its first clock event) or detached: the two connections' counts of acting events start level
         if ((remote === null) !== (t === null)) actsRemote = actsOwn;
-        remote = t === null ? null : Number(t); moved();
+        remote = t === null ? null : Number(t); later();
     });
     process.on('aipbot:act', () => { actsRemote++; check(); });
 
@@ -92,12 +97,12 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
         while ((k = buf.indexOf('\n')) >= 0) {
             const line = buf.slice(0, k); buf = buf.slice(k + 1);
             let v; try { v = JSON.parse(line); } catch (_) { continue; }
-            if (v.ev === 'clock' && v.d && Number.isFinite(v.d.t)) { stats.events++; own = Math.max(own, v.d.t); moved(); }
+            if (v.ev === 'clock' && v.d && Number.isFinite(v.d.t)) { stats.events++; own = Math.max(own, v.d.t); later(); }
             // an event the harness may act on (a finished command, a script's end): the host withdrew the grant (clock.rs acts_on); grant again once parked
             else if (v.ev && v.ev !== 'views' && v.ev !== 'note') { actsOwn++; granted = 0; check(); }
             else if (v.id && v.ok && v.r && Number.isFinite(v.r.t)) {
                 if (v.r.follow === false) goAlone('the host does not follow grants (aipbot sim serve without --pace follow)');
-                else { own = Math.max(own, v.r.t); moved(); }
+                else { own = Math.max(own, v.r.t); later(); }
             }
         }
     });
