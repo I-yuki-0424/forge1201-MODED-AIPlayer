@@ -103,9 +103,12 @@ pub fn features_per_step(biomes: &[String]) -> Result<Vec<Step>, String> {
     Ok(res)
 }
 
-/// UNIT structures (W4): StructureStart.placeInChunk for every start of the structures of `step` intersecting chunk (cx, cz), each structure
-/// seeded with random.setFeatureSeed(decoration_seed, its index among the step's structures, step). Places nothing until W4 fills it.
-pub fn place_structures(_w: &mut World, _r: &mut Rng, _decoration_seed: i64, _step: usize, _chunk: (i32, i32)) {}
+/// UNIT structures (W4, W5): StructureStart.placeInChunk for every start of the structures of `step` intersecting chunk (cx, cz), each
+/// structure seeded with random.setFeatureSeed(decoration_seed, its index among the step's structures, step) (structure::place::place_step).
+/// Without a Placer (Decorator.structures None) nothing is placed.
+pub fn place_structures(w: &mut World, pl: Option<&crate::wg::structure::place::Placer>, r: &mut Rng, decoration_seed: i64, step: usize, chunk: (i32, i32)) {
+    if let Some(pl) = pl { crate::wg::structure::place::place_step(pl, w, r, decoration_seed, step, chunk.0, chunk.1); }
+}
 
 /// A world being decorated: chunks brought to CARVERS on demand, decorated in a given order.
 pub struct Decorator<'a> {
@@ -113,11 +116,13 @@ pub struct Decorator<'a> {
     pub steps: Vec<Step>,
     /// Beardifier inputs per chunk (the structures unit provides them; tests read the oracle's beard.json)
     pub beards: HashMap<(i32, i32), Beard>,
+    /// The structures whose pieces the features stage places (unit W5); None places none.
+    pub structures: Option<crate::wg::structure::place::Placer<'a>>,
 }
 impl<'a> Decorator<'a> {
     pub fn new(wg: &'a WorldGen) -> Result<Decorator<'a>, String> {
         let steps = features_per_step(&possible_biomes(wg))?;
-        Ok(Decorator { w: World::new(wg), steps, beards: HashMap::new() })
+        Ok(Decorator { w: World::new(wg), steps, beards: HashMap::new(), structures: None })
     }
     /// The chunk at CARVERS (generated when missing).
     pub fn ensure(&mut self, cx: i32, cz: i32) {
@@ -144,7 +149,7 @@ impl<'a> Decorator<'a> {
         let n = self.steps.len();
         for k in 0..STEPS.max(n) {
             // UNIT structures: the step's structure pieces come first
-            place_structures(&mut self.w, &mut r, l, k, (cx, cz));
+            place_structures(&mut self.w, self.structures.as_ref(), &mut r, l, k, (cx, cz));
             if k >= n { continue; }
             let mut is: BTreeSet<usize> = BTreeSet::new();
             for b in &names {

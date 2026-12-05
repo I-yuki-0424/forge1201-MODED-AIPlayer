@@ -6,7 +6,8 @@ use crate::wg::rand::Rng;
 /// The fields of the four piece types.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ms {
-    Corridor { rails: bool, spider: bool, num: i32 },
+    /// `spawner`: hasPlacedSpider (set by postProcess, unit W5).
+    Corridor { rails: bool, spider: bool, num: i32, spawner: bool },
     /// MineShaftCrossing.direction (the constructor's, not setOrientation: the piece's orientation stays null) and isTwoFloored.
     Crossing { dir: Dir, two: bool },
     Room { entrances: Vec<BB> },
@@ -72,7 +73,7 @@ fn create(pieces: &[Piece], r: &mut Rng, i: i32, j: i32, k: i32, d: Dir, l: i32,
                 let rails = r.next_int_b(3) == 0;
                 let spider = !rails && r.next_int_b(23) == 0;
                 let num = if d.z_axis() { (b[5] - b[2] + 1) / 5 } else { (b[3] - b[0] + 1) / 5 };
-                return Some(piece("minecraft:mscorridor", b, Some(d), l, mesa, Ms::Corridor { rails, spider, num }));
+                return Some(piece("minecraft:mscorridor", b, Some(d), l, mesa, Ms::Corridor { rails, spider, num, spawner: false }));
             }
             n -= 1;
         }

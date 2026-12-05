@@ -27,7 +27,7 @@ pub struct Jb { pub pos: [i32; 3], pub front: D6, pub top: D6, pub name: String,
 
 /// A pool element.
 #[derive(Clone, Debug, PartialEq)]
-pub enum El { Empty, Single { legacy: bool, loc: String, rigid: bool }, Feature { feature: String, rigid: bool }, List { els: Vec<El>, rigid: bool } }
+pub enum El { Empty, Single { legacy: bool, loc: String, rigid: bool, procs: String }, Feature { feature: String, rigid: bool }, List { els: Vec<El>, rigid: bool } }
 impl El {
     fn from_json(j: &J, proj: Option<bool>) -> El {
         let rigid = proj.unwrap_or(j.at(2).s() == "rigid");
@@ -35,7 +35,8 @@ impl El {
             "empty" => El::Empty,
             "list" => El::List { els: j.at(1).arr().iter().map(|e| El::from_json(e, Some(rigid))).collect(), rigid },
             "feature" => El::Feature { feature: j.at(1).s().to_string(), rigid },
-            t => El::Single { legacy: t == "legacy", loc: j.at(1).s().to_string(), rigid },
+            // processors: a processor list id (gen_wgs.py names inline lists "<pool>#<n>")
+            t => El::Single { legacy: t == "legacy", loc: j.at(1).s().to_string(), rigid, procs: j.at(3).s().to_string() },
         }
     }
     pub fn rigid(&self) -> bool { match self { El::Empty => false, El::Single { rigid, .. } | El::Feature { rigid, .. } | El::List { rigid, .. } => *rigid } }
@@ -194,7 +195,7 @@ pub fn find<'b>(ctx: &mut Ctx, s: &'b J) -> Option<Stub<'b>> {
             while let Some((pi, fi, depth)) = placer.next() { placer.children(&mut list, &mut frees, pi, fi, depth); }
         }
         list.into_iter().map(|p| Piece { id: "minecraft:jigsaw", bb: p.bb, o: None, depth: 0,
-            k: K::Pool { el: p.el.describe(), pos: p.pos, rot: p.rot, gld: p.gld, rigid: p.el.rigid(), junctions: p.junctions } }).collect()
+            k: K::Pool { el: p.el.describe(), pos: p.pos, rot: p.rot, gld: p.gld, rigid: p.el.rigid(), junctions: p.junctions, elem: p.el } }).collect()
     }) })
 }
 fn b_of(p: &PP) -> BB { p.bb }
