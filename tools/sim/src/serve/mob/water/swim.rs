@@ -334,7 +334,7 @@ fn toward_restricted(m: &mut Mob, i: i32, d: [i32; 3]) -> [i32; 3] {
 /// MoveControl.rotlerp.
 fn rotlerp(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f).clamp(-h, h); let mut j = f + i; if j < 0.0 { j += 360.0; } else if j > 360.0 { j -= 360.0; } j }
 fn lerp(t: f32, a: f32, b: f32) -> f32 { a + t * (b - a) }
-fn yaw_to(d: f64, f: f64) -> f32 { (atan2(f, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0 }
+fn yaw_to(d: f64, f: f64) -> f32 { crate::deg::to_deg(atan2(f, d)) - 90.0 }
 /// AbstractFish.FishMoveControl.tick.
 pub fn fish_move_control(m: &mut Mob) {
     if m.eye_water { m.vel[1] += 0.005; }
@@ -385,7 +385,7 @@ pub fn smooth_swimming_move_control(m: &mut Mob, max_x: i32, max_y: i32, in_wate
             m.speed = i * in_water;
             let j = (d * d + f * f).sqrt();
             if e.abs() > 1.0E-5f32 as f64 || j.abs() > 1.0E-5f32 as f64 {
-                let mut k = -((atan2(e, j) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32);
+                let mut k = -(crate::deg::to_deg(atan2(e, j)));
                 k = wrap(k).clamp(-(max_x as f32), max_x as f32);
                 m.pitch = rotlerp(m.pitch, k, 5.0);
             }
@@ -407,7 +407,7 @@ pub fn smooth_swimming_look_control(m: &mut Mob, max_from_center: i32) {
         if f.abs() > 1.0E-5f32 as f64 || d.abs() > 1.0E-5f32 as f64 { let y = yaw_to(d, f); m.head = rt(m.head, y + 20.0, m.look.y_max); }
         let e = m.look.wanted[1] - m.eye_y();
         let g = (d * d + f * f).sqrt();
-        if e.abs() > 1.0E-5f32 as f64 || g.abs() > 1.0E-5f32 as f64 { let x = -((atan2(e, g) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32); m.pitch = rt(m.pitch, x + 10.0, m.look.x_max); }
+        if e.abs() > 1.0E-5f32 as f64 || g.abs() > 1.0E-5f32 as f64 { let x = -(crate::deg::to_deg(atan2(e, g))); m.pitch = rt(m.pitch, x + 10.0, m.look.x_max); }
     } else {
         if m.nav.is_done() { m.pitch = rt(m.pitch, 0.0, 5.0); }
         m.head = rt(m.head, m.body, m.look.y_max);

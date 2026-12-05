@@ -38,8 +38,7 @@ pub fn shoot(rng: &mut JRandom, d: [f64; 3], power: f32, h: f32) -> ([f64; 3], f
     let w = [n[0] + rng.triangle(0.0, s), n[1] + rng.triangle(0.0, s), n[2] + rng.triangle(0.0, s)];
     let w = [w[0] * power as f64, w[1] * power as f64, w[2] * power as f64];
     let i = (w[0] * w[0] + w[2] * w[2]).sqrt();
-    let deg = |a: f64| (a * (180.0f32 / std::f32::consts::PI) as f64) as f32;
-    (w, deg(super::mob::atan2(w[0], w[2])), deg(super::mob::atan2(w[1], i)))
+    (w, crate::deg::to_deg(super::mob::atan2(w[0], w[2])), crate::deg::to_deg(super::mob::atan2(w[1], i)))
 }
 
 impl Server {

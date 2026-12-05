@@ -5,6 +5,7 @@ pub mod anvil;
 pub mod anvil_save;
 pub mod bonemeal;
 pub mod data;
+pub mod deg;
 pub mod deflate;
 pub mod export;
 pub mod fire;

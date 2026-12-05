@@ -132,8 +132,8 @@ pub fn mob_look_at(m: &mut Mob, t: &Liv, f: f32, g: f32) {
     let d = t.pos[0] - m.pos[0]; let e = t.pos[2] - m.pos[2];
     let h = t.eye_y() - m.eye_y();
     let i = (d * d + e * e).sqrt();
-    let j = (super::atan2(e, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
-    let k = -((super::atan2(h, i) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32);
+    let j = crate::deg::to_deg(super::atan2(e, d)) - 90.0;
+    let k = -(crate::deg::to_deg(super::atan2(h, i)));
     let rl = |a: f32, b: f32, h: f32| a + super::wrap(b - a).clamp(-h, h);
     m.pitch = rl(m.pitch, k, g); m.yaw = rl(m.yaw, j, f);
 }
@@ -791,7 +791,7 @@ impl Server {
         let sg = |x: f64| if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 };
         let w = [v[0] + (sg(d) * 0.5 - v[0]) * 0.1f32 as f64, v[1] + (sg(e) * 0.7f32 as f64 - v[1]) * 0.1f32 as f64, v[2] + (sg(f) * 0.5 - v[2]) * 0.1f32 as f64];
         m.vel = w;
-        let g = (super::atan2(w[2], w[0]) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+        let g = crate::deg::to_deg(super::atan2(w[2], w[0])) - 90.0;
         let h = super::wrap(g - m.yaw);
         m.zza = 0.5;
         m.yaw += h;

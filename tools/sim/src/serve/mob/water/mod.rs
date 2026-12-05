@@ -470,7 +470,7 @@ pub fn tick(srv: &mut Server, m: &mut Mob, g: &mut GW) {
             if v[1] * v[1] < 0.03f32 as f64 && m.pitch != 0.0 { m.pitch = rot_lerp(0.2, m.pitch, 0.0); }
             else if (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() > 1.0E-5f32 as f64 {
                 let d = (v[0] * v[0] + v[2] * v[2]).sqrt();
-                let e = super::atan2(-v[1], d) * 180.0f32 as f64 / std::f32::consts::PI as f64;
+                let e = crate::deg::to_deg_d((-v[1]).atan2(d));      // DolphinJumpGoal.tick: Math.atan2, not Mth's
                 m.pitch = e as f32;
             }
         }

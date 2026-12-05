@@ -772,7 +772,7 @@ pub fn drowned_move_control(srv: &mut Server, m: &mut Mob) -> bool {
     let (d, mut e, f) = (m.mv.wanted[0] - m.pos[0], m.mv.wanted[1] - m.pos[1], m.mv.wanted[2] - m.pos[2]);
     let g = (d * d + e * e + f * f).sqrt();
     e /= g;
-    let h = (super::atan2(f, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+    let h = crate::deg::to_deg(super::atan2(f, d)) - 90.0;
     let r = super::wrap(h - m.yaw).clamp(-90.0, 90.0);
     let mut y = m.yaw + r; if y < 0.0 { y += 360.0; } else if y > 360.0 { y -= 360.0; }
     m.yaw = y; m.body = y;

@@ -360,8 +360,7 @@ pub fn fluid_at(s: &mut Sim, p: [i32; 3]) -> Option<FS> { let r = R::of(s); r.fs
 
 /// The look vector of a yaw / pitch in degrees, Minecraft's convention (Entity.calculateViewVector: yaw 0 = +z, pitch 90 = down).
 pub fn look(yaw: f64, pitch: f64) -> [f64; 3] {
-    let (y, p) = (yaw.to_radians(), pitch.to_radians());
-    [-y.sin() * p.cos(), -p.sin(), y.cos() * p.cos()]
+    crate::deg::view_vector(pitch as f32, yaw as f32)
 }
 /// Entry distance and face of a ray into a box (the face is the protocol face index of the side entered).
 fn ray_face(o: [f64; 3], d: [f64; 3], b: &[f64; 6]) -> Option<(f64, usize)> {
@@ -507,10 +506,12 @@ pub fn pop_resource(s: &mut Sim, cell: [i32; 3], item: &str, n: u32) -> u32 {
 /// Player.drop(stack, false, true) (the Q key, `toss`): from 0.3 under the eye, 0.3 along the look plus up 0.1 with the vanilla spread,
 /// pickup delay 40. `eye` = the player's eye, yaw / pitch in degrees.
 pub fn toss(s: &mut Sim, eye: [f64; 3], yaw: f64, pitch: f64, item: &str, n: u32) -> u32 {
-    let (sp, cp, sy, cy) = (pitch.to_radians().sin(), pitch.to_radians().cos(), yaw.to_radians().sin(), yaw.to_radians().cos());
+    // Mth.sin / cos of (float) angle x 0.017453292F, the look's part of the velocity in float
+    let (x, y) = (pitch as f32 * 0.017453292f32, yaw as f32 * 0.017453292f32);
+    let (sp, cp, sy, cy) = (crate::jrand::mth_sin(x), crate::jrand::mth_cos(x), crate::jrand::mth_sin(y), crate::jrand::mth_cos(y));
     let (a, m) = (s.rng.f() * std::f64::consts::TAU, 0.02 * s.rng.f());
     let up = (s.rng.f() - s.rng.f()) * 0.1;
-    let vel = [-sy * cp * 0.3 + a.cos() * m, -sp * 0.3 + 0.1 + up, cy * cp * 0.3 + a.sin() * m];
+    let vel = [(-sy * cp * 0.3f32) as f64 + a.cos() * m, (-sp * 0.3f32 + 0.1f32 + up as f32) as f64, (cy * cp * 0.3f32) as f64 + a.sin() * m];
     spawn(s, item, n, [eye[0], eye[1] - 0.3, eye[2]], vel, 40)
 }
 /// Inventory.dropAll on death: Player.drop(stack, true, false) per stack: a random direction at up to 0.5 horizontally, 0.2 up, delay 40.

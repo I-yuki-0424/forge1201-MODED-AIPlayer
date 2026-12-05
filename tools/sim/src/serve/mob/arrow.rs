@@ -37,7 +37,7 @@ pub fn segment_enters(b: &[f64; 6], from: [f64; 3], to: [f64; 3]) -> Option<f64>
 fn lerp_rot(mut f: f32, g: f32) -> f32 { while g - f < -180.0 { f -= 360.0; } while g - f >= 180.0 { f += 360.0; } f + 0.2 * (g - f) }
 fn rot_of(v: [f64; 3]) -> (f32, f32) {
     let h = (v[0] * v[0] + v[2] * v[2]).sqrt();
-    ((super::atan2(v[0], v[2]) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32, (super::atan2(v[1], h) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32)
+    (crate::deg::to_deg(super::atan2(v[0], v[2])), crate::deg::to_deg(super::atan2(v[1], h)))
 }
 
 impl Server {

@@ -386,7 +386,7 @@ impl Server {
             if g < 1.0E-5f32 as f64 { m.speed = 0.0; }
             else {
                 e /= g;
-                let h = (super::atan2(f, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+                let h = crate::deg::to_deg(super::atan2(f, d)) - 90.0;
                 m.yaw = rotlerp(m.yaw, h, 90.0); m.body = m.yaw;
                 let i = (m.mv.speed * m.a.speed.value()) as f32;
                 m.speed += 0.125 * (i - m.speed);

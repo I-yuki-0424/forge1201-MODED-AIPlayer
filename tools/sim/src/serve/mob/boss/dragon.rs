@@ -600,7 +600,7 @@ impl Server {
                 let v3 = norm([t.pos[0] - m.pos[0], 0.0, t.pos[2] - m.pos[2]]);
                 let v32 = norm([mth_sin(m.yaw * DEG) as f64, 0.0, -(mth_cos(m.yaw * DEG) as f64)]);
                 let j = dot(v32, v3) as f32;
-                let k = ((j as f64).acos() * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 + 0.5;
+                let k = crate::deg::to_deg((j as f64).acos()) + 0.5;
                 if dv(m).ph.sp_charge >= 5 && k >= 0.0 && k < 10.0 {
                     let v33 = super::super::cave::view_vector(m.pitch, m.yaw);
                     let hp = dv(m).parts[HEAD];
@@ -726,11 +726,11 @@ impl Server {
             let v3 = norm([l.pos[0] - m.pos[0], 0.0, l.pos[2] - m.pos[2]]);
             let v32 = norm([mth_sin(m.yaw * DEG) as f64, 0.0, -(mth_cos(m.yaw * DEG) as f64)]);
             let f = dot(v32, v3) as f32;
-            let g = ((f as f64).acos() * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 + 0.5;
+            let g = crate::deg::to_deg((f as f64).acos()) + 0.5;
             if g < 0.0 || g > 10.0 {
                 let hp = dv(m).parts[HEAD];
                 let (d, e) = (l.pos[0] - hp[0], l.pos[2] - hp[2]);
-                let h = wrap_d(180.0 - super::super::atan2(d, e) * 180.0f32 as f64 / std::f32::consts::PI as f64 - m.yaw as f64).clamp(-100.0, 100.0);
+                let h = wrap_d(180.0 - crate::deg::to_deg_d(super::super::atan2(d, e)) - m.yaw as f64).clamp(-100.0, 100.0);
                 let mut i = (d * d + e * e).sqrt() as f32 + 1.0;
                 let j = i;
                 if i > 40.0 { i = 40.0; }
