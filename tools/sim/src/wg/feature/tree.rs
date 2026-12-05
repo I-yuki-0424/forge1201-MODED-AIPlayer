@@ -884,7 +884,7 @@ pub fn update_shape(w: &World, s: S, d: Dir, ns: S, p: P, _np: P) -> S {
     }
 }
 /// The blocks whose updateShape is BushBlock's (!canSurvive -> air).
-fn is_bush_like(n: &str) -> bool {
+pub fn is_bush_like(n: &str) -> bool {
     matches!(n, "short_grass" | "fern" | "dandelion" | "poppy" | "blue_orchid" | "allium" | "azure_bluet" | "red_tulip" | "orange_tulip" | "white_tulip"
         | "pink_tulip" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "torchflower" | "sweet_berry_bush" | "pink_petals" | "wither_rose"
         | "dead_bush" | "brown_mushroom" | "red_mushroom" | "crimson_roots" | "warped_roots" | "nether_sprouts" | "crimson_fungus" | "warped_fungus"

@@ -556,6 +556,8 @@ pub fn update_shape(w: &World, s: S, d: D, ns: S, p: (i32, i32, i32)) -> S {
     // SnowyDirtBlock.updateShape (unit W7)
     if d == D::Up && matches!(b.name(s), "grass_block" | "podzol" | "mycelium") { return b.set_bool(s, "snowy", b.tag(ns, "minecraft:snow")); }
     if b.tag(s, "minecraft:walls") { return wall_update(w, s, d, ns, p); }
+    // BushBlock.updateShape: air when it cannot survive (a template's mushrooms off #mushroom_grow_block, unit W7)
+    if crate::wg::feature::tree::is_bush_like(b.name(s)) && !crate::wg::feature::survive::can_survive(w, s, p) { return b.air; }
     if !d.horizontal() { return s; }
     let n = b.name(s);
     let key = d.name();
