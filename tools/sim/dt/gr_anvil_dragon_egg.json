@@ -1,0 +1,1 @@
+{"id": "gr_anvil_dragon_egg", "doc": "An anvil falling 6 blocks (damaged with a seeded chance) and a dragon egg.", "box": [0, -1, 0, 4, 10, 4], "setup": ["setblock 1 8 1 minecraft:anvil", "setblock 3 6 1 minecraft:dragon_egg"], "steps": [{"run": ["setblock 1 9 1 minecraft:air"]}, {"ticks": 2}, {"ticks": 10}, {"ticks": 20}]}
