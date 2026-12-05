@@ -137,7 +137,7 @@ fn piglin_brain(srv: &mut Server) -> Brain {
     br.add_activity_and_remove_memory_when_stopped(Act::Avoid, 10, vec![Ctl::shot(SetWalkTargetAwayFrom { mem: Mem::AvoidTarget, speed: 1.0, dist: 12, rewrite: true }), il, im,
         Ctl::shot(EraseIf { pred: |srv, m, br| wants_to_stop_fleeing(srv, m, br), mem: Mem::AvoidTarget })], Mem::AvoidTarget);
     let gate = super::villager::behaviors::TriggerGate { list: {
-        let mut l = super::brain::behavior::Shuffling::new(srv.ents.rng());
+        let mut l = super::brain::behavior::Shuffling::new(srv.ents.shuffle_rng());
         let lk = |c: Ctl| -> Box<dyn Trigger> { match c { Ctl::Shot(s) => s.trig, _ => Box::new(Pass) } };
         l.add(lk(look_type(None, 8.0)), 1); l.add(lk(look_type(Some(Kind::Piglin), 8.0)), 1); l.add(lk(SetEntityLookTarget::new(|_| true, 8.0)), 1); l.add(Box::new(Pass) as Box<dyn Trigger>, 1);
         l } };

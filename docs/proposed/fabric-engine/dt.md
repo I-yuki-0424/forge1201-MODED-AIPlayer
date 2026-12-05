@@ -36,8 +36,8 @@ Inside the box: every non-air block state (properties sorted), every block entit
 the Rust chunk tag; a block entity the Rust server keeps no state for is dumped with its id), the scheduled block and fluid ticks
 (LevelChunkTicks.save: delay and priority), and every non-player entity with its full saved NBT, matched by type and rank in spawn order.
 Redstone power is in the block states (`power`, `powered`, `lit`) and the comparators' `OutputSignal`. NBT keys only one side writes are
-listed apart (`nbt_only_*`) and not counted: the Rust server does not write every key vanilla saves. Not compared: UUIDs, the item
-entities' `Rotation` (below).
+listed apart (`nbt_only_*`) and not counted: the Rust server does not write every key vanilla saves. Not compared: UUIDs (the item
+entities' `Rotation` was left out until unit DT6 seeded their random; it is compared now).
 
 ### Seeding (what the runner fixes on both sides)
 
@@ -50,6 +50,9 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | Level.randValue (getBlockRandomPos) | set to `seed` (LevelAccess) | `rt.rand_value = seed` |
 | Entity.random of mobs, TNT and other entities | reseeded at the end of Entity.<init> from an LCG counter `seed + 1000` (EntitySeed) | `Ents.seed = seed + 1000` |
 | Entity.random of falling blocks | LCG counter `seed + 2000` | `rt.entity_seed = seed + 2000` |
+| Entity.random of items and experience orbs (unit DT6) | LCG counter `seed + 3000` (EntitySeed) | `rt.item_seed = seed + 3000` (Rt::item_rng, fluid::spawn, add_orb) |
+| ShufflingList.random (every RunOne / SHUFFLED GateBehavior / TriggerGate of a Brain; unit DT6) | each new list reseeded at the end of its constructor from LCG counter `seed + 4000` (ShufflingSeed) | `Ents.shuffle_seed = seed + 4000` (Ents::shuffle_rng in Shuffling::new) |
+| Sensor.RANDOM (static: every new sensor's first scan offset; unit DT6) | `setSeed(seed + 5000)` (SensorAccess) | `Ents.sensor_rng = JRandom(seed + 5000)` |
 | the chunk loop's chunk list (ChunkMap's load order) | cut to chunks -2..2, sorted by (z, x), then vanilla's shuffle (ChunkTickOrder) | the tile's order |
 | "a player near the chunk" | every chunk in -2..2 (ChunkTickOrder) | a phantom player at the box centre |
 | Entity.ENTITY_COUNTER (ids; ItemEntity moves a resting item when (tickCount + id) % 4 == 0) | set so the first entity is id 1000 (EntityCounter); the FakePlayer is made before any scenario | `next_id = next_eid = 1000` |
@@ -61,10 +64,10 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | scenario | steps | before | after |
 |---|---|---|---|
 | cr_crafter | 11 | 23 from step 0 | same (unit DT2) |
-| dr_dropper_chain | 9 | 20 from step 0 | 14 from step 6 |
+| dr_dropper_chain | 9 | 20 from step 0 | same (DT6) |
 | ds_dispense_arrow | 11 | 28 from step 2 | same (DT3) |
 | ds_dispense_bonemeal | 15 | 24 from step 4 | same (unit DT2) |
-| ds_dispense_buckets | 17 | 618 from step 2 | 23 from step 11 |
+| ds_dispense_buckets | 17 | 618 from step 2 | same (DT6) |
 | ds_dispense_item | 9 | 88 from step 2 | same |
 | ds_dispense_shulker_armor | 7 | 25 from step 2 | same (DT3) |
 | ds_dispense_tnt_fire | 6 | 55 from step 2 | 20 from step 5; same after unit DT4 |
@@ -85,9 +88,9 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | it_drop_merge | 7 | 84 from step 1 | same |
 | it_item_water | 6 | 39 from step 0 | same |
 | mob_iron_golem | 6 | 12 from step 1 | same (DT3) |
-| mob_villager | 6 | 11 from step 1 | 15 from step 3 |
+| mob_villager | 6 | 11 from step 1 | same (DT6) |
 | mob_zombie | 6 | 27 from step 1 | same |
-| mob_zombie_villager | 6 | 46 from step 1 | 48 from step 1 |
+| mob_zombie_villager | 6 | 46 from step 1 | same (DT6) |
 | pl_break_drops | 7 | 11 from step 1 | same |
 | pl_buckets | 7 | same | same |
 | pl_item_use | 9 | 163 from step 1 | same (unit DT2) |
@@ -156,7 +159,7 @@ first differing step on: one cause early in a scenario shows up as many values l
 
 | scenario | cause |
 |---|---|
-| mob_villager, mob_zombie_villager, ds_dispense_buckets (59 of 62 identical, report-20261206-0457) | the real side is not deterministic (below); unit DT6 seeds the item entities' random and ShufflingList |
+| (none) | every scenario of the catalogue is identical once unit DT6 is merged (the seeding table above) |
 
 Fixed since the first run: units DT2 (crafter, bone meal, tree growth: unit-DT2.md), DT3 (dispenser projectiles and shulker boxes, lazy
 attributes, summoned vehicles, tripwire, scaffolding items: unit-DT3.md) and DT4 (random ticks, TNT, comparators, container spills, found
@@ -186,8 +189,11 @@ between the first mod and the later ones), hp_hopper_minecart_item and tnt_redst
 - dr_dropper_chain: the dropped item's motion (all Level.random draws) differs between identical real runs while every other Level.random
   scenario is stable; the source was not found (the item never enters a block).
 
-The two sources the Java proves can be seeded with more mixins (an ItemEntity random from a third counter, ShufflingList's random from the
-mob's), but the Rust server would then need a random per item entity and the same ShufflingList draws; left open.
+Unit DT6 seeded the first two (and Sensor.RANDOM, the static random every new sensor draws its first scan offset from) on both sides
+(table above). With them and DT3's wait, three real runs of the four scenarios gave identical dumps (real-20261206-041717, -041747,
+-044238): dr_dropper_chain had already become repeatable with DT3's wait (the "source not found" above was the chunk ticking start).
+Still unseeded and not reached by any scenario: InsideBrownianWalk's `Collections.shuffle(list)` (java.util.Collections' static Random; the
+Rust villager uses a fixed stand-in), Explosion.random, Raid.random, FishingHook's synchronised random, EnchantmentMenu.random.
 
 ## Tests
 

@@ -70,7 +70,7 @@ public class DtMod implements ModInitializer {
     public static volatile Object levelRandom = null;
     private static volatile ServerLevel traceLevel = null;
     public static long traceTime() { ServerLevel l = traceLevel; return l == null ? -1 : l.getGameTime(); }
-    public static long mobSeed, fallSeed;
+    public static long mobSeed, fallSeed, itemSeed, shuffleSeed;
     public static int counter;
     public static final Map<Entity, Integer> INDEX = new WeakHashMap<>();
 
@@ -118,10 +118,12 @@ public class DtMod implements ModInitializer {
     public static void onEntity(Entity e, EntityType<?> type, RandomSource random) {
         if (e instanceof Player) return;
         INDEX.put(e, counter++);
-        if (type == EntityType.ITEM || type == EntityType.EXPERIENCE_ORB) return;
-        if (type == EntityType.FALLING_BLOCK) { fallSeed = lcg(fallSeed); random.setSeed(fallSeed); }
+        if (type == EntityType.ITEM || type == EntityType.EXPERIENCE_ORB) { itemSeed = lcg(itemSeed); random.setSeed(itemSeed); }
+        else if (type == EntityType.FALLING_BLOCK) { fallSeed = lcg(fallSeed); random.setSeed(fallSeed); }
         else { mobSeed = lcg(mobSeed); random.setSeed(mobSeed); }
     }
+    /** Seeding 5 (mixin.ShufflingSeed): every new ShufflingList's random from the fourth counter (Rust: Ents.shuffle_rng). */
+    public static void onShuffling(RandomSource random) { shuffleSeed = lcg(shuffleSeed); random.setSeed(shuffleSeed); }
     public static boolean inArea(ChunkPos p) { return p.x >= -2 && p.x <= 2 && p.z >= -2 && p.z <= 2; }
     @SuppressWarnings("unchecked")
     public static void normalize(List<?> list) {
@@ -211,7 +213,8 @@ public class DtMod implements ModInitializer {
         lvl.setDayTime(T0);
         lvl.random.setSeed(seed);
         ((LevelAccess) lvl).dt$setRandValue((int) seed);
-        mobSeed = seed + 1000; fallSeed = seed + 2000; counter = 0; INDEX.clear();
+        mobSeed = seed + 1000; fallSeed = seed + 2000; itemSeed = seed + 3000; shuffleSeed = seed + 4000; counter = 0; INDEX.clear();
+        ai.forgeaip.dt.mixin.SensorAccess.dt$random().setSeed(seed + 5000);   // Sensor.RANDOM (static, clock-seeded): each sensor's first scan offset
         ai.forgeaip.dt.mixin.EntityCounter.dt$counter().set(ENTITY_BASE - 1);
         lvl.getRandomSequences().clear();   // the loot tables' random sequences start afresh from the world seed (1) in every scenario
         active = true;

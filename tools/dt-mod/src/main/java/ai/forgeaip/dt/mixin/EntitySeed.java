@@ -18,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * clock). While a scenario runs, every entity made on a server level gets its spawn index, and its random is reseeded at the end of
  * Entity.<init> (after the UUID draw, before the subclass constructors) from one of two LCG counters the Rust server keeps too:
  * falling blocks from the falling counter (tools/sim gravity.rs rt.entity_seed), every other non-player entity but items and experience
- * orbs from the mob counter (mob/mod.rs Ents.rng). Players, items and orbs keep their random (the Rust items have none).
+ * orbs from the mob counter (mob/mod.rs Ents.rng), items and experience orbs from a third counter (seed + 3000; Rt.item_rng). Players keep theirs.
  */
 @Mixin(Entity.class)
 public abstract class EntitySeed {
