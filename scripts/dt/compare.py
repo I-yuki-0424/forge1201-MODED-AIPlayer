@@ -29,8 +29,15 @@ def num_eq(a, b):
     return a == b
 
 
+def by_id(v):
+    """A list of compounds with ids (attributes, modifiers) as a map by id: the real server writes AttributeMap's hash order."""
+    if isinstance(v, list) and v and all(isinstance(x, dict) and "id" in x for x in v): return {str(x["id"]): x for x in v}
+    return v
+
+
 def deep(a, b, path, out):
     """Differences between two NBT trees as (kind, path, real, rust)."""
+    if path.endswith("attributes") or path.endswith("modifiers"): a, b = by_id(a), by_id(b)
     if isinstance(a, dict) and isinstance(b, dict):
         for k in sorted(set(a) | set(b)):
             if k in IGNORE and not path: continue

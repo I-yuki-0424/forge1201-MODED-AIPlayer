@@ -267,6 +267,7 @@ pub fn dark_enough(srv: &mut Server, p: [i32; 3]) -> bool {
 /// The summon command's mob: EntityType.create, moveTo, finalizeSpawn(COMMAND) (SummonCommand.createEntity).
 pub fn summon(srv: &mut Server, kind: Kind, pos: [f64; 3]) -> i32 {
     let mut m = srv.new_mob(kind, pos, 0.0);
+    m.fire = 0;                                                                 // Entity.load of the command's tag: no Fire = 0 (until its first move)
     let mut g = None;
     srv.finalize_spawn(&mut m, "command", &mut g);
     srv.add_mob(m)

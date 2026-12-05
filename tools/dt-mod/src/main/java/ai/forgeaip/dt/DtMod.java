@@ -63,6 +63,7 @@ import org.slf4j.LoggerFactory;
 public class DtMod implements ModInitializer {
     public static final Logger LOG = LoggerFactory.getLogger("dtmod");
     public static final long T0 = 6000;
+    public static final int ENTITY_BASE = 1000;
     public static volatile boolean active = false;
     public static long mobSeed, fallSeed;
     public static int counter;
@@ -129,6 +130,7 @@ public class DtMod implements ModInitializer {
             for (String c : new String[]{"gamerule doMobSpawning false", "gamerule doWeatherCycle false", "gamerule doDaylightCycle false",
                     "gamerule doTraderSpawning false", "gamerule doPatrolSpawning false", "gamerule doInsomnia false", "gamerule randomTickSpeed 3",
                     "difficulty normal", "weather clear", "time set 6000", "forceload add -32 -32 47 47", "tick rate 200"}) cmd(s, c);
+            FakePlayer.get(lvl);   // made now, so its entity id is not drawn inside a scenario
             phase = 1; wait = 40; si = -1; next(s); return;
         }
         if (wait > 0) { wait--; if (wait > 0) return; }
@@ -169,6 +171,7 @@ public class DtMod implements ModInitializer {
         lvl.random.setSeed(seed);
         ((LevelAccess) lvl).dt$setRandValue((int) seed);
         mobSeed = seed + 1000; fallSeed = seed + 2000; counter = 0; INDEX.clear();
+        ai.forgeaip.dt.mixin.EntityCounter.dt$counter().set(ENTITY_BASE - 1);
         active = true;
         dumps = new JsonArray();
         if (sc.has("rules")) for (Map.Entry<String, JsonElement> r : sc.getAsJsonObject("rules").entrySet()) cmd(s, "gamerule " + r.getKey() + " " + r.getValue().getAsString());

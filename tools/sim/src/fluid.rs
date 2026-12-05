@@ -52,7 +52,9 @@ const WALL: St = St { fs: None, solid: true, motion: true, hold: Hold::Wall, liq
 /// `first` firstTick, `water` wasTouchingWater, `fh` the fluid heights of the last push (water, lava).
 #[derive(Clone, Debug)]
 pub struct ItemEnt { pub id: u32, pub item: String, pub n: u32, pub pos: [f64; 3], pub vel: [f64; 3], pub ground: bool, pub delay: i32, pub age: i32, pub ticks: i64, hp: f64,
-    pub key: u64, fire: i32, first: bool, water: bool, fh: [f64; 2] }
+    pub key: u64, fire: i32, first: bool, water: bool, fh: [f64; 2],
+    /// Entity.fallDistance (checkFallDamage: grows by each downward move, reset on landing and in water, halved in lava).
+    pub fall: f32 }
 /// What the server must tell the clients: an item entity appeared, went (picked up whole, merged away, burnt, despawned), or its count changed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ItemEv { Spawn(u32), Gone(u32), Count(u32, u32) }
@@ -469,7 +471,7 @@ pub fn meets(a: &[f64; 6], b: &[f64; 6]) -> bool { (0..3).all(|i| a[i] < b[i + 3
 /// An item entity with the given motion and pickup delay; returns its id (from `Sim::next_id`, shared with the mobs).
 pub fn spawn(s: &mut Sim, item: &str, n: u32, pos: [f64; 3], vel: [f64; 3], delay: i32) -> u32 {
     let id = s.next_id; s.next_id += 1;
-    s.fl.items.push(ItemEnt { id, item: item.to_string(), n, pos, vel, ground: false, delay, age: 0, ticks: 0, hp: 5.0, key: 0, fire: 0, first: true, water: false, fh: [0.0; 2] });
+    s.fl.items.push(ItemEnt { id, item: item.to_string(), n, pos, vel, ground: false, delay, age: 0, ticks: 0, hp: 5.0, key: 0, fire: 0, first: true, water: false, fh: [0.0; 2], fall: 0.0 });
     s.fl.ev.push(ItemEv::Spawn(id));
     id
 }
@@ -597,7 +599,7 @@ pub(crate) fn fluid_height(s: &mut Sim, p: [i32; 3], lava: bool) -> f64 {
 fn fluids(r: &R, s: &Sim, e: &mut ItemEnt) {
     e.fh = [0.0; 2];
     e.water = push(r, s, e, Fl::Water, 0.014);
-    if e.water { e.fire = 0; }
+    if e.water { e.fire = 0; e.fall = 0.0; }                                  // updateInWaterStateAndDoFluidPushing: resetFallDistance, clearFire
     push(r, s, e, Fl::Lava, if s.fl.nether { 0.007 } else { 0.0023333333333333335 });
 }
 
@@ -701,6 +703,7 @@ fn tick_a(r: &R, s: &mut Sim, i: usize) -> bool {
         if immune { e.fire = (e.fire - 4).max(0); } else { if e.fire % 20 == 0 && !in_lava(&e) { hurt(&mut e, 1.0); } e.fire -= 1; }
     }
     if in_lava(&e) && !immune { e.fire = e.fire.max(300); hurt(&mut e, 4.0); }
+    if in_lava(&e) { e.fall *= 0.5; }                                         // Entity.baseTick: lavaHurt, fallDistance *= 0.5F
     if e.pos[1] < (crate::tile::MINY - 64) as f64 { e.n = 0; }
     e.first = false;
     s.fl.mid = None; s.fl.inside.clear();
@@ -726,6 +729,7 @@ fn tick_a(r: &R, s: &mut Sim, i: usize) -> bool {
         if !eq(v[0], m[0]) { e.vel[0] = 0.0; }
         if !eq(v[2], m[2]) { e.vel[2] = 0.0; }
         if v[1] != m[1] { e.vel[1] = 0.0; }
+        if e.ground { e.fall = 0.0; } else if m[1] < 0.0 { e.fall -= m[1] as f32; }   // Entity.checkFallDamage(collided y, onGround)
         let b = bbox(e.pos);
         for x in (b[0] + 1e-7).floor() as i32..=(b[3] - 1e-7).floor() as i32 { for y in (b[1] + 1e-7).floor() as i32..=(b[4] - 1e-7).floor() as i32 { for z in (b[2] + 1e-7).floor() as i32..=(b[5] - 1e-7).floor() as i32 {
             let n = s.name(x, y, z);

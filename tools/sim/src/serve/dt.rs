@@ -98,7 +98,13 @@ fn q(srv: &mut Server, line: String) -> J { match json::parse(&line) { Ok(j) => 
 
 /// A player action as the real side's FakePlayer does it: the item in the main hand, the player at `player` looking (yaw, pitch).
 fn act(srv: &mut Server, kind: &str, a: &J) {
+    let eid = srv.next_eid;                                                     // the FakePlayer's id is not drawn inside a scenario
     q(srv, r#"{"op":"join","p":"dt"}"#.into());
+    act_as(srv, kind, a);
+    q(srv, r#"{"op":"leave","p":"dt"}"#.into());
+    srv.next_eid = eid;
+}
+fn act_as(srv: &mut Server, kind: &str, a: &J) {
     let Some(pi) = srv.pidx("dt") else { return };
     let tp = srv.players[pi].next_tp - 1;
     q(srv, format!(r#"{{"op":"confirm","p":"dt","tp":{}}}"#, tp));
@@ -123,7 +129,6 @@ fn act(srv: &mut Server, kind: &str, a: &J) {
         "use" => { q(srv, r#"{"op":"use","p":"dt","hand":0,"seq":1}"#.into()); }
         _ => { srv.destroy(pi, c); }
     }
-    q(srv, r#"{"op":"leave","p":"dt"}"#.into());
 }
 
 /// One scenario: the dumps after the setup and after every step.
@@ -136,6 +141,7 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     srv.s.tick = 6000; srv.day = 6000; srv.s.rs.time = 6000;
     srv.s.rt.random = JRandom::new(seed); srv.s.rt.rand_value = seed as i32;
     srv.ents.seed = seed + 1000; srv.s.rt.entity_seed = seed + 2000;
+    srv.s.next_id = 1000; srv.next_eid = 1000;                                   // the real side's Entity.ENTITY_COUNTER (dt-mod EntityCounter)
     srv.s.rt.phantom = Some([(b[0] + b[3]) as f64 / 2.0 + 0.5, b[1] as f64, (b[2] + b[5]) as f64 / 2.0 + 0.5]);
     for (k, v) in sc.get("rules").obj() { let v = match v { J::Str(s) => s.clone(), J::Bool(x) => x.to_string(), x => x.i().to_string() }; cmd(&mut srv, &format!("gamerule {} {}", k, v)); }
     for c in sc.get("setup").arr() { cmd(&mut srv, c.s()); }
