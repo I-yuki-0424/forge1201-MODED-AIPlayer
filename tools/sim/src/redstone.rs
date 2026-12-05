@@ -476,6 +476,8 @@ pub(crate) fn set_flags(s: &mut Sim, p: P, st: u16, flags: u32) -> bool { set_bl
 pub(crate) fn destroy(s: &mut Sim, p: P, drop: bool) -> bool { destroy_block(s, p, drop, REC) }
 /// The flags of Level.setBlock for callers outside.
 pub const FLAG_NEIGHBORS: u32 = NEIGHBORS; pub const FLAG_CLIENTS: u32 = 2; pub const FLAG_KNOWN_SHAPE: u32 = KNOWN_SHAPE;
+/// BlockState.updateShape(dir, neighbour) from outside (StructureTemplate.updateShapeAtEdge of a grown tree: grow.rs).
+pub(crate) fn shape_update(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, np: P) -> u16 { update_shape(s, p, st, dir, nst, np) }
 /// Block.updateFromNeighbourShapes.
 fn from_neighbour_shapes(s: &mut Sim, mut st: u16, p: P) -> u16 { for dir in SHAPE_ORDER { let q = off(p, dir); let qs = get(s, q); st = update_shape(s, p, st, dir, qs, q); } st }
 

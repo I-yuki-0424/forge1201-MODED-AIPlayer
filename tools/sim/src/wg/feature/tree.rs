@@ -817,6 +817,7 @@ pub fn update_shape_at_edge(w: &mut World, sh: &Shape, bb: BBox) {
     }
 }
 fn face(w: &mut World, p: P, d: Dir) {
+    if let Some(f) = w.faces.as_mut() { f.push((p, d.idx())); }
     let p2 = rel(p, d);
     let s = w.get(p);
     let s2 = w.get(p2);

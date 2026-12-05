@@ -41,6 +41,7 @@ pub fn container_of(block: &str) -> Option<(Kind, usize)> {
         b if is_shulker(b) => (Kind::Shulker, 27),
         "hopper" => (Kind::Hopper, 5),
         "dispenser" | "dropper" => (Kind::Dispenser, 9),
+        "crafter" => (Kind::Dispenser, 9),                                           // CrafterBlockEntity (unit DT2: crafter.rs; its menu is open)
         "furnace" => (Kind::Furnace(0), 3), "blast_furnace" => (Kind::Furnace(1), 3), "smoker" => (Kind::Furnace(2), 3),
         _ => return None,
     })

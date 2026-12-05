@@ -60,10 +60,10 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 
 | scenario | steps | before | after |
 |---|---|---|---|
-| cr_crafter | 11 | 23 from step 0 | 13 from step 3 |
+| cr_crafter | 11 | 23 from step 0 | same (unit DT2) |
 | dr_dropper_chain | 9 | 20 from step 0 | 14 from step 6 |
 | ds_dispense_arrow | 11 | 28 from step 2 | same (DT3) |
-| ds_dispense_bonemeal | 15 | 24 from step 4 | 24 from step 4 |
+| ds_dispense_bonemeal | 15 | 24 from step 4 | same (unit DT2) |
 | ds_dispense_buckets | 17 | 618 from step 2 | 23 from step 11 |
 | ds_dispense_item | 9 | 88 from step 2 | same |
 | ds_dispense_shulker_armor | 7 | 25 from step 2 | same (DT3) |
@@ -90,7 +90,7 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | mob_zombie_villager | 6 | 46 from step 1 | 48 from step 1 |
 | pl_break_drops | 7 | 11 from step 1 | same |
 | pl_buckets | 7 | same | same |
-| pl_item_use | 9 | 163 from step 1 | 157 from step 1 |
+| pl_item_use | 9 | 163 from step 1 | same (unit DT2) |
 | pl_place_states | 9 | 2 from step 6 | same |
 | pl_scaffolding | 17 | 5 from step 12 | same (DT3) |
 | pl_tripwire | 15 | 61 from step 1 | same (DT3) |
@@ -118,7 +118,7 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | rt_fire | 6 | 86 from step 2 | 86 from step 2; same after unit DT4 |
 | rt_grass_spread | 4 | same | same |
 | rt_ice_snow | 4 | 1 from step 1 | same |
-| rt_sapling | 4 | 122 from step 2 | 122 from step 2 |
+| rt_sapling | 4 | 122 from step 2 | same (unit DT2) |
 | rt_wheat | 5 | 68 from step 0 | 18 from step 1; same after unit DT4 |
 | tnt_chain | 7 | 196 from step 1 | 186 from step 2; same after unit DT4 |
 | tnt_redstone | 8 | 90 from step 1 | 58 from step 5; same after unit DT4 |
@@ -156,21 +156,14 @@ first differing step on: one cause early in a scenario shows up as many values l
 
 | scenario | cause |
 |---|---|
-| cr_crafter | the crafter is not implemented (CrafterBlock: no crafting, no `crafting` state, no ejected item) |
-| ds_dispense_bonemeal, pl_item_use | bone meal (BoneMealItem.growCrop: grass, flowers, saplings) not implemented; pl_item_use also differs in the fire's age later |
-| rt_sapling | TreeGrower.growTree not implemented (saplings only reach stage 1) |
-| rt_wheat, rt_cane_cactus, rt_fire | fixed by unit DT4 (unit-DT4.md): real-side harness (chunks -2..2 not all ticking in a first scenario, a scenario's game rules kept for the next), tickingFluidCount of placed fluids, FarmBlock.fallOn's draw for items |
-| tnt_redstone, tnt_chain, ds_dispense_tnt_fire (step 5) | fixed by unit DT4: the real side kept the previous scenario's randomTickSpeed (the rays draw after the random ticks); one entity id counter, AABB.clip from a face, items hurt and pushed by explosions, container spills through dropItemStack |
-| rs_comparator_subtract | fixed by unit DT4: `item replace` into a chest calls setChanged (only the hopper's setItem does not) |
-| mob_villager, mob_zombie_villager, dr_dropper_chain, ds_dispense_buckets | the real side is not deterministic (below) |
+| mob_villager, mob_zombie_villager, ds_dispense_buckets | the real side is not deterministic (below); unit DT6 seeds the item entities' random and ShufflingList |
+| pl_break_drops, pl_scaffolding | differ again after units DT3 and DT4 were merged together (each alone had them identical): one entity's values; open |
 
-## A decompiler trap (unit DT3)
-
-`(float)(Mth.atan2(e, d) * 180.0F / (float)Math.PI)` in the decompiled source is, in the bytecode, `atan2 * 57.2957763671875` (the float
-constant 180F / (float)PI folded): the dt-move trace of MoveControl gave 18.43496 where the double division gives 18.434967. Unit DT3 changed
-MoveControl, LookControl and Mob.lookAt (mob/goals.rs) and the dispensed projectiles; the same pattern remains in about 25 other places of
-serve/mob (arrow.rs rot_of, cave.rs, undead.rs, phantom.rs, swim.rs, breeze.rs, dragon.rs, wither.rs, fly.rs, amphib, rabbit.rs): each
-should become `* (180.0f32 / std::f32::consts::PI) as f64` (thrown.rs already uses 57.2957763671875).
+Fixed since the first run: units DT2 (crafter, bone meal, tree growth: unit-DT2.md), DT3 (dispenser projectiles and shulker boxes, lazy
+attributes, summoned vehicles, tripwire, scaffolding items: unit-DT3.md) and DT4 (random ticks, TNT, comparators, container spills, found
+by Level.random traces on both sides: unit-DT4.md). Two causes were the runner's own: the first scenarios of a real run ticked 13 of the
+25 chunks (the forced chunks were still loading; tools/dt-mod now waits until every chunk -2..2 ticks) and a scenario's game rules stayed
+set for the next one (the runner resets them). dr_dropper_chain is identical since the chunk wait.
 
 ## Vanilla non-determinism that the runner does not seed
 

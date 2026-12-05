@@ -245,6 +245,15 @@ public class DtMod implements ModInitializer {
         finish();
     }
     private boolean pendingTicks = false;
+    private int warm = 0;
+    /** Every chunk -2..2 block ticking (ServerChunkCache.tickChunks lists it) and entity ticking (isNaturalSpawningAllowed: tickChunk runs). */
+    private boolean areaTicking() {
+        for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) {
+            net.minecraft.world.level.ChunkPos p = new net.minecraft.world.level.ChunkPos(x, z);
+            if (!lvl.getChunkSource().isPositionTicking(p.toLong()) || !lvl.isNaturalSpawningAllowed(p)) return false;
+        }
+        return true;
+    }
 
     private void finish() {
         try {

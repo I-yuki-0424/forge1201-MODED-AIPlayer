@@ -11,9 +11,9 @@
 //! top, spreading to dirt 4 tries a tick), SnowyDirtBlock's snowy flag, the corals (CoralBlock, CoralPlantBlock, CoralFanBlock,
 //! CoralWallFanBlock: the 60-99 tick death check without water).
 //!
-//! Open: tree growth (TreeGrower.growTree: feature placement, a later unit; a sapling at stage 1 stays), mangrove propagules, azaleas,
+//! Tree growth and bone meal: grow.rs and bonemeal.rs (unit DT2). Open: mangrove propagules, azaleas,
 //! pitcher crops, chorus, vines and glow lichen spreading, mushrooms, nylium, budding amethyst, copper weathering, dripstone, snow and ice
-//! from weather, bone meal. Leaf, crop and cocoa drops are the server's table drop (no loot tables yet). LightEngine.getLightBlockInto's
+//! from weather. Leaf, crop and cocoa drops are the server's table drop (no loot tables yet). LightEngine.getLightBlockInto's
 //! face occlusion for grass reads the game's occlusion shapes (light.rs).
 use crate::redstone::{self as rs, Effect, P};
 use crate::sim::{Sim, FACES};
@@ -262,8 +262,8 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
             let b = rs::state(&s.d, "bamboo", &[("leaves", "small")]); set(s, add(p, UP), b, 3);
         },
         _ if sapling(n) => if local_brightness(s, add(p, UP)) >= 9 && s.rt.random.next_int_b(7) == 0 {
-            // SaplingBlock.advanceTree: stage 0 -> 1 (flags 4); stage 1: TreeGrower.growTree (open: no feature placement yet)
-            if int(s, st, "stage") == 0 { let u = set_int(s, st, "stage", 1); set(s, p, u, 4); }
+            // SaplingBlock.advanceTree: stage 0 -> 1 (flags 4); stage 1: TreeGrower.growTree (grow.rs, unit DT2)
+            crate::grow::advance_tree(s, p, st);
         },
         _ if n.ends_with("_leaves") => if rs::pr(&s.d, st, "persistent") != "true" && int(s, st, "distance") == 7 {
             s.rs.out.push(Effect::Drop(p, st)); rs::remove(s, p);                // dropResources, removeBlock
@@ -355,6 +355,8 @@ pub fn update_shape(s: &mut Sim, p: P, st: u16, n: &str, dir: usize, nst: u16) -
         let f = ["down", "up", "north", "south", "west", "east"].iter().position(|x| *x == rs::pr(&s.d, st, "facing")).unwrap_or(2);
         if nm(s, nst) != fruit && dir == f { let stem = if fruit == "pumpkin" { "pumpkin_stem" } else { "melon_stem" }; return Some(set_int(s, s.d.bid(stem), "age", 7)); }
     }
+    // DoublePlantBlock.updateShape (tall grass, large fern, tall flowers: bonemeal.rs, unit DT2)
+    if let Some(x) = crate::bonemeal::double_plant_shape(s, p, st, n, dir, nst) { return Some(x); }
     if bush(n) { return Some(if bush_survives(s, p, n) { st } else { s.d.air }); }
     match n {
         "sugar_cane" => { if !cane_survives(s, p) { let id = s.d.bid(n); rs::schedule_block(s, p, id, 1); } Some(st) }
