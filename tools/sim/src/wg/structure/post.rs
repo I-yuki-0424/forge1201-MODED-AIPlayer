@@ -28,7 +28,8 @@ pub fn post_process(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
         id if id.starts_with("minecraft:ms") => super::mspieces::post_process(w, p, r, c),
         id if id.starts_with("minecraft:ne") => super::nfpieces::post_process(w, p, r, c),
         id if id.starts_with("minecraft:sh") => super::shpieces::post_process(w, p, r, c),
-        // UNIT W5 (not ported): ocean monument and woodland mansion pieces, the jungle temple (unit-W5.md)
+        "minecraft:omb" => if let (super::K::Om(m), Some(o)) = (&p.k, p.o) { super::monument::post_process(w, &p.bb, o, m, r, &c.bb, c.sink) },
+        // UNIT W7: the woodland mansion's pieces
         _ => {}
     }
 }

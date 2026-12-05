@@ -9,6 +9,7 @@
 pub mod fortress;
 pub mod jigsaw;
 pub mod mineshaft;
+pub mod monument;
 pub mod mspieces;
 pub mod nfpieces;
 pub mod pieces;
@@ -94,6 +95,8 @@ pub enum K {
     /// PoolElementStructurePiece: the element (as its toString), position, rotation, ground level delta, projection and junctions (x, ground y, z),
     /// and the element itself (unit W5).
     Pool { el: String, pos: [i32; 3], rot: u8, gld: i32, rigid: bool, junctions: Vec<[i32; 3]>, elem: jigsaw::El },
+    /// OceanMonumentPieces.MonumentBuilding: its room graph and child pieces (unit W7).
+    Om(Box<monument::Building>),
 }
 /// The fields of a TemplateStructurePiece type that only its placement reads (unit W5).
 #[derive(Clone, Debug, PartialEq)]
