@@ -62,6 +62,7 @@ mod wgen_tests;
 #[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
 #[cfg(test)] mod dtr_tests;
+#[cfg(test)] mod e3_bench;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
