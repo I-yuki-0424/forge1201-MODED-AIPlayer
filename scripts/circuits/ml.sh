@@ -13,7 +13,7 @@ B=${AIPBOT:-$R/rust/aipbot/bin/aipbot}; [ -n "${AIPBOT:-}" ] || "$R/scripts/bot/
 # the background is rebuilt when the binary changes (the cells format follows it)
 stamp=$(sha256sum "$B" | cut -c1-16); [ "$(cat "$C/bg.stamp" 2>/dev/null)" = "$stamp" ] || { rm -f "$C"/bg-*.jsonl; echo "$stamp" > "$C/bg.stamp"; }
 bg=()
-for f in iron-farm-34 CI-build easy-ironfarm-fixd iron-farm-34-nether-side-main; do
+for f in iron-farm-34 easy-ironfarm-fixd iron-farm-34-nether-side-main; do   # not CI-build: it holds a D3 (owner 2026-12-06)
   [ -s "$C/bg-$f.jsonl" ] || "$B" circuits cells "$R/tests/fixtures/$f.litematic" > "$C/bg-$f.jsonl"; bg+=("$C/bg-$f.jsonl")
 done
 targets=()

@@ -3,7 +3,7 @@
 python3 -m circuits_ml.run --samples S.jsonl --extract X.jsonl --bg a.jsonl b.jsonl --target name=t.jsonl ... [--leave-out d02] [--out r.json]
 
 S.jsonl is `aipbot circuits cells <label>.jsonl`; X.jsonl the label's extract (its block entities fill the slots `cells` cannot see for a
-sample). The threshold is the background's best unit score plus 0.05 (at least 0.75): a unit is called only above anything the
+sample). The threshold is the background's best unit score plus 0.05 (at least 0.5, review round 1): a unit is called only above anything the
 background, non-storage machines with hoppers, comparators and observers of their own, reaches.
 """
 import argparse
@@ -47,7 +47,9 @@ def main():
     m = Model(train, bg)
     label = train[0][0]
     bgs = sorted(sc for g in bg for res in unit_scores(m, g) for _, sc, _, *_ in res) or [0.0]
-    tau = a.tau if a.tau is not None else max(0.75, bgs[-1] + 0.05)
+    # floor 0.5: review round 1 (owner 2026-12-06, criterion "the place is right and the cut misses nothing"): 47 of 48 candidates at
+    # >= 0.5 right, the wrong one at 0.562 inside the right ones' range (0.508-1.0), so no threshold separates it; the iron farms reach 0.295
+    tau = a.tau if a.tau is not None else max(0.5, bgs[-1] + 0.05)
     rep = {"label": label, "train": [f"{w}:{c[0]},{c[1]}" for _, _, w, c in samples if w not in out_set], "left_out": a.leave_out, "background_centres": len(bgs),
            "background_max": round(bgs[-1], 3), "tau": round(tau, 3), "targets": {}}
 

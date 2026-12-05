@@ -110,6 +110,18 @@ has a region of negative size, which the litematic reader rejects): 48 candidate
 0.7-0.8 9, 0.8-0.9 5, 0.9-1.0 3, 1.0 2); none in the iron farms, shulker / villager farms, box loaders or world eaters. Verdicts go back
 as data: a right one is a variant of its sample's design, a wrong one a hard negative that sets the threshold above it.
 
+**Round 1 verdicts (owner 2026-12-06).** Judged by "the place is right and the cut misses nothing" (the owner: strictly by the part
+that only sorts, quite a few would be wrong; that strictness is not what accuracy here means): 47 right, 1 wrong (#37, Krebs, d01:3,0,
+0.562). The right ones span 0.508-1.0, so the default threshold is now max(0.5, background best + 0.05) and CI-build left the background
+(it holds a D3; the iron farms reach 0.295).
+
+**Round 2 (2026-12-06).** 37 circuit blueprints the owner collected (PC `schematics/anything-not-sorted`, all readable; copied to
+/mnt/data/forgeaip-play/schematics/pc-20261206-any). The six designs find one candidate (DigSort_V4, 16 placements, 0.667), while 21 of
+them hold hoppers with >= 4 filled slots (MIS 233, a variable loader 90, DigSort_V4 65, ...): the shape matcher does not see other genres.
+So round 2 asks per location (`propose filters`): is there a sorter around this filter hopper? 57 candidates (at most 3 distinct
+neighbourhoods per blueprint, 7x7x7 cut, filter at the centre) in review.sorter from chunk row z 6, signs "F1".."F57". The verdicts label
+locations for the structure learner (`weak.py`) without built samples. 14 pale oak trapdoors (newer than 1.21.1) could not be placed.
+
 **Weak supervision from blueprints (2026-12-06, `circuits_ml/weak.py`).** Owner: no more teacher samples; CI-build holds a D3 (its 0.597
 in the "background" was a correct partial match, so CI-build is no background); iron farms must never match. Free labels: a hopper with
 >= 4 filled slots is a sorter's filter (Krebs 1 162, water-base 1 778, SuperBulk 216, CI-build 12; the iron farms have none), so its

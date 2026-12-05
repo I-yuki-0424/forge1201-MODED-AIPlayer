@@ -5,6 +5,7 @@ goes into a chunk of a review world (one per chunk, a sign with its number, desi
 The owner leaves right ones alone and puts a netherite block into a wrong one's chunk; `collect` reads the verdicts back.
 
 python3 -m circuits_ml.propose propose --samples S.jsonl --extract X.jsonl [--drop d04:4,0] --low 0.5 --out DIR name=cells.jsonl ...
+python3 -m circuits_ml.propose filters [--per 3] [--row 6] --out DIR name=cells.jsonl ...   (round 2: around filter hoppers)
 python3 -m circuits_ml.propose collect --manifest DIR/manifest.json --review review.jsonl > DIR/verdicts.jsonl
 """
 import argparse
@@ -106,6 +107,52 @@ def propose(a):
                           "1.0": sum(1 for c in manifest if c["score"] >= 0.999)}}))
 
 
+def around_filters(a):
+    """Round 2 (owner 2026-12-06): for designs no sample covers, one question per location: is there a sorter around this filter hopper
+    (>= `--slots` filled slots)? The cut is the box of `--radius` around it (the owner's criterion: the place is right and the cut misses
+    nothing); neighbourhoods equal within `--group-radius` (tokens, positions; facings dropped) are one candidate; at most `--per` per
+    blueprint, the most repeated first. Placed in rows from chunk z `--row`; the filter hopper sits at the box centre, the sign says so."""
+    cand = []
+    for spec in a.targets:
+        name, path = spec.split("=", 1)
+        cells = read(path)[0]["cells"]
+        state = {(int(c[0]), int(c[1]), int(c[2])): c[5] for c in cells}
+        g = Graph(cells)
+        groups = {}
+        for c in cells:
+            if not (c[3].startswith("hopper") and c[4] >= a.slots):
+                continue
+            f = (int(c[0]), int(c[1]), int(c[2]))
+            r = a.group_radius
+            key = tuple(sorted(((dx, dy, dz), g.n[q][0]) for dx in range(-r, r + 1) for dy in range(-r, r + 1) for dz in range(-r, r + 1)
+                               if (q := (f[0] + dx, f[1] + dy, f[2] + dz)) in g.n))
+            gr = groups.setdefault(key, {"count": 0, "at": f})
+            gr["count"] += 1
+        for gr in sorted(groups.values(), key=lambda x: -x["count"])[:a.per]:
+            f, r = gr["at"], a.radius
+            box = [((x, y, z), state[(x, y, z)]) for x in range(f[0] - r, f[0] + r + 1) for y in range(f[1] - r, f[1] + r + 1)
+                   for z in range(f[2] - r, f[2] + r + 1) if (x, y, z) in state]
+            cand.append({"blueprint": name, "filter_at": list(f), "count": gr["count"], "groups_in_blueprint": len(groups), "cells": box})
+    cmds, manifest = [], []
+    for i, cd in enumerate(cand):
+        cx, cz = 2 + i % COLS, a.row + i // COLS
+        bx, bz = cx * 16, cz * 16
+        f, r = cd["filter_at"], a.radius
+        cmds.append(f"forceload add {bx} {bz}")
+        for (x, y, z), st in cd["cells"]:
+            cmds.append(f"setblock {bx + 4 + x - f[0]} {64 + y - f[1]} {bz + 4 + z - f[2]} {st}")
+        lines = [f"F{i + 1} filter@centre", f"{bx + 4} {64} {bz + 4}", f"x{cd['count']} of {cd['groups_in_blueprint']}", cd["blueprint"][:15]]
+        msgs = ",".join(json.dumps(json.dumps(t)) for t in lines)
+        cmds.append(f"setblock {bx} 63 {bz} minecraft:barrier")
+        cmds.append(f"setblock {bx} 64 {bz} minecraft:oak_sign[rotation=8]{{front_text:{{messages:[{msgs}]}}}}")
+        cmds.append(f"forceload remove {bx} {bz}")
+        manifest.append({"id": f"F{i + 1}", "chunk": [cx, cz], "blueprint": cd["blueprint"], "filter_at": f, "count": cd["count"],
+                         "blocks": len(cd["cells"]), "where": [[cd["blueprint"], f, f]], "sample": "filter", "score": None})
+    open(f"{a.out}/review.cmds", "w").write("\n".join(cmds) + "\n")
+    json.dump(manifest, open(f"{a.out}/manifest.json", "w"), indent=1)
+    print(json.dumps({"candidates": len(manifest), "blueprints": len({m['blueprint'] for m in manifest})}))
+
+
 def collect(a):
     manifest = json.load(open(a.manifest))
     chunks = defaultdict(list)
@@ -130,11 +177,19 @@ def main():
     p.add_argument("--low", type=float, default=0.5)
     p.add_argument("--out", required=True)
     p.add_argument("targets", nargs="+")
+    f = sub.add_parser("filters")
+    f.add_argument("--slots", type=int, default=4)
+    f.add_argument("--radius", type=int, default=3)
+    f.add_argument("--group-radius", type=int, default=2)
+    f.add_argument("--per", type=int, default=3)
+    f.add_argument("--row", type=int, default=6, help="first chunk z of the rows")
+    f.add_argument("--out", required=True)
+    f.add_argument("targets", nargs="+")
     c = sub.add_parser("collect")
     c.add_argument("--manifest", required=True)
     c.add_argument("--review", required=True)
     a = ap.parse_args()
-    propose(a) if a.cmd == "propose" else collect(a)
+    {"propose": propose, "filters": around_filters, "collect": collect}[a.cmd](a)
 
 
 if __name__ == "__main__":
