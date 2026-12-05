@@ -327,6 +327,8 @@ pub(crate) fn tick_scheduled(s: &mut Sim, p: [i32; 3], ty: u8) {
     let Some(fs) = r.fs(s, p) else { return };
     if fs.ty() == ty { r.tick(s, p, fs); }
 }
+/// FluidState.tick of the cell's fluid, whatever its type (LevelChunk.postProcessGeneration, unit W6 serve/gen.rs).
+pub(crate) fn tick_at(s: &mut Sim, p: [i32; 3]) { let r = R::of(s); if let Some(fs) = r.fs(s, p) { r.tick(s, p, fs); } }
 /// The item entities' part of the level's entity phase (ItemEntity.tick of each, in the order they were added).
 
 /// Block.dropResources of a block a fluid washes away: its table drop as an item entity (Block.popResource).

@@ -705,6 +705,35 @@ pub fn build(s: &mut Sim) {
     s.rt.light = l;
 }
 
+/// Unit W6 (serve/gen.rs): a chunk the server generated after the build, as ThreadedLevelLightEngine starts a chunk without saved light:
+/// its sections and sky sources, initializeLight's section statuses, setLightEnabled(false), then lightChunk (propagateLightSources).
+pub fn add_chunk(s: &mut Sim, cx: i32, cz: i32) {
+    if !s.rt.light.built { return; }
+    let mut l = std::mem::take(&mut s.rt.light);
+    let (x, z) = (cx - l.cx0, cz - l.cz0);
+    if x >= 0 && z >= 0 && x < l.w && z < l.h && !l.present[(z * l.w + x) as usize] {
+        let c = (z * l.w + x) as usize;
+        l.present[c] = true;
+        l.emits = vec![false; l.present.len() * SECS];
+        for si in 0..SECS {
+            let (mut cnt, mut em) = (0, false);
+            for y in 0..16 { for zz in 0..16 { for xx in 0..16 {
+                if let Some(id) = s.blk(cx * 16 + xx, MINY + si as i32 * 16 + y, cz * 16 + zz) { if !is_air(s, id) { cnt += 1; } em |= emission_of(s, id) > 0; }
+            } } }
+            l.non_air[c * SECS + si] = cnt;
+            l.emits[c * SECS + si] = em;
+        }
+        l.fill_sources(s, c, cx, cz);
+        for si in 0..SECS { if l.non_air[c * SECS + si] > 0 { l.section_status(cx, si as i32 + (MINY >> 4), cz, false); } }
+        l.run_updates(s);
+        l.set_light_enabled(c, false);
+        l.propagate_sources(s, cx, cz);
+        l.run_updates(s);
+        l.emits = vec![];
+    }
+    s.rt.light = l;
+}
+
 /// LevelChunk.setBlockState's light part after `old` became `new` at p: updateSectionStatus when the section's emptiness flips, and with
 /// hasDifferentLightProperties the column's ChunkSkyLightSources.update and checkBlock. Both wait for `run`.
 pub fn on_set(s: &mut Sim, p: P, old: u16, new: u16) {
