@@ -71,11 +71,43 @@ with the first labels; the owner writes or confirms each.
 Properties compared are the builder's decided ones (`build::state::decided_props`): a powered, lit or triggered state does not change what
 a unit is. The coverage of a target blueprint by exact hits is the first measure; the uncovered rest is what section 6 is for.
 
-## 6. Learned classifier (next)
+## 6. Learned classifier (built 2026-12-05, first evaluation)
 
-A graph classifier over the component graph of a unit (block kinds, orientation relative to neighbours, adjacency, signal paths), trained on
-the samples (Python, the machine-learning exception), answering a class or "unknown". Evaluation on held-out units only: designs not in the
-teacher set, some taken from the main-storage blueprints themselves (the leakage rule of DPOD).
+`circuits_ml/` (Python standard library, the machine-learning exception; `scripts/circuits/ml.sh <label> <blueprint>... [-- --leave-out i]`).
+Input is `aipbot circuits cells` (Rust: the stand-in rules stay in one place): per block a token (the stand-in kind it fits, else the bare
+name with its decided properties) and the full state.
+
+- **Features.** Every block that is not a stand-in kind is an anchor; it is described by its rooted paths of length 1..3 through
+  6-neighbours, each step labelled relative to the block it leaves (up, down, front, back, side; "h" for a block without a horizontal
+  facing). Horizontal facings and axes are dropped from labels, so the features are equal under the 8 horizontal symmetries. Container
+  contents are not identity (blueprints hold a filter in some sorter hoppers and not in others); what a container must hold is a class rule.
+- **Learned weights.** A path feature weighs log((N+1)/(df+1)) + 1 over the anchors of a background of non-storage blueprints
+  (tests/fixtures: iron-farm-34, CI-build, easy-ironfarm-fixd, iron-farm-34-nether-side-main): parts every machine has count little.
+- **Unit score.** A placement puts one of a sample's three most telling parts on a target block of its kind under one of the 8 symmetries;
+  every other part of the sample is looked up at its own position, and the score is the weighted share of the sample's parts present there,
+  each counted by the share of its paths the target block also has. Extra blocks around a unit cost nothing; a missing or different part
+  costs its weight. (A first version credited a part to any matching block nearby; in tiled storage the neighbouring units filled in
+  missing parts, so truncated units scored 1.0. Fixed and covered by a test.)
+- **Decision.** A unit is the class at score >= tau = max(0.75, the background's best score + 0.05); below that it is "unknown", with the
+  nearest look-alike's score reported. Units are counted once each, at the sample's primary part (its most telling part of a kind that
+  occurs once in it).
+
+**First evaluation (label sorter.select, 3 samples, 2026-12-05).** tau 0.75; background best 0.556 (iron-farm-34).
+
+| target | units >= tau | best score of the rest | note |
+|---|---|---|---|
+| water-base-main-storage | 256 per sample 2 / 3 | 0.66 | 110 exact (score 1.0 = a strict geometric check), 127 at 0.87 (only the top hopper missing), 19 at 0.75-0.8 (row ends: repeater line differs in 8 cells) |
+| Krebs Main Storage System | 0 | 0.308 (sample 1) | 1 643 filter hoppers in its own designs; no part resembles samples 2 / 3 (best 0.0) |
+| ms_Self_Assigning_SuperBulk | 0 | 0.0 | |
+| tests/fixtures/sorter-cell | 0 | 0.0 | |
+
+Leave one sample out (held-out design, the classifier trained on the other two): sample 2 from sample 3 scores 0.862 (recognised), sample
+3 from sample 2 0.743 (just below tau), sample 1 from samples 2 and 3 0.0 (a different design is not recognised). What this says: Krebs is
+told apart from the samples with a wide margin (0.308 vs tau 0.75, below even the iron farms' 0.556), variants of one design carry over,
+and a new sorter design needs its own teacher sample. Whether Krebs's filter-hopper units are sorter.select by function is the owner's
+call: the review world `review.krebs` on the label server (chunks 2..5, ticks frozen) holds one 1-wide slice per filter-hopper band of Krebs
+(y 44-56: 1 230 filter hoppers, y 65-77: 90, y 76-87: 278, y 94-100: 6), placed from the blueprint without container contents.
+`python3 -m circuits_ml.review` lists repeated units around a kind of block for this.
 
 ## 7. Measures
 

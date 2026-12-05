@@ -93,13 +93,17 @@ class Model:
             for a in g.anchors():
                 self.df.update(g.features(a))
                 self.nbg += 1
-        self.samples = []  # [(label, extent, [(kind, features, weight sum)])]
+        self.samples = []  # [(label, extent, [(kind, features, weight sum, position)])]
         for label, g in samples:
             ps = []
             for a in g.anchors():
                 fs = g.features(a)
-                ps.append((g.n[a][0], fs, sum(self.w(f) for f in fs)))
+                ps.append((g.n[a][0], fs, sum(self.w(f) for f in fs), a))
             ps.sort(key=lambda p: -p[2])
+            # the primary part: the most telling anchor whose kind occurs once in the sample, so one centre per occurrence of the unit
+            once = Counter(p[0] for p in ps)
+            first = next((i for i, p in enumerate(ps) if once[p[0]] == 1), 0)
+            ps.insert(0, ps.pop(first))
             ext = max(max(p[i] for p in g.n) - min(p[i] for p in g.n) for i in range(3))
             self.samples.append((label, ext, ps))
 
@@ -107,49 +111,73 @@ class Model:
         return math.log((self.nbg + 1) / (self.df.get(f, 0) + 1)) + 1.0
 
 
-def unit_scores(model, g, floor=0.3, centre_min=0.3, keys=3):
-    """Per sample: [(centre, score, primary)]. A centre is a target anchor resembling one of the sample's `keys` most telling anchors (of distinct
-    kinds); its score is the
-    weighted share of all the sample's anchors that find a resembling anchor within the sample's extent of the centre (each counted by its
-    best containment there); `primary` marks centres of the sample's most telling kind, one per occurrence of a unit (what is counted).
-    1.0 = every part of the sample is present with all its rooted paths."""
-    feats = {p: g.features(p) for p in g.anchors()}
+SYM = [(t, m) for m in (False, True) for t in range(4)]
+
+
+def sym(d, t, m):
+    """One of the 8 horizontal symmetries applied to an offset: mirror x, then t quarter turns (x, z) -> (-z, x)."""
+    x, y, z = d
+    if m:
+        x = -x
+    for _ in range(t):
+        x, z = -z, x
+    return (x, y, z)
+
+
+def unit_scores(model, g, floor=0.3, keys=3, cut=0.3):
+    """Per sample: [(centre, score, primary)]. A placement puts one of the sample's `keys` most telling anchors (distinct kinds) on a
+    target anchor of its kind that contains at least `floor` of its paths, under one of the 8 symmetries; its score is the weighted share
+    of the sample's anchors whose own position in that placement holds an anchor of their kind, each counted by its containment. The
+    best placement per centre is kept; `primary` marks centres of the sample's primary part (one per occurrence of a unit, counted).
+    Placements whose kinds alone cannot reach `cut` are skipped. 1.0 = every part in place with all its rooted paths."""
+    feats = {}
+
+    def fe(t):
+        if t not in feats:
+            feats[t] = g.features(t)
+        return feats[t]
+
     by_kind = defaultdict(list)
-    for p in feats:
+    for p in g.anchors():
         by_kind[g.n[p][0]].append(p)
     out = []
     for label, ext, ps in model.samples:
-        b = ext + 1
-        cand = []  # per sample anchor: bucket -> [(pos, containment)]
-        for kind, pf, tot in ps:
-            buckets = defaultdict(list)
-            for t in by_kind.get(kind, ()):
-                c = sum(model.w(f) for f in pf & feats[t]) / tot
-                if c >= floor:
-                    buckets[(t[0] // b, t[1] // b, t[2] // b)].append((t, c))
-            cand.append(buckets)
         total = sum(p[2] for p in ps)
         key_ix, kinds = [], set()
-        for i, (kind, _, _) in enumerate(ps):
-            if kind not in kinds and len(key_ix) < keys:
-                kinds.add(kind)
+        for i, p in enumerate(ps):
+            if p[0] not in kinds and len(key_ix) < keys:
+                kinds.add(p[0])
                 key_ix.append(i)
-        centres = {t for i in key_ix for xs in cand[i].values() for t, c in xs if c >= centre_min}
-        res = []
-        for centre in sorted(centres):
-            k = (centre[0] // b, centre[1] // b, centre[2] // b)
-            s = 0.0
-            for (kind, pf, tot), buckets in zip(ps, cand):
-                best = 0.0
-                for dx in (-1, 0, 1):
-                    for dy in (-1, 0, 1):
-                        for dz in (-1, 0, 1):
-                            for t, c in buckets.get((k[0] + dx, k[1] + dy, k[2] + dz), ()):
-                                if c > best and max(abs(t[i] - centre[i]) for i in range(3)) <= ext:
-                                    best = c
-                s += tot * best
-            res.append((centre, s / total, g.n[centre][0] == ps[0][0]))
-        out.append(res)
+        cache = {}
+
+        def contain(i, t):
+            if (i, t) not in cache:
+                kind, pf, tot, _ = ps[i]
+                cache[(i, t)] = sum(model.w(f) for f in pf & fe(t)) / tot
+            return cache[(i, t)]
+
+        best = {}  # target position of the primary anchor (or of the key it was placed by) -> (score, primary)
+        for k in key_ix:
+            kk, _, _, ka = ps[k]
+            for t in by_kind.get(kk, ()):
+                if contain(k, t) < floor:
+                    continue
+                for tm in SYM:
+                    at = []
+                    bound = 0.0
+                    for kind, _, tot, a in ps:
+                        d = sym((a[0] - ka[0], a[1] - ka[1], a[2] - ka[2]), *tm)
+                        q = (t[0] + d[0], t[1] + d[1], t[2] + d[2])
+                        hit = q in g.n and g.n[q][0] == kind
+                        at.append(q if hit else None)
+                        bound += tot * hit
+                    if bound / total < cut:
+                        continue
+                    sc = sum(ps[i][2] * contain(i, q) for i, q in enumerate(at) if q is not None) / total
+                    centre = at[0] or t
+                    if sc > best.get(centre, (0.0, False))[0]:
+                        best[centre] = (sc, at[0] is not None)
+        out.append([(c, s, pr) for c, (s, pr) in best.items()])
     return out
 
 

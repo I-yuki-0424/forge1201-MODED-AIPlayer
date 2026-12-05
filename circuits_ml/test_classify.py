@@ -69,6 +69,14 @@ class Features(unittest.TestCase):
         s3 = [s for _, s, _ in unit_scores(m, Graph(UNIT[:2]))[0]]
         self.assertTrue(not s3 or max(s3) < 0.6, s3)
 
+    def test_a_neighbour_does_not_fill_in_a_missing_part(self):
+        m = Model([("sorter", Graph(UNIT))], [Graph(NOISE)])
+        cut = [c for c in UNIT if "torch" not in c[3]]
+        crowd = cut + [[x + 2, y, z, t, s] for x, y, z, t, s in UNIT]
+        sc = {c: s for c, s, primary in unit_scores(m, Graph(crowd))[0] if primary}
+        self.assertEqual(round(sc[(2, 1, 0)], 6), 1.0)
+        self.assertLess(sc[(0, 1, 0)], 0.95)
+
 
 if __name__ == "__main__":
     unittest.main()
