@@ -50,6 +50,13 @@ pub const GRADIENT: [[i32; 3]; 16] = [
     [0, 1, 1], [0, -1, 1], [0, 1, -1], [0, -1, -1], [1, 1, 0], [0, -1, 1], [-1, 1, 0], [0, -1, -1],
 ];
 fn dot(g: &[i32; 3], d: f64, e: f64, f: f64) -> f64 { g[0] as f64 * d + g[1] as f64 * e + g[2] as f64 * f }
+/// Unit E2: GRADIENT as doubles (the same products and sums as `dot`, without the int conversions in ImprovedNoise's hot path).
+const GRADIENT_F: [[f64; 3]; 16] = {
+    let mut t = [[0.0; 3]; 16];
+    let mut i = 0;
+    while i < 16 { t[i] = [GRADIENT[i][0] as f64, GRADIENT[i][1] as f64, GRADIENT[i][2] as f64]; i += 1; }
+    t
+};
 
 /// ImprovedNoise: the permutation and the offsets.
 #[derive(Clone, Debug)]
@@ -92,7 +99,7 @@ impl Improved {
         let o = self.p(l + j + 1);
         let p = self.p(m + j);
         let q = self.p(m + j + 1);
-        let gd = |x: i32, a: f64, b: f64, c: f64| dot(&GRADIENT[(x & 15) as usize], a, b, c);
+        let gd = |x: i32, a: f64, b: f64, c: f64| { let g = &GRADIENT_F[(x & 15) as usize]; g[0] * a + g[1] * b + g[2] * c };
         let h = gd(self.p(n + k), d, e, f);
         let r = gd(self.p(p + k), d - 1.0, e, f);
         let s = gd(self.p(o + k), d, e - 1.0, f);

@@ -855,21 +855,21 @@ pub fn update_shape(w: &World, s: S, d: Dir, ns: S, p: P, _np: P) -> S {
         "vine" => {
             if d == Dir::Down { return s; }
             let s3 = vine_updated(w, s, p);
-            if !["up", "north", "east", "south", "west"].iter().any(|f| b.get(s3, f).as_deref() == Some("true")) { b.air } else { s3 }
+            if !["up", "north", "east", "south", "west"].iter().any(|f| b.get_str(s3, f) == Some("true")) { b.air } else { s3 }
         }
         "cocoa" => {
             let f = b.get(s, "facing").and_then(|v| Dir::from_name(&v));
             if Some(d) == f && !b.tag(w.get(rel(p, d)), "minecraft:jungle_logs") { b.air } else { s }
         }
         "glow_lichen" | "sculk_vein" => {
-            if !DIRS.iter().any(|f| b.get(s, f.name()).as_deref() == Some("true")) { return b.air; }
-            if b.get(s, d.name()).as_deref() == Some("true") && !can_attach_to(ns, d) {
+            if !DIRS.iter().any(|f| b.get_str(s, f.name()) == Some("true")) { return b.air; }
+            if b.get_str(s, d.name()) == Some("true") && !can_attach_to(ns, d) {
                 let t = b.set_bool(s, d.name(), false);
-                if !DIRS.iter().any(|f| b.get(t, f.name()).as_deref() == Some("true")) { b.air } else { t }
+                if !DIRS.iter().any(|f| b.get_str(t, f.name()) == Some("true")) { b.air } else { t }
             } else { s }
         }
         "tall_grass" | "large_fern" | "sunflower" | "lilac" | "rose_bush" | "peony" | "pitcher_plant" | "tall_seagrass" | "small_dripleaf" => {
-            let lower = b.get(s, "half").as_deref() == Some("lower");
+            let lower = b.get_str(s, "half") == Some("lower");
             let ax_y = !d.horizontal();
             if !ax_y || lower != (d == Dir::Up) || (b.is(ns, s) && b.get(ns, "half") != b.get(s, "half")) {
                 if lower && d == Dir::Down && !super::survive::can_survive(w, s, p) { return b.air; }
@@ -896,13 +896,13 @@ fn vine_updated(w: &World, s: S, p: P) -> S {
     let b = bs();
     let mut s = s;
     let up = add(p, 0, 1, 0);
-    if b.get(s, "up").as_deref() == Some("true") { s = b.set_bool(s, "up", can_attach_to(w.get(up), Dir::Down)); }
+    if b.get_str(s, "up") == Some("true") { s = b.set_bool(s, "up", can_attach_to(w.get(up), Dir::Down)); }
     for d in HORIZ {
-        if b.get(s, d.name()).as_deref() != Some("true") { continue; }
+        if b.get_str(s, d.name()) != Some("true") { continue; }
         let mut bl = can_attach_to(w.get(rel(p, d)), d);
         if !bl {
             let a = w.get(up);
-            bl = b.name(a) == "vine" && b.get(a, d.name()).as_deref() == Some("true");
+            bl = b.name(a) == "vine" && b.get_str(a, d.name()) == Some("true");
         }
         s = b.set_bool(s, d.name(), bl);
     }

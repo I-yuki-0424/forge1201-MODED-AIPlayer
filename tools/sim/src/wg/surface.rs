@@ -34,13 +34,13 @@ fn kind_of(s: &str) -> u8 {
 #[derive(Clone, Debug)]
 pub struct Proto {
     pub cx: i32, pub cz: i32, pub min_y: i32, pub height: i32, pub palette: Vec<String>, pub blocks: Vec<u16>, pub biomes: Vec<String>,
-    index: HashMap<String, u16>, kinds: Vec<u8>, ws: Vec<i32>,
+    index: crate::wg::fx::FxMap<String, u16>, kinds: Vec<u8>, ws: Vec<i32>,
 }
 impl Proto {
     /// The chunk after NOISE (with its biomes), the heightmap primed from the blocks (as doFill leaves it).
     pub fn from_noise(cx: i32, cz: i32, n: &NoiseOut, biomes: Vec<String>) -> Proto {
         let mut p = Proto { cx, cz, min_y: n.min_y, height: n.height, palette: vec![], blocks: Vec::with_capacity(n.blocks.len()), biomes,
-            index: HashMap::new(), kinds: vec![], ws: vec![n.min_y; 256] };
+            index: Default::default(), kinds: vec![], ws: vec![n.min_y; 256] };
         let map: Vec<u16> = n.palette.iter().map(|s| p.id(s)).collect();
         p.blocks.extend(n.blocks.iter().map(|&b| map[b as usize]));
         for x in 0..16 { for z in 0..16 {
@@ -169,18 +169,18 @@ pub fn fiddled_distance(l: i64, i: i32, j: i32, k: i32, d: f64, e: f64, f: f64) 
 /// clamped to the level) when made by `chunks`, else the biome source itself (the carvers' biomeManager.withDifferentSource), memoized
 /// per quart. A neighbour's grid is filled in fill_biomes's order: the climate RTree's last-result tie-break depends on the query order.
 pub struct BiomeLookup<'a> {
-    wg: &'a WorldGen, seed: i64, clamp: Option<(i32, i32)>, cache: HashMap<(i32, i32, i32), u16>, grids: Option<HashMap<(i32, i32), Vec<u16>>>,
+    wg: &'a WorldGen, seed: i64, clamp: Option<(i32, i32)>, cache: crate::wg::fx::FxMap<(i32, i32, i32), u16>, grids: Option<Vec<((i32, i32), Vec<u16>)>>,
 }
 impl<'a> BiomeLookup<'a> {
     pub fn new(wg: &'a WorldGen, clamp: bool) -> BiomeLookup<'a> {
         let lo = wg.level_min_y >> 2;
-        BiomeLookup { wg, seed: crate::rsupport::obfuscate_seed(wg.rs.seed), clamp: clamp.then_some((lo, lo + (wg.level_height >> 2) - 1)), cache: HashMap::new(), grids: None }
+        BiomeLookup { wg, seed: crate::rsupport::obfuscate_seed(wg.rs.seed), clamp: clamp.then_some((lo, lo + (wg.level_height >> 2) - 1)), cache: Default::default(), grids: None }
     }
     /// The region's biome manager around chunk (cx, cz), whose own grid is `grid` (index (qy * 4 + qz) * 4 + qx).
     pub fn chunks(wg: &'a WorldGen, cx: i32, cz: i32, grid: &[String]) -> BiomeLookup<'a> {
         let mut b = BiomeLookup::new(wg, true);
-        let mut g = HashMap::new();
-        if grid.len() == (wg.level_height / 4 * 16) as usize { g.insert((cx, cz), grid.iter().map(|s| biome_id(s)).collect()); }
+        let mut g = vec![];
+        if grid.len() == (wg.level_height / 4 * 16) as usize { g.push(((cx, cz), grid.iter().map(|s| biome_id(s)).collect())); }
         b.grids = Some(g);
         b
     }
@@ -190,8 +190,9 @@ impl<'a> BiomeLookup<'a> {
         let wg = self.wg;
         let grids = self.grids.as_mut()?;
         // the neighbour's BIOMES status, as ChunkStatusTasks.generateBiomes makes it (its own NoiseChunk; structures do not change climate)
-        let g = grids.entry((cx, cz)).or_insert_with(|| wg.grid_of(cx, cz));
-        g.get((((j - lo) * 4 + (k & 3)) * 4 + (i & 3)) as usize).copied()
+        // the chunk and its neighbours: a short list, searched from the chunk's own grid
+        let i0 = match grids.iter().position(|e| e.0 == (cx, cz)) { Some(i0) => i0, None => { grids.push(((cx, cz), wg.grid_of(cx, cz))); grids.len() - 1 } };
+        grids[i0].1.get((((j - lo) * 4 + (k & 3)) * 4 + (i & 3)) as usize).copied()
     }
     pub fn noise(&mut self, i: i32, j: i32, k: i32) -> u16 {
         let j = match self.clamp { Some((lo, hi)) => j.clamp(lo, hi), None => j };
@@ -525,6 +526,7 @@ impl SurfaceSystem {
         let default = p.id(&self.default_block);
         let (eroded, frozen, deep_frozen) = (biome_id("minecraft:eroded_badlands"), biome_id("minecraft:frozen_ocean"), biome_id("minecraft:deep_frozen_ocean"));
         let t = p.min_y;
+        let mut ids: Vec<(usize, usize, u16)> = vec![];
         for k in 0..16 {
             for l in 0..16 {
                 let (m, n) = (i + k, j + l);
@@ -555,7 +557,12 @@ impl SurfaceSystem {
                         self.update_y(&mut c, q, vx, r, u);
                         if p.get_id(k, u, l) == Some(default) {
                             let got = { let mut e = Env { p, nc: &mut *nc, bl: &mut bl }; self.apply(&self.rule, &mut c, &mut e, m, u, n) };
-                            if let Some(b) = got { p.set(k, u, l, b); }
+                            if let Some(b) = got {
+                                // the rule's states are a few strings: their palette ids by address, the palette's map once each
+                                let key = (b.as_ptr() as usize, b.len());
+                                let id = match ids.iter().find(|e| (e.0, e.1) == key) { Some(e) => e.2, None => { let id = p.id(b); ids.push((key.0, key.1, id)); id } };
+                                p.set_id(k, u, l, id);
+                            }
                         }
                     }
                     u -= 1;

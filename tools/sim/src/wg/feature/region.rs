@@ -5,7 +5,6 @@
 use super::bs::{bs, S, F_AIR, F_LEAVES, F_MOTION, F_WATER, F_LAVA};
 use crate::wg::surface::{biome_id, fiddled_distance, Proto};
 use crate::wg::WorldGen;
-use std::collections::HashMap;
 
 /// Heightmap.Types in their enum order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,16 +140,16 @@ impl FChunk {
 /// The chunks of a world being decorated, and WorldGenRegion around `center`.
 pub struct World<'a> {
     pub wg: &'a WorldGen,
-    pub chunks: HashMap<(i32, i32), FChunk>,
+    pub chunks: crate::wg::fx::FxMap<(i32, i32), FChunk>,
     pub center: (i32, i32),
     biome_seed: i64,
-    src_cache: HashMap<(i32, i32, i32), u16>,
+    src_cache: crate::wg::fx::FxMap<(i32, i32, i32), u16>,
     /// writes refused by ensureCanWrite (vanilla logs them)
     pub refused: u64,
 }
 impl<'a> World<'a> {
     pub fn new(wg: &'a WorldGen) -> World<'a> {
-        World { wg, chunks: HashMap::new(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: HashMap::new(), refused: 0 }
+        World { wg, chunks: Default::default(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: Default::default(), refused: 0 }
     }
     pub fn min_y(&self) -> i32 { self.wg.level_min_y }
     pub fn max_y(&self) -> i32 { self.wg.level_min_y + self.wg.level_height }

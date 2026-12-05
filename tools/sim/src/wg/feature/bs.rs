@@ -4,7 +4,7 @@
 //! the oracle writes (BlockStateParser.serialize: properties sorted by name).
 use crate::data::Data;
 use crate::json::J;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A block state: its 1.21.1 state id.
 pub type S = u16;
@@ -68,8 +68,8 @@ pub struct Bs {
     blk: Vec<u16>,
     flags: Vec<u32>,
     tags: HashMap<String, Vec<u16>>,
-    tag_sets: HashMap<String, HashSet<u16>>,
-    by_name: HashMap<String, u16>,
+    tag_sets: crate::wg::fx::FxMap<String, crate::wg::fx::FxSet<u16>>,
+    by_name: crate::wg::fx::FxMap<String, u16>,
     pub air: S, pub cave_air: S, pub void_air: S, pub water: S, pub lava: S,
 }
 pub fn bs() -> &'static Bs {
@@ -82,7 +82,7 @@ impl Bs {
     fn load() -> Bs {
         let d = Data::parse(include_str!("../../../data/data-1.21.1.json")).unwrap_or_else(|_| Data::load());
         let n = d.blocks.len();
-        let mut by_name = HashMap::new();
+        let mut by_name: crate::wg::fx::FxMap<String, u16> = Default::default();
         for (name, &id) in &d.block_ix { by_name.insert(name.clone(), id); }
         let mut blk = vec![0u16; n];
         for (i, b) in d.blocks.iter().enumerate() { blk[i] = *by_name.get(&b.name).unwrap_or(&(i as u16)); }
@@ -125,10 +125,10 @@ impl Bs {
             flags[i] = x;
         }
         let mut tags = HashMap::new();
-        let mut tag_sets = HashMap::new();
+        let mut tag_sets: crate::wg::fx::FxMap<String, crate::wg::fx::FxSet<u16>> = Default::default();
         for (k, v) in super::super::data().get("block_tags").obj() {
             let l: Vec<u16> = v.arr().iter().filter_map(|b| by_name.get(bare(b.s())).copied()).collect();
-            tag_sets.insert(k.clone(), l.iter().copied().collect::<HashSet<u16>>());
+            tag_sets.insert(k.clone(), l.iter().copied().collect::<crate::wg::fx::FxSet<u16>>());
             tags.insert(k.clone(), l);
         }
         Bs { air: id("air"), cave_air: id("cave_air"), void_air: id("void_air"), water, lava, d, blk, flags, tags, tag_sets, by_name }
@@ -166,12 +166,16 @@ impl Bs {
         if p.is_empty() { format!("minecraft:{n}") } else { format!("minecraft:{n}[{}]", p.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",")) }
     }
     pub fn get(&self, s: S, k: &str) -> Option<String> { self.d.prop_any(s, k) }
+    /// `get` without allocating.
+    pub fn get_str(&self, s: S, k: &str) -> Option<&str> { self.d.prop_str(s, k) }
     pub fn has_prop(&self, s: S, k: &str) -> bool { self.d.props_of.get(self.name(s)).map_or(false, |(_, sp)| sp.iter().any(|p| p.0 == k)) }
     /// setValue / trySetValue: the state with property k = v (unchanged when the block has no such property or value).
     pub fn set(&self, s: S, k: &str, v: &str) -> S {
+        let Some((_, sp)) = self.d.props_of.get(self.name(s)) else { return s };
+        let Some(vi) = sp.iter().find(|p| p.0 == k).and_then(|p| p.1.iter().position(|x| x == v)) else { return s };
+        // unit E2: the id arithmetic of state_of over the state's own values (the general path below stays for anything else)
+        if let Some(t) = self.d.with_prop_index(s, k, vi) { return t; }
         let name = self.name(s).to_string();
-        let Some((_, sp)) = self.d.props_of.get(&name) else { return s };
-        if !sp.iter().any(|p| p.0 == k && p.1.iter().any(|x| x == v)) { return s; }
         let mut kv = self.d.props_of_state(s);
         for e in kv.iter_mut() { if e.0 == k { e.1 = v.to_string(); } }
         self.d.state_of(&name, &kv).unwrap_or(s)

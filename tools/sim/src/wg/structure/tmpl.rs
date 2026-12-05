@@ -423,7 +423,7 @@ fn water_source(s: S) -> bool { let b = bs(); b.has(s, F_WATER) && b.has(s, F_SO
 /// SimpleWaterloggedBlock.placeLiquid: waterlogged when the fluid is a water source.
 fn place_liquid(w: &mut World, p: (i32, i32, i32), s: S, fluid_state: S) -> bool {
     let b = bs();
-    if b.get(s, "waterlogged").as_deref() == Some("false") && water_source(fluid_state) { w.set(p, b.set_bool(s, "waterlogged", true)); return true; }
+    if b.get_str(s, "waterlogged") == Some("false") && water_source(fluid_state) { w.set(p, b.set_bool(s, "waterlogged", true)); return true; }
     false
 }
 fn liquid_container(s: S) -> bool { let b = bs(); b.has_prop(s, "waterlogged") || matches!(b.name(s), "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass") }
@@ -614,7 +614,7 @@ fn wall_update(w: &World, s: S, d: D, ns: S, p: (i32, i32, i32)) -> S {
         side(so, [q(7.0), q(7.0), q(9.0), q(16.0)]), side(we, [q(0.0), q(7.0), q(9.0), q(9.0)]));
     let s3 = b.set(b.set(b.set(b.set(s, "north", sn), "east", se), "south", ss), "west", sw);
     // shouldRaisePost
-    let up = if b.tag(above, "minecraft:walls") && b.get(above, "up").as_deref() == Some("true") { true } else {
+    let up = if b.tag(above, "minecraft:walls") && b.get_str(above, "up") == Some("true") { true } else {
         let (bl2, bl3, bl4, bl5) = (ss == "none", sw == "none", se == "none", sn == "none");
         if (bl5 && bl2 && bl3 && bl4) || bl5 != bl2 || bl3 != bl4 { true }
         else if (sn == "tall" && ss == "tall") || (se == "tall" && sw == "tall") { false }

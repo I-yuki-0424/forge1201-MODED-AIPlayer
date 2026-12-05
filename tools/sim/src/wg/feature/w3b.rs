@@ -472,7 +472,7 @@ fn can_spread_from(w: &World, p: P) -> bool {
 fn manhattan(a: P, c: P) -> i32 { (a.0 - c.0).abs() + (a.1 - c.1).abs() + (a.2 - c.2).abs() }
 fn dist_sqr(a: P, c: P) -> f64 { let d = ((a.0 - c.0) as f64, (a.1 - c.1) as f64, (a.2 - c.2) as f64); d.0 * d.0 + d.1 * d.1 + d.2 * d.2 }
 fn name(w: &World, p: P) -> &'static str { bs().name(w.get(p)) }
-fn has_face(s: S, d: Dir) -> bool { bs().get(s, d.name()).as_deref() == Some("true") }
+fn has_face(s: S, d: Dir) -> bool { bs().get_str(s, d.name()) == Some("true") }
 fn is_vein(s: S) -> bool { bs().name(s) == "sculk_vein" }
 fn faces_of(s: S) -> u8 { if !matches!(bs().name(s), "sculk_vein" | "glow_lichen") { return 0; } DIRS.iter().filter(|&&d| has_face(s, d)).fold(0, |m, &d| m | 1 << d.idx()) }
 fn axis_of(d: Dir) -> usize { d.idx() / 2 }

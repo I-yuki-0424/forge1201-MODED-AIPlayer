@@ -7,7 +7,21 @@
 use super::feature::Decorator;
 use super::structure::place::Placer;
 use super::{carver, surface, Beard, WorldGen};
+use std::sync::Mutex;
+
+/// Wall time: the owner's PC is shared with other jobs, so each figure is the minimum over the repetitions (E2_REPS, default 3) and
+/// comparisons run the builds alternately (docs/proposed/efficiency/unit-E2.md).
 use std::time::Instant;
+/// The figures of all repetitions: per line the minimum, printed by `flush`.
+static OUT: Mutex<Vec<(String, String, f64, usize, String)>> = Mutex::new(Vec::new());
+fn put(key: String, unit: &str, v: f64, extra: String) {
+    let mut o = OUT.lock().unwrap_or_else(|e| e.into_inner());
+    match o.iter_mut().find(|e| e.0 == key) { Some(e) => { e.2 = e.2.min(v); e.3 += 1; } None => o.push((key, unit.to_string(), v, 1, extra)) }
+}
+fn flush() {
+    for (k, u, v, n, e) in std::mem::take(&mut *OUT.lock().unwrap_or_else(|e| e.into_inner())) { println!("BENCH {k} {u}={v:.3} {e} reps={n}"); }
+}
+fn reps() -> usize { std::env::var("E2_REPS").ok().and_then(|v| v.parse().ok()).unwrap_or(3) }
 
 const SEED: i64 = 1082013240725284109;
 fn ms(t: Instant) -> f64 { t.elapsed().as_secs_f64() * 1000.0 }
@@ -38,31 +52,33 @@ fn stages(g: &WorldGen, cs: &[(i32, i32)]) -> [f64; 4] {
 #[test]
 #[ignore]
 fn e2_bench_wg() {
-    let n: i32 = std::env::var("E2_N").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
-    for dim in ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"] {
+    let n: i32 = std::env::var("E2_N").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+    let only = std::env::var("E2_DIMS").unwrap_or_default();
+    for _ in 0..reps() { for dim in ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"] {
         let d = dim.trim_start_matches("minecraft:");
+        if !only.is_empty() && !only.split(',').any(|o| o == d) { continue; }
         let t = Instant::now();
         let g = WorldGen::new(SEED, dim, None).expect("worldgen");
-        println!("BENCH wg init {d} ms={:.1}", ms(t));
+        put(format!("wg init {d}"), "ms", ms(t), String::new());
         let t = Instant::now();
         for i in 0..32 { let _ = g.noise_chunk(i, 3, Beard::default()); }
-        println!("BENCH wg noise_chunk_new {d} ms={:.3}", ms(t) / 32.0);
+        put(format!("wg noise_chunk_new {d}"), "ms", ms(t) / 32.0, String::new());
         let t = Instant::now();
         let stop = |s: &str| s != "minecraft:air" && !s.starts_with("minecraft:water") && !s.starts_with("minecraft:lava");
         for i in 0..32 { let _ = g.base_height(i * 37, i * 11, &stop); }
-        println!("BENCH wg base_height {d} ms={:.3}", ms(t) / 32.0);
+        put(format!("wg base_height {d}"), "ms", ms(t) / 32.0, String::new());
         for (case, x0) in [("cold", 0), ("warm", 64)] {
             let s = stages(&g, &grid(x0, 0, n));
-            println!("BENCH wg biomes {d} {case} ms_per_chunk={:.2}", s[0]);
-            println!("BENCH wg noise {d} {case} ms_per_chunk={:.2}", s[1]);
-            println!("BENCH wg surface {d} {case} ms_per_chunk={:.2}", s[2]);
-            println!("BENCH wg carvers {d} {case} ms_per_chunk={:.2}", s[3]);
+            put(format!("wg biomes {d} {case}"), "ms_per_chunk", s[0], String::new());
+            put(format!("wg noise {d} {case}"), "ms_per_chunk", s[1], String::new());
+            put(format!("wg surface {d} {case}"), "ms_per_chunk", s[2], String::new());
+            put(format!("wg carvers {d} {case}"), "ms_per_chunk", s[3], String::new());
         }
         // structure state, beards, CARVERS for the 3 x 3 and FEATURES: a cold grid on a new state, then a warm one next to it
         let t = Instant::now();
         let mut dec = Decorator::new(&g).expect("decorator");
         let pl = Placer::new(&g);
-        println!("BENCH wg decorator_init {d} ms={:.1}", ms(t));
+        put(format!("wg decorator_init {d}"), "ms", ms(t), String::new());
         dec.structures = Some(pl);
         for (case, x0) in [("cold", 0), ("warm", n + 2)] {
             let cs = grid(x0, 0, n);
@@ -70,15 +86,16 @@ fn e2_bench_wg() {
             for &(cx, cz) in &cs { for dz in -1..=1 { for dx in -1..=1 { let c = (cx + dx, cz + dz); if !around.contains(&c) && !dec.w.chunks.contains_key(&c) { around.push(c); } } } }
             let t = Instant::now();
             for &c in &around { if !dec.beards.contains_key(&c) { let b = dec.structures.as_ref().map(|p| p.st.beard(c.0, c.1)).unwrap_or_default(); dec.beards.insert(c, b); } }
-            println!("BENCH wg structures {d} {case} ms_per_chunk={:.2} chunks={}", ms(t) / around.len().max(1) as f64, around.len());
+            put(format!("wg structures {d} {case}"), "ms_per_chunk", ms(t) / around.len().max(1) as f64, format!("chunks={}", around.len()));
             let t = Instant::now();
             for &(cx, cz) in &around { dec.ensure(cx, cz); }
-            println!("BENCH wg to_carvers {d} {case} ms_per_chunk={:.2} chunks={}", ms(t) / around.len().max(1) as f64, around.len());
+            put(format!("wg to_carvers {d} {case}"), "ms_per_chunk", ms(t) / around.len().max(1) as f64, format!("chunks={}", around.len()));
             let t = Instant::now();
             for &(cx, cz) in &cs { dec.decorate(cx, cz); }
-            println!("BENCH wg features {d} {case} ms_per_chunk={:.2} chunks={}", ms(t) / cs.len() as f64, cs.len());
+            put(format!("wg features {d} {case}"), "ms_per_chunk", ms(t) / cs.len() as f64, format!("chunks={}", cs.len()));
         }
-    }
+    } }
+    flush();
 }
 
 fn world() -> Option<String> {
@@ -91,6 +108,10 @@ fn data() -> std::rc::Rc<crate::data::Data> { std::rc::Rc::new(crate::data::Data
 #[ignore]
 fn e2_bench_load_save() {
     let Some(w) = world() else { return };
+    for _ in 0..reps() { load_save(&w); }
+    flush();
+}
+fn load_save(w: &str) {
     let d = data();
     let path = format!("{w}/region/r.0.0.mca");
     // load: raw read, inflate, NBT parse, sections + biomes + light (as serve::load_regions_full per chunk)
@@ -116,13 +137,13 @@ fn e2_bench_load_save() {
         t_sec += ms(a);
         trees.push(tree);
     }
-    println!("BENCH load read r.0.0 ms_per_chunk={:.3} chunks={}", t_read / n, n);
-    println!("BENCH load inflate r.0.0 ms_per_chunk={:.3}", t_inf / n);
-    println!("BENCH load nbt r.0.0 ms_per_chunk={:.3}", t_nbt / n);
-    println!("BENCH load sections r.0.0 ms_per_chunk={:.3}", t_sec / n);
+    put(format!("load read r.0.0"), "ms_per_chunk", t_read / n, format!("chunks={}", n));
+    put(format!("load inflate r.0.0"), "ms_per_chunk", t_inf / n, String::new());
+    put(format!("load nbt r.0.0"), "ms_per_chunk", t_nbt / n, String::new());
+    put(format!("load sections r.0.0"), "ms_per_chunk", t_sec / n, String::new());
     let t = Instant::now();
     let _ = crate::serve::load_regions_full(&format!("{w}/region"), &d, 16, 16, 16).expect("load");
-    println!("BENCH load regions_full r.0.0 ms_per_chunk={:.3}", ms(t) / (33.0 * 33.0));
+    put(format!("load regions_full r.0.0"), "ms_per_chunk", ms(t) / (33.0 * 33.0), String::new());
     // save: NBT write, deflate, the region file into a temp dir
     let (mut t_w, mut t_def) = (0.0, 0.0);
     let mut out: Vec<Option<crate::anvil_save::Raw>> = vec![];
@@ -144,15 +165,19 @@ fn e2_bench_load_save() {
     crate::anvil_save::write_region(&dir.join("r.0.0.mca").display().to_string(), &out).expect("write");
     let t_file = ms(t);
     let _ = std::fs::remove_dir_all(&dir);
-    println!("BENCH save nbt r.0.0 ms_per_chunk={:.3}", t_w / n);
-    println!("BENCH save deflate r.0.0 ms_per_chunk={:.3} ratio={:.3}", t_def / n, sz.1 as f64 / sz.0.max(1) as f64);
-    println!("BENCH save region_file r.0.0 ms_per_chunk={:.3}", t_file / n);
+    put(format!("save nbt r.0.0"), "ms_per_chunk", t_w / n, String::new());
+    put(format!("save deflate r.0.0"), "ms_per_chunk", t_def / n, format!("ratio={:.3}", sz.1 as f64 / sz.0.max(1) as f64));
+    put(format!("save region_file r.0.0"), "ms_per_chunk", t_file / n, String::new());
 }
 
 #[test]
 #[ignore]
 fn e2_bench_light() {
     let Some(w) = world() else { return };
+    for _ in 0..reps() { light(&w); }
+    flush();
+}
+fn light(w: &str) {
     let d = data();
     let r = 8;
     let (tile, disk) = crate::serve::load_regions_lit(&format!("{w}/region"), &d, 16, 16, r).expect("load");
@@ -163,6 +188,6 @@ fn e2_bench_light() {
         if saved { s.rt.light.disk = disk.clone(); }
         let t = Instant::now();
         crate::light::build(&mut s);
-        println!("BENCH light build {case} ms_per_chunk={:.3} chunks={}", ms(t) / n, n);
+        put(format!("light build {case}"), "ms_per_chunk", ms(t) / n, format!("chunks={}", n));
     }
 }

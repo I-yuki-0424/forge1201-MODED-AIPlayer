@@ -304,7 +304,7 @@ pub struct Structures<'a> {
     pub wg: &'a WorldGen, pub seed: i64, pub sets: Vec<Set>,
     rings: RefCell<HashMap<String, Vec<(i32, i32)>>>,
     lazy: RefCell<HashMap<String, Ring>>,
-    starts: RefCell<HashMap<(i32, i32), Vec<Start>>>,
+    starts: RefCell<crate::wg::fx::FxMap<(i32, i32), Vec<Start>>>,
     /// The structures whose type is not ported (a placement chunk of theirs that passes the placement but is not generated), with counts.
     pub skipped: RefCell<HashMap<String, usize>>,
 }
@@ -322,7 +322,7 @@ impl<'a> Structures<'a> {
             let ok = s.structures.iter().any(|(st, _)| d.get("structures").get(st).get("biomes").arr().iter().any(|b| possible.iter().any(|p| p == b.s())));
             if ok { sets.push(s); }
         }
-        Structures { wg, seed, sets, rings: RefCell::new(HashMap::new()), lazy: RefCell::new(HashMap::new()), starts: RefCell::new(HashMap::new()), skipped: RefCell::new(HashMap::new()) }
+        Structures { wg, seed, sets, rings: RefCell::new(HashMap::new()), lazy: RefCell::new(HashMap::new()), starts: RefCell::new(Default::default()), skipped: RefCell::new(HashMap::new()) }
     }
     fn set(&self, id: &str) -> Option<&Set> { self.sets.iter().find(|s| s.id == id) }
     /// ChunkGeneratorStructureState.generateRingPositions (the futures joined in list order).
@@ -463,7 +463,9 @@ impl<'a> Structures<'a> {
         let (l, m) = (cx << 4, cz << 4);
         let mut out = vec![];
         for n in cx - 8..=cx + 8 { for o in cz - 8..=cz + 8 {
-            for s in self.starts_in(n, o) { if intersects_xz(&s.bb(), l, m, l + 15, m + 15) { out.push(s); } }
+            // the cached starts read in place (unit E2: only the ones reaching the chunk are copied)
+            if !self.starts.borrow().contains_key(&(n, o)) { let _ = self.starts_in(n, o); }
+            if let Some(v) = self.starts.borrow().get(&(n, o)) { for s in v { if intersects_xz(&s.bb(), l, m, l + 15, m + 15) { out.push(s.clone()); } } }
         } }
         out
     }
