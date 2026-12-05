@@ -237,6 +237,25 @@ mod tests {
     }
 
     #[test]
+    fn a_state_holds_whatever_order_its_properties_come_in() {
+        let b = bp(&[(
+            [2, 0, 2],
+            "iron_trapdoor",
+            &[
+                ("waterlogged", "false"),
+                ("half", "bottom"),
+                ("powered", "false"),
+                ("open", "false"),
+                ("facing", "south"),
+            ],
+        )]);
+        let mut dry = dry::Dry::new(data(), &b);
+        dry.place([2, 0, 2]);
+        assert!(dry.faults.is_empty(), "{:?}", dry.faults);
+        assert_eq!(dry.finish(), 0);
+    }
+
+    #[test]
     fn a_power_source_beside_a_built_piston_is_a_fault_the_judge_sees() {
         // a redstone block placed next to a piston that is already built: the piston fires (its head goes into the next cell)
         let b = bp(&[

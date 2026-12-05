@@ -1,6 +1,6 @@
 //! The order planner (docs/proposed/BUILD-ORDER-v1.md): a greedy rollout over the cells that can be placed now, picking the one a linear
-//! policy scores highest, with the dry build (`dry`) as the world. A cell can be placed now when it has a block to click (a neighbour that
-//! stands, or the ground) and a stance: a cell within reach (eye to cell centre <= 4.5) connected to it through air, two cells of air, on a
+//! policy scores highest, with the dry build (`dry`) as the world. A cell can be placed now when it has a stance (with nothing to click
+//! beside it, a temporary support is placed and removed: `SUPPORT_TEMP` more temporary blocks): a cell within reach (eye to cell centre <= 4.5) connected to it through air, two cells of air, on a
 //! floor or on a pillar of temporary blocks (its height is the stance's cost). Placing a cell re-checks the cells near it only.
 //!
 //! The policy's features are cheap facts of a cell and the state; their weights are what `train` learns against the dry build's score.
@@ -44,7 +44,10 @@ pub fn layer_weights() -> [f64; N_FEAT] {
 const REACH: f64 = 4.5;
 const EYE: f64 = 1.62;
 const SEARCH: i32 = 4;
-const MAX_PILLAR: i32 = 10;
+/// Pillars of temporary blocks may be as tall as the world (their height is their cost).
+const MAX_PILLAR: i32 = 384;
+/// A cell with nothing to click gets a temporary support beside it: placed and removed again.
+const SUPPORT_TEMP: i32 = 2;
 const DIRS: [[i32; 3]; 6] = [
     [0, -1, 0],
     [0, 1, 0],
@@ -231,20 +234,28 @@ pub fn rollout(d: Rc<Data>, bp: &Blueprint, w: &[f64; N_FEAT]) -> (Vec<Step>, Sc
             break;
         }
         let low = open.iter().map(|c| c[1]).min().unwrap_or(0);
+        // candidates: cells touching something that stands (or the ground) first; the floating ones only when none of those can go
+        let (touching, floating): (Vec<[i32; 3]>, Vec<[i32; 3]>) = open
+            .iter()
+            .partition(|&&c| DIRS.iter().any(|&dd| dry.occupied(add(c, dd))));
         let mut best: Option<(f64, [i32; 3], [i32; 3], i32)> = None;
-        for &c in &open {
-            if !DIRS.iter().any(|&dd| {
-                let n = add(c, dd);
-                n[1] < 0 || dry.clickable(n)
-            }) {
-                continue;
+        for set in [&touching, &floating] {
+            for &c in set {
+                let support = DIRS.iter().any(|&dd| {
+                    let n = add(c, dd);
+                    n[1] < 0 || dry.clickable(n)
+                });
+                let st = *cache.entry(c).or_insert_with(|| stance(&dry, c));
+                let Some((sp, h)) = st else { continue };
+                let h = if support { h } else { h + SUPPORT_TEMP };
+                let f = features(&dry, c, sp, h, last, low);
+                let s: f64 = f.iter().zip(w.iter()).map(|(a, b)| a * b).sum();
+                if best.is_none_or(|b| s > b.0) {
+                    best = Some((s, c, sp, h));
+                }
             }
-            let st = *cache.entry(c).or_insert_with(|| stance(&dry, c));
-            let Some((sp, h)) = st else { continue };
-            let f = features(&dry, c, sp, h, last, low);
-            let s: f64 = f.iter().zip(w.iter()).map(|(a, b)| a * b).sum();
-            if best.is_none_or(|b| s > b.0) {
-                best = Some((s, c, sp, h));
+            if best.is_some() {
+                break;
             }
         }
         let Some((_, c, sp, h)) = best else {
@@ -282,6 +293,15 @@ pub fn rollout(d: Rc<Data>, bp: &Blueprint, w: &[f64; N_FEAT]) -> (Vec<Step>, Sc
             Fault::Outside => score.outside += 1,
             Fault::Refused => score.refused += 1,
             Fault::Final => {}
+        }
+    }
+    if std::env::var("SEQ_DEBUG").is_ok() {
+        for (step, c, f) in dry.faults.iter().take(40) {
+            eprintln!(
+                "  step {step} {c:?} {f:?} want {} has {}",
+                dry.want.get(c).map_or("-", |w| w.spec.as_str()),
+                dry.state_at(*c)
+            );
         }
     }
     let faults = std::mem::take(&mut dry.faults);
@@ -357,7 +377,7 @@ fn features(
     }
     f[12] = dens as f64 / 20.0;
     let mut col = 0;
-    for y in c[1] + 1..dry.size[1].abs() {
+    for y in c[1] + 1..(c[1] + 17).min(dry.size[1].abs()) {
         let m = [c[0], y, c[2]];
         if dry.want.contains_key(&m) && !dry.standing[&m] {
             col += 1;

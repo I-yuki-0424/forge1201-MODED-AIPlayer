@@ -57,7 +57,8 @@ pub struct Dry {
 fn decided(d: &Data, sid: u16) -> (String, Vec<(String, String)>) {
     let name = d.block(sid).name.clone();
     let props = d.props_of_state(sid);
-    let dec = S::decided_props(&name, &props);
+    let mut dec = S::decided_props(&name, &props);
+    dec.sort();
     (name, dec)
 }
 
@@ -114,7 +115,12 @@ impl Dry {
                 [b.x, b.y, b.z],
                 Want {
                     spec: S::str_of(&p.name, &p.props),
-                    decided: S::decided_props(&name, &p.props),
+                    decided: {
+                        // sorted: the blueprint and the server list properties in different orders
+                        let mut v = S::decided_props(&name, &p.props);
+                        v.sort();
+                        v
+                    },
                     name,
                 },
             );
@@ -248,6 +254,17 @@ impl Dry {
                 )
             })
             .collect()
+    }
+
+    /// The state the world holds at a cell (blueprint coordinates), as `name[props]` (for reports).
+    pub fn state_at(&self, c: [i32; 3]) -> String {
+        let w = Self::world(c);
+        let sid = self.srv.s.blk(w[0], w[1], w[2]).unwrap_or(0);
+        let (n, props) = (
+            self.srv.d.block(sid).name.clone(),
+            self.srv.d.props_of_state(sid),
+        );
+        S::str_of(&n, &props)
     }
 
     /// After the last cell: settle, then every cell must hold its state.
