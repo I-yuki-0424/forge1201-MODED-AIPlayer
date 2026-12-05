@@ -336,3 +336,11 @@ fn wg3b_oracle_features_42_end() { features_oracle("42-end", "minecraft:the_end"
 fn wg3b_oracle_features_w2_42() { features_oracle("w2/42", "minecraft:overworld"); }
 #[test]
 fn wg3b_oracle_features_w4_42() { features_oracle("w4/42", "minecraft:overworld"); }
+
+/// A set of unit W3b: one chunk in each tree-bearing overworld biome of seed 42 (bamboo jungle, birch forest, cherry grove, desert,
+/// flower forest, grove, jungle, lush caves, mangrove swamp, meadow, mushroom fields, old growth pine and spruce taiga, savanna, snowy taiga,
+/// sparse jungle, swamp, windswept forest, wooded badlands) and the crimson and warped forests of the nether.
+#[test]
+fn wg3b_oracle_features_w3b_biomes() { features_oracle("w3b/42", "minecraft:overworld"); }
+#[test]
+fn wg3b_oracle_features_w3b_nether_forests() { features_oracle("w3b/42-nether", "minecraft:the_nether"); }
