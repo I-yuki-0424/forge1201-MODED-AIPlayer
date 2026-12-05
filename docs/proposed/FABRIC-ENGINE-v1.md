@@ -429,6 +429,15 @@ with what matches vanilla, the differences and the tests; "open" there lists wha
 | Sim front encodes every serve packet (boss_bar ...), sculk catalyst, smaller leftovers | U15 | done |
 | The Nether and the End as levels, nether / end portals, gateways, dimension change | U16 | done (no world generation: a level without saved regions is air) |
 
+World generation, saving, mechanics, differential test (2026-12-05, owner's instruction; schedule sch_SM7uKiOgRVsZ9VyA):
+
+| part | units (pages in docs/proposed/fabric-engine/) | state |
+|---|---|---|
+| World generation: noise, biomes, surface, carvers, features, trees, structures, generation in the server | wg-oracle, W1-W7 | exact against the real server: 58 294 272 / 58 294 272 cells, 614 / 614 oracle chunks; W6 server-side gaps open |
+| Saving (regions, entities, POI, level.dat, playerdata, data, DIM folders) | SV, M | done, opt-in (SIM_SAVE); villager memories, arrow potions open |
+| Frost walker, soul speed, leashed boats, game events | M | done |
+| Differential behaviour test against the real server | DT1 (dt.md) | 41 / 62 scenarios identical; the 21 others listed with causes |
+
 Open across units (each unit page lists its own): world generation for levels without saved regions, frost walker, soul speed, leashed boats, item-drop / equip vibrations, saving.
 
 Tests (`cargo test serve::mob`, 11): a path around a wall, path types and jumps, a zombie reaching and hitting a player (3 per hit, the
