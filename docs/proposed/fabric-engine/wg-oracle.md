@@ -53,6 +53,9 @@ bottom of the dimension to its top (overworld −64..320, nether and end 0..256)
 
 Density samples cover every chunk corner of these areas: every 16 blocks horizontally and every 8 vertically.
 
+Unit W2 added `w2/42/` (seed 42, overworld, 54 chunks in eroded badlands, badlands, frozen and deep frozen oceans, mushroom fields and
+frozen peaks; the list is in `unit-W2.md`), made with `OUT_ROOT=/mnt/data/forgeaip-play/wg/oracle/w2`.
+
 ## Output format
 
 Each directory holds `request.json` (the request), `server.log`, `done.json` (`seed` as a string, `dimension`, counts, `featuresOrder` = the
