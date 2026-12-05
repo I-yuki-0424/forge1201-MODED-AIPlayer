@@ -24,6 +24,7 @@ pub mod pool;
 pub mod rails;
 pub mod recover;
 pub mod rules;
+pub mod sequence;
 pub mod state;
 pub mod supply;
 pub mod survey;

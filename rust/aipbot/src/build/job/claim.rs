@@ -547,7 +547,8 @@ impl BuildJob {
                     }
                 }
                 scanned += 1;
-                if tk.kind.placing() && !self.relaxed && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z) {
+                if tk.kind.placing() && !self.relaxed && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z)
+                {
                     continue;
                 }
                 if let Some(after) = tk.after {
@@ -1276,7 +1277,10 @@ impl BuildJob {
                 self.cool.set(seed.k.clone(), now + 6000.0);
                 // (TASK-090) or stances were there and no click from any of them gives the state: a support beside makes one
                 let no_click = rej.iter().any(|e| e.0 == "way" && e.1 > 0.0);
-                if (lonely || no_click) && seed.kind == Kind::Place && self.scaffold_for_task(&seed_r) {
+                if (lonely || no_click)
+                    && seed.kind == Kind::Place
+                    && self.scaffold_for_task(&seed_r)
+                {
                     self.no_stance.delete(&seed.k);
                     continue;
                 }

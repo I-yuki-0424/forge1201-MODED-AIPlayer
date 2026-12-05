@@ -22,6 +22,7 @@ fn main() {
         Some("serve") => std::process::exit(aipbot::host::service::serve(&args[2..])),
         // circuit classes from teacher samples (docs/proposed/CIRCUIT-CLASSES-v1.md)
         Some("circuits") => std::process::exit(aipbot::circuits::main(&args[2..])),
+        Some("sequence") => std::process::exit(aipbot::build::sequence::main(&args[2..])),
         // Rust bots against the in-process simulated server (docs/proposed/bot-rust/sim.md)
         Some("sim") => std::process::exit(match args.get(2).map(String::as_str) {
             Some("serve") => aipbot::host::sim::serve_sim(&args[3..]),

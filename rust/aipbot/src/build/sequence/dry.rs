@@ -1,0 +1,269 @@
+//! The dry build: the Rust server (`forgeaip_sim::serve`) in memory, a flat world of stone under the blueprint, the blueprint's cells set one
+//! at a time in a planned order, each with its neighbour updates and the ticks until the world is quiet. The judge of an order
+//! (docs/proposed/BUILD-ORDER-v1.md): every block change other than the cell just set is a fault (a circuit that fires, a block that pops or
+//! falls, a fluid that runs, a piston head in a cell not yet built); after the last cell the world settles and every cell must hold its
+//! state (decided properties, `build::state::decided_props`). The world is the truth: the planner reads which cells stand from here.
+
+use crate::build::state as S;
+use crate::work::jobs::blueprint::Blueprint;
+use forgeaip_sim::data::Data;
+use forgeaip_sim::json::J;
+use forgeaip_sim::serve::Server;
+use forgeaip_sim::sim::Sim;
+use forgeaip_sim::tile::{Chunk, Section, Tile, MINY, SECS};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// World y of the blueprint's y 0: section 1 starts here; section 0 (y -64..-49) is stone, the ground.
+pub const BASE: i32 = MINY + 16;
+/// World x / z of the blueprint's 0: one chunk of margin.
+pub const MARGIN: i32 = 16;
+/// Ticks a placement may take to quiet down (two quiet ticks end it earlier); the settle at the end.
+const SETTLE: usize = 24;
+const FINAL: usize = 60;
+
+#[derive(Clone, Debug)]
+pub struct Want {
+    /// the full state as `setblock` takes it
+    pub spec: String,
+    pub name: String,
+    pub decided: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// a built cell no longer holds its state (popped, pushed, changed by a circuit)
+    Disturbed,
+    /// a cell of the blueprint not yet built got a block (fluid, piston head, falling block)
+    Spill,
+    /// a block appeared outside the blueprint
+    Outside,
+    /// the server refused the state (unknown block, e.g. a newer version's)
+    Refused,
+    /// after the last cell and the settle, the cell is wrong
+    Final,
+}
+
+pub struct Dry {
+    pub srv: Server,
+    pub want: HashMap<[i32; 3], Want>,
+    /// cells (blueprint coordinates) that hold their wanted state now
+    pub standing: HashMap<[i32; 3], bool>,
+    pub faults: Vec<(usize, [i32; 3], Fault)>,
+    pub step: usize,
+    pub size: [i32; 3],
+}
+
+fn decided(d: &Data, sid: u16) -> (String, Vec<(String, String)>) {
+    let name = d.block(sid).name.clone();
+    let props = d.props_of_state(sid);
+    let dec = S::decided_props(&name, &props);
+    (name, dec)
+}
+
+fn is_air(n: &str) -> bool {
+    n == "air" || n == "cave_air" || n == "void_air"
+}
+
+impl Dry {
+    pub fn new(d: Rc<Data>, bp: &Blueprint) -> Dry {
+        let sx = bp.size[0].abs() + 2 * MARGIN;
+        let sz = bp.size[2].abs() + 2 * MARGIN;
+        let (w, h) = ((sx + 15) / 16, (sz + 15) / 16);
+        let stone = d.bid("stone");
+        let chunks = (0..w * h)
+            .map(|_| {
+                Some(Chunk {
+                    secs: (0..SECS)
+                        .map(|s| Section::Uniform(if s == 0 { stone } else { 0 }))
+                        .collect(),
+                })
+            })
+            .collect();
+        let tile = Rc::new(Tile {
+            name: "dry".into(),
+            site: [MARGIN, BASE, MARGIN],
+            cx0: 0,
+            cz0: 0,
+            w,
+            h,
+            chunks,
+        });
+        let mut s = Sim::new(d.clone(), tile, 1);
+        s.hostile_scale = 0.0;
+        s.tick = 6000;
+        s.journal = Some(vec![]);
+        let mut srv = Server::new(d, s);
+        for g in [
+            "randomTickSpeed 0",
+            "doMobSpawning false",
+            "doFireTick false",
+            "doDaylightCycle false",
+            "doWeatherCycle false",
+        ] {
+            srv.command(&format!("gamerule {g}"));
+        }
+        let mut want = HashMap::new();
+        for b in &bp.blocks {
+            let p = &bp.palette[b.s as usize];
+            let name = S::bare(&p.name).to_string();
+            if is_air(&name) {
+                continue;
+            }
+            want.insert(
+                [b.x, b.y, b.z],
+                Want {
+                    spec: S::str_of(&p.name, &p.props),
+                    decided: S::decided_props(&name, &p.props),
+                    name,
+                },
+            );
+        }
+        let _ = srv.changes();
+        Dry {
+            srv,
+            standing: want.keys().map(|k| (*k, false)).collect(),
+            want,
+            faults: Vec::new(),
+            step: 0,
+            size: bp.size,
+        }
+    }
+
+    pub fn world(c: [i32; 3]) -> [i32; 3] {
+        [c[0] + MARGIN, c[1] + BASE, c[2] + MARGIN]
+    }
+
+    fn local(w: [i32; 3]) -> [i32; 3] {
+        [w[0] - MARGIN, w[1] - BASE, w[2] - MARGIN]
+    }
+
+    /// Is a world cell (blueprint coordinates) occupied by a block now (anything but air; the ground counts)?
+    pub fn occupied(&self, c: [i32; 3]) -> bool {
+        let w = Self::world(c);
+        match self.srv.s.blk(w[0], w[1], w[2]) {
+            Some(b) => !is_air(&self.srv.d.block(b).name),
+            None => true,
+        }
+    }
+
+    /// Is the block at c something a click can be made on (a full or partial block, not air or a fluid)?
+    pub fn clickable(&self, c: [i32; 3]) -> bool {
+        let w = Self::world(c);
+        match self.srv.s.blk(w[0], w[1], w[2]) {
+            Some(b) => {
+                let n = &self.srv.d.block(b).name;
+                !is_air(n) && n != "water" && n != "lava" && n != "bubble_column"
+            }
+            None => false,
+        }
+    }
+
+    fn holds(&self, c: [i32; 3], sid: u16) -> bool {
+        let Some(w) = self.want.get(&c) else {
+            return false;
+        };
+        let (n, dec) = decided(&self.srv.d, sid);
+        n == w.name && dec == w.decided
+    }
+
+    /// Set one cell (blueprint coordinates) to its wanted state, let the world run until it is quiet, record the faults. Returns false
+    /// when the server refused the state.
+    pub fn place(&mut self, c: [i32; 3]) -> bool {
+        self.step += 1;
+        let Some(w) = self.want.get(&c) else {
+            return false;
+        };
+        let spec = w.spec.clone();
+        let out = self.srv.setblock(Self::world(c), &spec, "replace");
+        if !out.starts_with("Changed") {
+            self.faults.push((self.step, c, Fault::Refused));
+            return false;
+        }
+        self.run(SETTLE, Some(c));
+        true
+    }
+
+    /// Tick until two quiet ticks (at most `max`), judging every change.
+    fn run(&mut self, max: usize, just: Option<[i32; 3]>) {
+        let mut ch = self.take_changes();
+        let mut quiet = 0;
+        for _ in 0..max {
+            if quiet >= 2 {
+                break;
+            }
+            // the answer carries the tick's changes (handle drains the journal into it)
+            let a = self.srv.handle(&J::o(vec![("op", J::st("tick"))]));
+            let more = Self::changes_of(a.get("changes"));
+            quiet = if more.is_empty() { quiet + 1 } else { 0 };
+            ch.extend(more);
+        }
+        for (wpos, sid) in ch {
+            let c = Self::local(wpos);
+            let air = is_air(&self.srv.d.block(sid).name);
+            if Some(c) == just {
+                let ok = self.holds(c, sid);
+                self.standing.insert(c, ok);
+                if !ok {
+                    self.faults.push((self.step, c, Fault::Disturbed));
+                }
+                continue;
+            }
+            match self.standing.get(&c).copied() {
+                Some(true) => {
+                    if !self.holds(c, sid) {
+                        self.standing.insert(c, false);
+                        self.faults.push((self.step, c, Fault::Disturbed));
+                    }
+                }
+                Some(false) => {
+                    if self.holds(c, sid) {
+                        self.standing.insert(c, true);
+                    }
+                    if !air {
+                        self.faults.push((self.step, c, Fault::Spill));
+                    }
+                }
+                None => {
+                    if !air {
+                        self.faults.push((self.step, c, Fault::Outside));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The changes since the last call: (world cell, its state now), each cell once, only when it differs from before.
+    fn take_changes(&mut self) -> Vec<([i32; 3], u16)> {
+        Self::changes_of(&self.srv.changes())
+    }
+
+    fn changes_of(j: &J) -> Vec<([i32; 3], u16)> {
+        j.arr()
+            .iter()
+            .map(|c| {
+                (
+                    [c.at(0).i() as i32, c.at(1).i() as i32, c.at(2).i() as i32],
+                    c.at(3).i() as u16,
+                )
+            })
+            .collect()
+    }
+
+    /// After the last cell: settle, then every cell must hold its state.
+    pub fn finish(&mut self) -> usize {
+        self.step += 1;
+        self.run(FINAL, None);
+        let mut wrong = 0;
+        let cells: Vec<[i32; 3]> = self.want.keys().copied().collect();
+        for c in cells {
+            let w = Self::world(c);
+            let sid = self.srv.s.blk(w[0], w[1], w[2]).unwrap_or(0);
+            if !self.holds(c, sid) {
+                wrong += 1;
+                self.faults.push((self.step, c, Fault::Final));
+            }
+        }
+        wrong
+    }
+}

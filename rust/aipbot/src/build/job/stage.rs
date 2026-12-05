@@ -512,7 +512,11 @@ impl BuildJob {
         if self.bands.is_empty() {
             self.bands = Self::bands_of(&self.t);
             if self.bands.len() > 1 {
-                let l: Vec<String> = self.bands.iter().map(|b| format!("{}..{}", b.0, b.1)).collect();
+                let l: Vec<String> = self
+                    .bands
+                    .iter()
+                    .map(|b| format!("{}..{}", b.0, b.1))
+                    .collect();
                 self.say(&format!("height bands (own windows): {}", l.join(" ")));
             }
         }
@@ -536,7 +540,10 @@ impl BuildJob {
             let placing = tk.kind.placing();
             let inside = self.t.inside(tk.x, tk.y, tk.z);
             let bi = if nb > 1 {
-                self.bands.iter().position(|b| tk.y >= b.0 && tk.y <= b.1).unwrap_or(0)
+                self.bands
+                    .iter()
+                    .position(|b| tk.y >= b.0 && tk.y <= b.1)
+                    .unwrap_or(0)
             } else {
                 0
             };

@@ -222,7 +222,9 @@ impl BuildJob {
             }
             self.col_cells = Some(s);
         }
-        self.col_cells.as_ref().is_some_and(|s| s.contains(&(x, y, z)))
+        self.col_cells
+            .as_ref()
+            .is_some_and(|s| s.contains(&(x, y, z)))
     }
 
     /// `topAt(x, z)`: the highest layer that may be placed now at column (x, z).
@@ -444,7 +446,8 @@ impl BuildJob {
         };
         if let Some(sup) = &sup {
             // (TASK-090) under the feet only when a body can stand on the block over it: the cell over that one ends empty
-            let stand_over = !self.t.inside(tk.x, tk.y + 2, tk.z) || self.t.is_air(self.t.idx(tk.x, tk.y + 2, tk.z));
+            let stand_over = !self.t.inside(tk.x, tk.y + 2, tk.z)
+                || self.t.is_air(self.t.idx(tk.x, tk.y + 2, tk.z));
             if stand_over
                 && sup
                     .iter()
