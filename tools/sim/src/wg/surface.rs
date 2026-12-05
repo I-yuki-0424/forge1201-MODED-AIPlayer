@@ -127,6 +127,8 @@ fn climate_noises() -> &'static ClimateNoises {
         info: PerlinSimplex::new(&mut Rng::L(Legacy::new(2345)), &[0]),
     })
 }
+/// Unit W3a: Biome.BIOME_INFO_NOISE.getValue(x, z, false) (noise_based_count, noise_threshold_count).
+pub fn biome_info_noise(x: f64, z: f64) -> f64 { climate_noises().info.get_value(x, z, false) }
 /// Biome.getTemperature (getHeightAdjustedTemperature; the cache only memoizes it).
 pub fn biome_temperature(b: &BiomeInfo, x: i32, y: i32, z: i32) -> f32 {
     let n = climate_noises();

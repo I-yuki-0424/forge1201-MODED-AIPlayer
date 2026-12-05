@@ -7,6 +7,7 @@ pub mod biome;
 pub mod carver;
 pub mod chunk;
 pub mod density;
+pub mod feature;
 pub mod noise;
 pub mod rand;
 pub mod surface;
@@ -14,6 +15,8 @@ pub mod surface;
 mod wg1_tests;
 #[cfg(test)]
 mod wg2_tests;
+#[cfg(test)]
+mod wg3a_tests;
 
 use crate::json::J;
 pub use chunk::{Adapt, Beard, NoiseChunk, NoiseOut};
@@ -73,6 +76,16 @@ impl WorldGen {
         if status >= Status::Surface { self.surface.build_surface(self, &mut nc, &mut p); }
         if status >= Status::Carvers { carver::apply_carvers(self, &mut nc, &mut p); }
         p
+    }
+    /// Unit W3a: chunk (cx, cz) through CARVERS with its AIR carving mask (the features stage's carving_mask placement reads it).
+    pub fn generate_carved(&self, cx: i32, cz: i32, beard: Beard) -> (surface::Proto, Vec<bool>) {
+        let mut nc = self.noise_chunk(cx, cz, beard);
+        let b = biome::fill_biomes(&self.biomes, &mut nc, cx, cz, self.level_min_y, self.level_height);
+        let out = nc.fill(self.level_min_y, self.level_height);
+        let mut p = surface::Proto::from_noise(cx, cz, &out, b);
+        self.surface.build_surface(self, &mut nc, &mut p);
+        let mask = carver::apply_carvers(self, &mut nc, &mut p);
+        (p, mask)
     }
     /// The six climate values at a quart (Climate.Sampler.sample on RandomState.sampler(): the router without its caches).
     pub fn climate(&self, qx: i32, qy: i32, qz: i32) -> [i64; 6] {
