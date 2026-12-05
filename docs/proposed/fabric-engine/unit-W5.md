@@ -87,5 +87,5 @@ included; the overworld start search for the references dominates), 20 to 27 ms 
 state is a known block, rotate / mirror of stairs, fences, rails, signs, logs and chests, every processor list parses, every pool element
 carries its processor list, StructurePiece coordinates per orientation, template boxes equal W4's boxes, one step per structure in id order,
 fastutil's reference set order, isSolidRender, `wg5_oracle_structure_blocks` (needs `SIM_WG_ORACLE`; the `ORACLE structure-blocks` lines;
-`W5_DEBUG=<structure id>` prints its differing cells, `W5_CELL=x,y,z` the starts and pieces there), and `wg5_find_starts` (ignored: lists
+`W5_VERBOSE=1` prints the most frequent differences and timings, `W5_DEBUG=<structure id>` its differing cells, `W5_CELL=x,y,z` the starts and pieces there), and `wg5_find_starts` (ignored: lists
 start chunks of the structures without a set; `W5_RADIUS`).

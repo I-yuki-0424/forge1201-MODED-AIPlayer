@@ -169,6 +169,8 @@ fn structure_blocks(name: &str, dim: &str) -> Vec<String> {
     let mut per: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     let mut pairs: BTreeMap<String, BTreeMap<(String, String), u64>> = BTreeMap::new();
     let dbg = std::env::var("W5_DEBUG").unwrap_or_default();
+    // the details only with W5_VERBOSE: the default output stays small (the ORACLE lines, printed together at the end)
+    let verbose = std::env::var("W5_VERBOSE").is_ok();
     for c in req.get("chunks").arr() {
         let (cx, cz) = (c.at(0).i() as i32, c.at(1).i() as i32);
         let Some(o) = read(&format!("{dir}/features/{cx}_{cz}.json")) else { continue };
@@ -217,25 +219,24 @@ fn structure_blocks(name: &str, dim: &str) -> Vec<String> {
         if let Some(p) = pairs.get(id) {
             let mut v: Vec<_> = p.iter().collect();
             v.sort_by(|a, b| b.1.cmp(a.1));
-            for ((want, got), k) in v.iter().take(8) { println!("  {name} {id} want {want} got {got}: {k}"); }
+            if verbose { for ((want, got), k) in v.iter().take(8) { println!("  {name} {id} want {want} got {got}: {k}"); } }
         }
         lines.push(format!("ORACLE structure-blocks {name} {} {e}/{n}", id.trim_start_matches("minecraft:")));
     }
     let sink = pl.sink.borrow();
-    println!("  {name} {ms:.1} ms per decorated chunk with structures; {} entities, {} block entities recorded", sink.entities.len(), sink.block_entities.len());
-    for l in &lines { println!("{l}"); }
+    if verbose { println!("  {name} {ms:.1} ms per decorated chunk with structures; {} entities, {} block entities recorded", sink.entities.len(), sink.block_entities.len()); }
     lines
 }
 
 #[test]
 fn wg5_oracle_structure_blocks() {
-    let mut any = 0;
+    let mut all = vec![];
     for (name, dim) in [("1082013240725284109", "minecraft:overworld"), ("42", "minecraft:overworld"), ("42-nether", "minecraft:the_nether"),
         ("w4/42", "minecraft:overworld"), ("w4/42-nether", "minecraft:the_nether"), ("w4/42-end", "minecraft:the_end"), ("w4b/42", "minecraft:overworld"),
         ("w5/42", "minecraft:overworld"), ("w5/1082013240725284109", "minecraft:overworld")] {
-        any += structure_blocks(name, dim).len();
+        all.extend(structure_blocks(name, dim));
     }
-    println!("structure-blocks: {any} lines");
+    println!("{}", all.join("\n"));
 }
 
 /// Lists chunks with a start of the structures W4 had no oracle set for (buried treasure, desert pyramid, jungle temple, igloo, swamp hut),
