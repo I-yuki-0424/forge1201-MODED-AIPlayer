@@ -216,8 +216,22 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The simulated host's clocks ([`wall_on`]): `wall()` then reads its game clock, so every date and time limit of the service is game
+/// time and the same in every run (unit SIMDET).
+static GAME_WALL: std::sync::RwLock<Option<Clocks>> = std::sync::RwLock::new(None);
+
+/// `aipbot sim serve`: [`wall`] follows `c` from now on.
+pub fn wall_on(c: Clocks) {
+    if let Ok(mut g) = GAME_WALL.write() {
+        *g = Some(c);
+    }
+}
+
 /// epoch ms
 pub fn wall() -> f64 {
+    if let Some(c) = GAME_WALL.read().ok().and_then(|g| *g) {
+        return c.wall();
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
@@ -261,11 +275,16 @@ fn cut(s: &str, n: usize) -> String {
 impl Service {
     pub fn new(cfg: Config) -> Result<Arc<Service>, String> {
         let host = Host::new(cfg.workers);
-        Service::with_host(cfg, host)
+        Service::with_host(cfg, host, None)
     }
 
     /// The service over a given scheduler (host::sim hands it one whose bots it drives in lockstep with the simulated server).
-    pub fn with_host(cfg: Config, host: Host) -> Result<Arc<Service>, String> {
+    /// `direct`: an RCON link that replaces the one `--rcon` would open (host::sim answers it on its simulation thread).
+    pub fn with_host(
+        cfg: Config,
+        host: Host,
+        direct: Option<rcon_link::RconLink>,
+    ) -> Result<Arc<Service>, String> {
         // the password from the environment only (remote.js sets AIPBOT_RCON_PASSWORD; a harness container has RCON_PASSWORD)
         let pw = std::env::var("AIPBOT_RCON_PASSWORD")
             .ok()
@@ -275,8 +294,11 @@ impl Service {
                     .ok()
                     .filter(|p| !p.is_empty())
             });
-        let rcon = match (&cfg.rcon, pw) {
-            (Some((h, p)), Some(pw)) => Some(Arc::new(rcon_link::RconLink::new(h.clone(), *p, pw))),
+        let rcon = match (&cfg.rcon, pw, direct) {
+            (Some(_), Some(_), Some(d)) => Some(Arc::new(d)),
+            (Some((h, p)), Some(pw), None) => {
+                Some(Arc::new(rcon_link::RconLink::new(h.clone(), *p, pw)))
+            }
             _ => None,
         };
         let reg = Arc::new(Registry::try_vanilla()?);

@@ -28,7 +28,8 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     const stats = { events: 0, grants: 0, requests: 0 };
     // the clock's keep-alive (front/clock.js keepAlive): the host connection, or the stand-in driver once the host is gone
     const keep = { ref() { wantRef = true; const d = sock || fallback; if (d) d.ref(); }, unref() { wantRef = false; const d = sock || fallback; if (d) d.unref(); } };
-    const clk = install(speed, () => {}, { external: keep });
+    const ep = Number(process.env.SIM_EPOCH_MS);
+    const clk = install(speed, () => {}, { external: keep, epoch: Number.isFinite(ep) && ep > 0 ? ep : undefined });
     const now = () => (remote === null ? own : Math.min(own, remote));
 
     /** The harness is parked: nothing in flight, its next timer in the future -> ask the host to run there unpaced. */

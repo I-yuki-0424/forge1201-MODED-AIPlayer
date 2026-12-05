@@ -130,6 +130,12 @@ impl RconLink {
         RconLink { tx: Mutex::new(tx) }
     }
 
+    /// The link without a thread or TCP: every command goes to `tx`, whose owner answers it (`aipbot sim serve`: the simulation thread,
+    /// between two ticks, so the reply's tick does not depend on wall time; unit SIMDET).
+    pub fn direct(tx: Sender<(String, Sender<Reply>)>) -> RconLink {
+        RconLink { tx: Mutex::new(tx) }
+    }
+
     /// Sends `cmd` (refused at once when it is not one of the allowed forms); the reply comes on the receiver.
     pub fn command(&self, cmd: &str) -> Receiver<Reply> {
         let (tx, rx) = channel();
