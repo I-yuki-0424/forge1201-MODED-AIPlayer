@@ -53,6 +53,8 @@ under about 100 ms.
 
 ## Differences that remain
 
+Unit W8 (unit-W8.md) closed the structure, block entity, POI, mixed-world and SPAWN random items below and made the served chunks exact; what remains is listed there.
+
 - **Window**: only the chunks of the level's window (serve::open's `--r`, default 16; the End at least 7) are generated: the tile is a
   fixed window. Outside it chunks stay unloaded as before.
 - **Ticket levels**: the server makes FULL the square of `SIM_GEN_RADIUS` around a player (what the front end serves) and decorates one ring
