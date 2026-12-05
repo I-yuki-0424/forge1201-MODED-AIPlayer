@@ -69,6 +69,13 @@ pub fn dump(srv: &Server, b: &[i32; 6], what: &str) -> J {
         for e in t.get("block_ticks").map_or(&[][..], |l| l.list()) { let (x, y, z) = at(e); if inside(b, x, y, z) { ticks.push(nj(e)); } }
         for e in t.get("fluid_ticks").map_or(&[][..], |l| l.list()) { let (x, y, z) = at(e); if inside(b, x, y, z) { fticks.push(nj(e)); } }
     } }
+    // a block entity the Rust server keeps no state for (an empty container, a bell, a sign ...): its id, as the real side always saves one
+    for y in b[1]..=b[4] { for z in b[2]..=b[5] { for x in b[0]..=b[3] {
+        let Some(id) = srv.s.blk(x, y, z) else { continue };
+        let k = format!("{},{},{}", x, y, z);
+        if !srv.d.fact(id).be || bes.iter().any(|e: &(String, J)| e.0 == k) { continue; }
+        bes.push((k, J::o(vec![("id", J::st(&format!("minecraft:{}", srv.d.block(id).name))), ("x", J::n(x)), ("y", J::n(y)), ("z", J::n(z))])));
+    } } }
     let mut tags: Vec<N> = srv.more_entity_tags().into_iter().map(|(_, t)| t).collect();
     for e in srv.s.fl.items.iter().filter(|e| e.n > 0) { tags.push(srv.item_ent_tag(e)); }
     let mut ents = vec![];
@@ -123,7 +130,7 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     for c in ["gamerule doMobSpawning false", "gamerule doWeatherCycle false", "gamerule doDaylightCycle false", "gamerule doTraderSpawning false",
         "gamerule doPatrolSpawning false", "gamerule doInsomnia false", "gamerule randomTickSpeed 3", "difficulty normal", "weather clear", "time set 6000"] { srv.command(c); }
     let seed = if sc.get("seed").is_null() { 1 } else { sc.get("seed").i() };
-    srv.s.tick = 6000; srv.day = 6000;
+    srv.s.tick = 6000; srv.day = 6000; srv.s.rs.time = 6000;
     srv.s.rt.random = JRandom::new(seed); srv.s.rt.rand_value = seed as i32;
     srv.ents.seed = seed + 1000; srv.s.rt.entity_seed = seed + 2000;
     srv.s.rt.phantom = Some([(b[0] + b[3]) as f64 / 2.0 + 0.5, b[1] as f64, (b[2] + b[5]) as f64 / 2.0 + 0.5]);
