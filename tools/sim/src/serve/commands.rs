@@ -265,6 +265,7 @@ impl Server {
             "summon" => {
                 let t = a(1).trim_start_matches("minecraft:");
                 let pos = if w.len() >= 5 { match (coord(a(2), ctx.pos[0]), coord(a(3), ctx.pos[1]), coord(a(4), ctx.pos[2])) { (Some(x), Some(y), Some(z)) => [x, y, z], _ => return "Expected integer".into() } } else { ctx.pos };
+                if t == "item" { return self.summon_item(pos, a(5)); }   // unit DT7
                 if let Some(r) = self.summon_vehicle(t, pos) { return r; }
                 if t == "tnt" { self.prime_tnt([pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32], None, None); return "Summoned new Primed TNT".into(); }
                 match super::mob::Kind::of(t) {
@@ -553,6 +554,7 @@ impl Server {
                     let new: Vec<(usize, Item)> = l.iter().filter_map(|e| Some((e.get("Slot")?.num() as usize, Item::from_nbt(e, &d)?))).collect();
                     if let Some(v) = self.be(c) { for s in v.iter_mut() { *s = None; } for (k, it) in new { if let Some(s) = v.get_mut(k) { *s = Some(it); } } }
                 }
+                self.container_touched(c);   // BlockDataAccessor.setData: setChanged (unit DT7)
                 format!("Modified block data of {}, {}, {}", c[0], c[1], c[2])
             }
             ("remove", "block") => {

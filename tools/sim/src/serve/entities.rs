@@ -204,7 +204,7 @@ impl Server {
                 // Level.destroyBlock: Block.dropResources first, then setBlock -> onRemove -> Containers.dropContentsOnDestroy
                 Effect::Drop(c, st) => {
                     let name = self.d.block(st).name.clone();
-                    if let Some(dr) = self.d.block(st).drops.first().cloned() { if self.d.item_ix.contains_key(dr.as_str()) { self.pop(c, Item::new(&dr, 1)); } }
+                    self.drop_resources(c, st);   // the loot table (unit DT7)
                     if container_of(&name).is_some() || self.bes.contains_key(&c) { let v = self.drop_be(c); let n = container_of(&name).filter(|_| !super::containers::is_shulker(&name)).map_or(0, |k| k.1); self.drop_contents(c, v, n); }
                 }
                 Effect::Fire(c) => self.dispense(c),

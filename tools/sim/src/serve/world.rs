@@ -14,7 +14,7 @@ pub fn coord(tok: &str, base: f64) -> Option<f64> {
 
 impl Server {
     pub fn parse_state(&self, spec: &str) -> Option<u16> {
-        let spec = bare(spec);
+        let spec = bare(super::dt7::split_spec(spec).0);   // unit DT7: the block entity tag is not part of the state
         let (name, props) = match spec.find('[') { Some(i) => (&spec[..i], spec[i + 1..].trim_end_matches(']')), None => (spec, "") };
         let def = self.d.bid(name);
         if def == self.d.unknown { return None; }
@@ -53,6 +53,7 @@ impl Server {
             !self.d.block(st).name.ends_with("air") || !self.s.name(c[0], c[1], c[2]).ends_with("air")
         } else { self.drop_be(c); true };
         if go && !self.place_input(c, st) { return "Could not set the block".into(); }
+        if let Some(t) = super::dt7::split_spec(spec).1 { self.load_be_tag(c, t); }   // unit DT7
         redstone::update_neighbors(&mut self.s, c);
         format!("Changed the block at {}, {}, {}", c[0], c[1], c[2])
     }
@@ -78,7 +79,7 @@ impl Server {
                 _ => st,
             };
             self.drop_be([x, y, z]);
-            if self.place_input([x, y, z], want) { placed.push([x, y, z]); }
+            if self.place_input([x, y, z], want) { placed.push([x, y, z]); if let (true, Some(t)) = (want == st, super::dt7::split_spec(spec).1) { self.load_be_tag([x, y, z], t); } }
         } } }
         for &p in &placed { redstone::update_neighbors(&mut self.s, p); }
         if placed.is_empty() { "No blocks were filled".into() } else { format!("Successfully filled {} block(s)", placed.len()) }

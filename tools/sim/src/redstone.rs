@@ -43,6 +43,8 @@ use std::collections::{HashMap, VecDeque};
 
 #[path = "components.rs"]
 mod components;
+#[path = "support.rs"]
+mod support;
 pub use components::{inside_cell, lightning_strike, lectern_page, openers, sky_darken, target_hit, triggers};
 
 pub type P = [i32; 3];
@@ -1028,7 +1030,7 @@ fn neighbor_changed_state(s: &mut Sim, p: P, st: u16, src: u16) {
             let lit = on(&d, st, "lit");
             if lit != has_neighbor_signal(s, p) { if lit { schedule(s, p, st, 4, NORMAL); } else { set_block(s, p, with(&d, st, "lit", "true"), 2, REC); } }
         }
-        _ => components::neighbor_changed(s, p, st, src),
+        _ => if !support::neighbor_changed(s, p, st) { components::neighbor_changed(s, p, st, src) },   // unit DT7: the sponge
     }
 }
 /// PistonHeadBlock.canSurvive: the fitting base behind it (isFittingBase), or a moving piston of the same facing.
@@ -1061,7 +1063,7 @@ fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, _np: P) -> u16
             st
         }
         _ if n == "lever" || button(n) => { let a = attached_dir(&d, st); if dir == opp(a) && !sturdy(&d, nst, a, false) { d.air } else { st } }
-        _ => components::update_shape(s, p, st, dir, nst, _np),
+        _ => match support::update_shape(s, p, st, dir, nst) { Some(x) => x, None => components::update_shape(s, p, st, dir, nst, _np) },   // unit DT7
     }
 }
 /// onPlace of the new block.
@@ -1078,7 +1080,7 @@ fn on_place(s: &mut Sim, p: P, st: u16, old: u16, moving: bool) {
         "piston" | "sticky_piston" => if !same && !s.rs.movers.contains_key(&p) { check_extend(s, p, st); },
         "observer" => if !same && on(&d, st, "powered") && !has_scheduled(s, p, st) { let u = with(&d, st, "powered", "false"); set_block(s, p, u, 18, REC); front_update(s, p, u); },
         "hopper" => if !same { neighbor_changed(s, p, ty(&d, st)); },
-        _ => components::on_place(s, p, st, old, moving),
+        _ => if !support::on_place(s, p, st, old) { components::on_place(s, p, st, old, moving) },   // unit DT7
     }
 }
 /// onRemove of the old block; BlockBehaviour.onRemove's default (and every override that calls it): a block entity goes when the block
@@ -1131,7 +1133,7 @@ fn tick_block(s: &mut Sim, p: P, st: u16) {
         "dropper" | "dispenser" => s.rs.out.push(Effect::Fire(p)),
         "redstone_lamp" => if on(&d, st, "lit") && !has_neighbor_signal(s, p) { set_block(s, p, with(&d, st, "lit", "false"), 2, REC); },
         n if button(n) => if on(&d, st, "powered") { let u = with(&d, st, "powered", "false"); set_block(s, p, u, 3, REC); attached_update(s, p, u); },
-        _ => components::tick(s, p, st),
+        _ => if !support::tick(s, p, st) { components::tick(s, p, st) },   // unit DT7
     }
 }
 
