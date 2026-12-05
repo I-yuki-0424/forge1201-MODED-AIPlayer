@@ -217,3 +217,54 @@ fn wg7_java_hashset_order() {
         assert_eq!(out, want[run], "run {run}");
     }
 }
+
+#[test]
+fn wg7_wall_shapes() {
+    // WallBlock.updateShape: a side toward a sturdy block connects low, tall when the block above covers that side's test box; the post
+    // stays up for a lone side (NORTH none != SOUTH low)
+    use super::feature::bs::Dir;
+    use super::structure::tmpl::update_shape;
+    let g = WorldGen::new(42, "minecraft:overworld", None).unwrap_or_else(|e| panic!("{e}"));
+    let mut d = Decorator::new(&g).unwrap_or_else(|e| panic!("{e}"));
+    d.ensure(0, 0);
+    let w = &mut d.w;
+    w.center = (0, 0);
+    let b = bs();
+    let (wall, stone) = (b.id("cobblestone_wall"), b.id("stone"));
+    let p = (8, w.max_y() - 4, 8);
+    w.set(p, wall);
+    w.set((p.0, p.1 + 1, p.2), b.air);
+    let s = update_shape(w, wall, Dir::South, stone, p);
+    assert_eq!(b.get(s, "south").as_deref(), Some("low"));
+    assert_eq!(b.get(s, "up").as_deref(), Some("true"));
+    w.set((p.0, p.1 + 1, p.2), stone);
+    let s2 = update_shape(w, wall, Dir::South, stone, p);
+    assert_eq!(b.get(s2, "south").as_deref(), Some("tall"));
+    // the block above changes: topUpdate keeps the connections and re-tests tall
+    let s3 = update_shape(w, s2, Dir::Up, b.air, p);
+    assert_eq!(b.get(s3, "south").as_deref(), Some("low"));
+    // grass under a snow block turns snowy
+    let gr = update_shape(w, b.id("grass_block"), Dir::Up, b.id("snow_block"), p);
+    assert_eq!(b.get(gr, "snowy").as_deref(), Some("true"));
+}
+
+#[test]
+fn wg7_mansion_pieces() {
+    // MansionPiecePlacer.createMansion: the entrance first, 9 west of the start (rotated), then the outer walls; every piece a
+    // woodland_mansion template with its box from the template's size; the same random gives the same mansion
+    use super::rand::Rng;
+    use super::structure::{mansion, K};
+    for rot in 0..4u8 {
+        let mut r = Rng::legacy(7 + rot as i64);
+        let ps = mansion::pieces(&mut r, [100, 70, 200], rot);
+        let mut r2 = Rng::legacy(7 + rot as i64);
+        assert_eq!(ps, mansion::pieces(&mut r2, [100, 70, 200], rot));
+        let K::Template { name, pos, rot: pr, .. } = &ps[0].k else { panic!("not a template") };
+        assert_eq!(name, "minecraft:woodland_mansion/entrance");
+        let west = [(-9, 0), (0, -9), (9, 0), (0, 9)][rot as usize];
+        assert_eq!(*pos, [100 + west.0, 70, 200 + west.1]);
+        assert_eq!(*pr, rot);
+        assert!(ps.len() > 100, "{}", ps.len());
+        assert!(ps.iter().all(|p| p.id == "minecraft:wmp"));
+    }
+}
