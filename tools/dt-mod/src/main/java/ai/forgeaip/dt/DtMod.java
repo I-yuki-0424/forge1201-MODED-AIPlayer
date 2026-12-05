@@ -134,7 +134,9 @@ public class DtMod implements ModInitializer {
             phase = 1; wait = 40; si = -1; next(s); return;
         }
         if (wait > 0) { wait--; if (wait > 0) return; }
-        if (phase == 1) { start(s); return; }
+        // the forced chunks load asynchronously: a scenario starts only once every chunk of the area ticks (unit DT2: at tick rate 200 the
+        // 40 ticks of phase 0 were not enough, so the first scenarios of a run ticked 13 of the 25 chunks and drew less from Level.random)
+        if (phase == 1) { if (!areaTicking() && warm++ < 6000) return; start(s); return; }
         if (phase == 2) { runSteps(s); }
     }
 
@@ -200,6 +202,15 @@ public class DtMod implements ModInitializer {
         finish();
     }
     private boolean pendingTicks = false;
+    private int warm = 0;
+    /** Every chunk -2..2 block ticking (ServerChunkCache.tickChunks lists it) and entity ticking (isNaturalSpawningAllowed: tickChunk runs). */
+    private boolean areaTicking() {
+        for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) {
+            net.minecraft.world.level.ChunkPos p = new net.minecraft.world.level.ChunkPos(x, z);
+            if (!lvl.getChunkSource().isPositionTicking(p.toLong()) || !lvl.isNaturalSpawningAllowed(p)) return false;
+        }
+        return true;
+    }
 
     private void finish() {
         try {
