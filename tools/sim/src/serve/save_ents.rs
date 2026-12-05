@@ -227,7 +227,7 @@ impl Server {
         }
         if let Some(h) = &m.hb {
             // AbstractHorse (and its kinds: mob/horse/)
-            t.put("EatingHaystack", b(h.flags & 16 != 0)); t.put("Bred", b(h.flags & 8 != 0)); t.put("Temper", N::Int(h.temper)); t.put("Tame", b(h.flags & 2 != 0));
+            t.put("EatingHaystack", b(h.flags & 16 != 0)); t.put("Bred", b(h.flags & 8 != 0)); t.put("Temper", N::Int(h.temper)); t.put("Tame", b(h.flags & 2 != 0 || m.kind == Kind::Camel));     // Camel.isTamed: always (unit DT8)
             if let Some(u) = h.owner.and_then(|e| self.uuid_of(e)) { t.put("Owner", nuuid(u)); }
             if let Some(sd) = h.inv.first().cloned().flatten() { t.put("SaddleItem", item_tag(&sd)); }
             if super::mob::horse::chested(m.kind) { t.put("ChestedHorse", b(h.chest)); }

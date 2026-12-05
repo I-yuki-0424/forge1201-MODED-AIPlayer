@@ -41,6 +41,11 @@ pub fn summon_load(srv: &mut Server, m: &mut super::mob::Mob) {
     if m.kind.animal() { srv.read_family(m, &t); }
     if m.ill.is_some() { srv.read_illager(m, &t); }
 }
+/// The kinds whose checkFallDamage does nothing (FlyingMob: ghast, phantom; Bat, Bee, Parrot, Allay): no fall distance, no fallOn.
+pub fn no_fall_check(k: super::mob::Kind) -> bool {
+    use super::mob::Kind as K;
+    matches!(k, K::Ghast | K::Phantom | K::Bat | K::Bee | K::Parrot | K::Allay)
+}
 /// The constructors that call setCanPickUpLoot(true): Fox, Dolphin, Pillager, Villager, AbstractPiglin (Panda's own, for adults, in panda.rs).
 pub fn ctor_can_pick_up(k: super::mob::Kind) -> bool {
     use super::mob::Kind as K;
@@ -74,6 +79,20 @@ impl Server {
         let k = if st[2] == 0 { nd(-0.1, 0.1) } else { st[2] as f64 * 0.1 };
         crate::fluid::spawn(&mut self.s, item, n, [x, y, z], [l, m, k], 10);
     }
+    /// Creeper.mobInteract: a creeper igniter (flint and steel, fire charge) plays the sound (the creeper's random), ignites it, and is worn
+    /// or used. True when the click was taken.
+    pub(super) fn dt8_mob_interact(&mut self, pi: usize, target: i32, slot: usize) -> bool {
+        let Some(id) = self.players[pi].inv[slot].as_ref().map(|i| i.id.clone()) else { return false };
+        if !matches!(id.as_str(), "flint_and_steel" | "fire_charge") { return false; }
+        let Some(m) = self.ents.get_mut(target) else { return false };
+        if m.kind != super::mob::Kind::Creeper || m.dead { return false; }
+        let _ = m.rng.next_float();
+        if !m.own.ignited { m.own.ignited = true; m.dirty.own = true; }
+        if !self.players[pi].creative() {
+            if id == "fire_charge" { if let Some(x) = &mut self.players[pi].inv[slot] { x.n -= 1; if x.n == 0 { self.players[pi].inv[slot] = None; } } } else { self.dt8_wear(pi, slot); }
+        }
+        true
+    }
     /// SnowballItem.use (unit DT8): the throw sound's pitch from level.random, new Snowball(level, player) at the eyes - 0.1,
     /// shootFromRotation(player, xRot, yRot, 0, 1.5, 1.0) (the player's own motion taken as still), one used. True when it was a snowball.
     pub(super) fn dt8_use_item(&mut self, pi: usize, slot: usize, it: &Item) -> bool {
@@ -82,7 +101,8 @@ impl Server {
         if it.id != "snowball" { return false; }
         let _ = self.s.rt.random.next_float();
         let p = &self.players[pi];
-        let (eye, yaw, pitch, eid, creative) = (p.eye(), p.yaw as f32, p.pitch as f32, p.eid, p.creative());
+        // Entity.getEyeY: the float eye height 1.62F
+        let (eye, yaw, pitch, eid, creative) = ([p.pos[0], p.pos[1] + 1.62f32 as f64, p.pos[2]], p.yaw as f32, p.pitch as f32, p.eid, p.creative());
         let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let f = -mth_sin(yaw * DEG) * mth_cos(pitch * DEG);
@@ -147,6 +167,15 @@ impl Server {
             crate::fluid::spawn(&mut self.s, "pumpkin_seeds", 4, pos, [vx, 0.05, vz], 0);
             self.dt8_wear(pi, slot); return true;
         }
+        // FlowerPotBlock.useItemOn: an empty pot takes a plant that has a potted block (flags 3)
+        if name == "flower_pot" {
+            let potted = format!("potted_{}", id);
+            let st = self.d.bid(&potted);
+            if self.d.block(st).name != potted { return false; }
+            crate::redstone::level_set(&mut self.s, c, st, 3);
+            if !self.players[pi].creative() { if let Some(x) = &mut self.players[pi].inv[slot] { x.n -= 1; if x.n == 0 { self.players[pi].inv[slot] = None; } } }
+            return true;
+        }
         // CauldronInteraction: EMPTY (water / lava bucket), WATER (bucket, bottle, water bucket)
         let level = self.prop(c, "level").parse::<i32>().unwrap_or(0);
         let to = match (name.as_str(), id) {
@@ -176,6 +205,12 @@ mod tests {
     fn dte_summon_centres_whole_block_coordinates() {
         assert_eq!(coord_centered("4", 0.0), Some(4.5)); assert_eq!(coord_centered("-3", 0.0), Some(-2.5));
         assert_eq!(coord_centered("4.0", 0.0), Some(4.0)); assert_eq!(coord_centered("~1", 2.0), Some(3.0));
+    }
+    #[test]
+    fn dte_flying_kinds_keep_no_fall_distance_and_constructors_pick_up_loot() {
+        use super::super::mob::Kind;
+        assert!(no_fall_check(Kind::Bat) && no_fall_check(Kind::Ghast) && !no_fall_check(Kind::Chicken) && !no_fall_check(Kind::Blaze));
+        assert!(ctor_can_pick_up(Kind::Fox) && ctor_can_pick_up(Kind::Pillager) && !ctor_can_pick_up(Kind::Cow));
     }
     #[test]
     fn dte_copper_names_follow_weathering_and_wax_maps() {

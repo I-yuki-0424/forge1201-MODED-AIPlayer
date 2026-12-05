@@ -102,7 +102,7 @@ impl Server {
     // ---- the entities ----
     /// Entity.saveAsPassenger of any entity the server saves by id (a mob or a vehicle), with its Passengers (players left out).
     pub fn ent_tree_tag(&self, id: i32, depth: u32) -> Option<N> {
-        let mut t = if let Some(m) = self.ents.get(id) { if m.dead || m.hp <= 0.0 { return None; } self.mob_tag(m) } else if let Some(v) = self.vehicle(id) { self.vehicle_tag(v) } else { return None };
+        let mut t = if let Some(m) = self.ents.get(id) { self.mob_tag(m) } else if let Some(v) = self.vehicle(id) { self.vehicle_tag(v) } else { return None };
         if depth < 16 {
             let ps: Vec<N> = self.passengers_of(id).into_iter().filter_map(|p| self.ent_tree_tag(p, depth + 1)).collect();
             if !ps.is_empty() { t.put("Passengers", N::List(ps)); }

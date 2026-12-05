@@ -79,7 +79,7 @@ pub fn zombie_like(k: Kind) -> bool { matches!(k, Kind::Zombie | Kind::Husk | Ki
 /// The type's class extends AbstractSkeleton.
 pub fn skeleton_like(k: Kind) -> bool { matches!(k, Kind::Skeleton | Kind::Stray | Kind::WitherSkeleton | Kind::Bogged) }
 /// Zombie.isSunSensitive (Husk, ZombifiedPiglin: no; Drowned: yes) for the undead that burn in the sun (AbstractSkeleton: all).
-pub fn sun_sensitive(k: Kind) -> bool { !matches!(k, Kind::Husk | Kind::ZombifiedPiglin) }
+pub fn sun_sensitive(k: Kind) -> bool { !matches!(k, Kind::Husk | Kind::ZombifiedPiglin | Kind::Zoglin) }    // Zoglin has no isSunBurnTick (unit DT8)
 /// Zombie.supportsBreakDoorGoal (Drowned: no).
 pub fn supports_doors(k: Kind) -> bool { k != Kind::Drowned }
 /// HurtByTargetGoal.alertOthers: getEntitiesOfClass(the mob's class) takes the subclasses, less the classes the goal ignores (a zombie's

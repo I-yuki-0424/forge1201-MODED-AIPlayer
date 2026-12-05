@@ -1255,6 +1255,8 @@ impl Server {
         // Camel.CamelBodyRotationControl: none while it refuses to move
         if !(m.kind == Kind::Camel && horse::camel::refuse_to_move(m)) { self.body_rotation(m); }
         m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
+        // LivingEntity.tick's refreshDirtyAttributes: a health above a lowered max health is cut (unit DT8)
+        if m.hp > m.max_hp() { let f = m.max_hp(); m.set_hp(f); }
         // Mob.tick: updateControlFlags every 5 ticks (nobody rides: every flag stays on); Spider.tick: climbing while blocked sideways
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
         // Villager.tick after super.tick
@@ -1707,11 +1709,13 @@ impl Server {
         let bp = self.on_pos(m, 0.2);
         let st = self.s.blk(bp[0], bp[1], bp[2]).unwrap_or(self.d.air);
         // LivingEntity.checkFallDamage: out of water the water push runs again
-        if !m.in_water {
+        // FlyingMob, Bat, Bee, Parrot, Allay: checkFallDamage does nothing (unit DT8)
+        let nf = super::dt8::no_fall_check(m.kind);
+        if !m.in_water && !nf {
             let (w, hw) = crate::fluid::entity_push(&mut self.s, m.bb(), &mut m.vel, false, 0.014);
             if w { if !m.in_water && !m.first_tick { self.splash(m); } m.fall = 0.0; m.in_water = true; m.fh_water = hw; if m.fire > 0 { m.fire = 0; m.dirty.flags = true; } } else { m.in_water = false; }
         }
-        if m.ground {
+        if nf {} else if m.ground {
             // Entity.checkFallDamage: fallOn, then GameEvent.HIT_GROUND with the supporting block (boss/vibration.rs)
             if m.fall > 0.0 { self.mech_mob_changed_block(m, true); self.fall_on(m, st, bp); let l = m.liv(); self.game_event(boss::vibration::Ge::HitGround, m.pos, Some(&l), Some(st)); }
             m.fall = 0.0;
@@ -1829,7 +1833,7 @@ impl Server {
                 "cactus" => { self.mob_hurt(m, 1.0, Src::env("cactus")); }
                 // NetherPortalBlock / EndPortalBlock.entityInside (serve/portal.rs)
                 "nether_portal" | "end_portal" => self.mob_portal_inside(m, [x, y, z], b),
-                "fire" | "soul_fire" => { if !m.kind.fire_immune() { if m.fire < 0 { m.fire += 1; } else if m.fire == 0 { m.fire = 160; m.dirty.flags = true; } } self.mob_hurt(m, if n == "fire" { 1.0 } else { 2.0 }, Src::env("in_fire")); }
+                "fire" | "soul_fire" => { if !m.kind.fire_immune() { m.fire += 1; if m.fire == 0 { m.fire = 160; m.dirty.flags = true; } } self.mob_hurt(m, if n == "fire" { 1.0 } else { 2.0 }, Src::env("in_fire")); }
                 _ => {}
             }
         } } }
@@ -1911,7 +1915,7 @@ impl Server {
                 let (mut d, mut e) = (0.0, 0.0);
                 if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
                 else if let Some(p) = src.pos { d = p[0] - m.pos[0]; e = p[2] - m.pos[2]; }
-                knockback(m, 0.4, d, e);
+                knockback(m, 0.4f32 as f64, d, e);                         // LivingEntity.hurt: knockback(0.4F, ...) (unit DT8)
             }
         }
         if m.hp <= 0.0 {
@@ -2076,7 +2080,7 @@ impl Server {
                 let (mut d, mut e) = (0.0, 0.0);
                 if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
                 else if let Some(q) = src.pos { d = q[0] - self.players[pi].pos[0]; e = q[2] - self.players[pi].pos[2]; }
-                self.player_knockback(pi, 0.4, d, e);
+                self.player_knockback(pi, 0.4f32 as f64, d, e);
             }
         }
         // the owner goals' memory and Player.hurt's removeEntitiesOnShoulder (pet/)

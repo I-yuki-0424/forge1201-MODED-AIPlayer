@@ -548,6 +548,10 @@ pub fn placement_attached(name: &str, clicked: &str, replacing: bool, yaw: f64, 
 /// Block.getStateForPlacement per family (orient.js model): (block name, properties) or None when the game refuses.
 pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid: &dyn Fn(&str) -> bool) -> Option<(String, Vec<(String, String)>)> {
     let facing = dir_of_yrot(yaw);
+    // SkullBlock.getStateForPlacement on a top face: RotationSegment.convertToSegment(the player's yaw) (unit DT8)
+    if (name.ends_with("_skull") || (name.ends_with("_head") && name != "piston_head")) && clicked == "up" {
+        return Some((name.to_string(), vec![("rotation".to_string(), ((yaw as f32 / 22.5 + 0.5).floor() as i64 & 15).to_string())]));
+    }
     // BlockPlaceContext.getNearestLookingDirection: Direction.orderedByNearest(player)[0]
     let look = ordered_by_nearest(yaw, pitch)[0];
     let top = clicked == "down" || (horiz(clicked) && hy > 0.5);
