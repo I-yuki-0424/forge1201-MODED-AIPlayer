@@ -302,8 +302,10 @@ impl Server {
             stored.push(e);
         }
         // a container block entity the server holds no Items for (placed, never filled): its saveAdditional with every field new (unit SV2)
+        // (not where the generator left a tag for the cell: a structure's chest keeps its LootTable, chunk_tag adds it: unit W8)
+        let made: Vec<[i32; 3]> = self.wgen.as_ref().and_then(|g| g.be_tags(cx, cz)).map_or(vec![], |v| v.iter().filter_map(pos_of).collect());
         for &p in cells_be {
-            if self.bes.contains_key(&p) || stored.iter().any(|e| pos_of(e) == Some(p)) { continue; }
+            if self.bes.contains_key(&p) || made.contains(&p) || stored.iter().any(|e| pos_of(e) == Some(p)) { continue; }
             let name = self.name_at(p);
             if super::containers::container_of(&name).is_none() { continue; }
             let mut e = self.container_tag(p, &name, be_id(&name), None);
