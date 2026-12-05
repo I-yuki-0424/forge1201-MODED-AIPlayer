@@ -47,6 +47,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
             const until = Math.ceil(due / 50) * 50;
             if (until <= clk.game || until === granted) return;
             granted = until; stats.grants++;
+            if (trace) trace(`grant ${until / 50}`);
             sock.write(JSON.stringify({ v: 1, id: ++id, m: 'clock', a: { until } }) + '\n');
         });
     };
@@ -54,7 +55,10 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     clk.onTimer(check);
 
     // in-flight requests of the harness: RCON (src/rl/rcon.js) and the host's socket (src/work/service/remote.js)
+    // SIM_TRACE=1: every request and grant with the game time (two runs that part show where the harness acted differently; unit SIMDET)
+    const trace = process.env.SIM_TRACE === '1' ? (m) => log(`[follow] t${Math.round(clk.game / 50)} ${m}`) : null;
     const counted = (fn) => function countedRequest(...a) {
+        if (trace) trace(`req ${String(a[0]).slice(0, 80)}`);
         inflight++; stats.requests++; granted = 0;
         let p; try { p = fn.apply(this, a); } catch (e) { inflight--; check(); throw e; }
         Promise.resolve(p).then(() => { inflight--; check(); }, () => { inflight--; check(); });
