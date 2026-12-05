@@ -440,6 +440,7 @@ impl BuildJob {
         let sec = self.sector_of(name);
         let in_sec = |x: i32, z: i32| x >= sec.x0 && x <= sec.x1 && z >= sec.z0 && z <= sec.z1;
         let busy = self.busy_sectors(name);
+        let pfront = self.plan_front();
         let mut keys: Vec<(String, f64)> = self
             .buckets
             .keys()
@@ -508,7 +509,7 @@ impl BuildJob {
                 }
             }
         }
-        let (lo, hi) = if self.stage == Stage::Place {
+        let (lo, hi) = if self.stage == Stage::Place && self.plan.is_none() {
             (self.frontier, self.frontier_max + self.win())
         } else {
             (f64::NEG_INFINITY, f64::INFINITY)
@@ -547,7 +548,13 @@ impl BuildJob {
                     }
                 }
                 scanned += 1;
-                if tk.kind.placing() && !self.relaxed && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z)
+                if !self.plan_allows(&tk, pfront) {
+                    continue;
+                }
+                if tk.kind.placing()
+                    && !self.relaxed
+                    && self.plan.is_none()
+                    && tk.y as f64 > self.top_at(tk.x, tk.y, tk.z)
                 {
                     continue;
                 }
@@ -744,7 +751,10 @@ impl BuildJob {
                         ((tk.y - me.1) * 2) as f64,
                         (tk.z - me.2) as f64,
                     );
-                    let base = if tk.kind.placing() {
+                    let base = if let (Some(r), Some(f)) = (self.plan_rank(&tk), pfront) {
+                        // the plan's order: nearer ranks first (the distance term below breaks ties)
+                        2000.0 + r.saturating_sub(f) as f64 * 3.0
+                    } else if tk.kind.placing() {
                         2000.0 + tk.y as f64 + dv * 2.0 - d * 0.6
                     } else {
                         (if down { -tk.y } else { tk.y }) as f64 * 2.0
@@ -1659,7 +1669,13 @@ impl BuildJob {
         let (bf, mut cand, _, bd) = best?;
         let mut over = self.world_over(None, None);
         let mut batch: Vec<Claimed<B::Way, B::Click>> = Vec::new();
-        cand.sort_by(|a, b| js_cmp((a.get().y - b.get().y) as f64));
+        let pfront = self.plan_front();
+        cand.retain(|t| self.plan_allows(&t.get(), pfront));
+        if self.plan.is_some() {
+            cand.sort_by_key(|t| self.plan_rank(&t.get()).unwrap_or(u32::MAX));
+        } else {
+            cand.sort_by(|a, b| js_cmp((a.get().y - b.get().y) as f64));
+        }
         for tr in &cand {
             if batch.len() >= BATCH {
                 break;
@@ -1673,16 +1689,24 @@ impl BuildJob {
             return None;
         }
         self.widen(bot, &mut over, bf, &mut batch, has, now);
-        batch.sort_by(|a, b| {
-            let (a, b) = (&a.tk, &b.tk);
-            js_cmp(if a.y != b.y {
-                (a.y - b.y) as f64
-            } else if a.x != b.x {
-                (a.x - b.x) as f64
-            } else {
-                (a.z - b.z) as f64
-            })
-        });
+        batch.retain(|c| self.plan_allows(&c.tk, pfront));
+        if batch.is_empty() {
+            return None;
+        }
+        if self.plan.is_some() {
+            batch.sort_by_key(|c| self.plan_rank(&c.tk).unwrap_or(u32::MAX));
+        } else {
+            batch.sort_by(|a, b| {
+                let (a, b) = (&a.tk, &b.tk);
+                js_cmp(if a.y != b.y {
+                    (a.y - b.y) as f64
+                } else if a.x != b.x {
+                    (a.x - b.x) as f64
+                } else {
+                    (a.z - b.z) as f64
+                })
+            });
+        }
         for t in &batch {
             self.claim_set(&t.tk.k, name);
         }

@@ -596,6 +596,7 @@ pub fn state_str(w: &St) -> String {
 
 mod claim;
 pub mod load;
+pub mod order;
 pub mod rails;
 mod stage;
 mod work;
@@ -698,6 +699,8 @@ pub struct BuildJob {
     pub win_boost: f64,
     pub relaxed: bool,
     pub stall_since: f64,
+    /// The planned order (`BUILD_ORDER`, job/order.rs): place tasks are claimed in it instead of by height.
+    pub plan: Option<order::Plan>,
     pub settle_at: f64,
     few: Option<(f64, usize, f64)>,
     pub used: OrdMap<String, OrdMap<String, f64>>,
@@ -761,6 +764,22 @@ impl BuildJob {
     /// `new BuildJob(target, opts)`: the log and the clock (`opts.sealItem`, `available`, `tempItem` are fields).
     pub fn new(t: Arc<Target>, now: Clock, log: Arc<dyn Fn(&str) + Send + Sync>) -> BuildJob {
         let started = now();
+        let plan = match order::Plan::from_env(t.bx) {
+            Ok(p) => {
+                if let Some(p) = &p {
+                    log(&format!(
+                        "[build] planned order: {} cells, window {}",
+                        p.rank.len(),
+                        p.window
+                    ));
+                }
+                p
+            }
+            Err(e) => {
+                log(&format!("[build] {e}; building without a planned order"));
+                None
+            }
+        };
         let mut time = OrdMap::new();
         for k in ["walk", "dig", "place", "trip", "idle", "claim", "peer"] {
             time.set(k.to_string(), 0.0);
@@ -835,6 +854,7 @@ impl BuildJob {
             win_boost: 0.0,
             relaxed: false,
             stall_since: 0.0,
+            plan,
             settle_at: 0.0,
             few: None,
             used: OrdMap::new(),
