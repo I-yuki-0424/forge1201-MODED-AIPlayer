@@ -180,10 +180,15 @@ impl Server {
     /// BlockEntity.setChanged of the container at `c` -> Level.updateNeighbourForOutputSignal, at once: the readings of it and of its
     /// double-chest partner brought up to date, then its comparators told (FullNeighborUpdate, whether or not the reading changed).
     pub fn container_touched(&mut self, c: [i32; 3]) {
+        self.container_silent(c);
+        redstone::container_changed(&mut self.s, c);
+    }
+    /// Container.setItem without setChanged (ItemCommands.setBlockItem): the readings brought up to date, no comparator told, so one reads
+    /// the new contents only when something else updates it (as vanilla's comparators read the live container then).
+    pub fn container_silent(&mut self, c: [i32; 3]) {
         let mut cells = vec![c];
         if let Some(o) = self.chest_partner(c) { cells.push(o); }
         for k in cells { let v = self.signal_of(k); if v == 0 { self.signals.borrow_mut().remove(&k); } else { self.signals.borrow_mut().insert(k, v); } }
-        redstone::container_changed(&mut self.s, c);
     }
     /// redstone.rs's effects: blocks destroyed with drops (a container's Items spill too: Containers.dropContents), droppers and dispensers firing.
     pub fn effects(&mut self) {
@@ -222,7 +227,9 @@ impl Server {
         let front = [c[0] + f[0], c[1] + f[1], c[2] + f[2]];
         let slots: Vec<usize> = self.be(c).map_or(vec![], |v| (0..v.len()).filter(|&k| v[k].is_some()).collect());
         if slots.is_empty() { return; }                                                    // level event 1001: the click, nothing else
-        let k = slots[(self.s.rng.below(slots.len() as u64)) as usize];
+        // DispenserBlockEntity.getRandomSlot(level.random): every filled slot replaces the pick with chance 1 / (filled so far)
+        let mut k = slots[0];
+        for (j, &sl) in slots.iter().enumerate() { if self.s.rt.random.next_int_b(j as i32 + 1) == 0 { k = sl; } }
         let Some(it) = self.be(c).and_then(|v| v[k].clone()) else { return };
         let one = it.with(1);
         let take = |s: &mut Server| { if let Some(v) = s.be(c) { if let Some(x) = v[k].as_mut() { x.n -= 1; if x.n == 0 { v[k] = None; } } } };
@@ -267,10 +274,11 @@ impl Server {
         // DispenserBlock.getDispensePosition: 0.7 out of the centre along the facing; spawnItem lowers it and throws with a triangle spread
         let mut pos = [c[0] as f64 + 0.5 + 0.7 * f[0] as f64, c[1] as f64 + 0.5 + 0.7 * f[1] as f64, c[2] as f64 + 0.5 + 0.7 * f[2] as f64];
         pos[1] -= if f[1] != 0 { 0.125 } else { 0.15625 };
-        let r = &mut self.s.rng;
-        let g = r.f() * 0.1 + 0.2;
-        let mut tri = |a: f64| a + 0.0172275 * 6.0 * (r.f() - r.f());
-        let vel = [tri(f[0] as f64 * g), tri(0.2), tri(f[2] as f64 * g)];
+        // new ItemEntity(level, x, y, z, stack) draws its motion from level.random first; then spawnItem's speed and triangles
+        let r = &mut self.s.rt.random;
+        fluid::item_ctor_motion(r);
+        let g = r.next_double() * 0.1 + 0.2;
+        let vel = [r.triangle(f[0] as f64 * g, 0.0172275 * 6.0), r.triangle(0.2, 0.0172275 * 6.0), r.triangle(f[2] as f64 * g, 0.0172275 * 6.0)];
         let id = fluid::spawn(&mut self.s, &one.id, 1, pos, vel, 0);
         self.keep(id, one);
     }
@@ -390,6 +398,8 @@ mod tests {
         cmd(&mut s, "setblock 5 64 0 minecraft:chest");
         cmd(&mut s, "setblock 6 64 0 minecraft:comparator[facing=west]");
         q(&mut s, r#"{"op":"cmd","line":"item replace block 5 64 0 container.0 with minecraft:dirt 64"}"#);
+        // the item command tells no comparator (ItemCommands.setBlockItem: no setChanged; the real server, scripts/dt): a block beside it does
+        cmd(&mut s, "setblock 6 64 1 minecraft:stone");
         for _ in 0..4 { q(&mut s, r#"{"op":"tick"}"#); }
         assert_eq!(cmd(&mut s, "execute if block 6 64 0 minecraft:comparator[powered=true]"), "Test passed");
         cmd(&mut s, "setblock 3 64 3 minecraft:dropper[facing=up]");

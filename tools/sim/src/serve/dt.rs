@@ -26,7 +26,7 @@ pub fn world(d: Rc<Data>) -> Server {
     let mut s = Sim::new(d.clone(), tile, 1);
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);
-    srv.spawn = [8.5, 0.0, 8.5];
+    srv.spawn = [8.5, 0.0, 8.5]; srv.s.rt.pop_drops = true;
     srv
 }
 
@@ -91,6 +91,9 @@ pub fn dump(srv: &Server, b: &[i32; 6], what: &str) -> J {
         ("fluid_ticks", J::Arr(fticks)), ("entities", J::Arr(ents))])
 }
 
+/// A command as a request (`cmd`), so what it sets off (drops, dispensers, comparator readings) is flushed before the next one, as each
+/// vanilla command's effects happen inside it.
+fn cmd(srv: &mut Server, line: &str) { let r = J::o(vec![("op", J::st("cmd")), ("line", J::st(line.trim_start_matches('/')))]).dump(); q(srv, r); }
 fn q(srv: &mut Server, line: String) -> J { match json::parse(&line) { Ok(j) => srv.handle(&j), Err(e) => J::o(vec![("error", J::st(&e))]) } }
 
 /// A player action as the real side's FakePlayer does it: the item in the main hand, the player at `player` looking (yaw, pitch).
@@ -128,21 +131,21 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     let mut srv = world(d);
     let b = bx(sc);
     for c in ["gamerule doMobSpawning false", "gamerule doWeatherCycle false", "gamerule doDaylightCycle false", "gamerule doTraderSpawning false",
-        "gamerule doPatrolSpawning false", "gamerule doInsomnia false", "gamerule randomTickSpeed 3", "difficulty normal", "weather clear", "time set 6000"] { srv.command(c); }
+        "gamerule doPatrolSpawning false", "gamerule doInsomnia false", "gamerule randomTickSpeed 3", "difficulty normal", "weather clear", "time set 6000"] { cmd(&mut srv, c); }
     let seed = if sc.get("seed").is_null() { 1 } else { sc.get("seed").i() };
     srv.s.tick = 6000; srv.day = 6000; srv.s.rs.time = 6000;
     srv.s.rt.random = JRandom::new(seed); srv.s.rt.rand_value = seed as i32;
     srv.ents.seed = seed + 1000; srv.s.rt.entity_seed = seed + 2000;
     srv.s.rt.phantom = Some([(b[0] + b[3]) as f64 / 2.0 + 0.5, b[1] as f64, (b[2] + b[5]) as f64 / 2.0 + 0.5]);
-    for (k, v) in sc.get("rules").obj() { let v = match v { J::Str(s) => s.clone(), J::Bool(x) => x.to_string(), x => x.i().to_string() }; srv.command(&format!("gamerule {} {}", k, v)); }
-    for c in sc.get("setup").arr() { srv.command(c.s().trim_start_matches('/')); }
+    for (k, v) in sc.get("rules").obj() { let v = match v { J::Str(s) => s.clone(), J::Bool(x) => x.to_string(), x => x.i().to_string() }; cmd(&mut srv, &format!("gamerule {} {}", k, v)); }
+    for c in sc.get("setup").arr() { cmd(&mut srv, c.s()); }
     let mut dumps = vec![dump(&srv, &b, "setup")];
     for st in sc.get("steps").arr() {
         if !st.get("ticks").is_null() {
             for _ in 0..st.get("ticks").i() { q(&mut srv, r#"{"op":"tick"}"#.into()); }
             dumps.push(dump(&srv, &b, "ticks"));
         } else if !st.get("run").is_null() {
-            for c in st.get("run").arr() { srv.command(c.s().trim_start_matches('/')); }
+            for c in st.get("run").arr() { cmd(&mut srv, c.s()); }
             dumps.push(dump(&srv, &b, "run"));
         } else if let Some(kind) = ["use_on", "use", "break"].into_iter().find(|k| !st.get(k).is_null()) {
             act(&mut srv, kind, st.get(kind));
@@ -185,6 +188,59 @@ mod tests {
         assert_eq!(st[2].get("time").i(), 6002);
         assert!(st[1].get("blocks").get("1,0,0").s().contains("power=15"), "{}", st[1].get("blocks").dump());
         assert_eq!(st[0].get("blocks").get("0,-1,0").s(), "minecraft:stone");
+    }
+    fn run(sc: &str) -> Vec<J> { run_one(d(), &json::parse(sc).unwrap()).get("steps").arr().to_vec() }
+    fn blk(st: &J, k: &str) -> String { st.get("blocks").get(k).s().to_string() }
+    #[test]
+    fn dt_slime_drags_the_floor_so_the_piston_refuses() {
+        // PistonStructureResolver.addBranchingBlocks: the slime sticks to the stone floor below, whose row is longer than 12 (the real server: no move)
+        let st = run(r#"{"id":"t","box":[0,-1,0,6,2,3],"setup":["setblock 1 0 1 minecraft:sticky_piston[facing=east]","setblock 2 0 1 minecraft:slime_block"],
+            "steps":[{"run":["setblock 0 0 1 minecraft:redstone_block"]},{"ticks":3}]}"#);
+        assert!(blk(&st[2], "1,0,1").contains("extended=false"), "{}", blk(&st[2], "1,0,1"));
+        assert_eq!(blk(&st[2], "2,0,1"), "minecraft:slime_block");
+        // up in the air the slime carries the block on top of it
+        let st = run(r#"{"id":"t","box":[0,-1,0,6,4,3],"setup":["setblock 1 2 1 minecraft:sticky_piston[facing=east]","setblock 2 2 1 minecraft:slime_block","setblock 2 3 1 minecraft:oak_planks"],
+            "steps":[{"run":["setblock 0 2 1 minecraft:redstone_block"]},{"ticks":3}]}"#);
+        assert_eq!(blk(&st[2], "3,2,1"), "minecraft:slime_block");
+        assert_eq!(blk(&st[2], "3,3,1"), "minecraft:oak_planks");
+        assert_eq!(blk(&st[2], "2,3,1"), "");
+    }
+    #[test]
+    fn dt_tripwire_hook_faces_away_from_its_block() {
+        let st = run(r#"{"id":"t","box":[0,-1,0,6,2,3],"setup":["setblock 1 0 1 minecraft:stone"],
+            "steps":[{"use_on":{"item":"minecraft:tripwire_hook","pos":[1,0,1],"face":"east","player":[3.5,0,1.5],"yaw":90}}]}"#);
+        assert_eq!(blk(&st[1], "2,0,1"), "minecraft:tripwire_hook[attached=false,facing=east,powered=false]");
+    }
+    #[test]
+    fn dt_snow_layers_melt_in_block_light() {
+        let st = run(r#"{"id":"t","box":[0,-1,0,8,2,8],"rules":{"randomTickSpeed":200},"setup":["setblock 4 0 4 minecraft:glowstone","setblock 3 0 4 minecraft:snow[layers=3]","setblock 7 0 7 minecraft:snow"],
+            "steps":[{"ticks":40}]}"#);
+        assert_eq!(blk(&st[1], "3,0,4"), "");
+        assert_eq!(blk(&st[1], "7,0,7"), "minecraft:snow[layers=1]");
+    }
+    #[test]
+    fn dt_drops_pop_from_level_random_as_the_real_server() {
+        // the real Fabric 1.21.1 server, seed 1 (scripts/dt it_drop_merge): Block.popResource's first item
+        let st = run(r#"{"id":"t","box":[0,-1,0,6,6,6],"setup":["setblock 2 3 2 minecraft:cobblestone"],"steps":[{"run":["setblock 2 3 2 minecraft:air destroy"]}]}"#);
+        let e = &st[1].get("entities").arr()[0];
+        let p: Vec<f64> = e.get("nbt").get("Pos").arr().iter().map(|v| v.f()).collect();
+        assert_eq!(p, vec![2.6154390953516455, 3.330040405746101, 2.3538574206548586]);
+        assert_eq!(e.get("nbt").get("Motion").arr()[0].f(), -0.033456588808097765);
+    }
+    #[test]
+    fn dt_item_command_leaves_comparators_unaware() {
+        // ItemCommands.setBlockItem: Container.setItem without setChanged, so the comparator keeps reading 0 (the real server)
+        let st = run(r#"{"id":"t","box":[0,-1,0,3,1,4],"setup":["setblock 1 0 1 minecraft:hopper","setblock 1 0 2 minecraft:comparator[facing=north]"],
+            "steps":[{"run":["item replace block 1 0 1 container.0 with minecraft:cobblestone 64"]},{"ticks":3}]}"#);
+        assert!(blk(&st[2], "1,0,2").contains("powered=false"), "{}", blk(&st[2], "1,0,2"));
+    }
+    #[test]
+    fn dt_dispenser_picks_a_slot_as_get_random_slot() {
+        // the real server, seed 1 (ds_dispense_item): the first item out is the cobblestone of slot 0
+        let st = run(r#"{"id":"t","box":[0,-1,0,15,4,4],"setup":["setblock 1 0 2 minecraft:dispenser[facing=east]","item replace block 1 0 2 container.0 with minecraft:cobblestone 3","item replace block 1 0 2 container.4 with minecraft:oak_planks 2"],
+            "steps":[{"run":["setblock 0 0 2 minecraft:redstone_block"]},{"ticks":4}]}"#);
+        let e = &st[2].get("entities").arr()[0];
+        assert_eq!(e.get("nbt").get("Item").get("id").s(), "minecraft:cobblestone");
     }
     #[test]
     fn dt_float_tags_print_as_java_floats() { assert_eq!(nj(&N::Float(0.98)).f(), 0.98); }

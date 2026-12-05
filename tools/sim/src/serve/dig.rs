@@ -164,7 +164,7 @@ impl Server {
             if harvest { self.exhaust(pi, super::food::EXH_MINE); }
         }
         let d = self.d.clone();
-        for it in drops { if let Some(left) = self.players[pi].add(it, &d) { self.pop(c, left); } }
+        for it in drops { if self.s.rt.pop_drops { self.pop(c, it); } else if let Some(left) = self.players[pi].add(it, &d) { self.pop(c, left); } }
         // BeehiveBlock.playerDestroy (mob/pet/bee.rs)
         if !creative { self.bee_hive_broken(pi, c, &name, &held); }
         true

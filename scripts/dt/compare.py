@@ -13,6 +13,7 @@ server does not write every key vanilla saves; IGNORE holds the keys that are id
 import json, os, sys, time
 
 IGNORE = {"UUID", "id", "x", "y", "z", "keepPacked"}
+ITEM_UNSEEDED = {"Rotation"}
 
 
 def norm_state(s):
@@ -82,7 +83,11 @@ def compare_step(sid, si, r, s, diffs):
         if k not in sa or k not in ra:
             e = ra.get(k) or sa.get(k)
             add("entity_missing", k, (ra.get(k) or {}).get("nbt", {}).get("Pos"), (sa.get(k) or {}).get("nbt", {}).get("Pos")); continue
-        out = []; deep(ra[k]["nbt"], sa[k]["nbt"], "", out)
+        a, b = ra[k]["nbt"], sa[k]["nbt"]
+        if k.startswith("minecraft:item#"):
+            # ItemEntity's yRot is drawn from its own Entity.random (RandomSource.create(), not seeded: the Rust items have no random)
+            a = {x: y for x, y in a.items() if x not in ITEM_UNSEEDED}; b = {x: y for x, y in b.items() if x not in ITEM_UNSEEDED}
+        out = []; deep(a, b, "", out)
         for kind, p, a, b in out: add(kind if kind != "nbt" else "entity", k, a, b, p)
 
 

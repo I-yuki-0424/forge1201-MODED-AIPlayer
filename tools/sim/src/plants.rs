@@ -268,6 +268,8 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
         _ if n.ends_with("_leaves") => if rs::pr(&s.d, st, "persistent") != "true" && int(s, st, "distance") == 7 {
             s.rs.out.push(Effect::Drop(p, st)); rs::remove(s, p);                // dropResources, removeBlock
         },
+        // SnowLayerBlock.randomTick: block light above 11 melts it (dropResources: no snowball without a shovel, removeBlock)
+        "snow" => if block_light(s, p) > 11 { s.rs.out.push(Effect::Drop(p, st)); rs::remove(s, p); },
         "ice" => {
             let lb = s.d.fact(st).light_block as i32;
             if block_light(s, p) > 11 - lb {

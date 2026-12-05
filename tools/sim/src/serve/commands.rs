@@ -436,6 +436,7 @@ impl Server {
         };
         let shown = it.as_ref().map_or("Air".to_string(), |i| display(&i.id));
         self.set_slot(&t, k, it);
+        if let Target::Block(c) = t { self.container_silent(c); }
         match t { Target::Block(c) => format!("Replaced a slot at {}, {}, {} with [{}]", c[0], c[1], c[2], shown), Target::Ent(p) => format!("Replaced a slot on {} with [{}]", self.players[p].name, shown) }
     }
     /// The items the block at `c` drops when mined with `tool` (its loot table, serve/loot.rs): a shulker box with its contents

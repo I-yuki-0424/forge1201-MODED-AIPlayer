@@ -476,9 +476,11 @@ pub fn spawn(s: &mut Sim, item: &str, n: u32, pos: [f64; 3], vel: [f64; 3], dela
 /// Block.popResource: a block's drop at a random point within 0.25 of the cell centre (lowered by half the item's height), the ItemEntity
 /// constructor's motion (+-0.1, 0.2, +-0.1) and the default pickup delay 10.
 pub fn pop_resource(s: &mut Sim, cell: [i32; 3], item: &str, n: u32) -> u32 {
-    let mut o = || s.rng.f() * 0.5 - 0.25;
+    // Mth.nextDouble(level.random, -0.25, 0.25) per axis, then new ItemEntity(level, x, y, z, stack)'s motion from level.random
+    let r = &mut s.rt.random;
+    let mut o = || r.next_double() * 0.5 - 0.25;
     let pos = [cell[0] as f64 + 0.5 + o(), cell[1] as f64 + 0.5 + o() - TALL / 2.0, cell[2] as f64 + 0.5 + o()];
-    let vel = [s.rng.f() * 0.2 - 0.1, 0.2, s.rng.f() * 0.2 - 0.1];
+    let vel = item_ctor_motion(&mut s.rt.random);
     spawn(s, item, n, pos, vel, 10)
 }
 /// Player.drop(stack, false, true) (the Q key, `toss`): from 0.3 under the eye, 0.3 along the look plus up 0.1 with the vanilla spread,
@@ -778,15 +780,19 @@ fn merge_near(s: &mut Sim, i: usize, max: u32) {
 /// Containers.dropItemStack at the cell of `at`: one random point in it (0.125..0.875 sideways, 0..0.75 up), the stack split into item
 /// entities of 10..30 (nextInt(21) + 10), each with the motion triangle(0, 0.11485) / triangle(0.2, ...) and no pickup delay. Returns the
 /// (entity, count) made.
+/// new ItemEntity(level, x, y, z, stack): the motion (nextDouble * 0.2 - 0.1, 0.2, nextDouble * 0.2 - 0.1) drawn from level.random.
+pub fn item_ctor_motion(r: &mut crate::jrand::JRandom) -> [f64; 3] { let a = r.next_double() * 0.2 - 0.1; let b = r.next_double() * 0.2 - 0.1; [a, 0.2, b] }
 pub fn drop_item_stack(s: &mut Sim, at: [f64; 3], item: &str, mut n: u32) -> Vec<(u32, u32)> {
     let (h, w) = (0.75, 0.125);
-    let pos = [at[0].floor() + s.rng.f() * h + w, at[1].floor() + s.rng.f() * h, at[2].floor() + s.rng.f() * h + w];
+    let r = &mut s.rt.random;
+    let pos = [at[0].floor() + r.next_double() * h + w, at[1].floor() + r.next_double() * h, at[2].floor() + r.next_double() * h + w];
     let mut out = vec![];
     while n > 0 {
-        let k = (s.rng.below(21) as u32 + 10).min(n);
+        let r = &mut s.rt.random;
+        let k = (r.next_int_b(21) as u32 + 10).min(n);
         n -= k;
-        let mut tri = |a: f64| a + 0.11485000171139836 * (s.rng.f() - s.rng.f());
-        let vel = [tri(0.0), tri(0.2), tri(0.0)];
+        item_ctor_motion(r);                                                      // the constructor's motion, replaced below
+        let vel = [r.triangle(0.0, 0.11485000171139836), r.triangle(0.2, 0.11485000171139836), r.triangle(0.0, 0.11485000171139836)];
         out.push((spawn(s, item, k, pos, vel, 0), k));
     }
     out
