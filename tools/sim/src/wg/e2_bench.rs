@@ -93,6 +93,19 @@ fn e2_bench_wg() {
             let t = Instant::now();
             for &(cx, cz) in &cs { dec.decorate(cx, cz); }
             put(format!("wg features {d} {case}"), "ms_per_chunk", ms(t) / cs.len() as f64, format!("chunks={}", cs.len()));
+            // serve/wgen.rs tile_chunk: the decorated chunks' 16 x 16 x 16 sections as tile sections
+            let secs: Vec<Vec<u16>> = cs.iter().filter_map(|c| dec.w.chunks.get(c)).flat_map(|f| (0..f.height / 16).map(move |si| (0..4096).map(|i| f.get(i & 15, f.min_y + si * 16 + (i >> 8), (i >> 4) & 15)).collect::<Vec<u16>>())).collect();
+            let t = Instant::now();
+            let a: Vec<crate::tile::Section> = secs.iter().map(|v| crate::tile::Section::from_blocks(v)).collect();
+            put(format!("serve tile_sections_old {d} {case}"), "ms_per_chunk", ms(t) / cs.len() as f64, String::new());
+            let t = Instant::now();
+            let b: Vec<crate::tile::Section> = secs.iter().map(|v| crate::anvil::section_from_blocks(v)).collect();
+            put(format!("serve tile_sections {d} {case}"), "ms_per_chunk", ms(t) / cs.len() as f64, String::new());
+            use crate::tile::Section as Sc;
+            for (x, y) in a.iter().zip(&b) {
+                let same = match (x, y) { (Sc::Uniform(p), Sc::Uniform(q)) => p == q, (Sc::Pal(p, i), Sc::Pal(q, j)) => p == q && i == j, (Sc::Raw(p), Sc::Raw(q)) => p == q, _ => false };
+                assert!(same, "sections differ");
+            }
         }
     } }
     flush();

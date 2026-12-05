@@ -319,8 +319,10 @@ impl Server {
         let n = crate::wg::chunk::NoiseOut { min_y, height: h, palette: vec!["minecraft:air".into()], blocks: vec![0; (h * 256) as usize] };
         let p = crate::wg::surface::Proto::from_noise(c.0, c.1, &n, vec![]);
         let mut f = FChunk::from_proto(&p, vec![]);
+        // unit E2: a chunk without edits read from its tile sections (Sim::blk's own fallback), else cell by cell
+        let edited = self.s.edits.keys().any(|&(x, _, z)| x >> 4 == c.0 && z >> 4 == c.1);
         for y in min_y..min_y + h { for z in 0..16 { for x in 0..16 {
-            let id = self.s.blk(c.0 * 16 + x, y, c.1 * 16 + z)?;
+            let id = if edited { self.s.blk(c.0 * 16 + x, y, c.1 * 16 + z)? } else { self.s.tile.get(c.0 * 16 + x, y, c.1 * 16 + z)? };
             let s = if same { id } else { b.from_str(&format!("minecraft:{}", self.d.block(id).name)).unwrap_or(b.air) };
             f.set_raw(x, y, z, s);
         } } }
@@ -349,7 +351,7 @@ impl Server {
             if y0 + 16 <= f.min_y || y0 >= f.min_y + f.height { return Section::Uniform(self.d.air); }
             let mut v = vec![self.d.air; 4096];
             for (i, c) in v.iter_mut().enumerate() { *c = conv(f.get((i & 15) as i32, y0 + (i >> 8) as i32, ((i >> 4) & 15) as i32)); }
-            Section::from_blocks(&v)
+            crate::anvil::section_from_blocks(&v)
         }).collect();
         Chunk { secs }
     }

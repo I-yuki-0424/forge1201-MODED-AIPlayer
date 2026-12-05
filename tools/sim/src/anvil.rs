@@ -33,6 +33,22 @@ impl Region {
         nbt::parse(&raw).map(Some)
     }
 }
+/// Section::from_blocks's result (the palette in first-occurrence order; more than 256 entries: raw; one: uniform) with the index of
+/// the previous block kept (runs of equal blocks are the common case), unit E2.
+pub fn section_from_blocks(b: &[u16]) -> Section {
+    let mut pal: Vec<u16> = Vec::new();
+    let mut idx: Vec<u8> = Vec::with_capacity(b.len());
+    let (mut last, mut li) = (None, 0u8);
+    for &x in b {
+        if last != Some(x) {
+            li = match pal.iter().position(|&p| p == x) { Some(j) => j as u8, None => { pal.push(x); if pal.len() > 256 { return Section::Raw(b.to_vec()); } (pal.len() - 1) as u8 } };
+            last = Some(x);
+        }
+        idx.push(li);
+    }
+    if pal.len() == 1 { return Section::Uniform(pal[0]); }
+    Section::Pal(pal, idx)
+}
 /// Sections of a fully generated chunk (Status minecraft:full), or None.
 pub fn chunk_sections(root: &N, data: &Data, unknown_names: &mut HashMap<String, u32>) -> Option<Chunk> {
     if root.get("Status")?.str() != "minecraft:full" { return None; }
