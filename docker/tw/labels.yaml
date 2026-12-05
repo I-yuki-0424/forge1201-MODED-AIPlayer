@@ -1,0 +1,56 @@
+# The label server (docs/proposed/CIRCUIT-CLASSES-v1.md section 3, TASK-20261205-091): one Fabric server of the current profile where the owner builds teacher samples.
+# One void superflat world per label, all in one volume (forgeaip-labels_data); LABEL picks the world (level-name), so switching label is a restart. Creative, peaceful,
+# nothing spawns or grows. Port 100.77.246.23:25631 on the tailnet (docker/tw/ports.json); RCON stays inside the container (rcon-cli). Started by scripts/circuits/label.sh.
+name: forgeaip-labels
+
+services:
+  mc:
+    image: ${TW_IMAGE:?use scripts/circuits/label.sh}
+    container_name: forgeaip-labels
+    restart: "no"
+    labels: { ai.forgeaip.world: labels, ai.forgeaip.role: server, ai.forgeaip.kind: labels, ai.forgeaip.game-port: "25631" }
+    stop_grace_period: 60s
+    mem_limit: 3g
+    cpus: 2
+    environment:
+      EULA: "TRUE"
+      TYPE: FABRIC
+      VERSION: ${TW_MC:?}
+      MEMORY: 2000M
+      LEVEL: ${LABEL:?}
+      LEVEL_TYPE: minecraft:flat
+      GENERATOR_SETTINGS: '{"layers":[{"block":"minecraft:air","height":1}],"biome":"minecraft:the_void"}'
+      GENERATE_STRUCTURES: "false"
+      MODE: creative
+      FORCE_GAMEMODE: "true"
+      DIFFICULTY: peaceful
+      SPAWN_MONSTERS: "false"
+      SPAWN_ANIMALS: "false"
+      SPAWN_NPCS: "false"
+      OP_PERMISSION_LEVEL: "4"
+      SPAWN_PROTECTION: "0"
+      VIEW_DISTANCE: "8"
+      SIMULATION_DISTANCE: "6"
+      ONLINE_MODE: "false"
+      ENFORCE_SECURE_PROFILE: "false"
+      ALLOW_FLIGHT: "true"
+      ENABLE_RCON: "true"
+      RCON_PASSWORD: ${RCON_PASSWORD:?}
+      MOTD: "forgeaip labels: ${LABEL}"
+      REMOVE_OLD_MODS: "true"
+      SKIP_SERVER_PROPERTIES: "false"
+    healthcheck:
+      test: ["CMD", "mc-health"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 300s
+    volumes:
+      - data:/data
+      - ${TW_MODS:?}:/mods:ro
+    ports:
+      - "100.77.246.23:25631:25565"
+
+volumes:
+  data:
+    name: forgeaip-labels_data

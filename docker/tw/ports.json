@@ -6,9 +6,10 @@
     "assigned": [
       { "port": 25620, "world": "creative", "kind": "creative", "slot": 0 },
       { "ports": [25621, 25629], "world": "test worlds 1-9 (profile portBase + N)", "kind": "test" },
-      { "port": 25630, "world": "survival", "kind": "survival", "slot": 10 }
+      { "port": 25630, "world": "survival", "kind": "survival", "slot": 10 },
+      { "port": 25631, "world": "labels", "kind": "labels", "slot": 11 }
     ],
-    "spare": [25631, 25639],
+    "spare": [25632, 25639],
     "legacy": { "range": [25590, 25599], "what": "the frozen fabric-26.1.2 profile's test worlds (portBase 25590 + N); not running" }
   },
   "console": {

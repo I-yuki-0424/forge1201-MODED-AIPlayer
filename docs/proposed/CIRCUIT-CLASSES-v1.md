@@ -34,6 +34,11 @@ orientations and how the circuit splits into units. The intent rules that a blue
 - **One world per label**, a void superflat world (preset "The Void"; on a server `level-type=minecraft:flat`,
   `generator-settings={"layers":[{"block":"minecraft:air","height":1}],"biome":"minecraft:the_void"}`). The world's folder name is the
   label unless one is given.
+- **The label server** (`scripts/circuits/label.sh`, compose `docker/tw/labels.yaml`): one Fabric server of the current profile at
+  100.77.246.23:25631 (tailnet), creative, peaceful, nothing spawns, grows or burns; every label is its own void world in the volume
+  `forgeaip-labels_data` (`label.sh up <label>` opens it, another label is saved and closed first; `label.sh list`). A barrier platform at
+  the spawn (chunk 0,0) is the only thing to stand on; barriers are never part of a sample. `label.sh extract <label>` saves the world and
+  writes `/mnt/data/forgeaip-play/labels/<label>.jsonl`; `label.sh match <label> <blueprint>` finds the samples in a blueprint.
 - **One sample per chunk**: everything non-air in a chunk column is that sample (its block entities too: the filter items of a sorter are
   part of it). Nothing may cross a chunk border.
 - **Minimal units**: a "sorter" that only decides whether an item from above is its own is one label; one that also stores into chests and

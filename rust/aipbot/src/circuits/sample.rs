@@ -1,6 +1,7 @@
 //! Teacher samples from a label world (CIRCUIT-CLASSES-v1 section 3): a void superflat world per label, one sample per chunk. Every chunk
 //! of the world's region files that holds a non-air block is one sample: its blocks relative to their own bounding box, its block entities
-//! (the filter items of a sorter are part of what it is), the label (the world's folder name unless given).
+//! (the filter items of a sorter are part of what it is), the label (the world's folder name unless given). Barrier blocks are ignored (the
+//! label server's spawn platform).
 
 use super::wild;
 use crate::proto::json::Json;
@@ -66,7 +67,8 @@ pub fn chunk_blocks(v: &Nbt, cx: i32, cz: i32) -> Vec<(i32, i32, i32, PState)> {
         for i in 0..4096usize {
             let Some(e) = entry_at(&sec, i) else { continue };
             let Some(st) = palette.get(e) else { continue };
-            if is_air_ns(&st.name) {
+            // barrier: the label server's spawn platform (scripts/circuits/label.sh), never part of a sample
+            if is_air_ns(&st.name) || st.name == "minecraft:barrier" {
                 continue;
             }
             let (x, z, yy) = ((i & 15) as i32, ((i >> 4) & 15) as i32, (i >> 8) as i32);
