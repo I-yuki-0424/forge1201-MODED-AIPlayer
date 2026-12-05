@@ -425,8 +425,8 @@ impl<'a> T<'a> {
         // (attachment position, branch base)
         let mut list: Vec<(P, i32)> = vec![(add(p, 0, o, 0), n)];
         while o >= 0 {
-            let f = tree_shape(k, o);
-            if f >= 0.0 {
+            let f = Self::tree_shape(k, o);
+            if !(f < 0.0) {
                 for _ in 0..m {
                     let g = 1.0 * f as f64 * (r.next_float() as f64 + 0.328);
                     let h = (r.next_float() * 2.0f32) as f64 * std::f64::consts::PI;
@@ -452,7 +452,16 @@ impl<'a> T<'a> {
         }
         list.into_iter().filter(|&(_, base)| (base - p.1) as f64 >= k as f64 * 0.2).map(|(a, _)| Att { pos: a, ro: 0, dbl: false }).collect()
     }
-    /// FancyTrunkPlacer.makeLimb.
+    /// FancyTrunkPlacer.treeShape.
+fn tree_shape(i: i32, j: i32) -> f32 {
+    if (j as f32) < i as f32 * 0.3f32 { return -1.0; }
+    let f = i as f32 / 2.0f32;
+    let g = f - j as f32;
+    let mut h = (f * f - g * g).sqrt();
+    if g == 0.0 { h = f; } else if g.abs() >= f { return 0.0; }
+    h * 0.5f32
+}
+/// FancyTrunkPlacer.makeLimb.
     fn limb(&self, w: &mut World, r: &mut Rng, s: &mut Sets, a: P, b: P, place: bool) -> bool {
         if !place && a == b { return true; }
         let d = (b.0 - a.0, b.1 - a.1, b.2 - a.2);
@@ -1012,7 +1021,7 @@ fn decorate(d: &Deco, w: &mut World, r: &mut Rng, deco: &mut PSet, logs: &[P], l
 }
 fn circle(prov: &Prov, w: &mut World, r: &mut Rng, put: &mut dyn FnMut(&mut World, P, S) -> bool, p: P) {
     let b = bs();
-    for i in -2..=2 { for j in -2..=2 {
+    for i in -2i32..=2 { for j in -2i32..=2 {
         if i.abs() == 2 && j.abs() == 2 { continue; }
         let c = add(p, i, 0, j);
         let mut k = 2;

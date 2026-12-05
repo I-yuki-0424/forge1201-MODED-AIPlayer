@@ -165,7 +165,7 @@ fn huge_fungus(base: S, stem: S, hat: S, decor: S, repl: &Pred, planted: bool, w
     w.set(p, b.air);
     let replaceable = |w: &mut World, q: P, with_pred: bool| -> bool { b.has(w.get(q), F_REPL) || (with_pred && repl.test(w, q)) };
     // placeStem
-    let j = if bl { 1 } else { 0 };
+    let j: i32 = if bl { 1 } else { 0 };
     for k in -j..=j { for l in -j..=j {
         let bl2 = bl && k.abs() == j && l.abs() == j;
         for m in 0..i {
