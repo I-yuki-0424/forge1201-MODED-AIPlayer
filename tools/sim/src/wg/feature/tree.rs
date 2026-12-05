@@ -14,11 +14,6 @@ use std::collections::HashSet;
 
 // ---------------------------------------------------------------- java.util.HashSet<BlockPos>
 
-fn jhash(p: &P) -> u32 {
-    // Vec3i.hashCode (y + z * 31) * 31 + x, spread by HashMap.hash
-    let k = (p.1.wrapping_add(p.2.wrapping_mul(31))).wrapping_mul(31).wrapping_add(p.0) as u32;
-    k ^ (k >> 16)
-}
 /// A java.util.HashSet<BlockPos> that is only added to: insertion order kept, iterated in the set's order (`hash_order`).
 #[derive(Default, Clone, Debug)]
 pub struct PSet { v: Vec<P>, s: HashSet<P> }
@@ -31,25 +26,14 @@ impl PSet {
     pub fn order(&self) -> Vec<P> { hash_order(self.v.clone()) }
     pub fn raw(&self) -> &[P] { &self.v }
 }
-/// A java.util.HashSet<BlockPos> with iterator().next() + remove(): the table grows by doubling when the size passes 0.75 of it and never
-/// shrinks; iteration runs by bucket, inside a bucket in insertion order.
-#[derive(Clone, Debug)]
-pub struct JSet { cap: usize, items: Vec<(P, u64)>, seq: u64 }
-impl Default for JSet { fn default() -> JSet { JSet { cap: 16, items: vec![], seq: 0 } } }
+/// A java.util.HashSet<BlockPos> with iterator().next() + remove() (feature::jhash).
+#[derive(Clone, Debug, Default)]
+pub struct JSet(super::jhash::JHashSet);
 impl JSet {
-    pub fn add(&mut self, p: P) {
-        if self.items.iter().any(|e| e.0 == p) { return; }
-        self.items.push((p, self.seq));
-        self.seq += 1;
-        if self.items.len() > self.cap * 3 / 4 { self.cap *= 2; }
-    }
-    pub fn is_empty(&self) -> bool { self.items.is_empty() }
+    pub fn add(&mut self, p: P) { self.0.add(p); }
+    pub fn is_empty(&self) -> bool { self.0.is_empty() }
     /// iterator().next() then iterator.remove().
-    pub fn pop_first(&mut self) -> Option<P> {
-        let m = self.cap - 1;
-        let i = (0..self.items.len()).min_by_key(|&i| ((jhash(&self.items[i].0) as usize) & m, self.items[i].1))?;
-        Some(self.items.remove(i).0)
-    }
+    pub fn pop_first(&mut self) -> Option<P> { self.0.pop_first() }
 }
 
 // ---------------------------------------------------------------- configuration

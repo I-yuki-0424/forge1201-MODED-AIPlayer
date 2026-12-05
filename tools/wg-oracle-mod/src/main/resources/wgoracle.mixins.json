@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "ai.forgeaip.wgoracle.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["NoSpawnPrep"],
+  "mixins": ["NoSpawnPrep", "FeatureTrace"],
   "injectors": { "defaultRequire": 1 }
 }

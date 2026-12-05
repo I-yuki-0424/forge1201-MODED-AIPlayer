@@ -93,8 +93,23 @@ fn walk(pl: &Placed, k: usize, c: &mut PCtx, w: &mut World, r: &mut Rng, p: P, a
     for q in pl.mods[k].positions(c, w, r, p) { walk(pl, k + 1, c, w, r, q, any); }
 }
 
+/// W7_TRACE=x0,z0,x1,z1 (block coordinates): the box whose feature placements are printed (the oracle mod's -Dwgoracle.trace lines).
+fn trace_box() -> Option<[i32; 4]> {
+    static B: std::sync::OnceLock<Option<[i32; 4]>> = std::sync::OnceLock::new();
+    *B.get_or_init(|| {
+        let v: Vec<i32> = std::env::var("W7_TRACE").ok()?.split(',').filter_map(|x| x.parse().ok()).collect();
+        (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
+    })
+}
 /// ConfiguredFeature.place: Feature.place refuses an origin outside the region's writable area (ensureCanWrite).
 pub fn place(c: &Conf, w: &mut World, r: &mut Rng, p: P) -> bool {
+    let ok = place_inner(c, w, r, p);
+    if let Some(b) = trace_box() {
+        if p.0 >= b[0] && p.0 <= b[2] && p.2 >= b[1] && p.2 <= b[3] { println!("F {} {} {} {} {} {} {ok}", w.center.0, w.center.1, c.kind, p.0, p.1, p.2); }
+    }
+    ok
+}
+fn place_inner(c: &Conf, w: &mut World, r: &mut Rng, p: P) -> bool {
     if !w.can_write(p) { return false; }
     let b = bs();
     match (&c.parsed, c.kind.as_str()) {
@@ -403,19 +418,11 @@ fn place_ground(w: &mut World, r: &mut Rng, ground: &Prov, repl: &str, dir: Dir,
     }
     true
 }
-/// The iteration order of a java.util.HashSet<BlockPos> holding `v` (default capacity 16, load factor 0.75, resized by doubling; the
-/// bucket of BlockPos.hashCode spread by HashMap.hash; insertion order inside a bucket while it stays a list).
+/// The iteration order of a java.util.HashSet<BlockPos> after adding `v` in order (feature::jhash: buckets, resizes, tree bins).
 pub fn hash_order(v: Vec<P>) -> Vec<P> {
-    let mut cap = 16usize;
-    while v.len() as f64 > cap as f64 * 0.75 { cap *= 2; }
-    let h = |p: &P| -> u32 {
-        // Vec3i.hashCode: (y + z * 31) * 31 + x
-        let k = (p.1.wrapping_add(p.2.wrapping_mul(31))).wrapping_mul(31).wrapping_add(p.0) as u32;
-        k ^ (k >> 16)
-    };
-    let mut buckets: Vec<Vec<P>> = vec![vec![]; cap];
-    for p in v { let i = h(&p) as usize & (cap - 1); buckets[i].push(p); }
-    buckets.into_iter().flatten().collect()
+    let mut h = super::jhash::JHashSet::new();
+    for p in v { h.add(p); }
+    h.iter()
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -193,3 +193,26 @@ fn wg7_find_fossils() {
         for p in found { println!("FOSSIL {seed} at {:?} chunk {},{}", p, p.0 >> 4, p.2 >> 4); }
     }
 }
+
+#[test]
+fn wg7_java_hashset_order() {
+    // wg7_jhash.txt: what JDK 21's java.util.HashSet printed for these positions (a record with Vec3i.hashCode, not Comparable as BlockPos
+    // is not for comparableClassFor): 40 adds (list bins), 300 adds (tree bins after resizes) and 120 adds with an iterator().next() +
+    // remove() after every third (removal from tree bins)
+    use super::feature::jhash::JHashSet;
+    let want: Vec<&str> = include_str!("wg7_jhash.txt").lines().collect();
+    let mut s: i64 = 12345;
+    for (run, n) in [40, 300, 120].into_iter().enumerate() {
+        let mut h = JHashSet::new();
+        let mut out = String::new();
+        for i in 0..n {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let u = s as u64;
+            let (x, y, z) = (((u >> 33) % 9) as i32 - 4, ((u >> 40) % 5) as i32, ((u >> 50) % 9) as i32 - 4);
+            h.add((x, y, z));
+            if run == 2 && i % 3 == 2 { if let Some(p) = h.pop_first() { out.push_str(&format!("r{},{},{} ", p.0, p.1, p.2)); } }
+        }
+        for p in h.iter() { out.push_str(&format!("{},{},{} ", p.0, p.1, p.2)); }
+        assert_eq!(out, want[run], "run {run}");
+    }
+}

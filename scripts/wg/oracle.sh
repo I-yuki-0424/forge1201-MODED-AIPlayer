@@ -77,7 +77,7 @@ EOF
   echo "oracle: seed $seed $dim -> $out" >&2
   docker run --rm --name "$name" --network none --memory "${MEM_LIMIT:-4g}" --cpus "${CPUS:-2}" -u 0 \
     -v "$tmp":/srv -v "$out":/out -w /srv "$JDK" \
-    java -Xmx"${HEAP:-3G}" -Dwgoracle.request=/srv/request.json -jar "$LAUNCHER" nogui > "$tmp/console.log" 2>&1 || true
+    java -Xmx"${HEAP:-3G}" -Dwgoracle.request=/srv/request.json ${TRACE:+-Dwgoracle.trace=$TRACE} -jar "$LAUNCHER" nogui > "$tmp/console.log" 2>&1 || true
   cp "$tmp/console.log" "$out/server.log"
   [ -f "$out/done.json" ] || { grep -E "wgoracle|ERROR|Exception" "$out/server.log" | tail -30 >&2; echo "oracle: no done.json (see $out/server.log)" >&2; exit 1; }
   cp "$req" "$out/request.json"
