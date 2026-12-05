@@ -227,7 +227,7 @@ fn reorient(w: &World, p: P, st: S) -> S {
 
 fn empty_or_water(s: S) -> bool { let b = bs(); b.air(s) || b.is(s, b.water) }
 fn empty_water_lava(s: S) -> bool { let b = bs(); b.air(s) || b.is(s, b.water) || b.is(s, b.lava) }
-fn drip_base(s: S) -> bool { let b = bs(); b.name(s) == "dripstone_block" || b.tag(s, "minecraft:dripstone_replaceable") }
+fn drip_base(s: S) -> bool { let b = bs(); b.name(s) == "dripstone_block" || b.tag(s, "minecraft:dripstone_replaceable_blocks") }
 /// Column.scan: (floor, ceiling).
 fn column_scan(w: &World, p: P, range: i32, inside: &dyn Fn(S) -> bool, edge: &dyn Fn(S) -> bool) -> Option<(Option<i32>, Option<i32>)> {
     if !inside(w.get(p)) { return None; }
@@ -242,7 +242,7 @@ fn column_scan(w: &World, p: P, range: i32, inside: &dyn Fn(S) -> bool, edge: &d
     Some((f, c))
 }
 fn place_dripstone_block(w: &mut World, p: P) -> bool {
-    if bs().tag(w.get(p), "minecraft:dripstone_replaceable") { w.set(p, bs().id("dripstone_block")); true } else { false }
+    if bs().tag(w.get(p), "minecraft:dripstone_replaceable_blocks") { w.set(p, bs().id("dripstone_block")); true } else { false }
 }
 fn pointed(d: Dir, thick: &str) -> S { let b = bs(); b.set(b.set(b.id("pointed_dripstone"), "vertical_direction", d.name()), "thickness", thick) }
 /// DripstoneUtils.growPointedDripstone.

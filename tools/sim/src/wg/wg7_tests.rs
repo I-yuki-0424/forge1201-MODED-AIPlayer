@@ -35,8 +35,8 @@ pub struct SetResult { pub line: String, pub exact: u64, pub cells: u64, pub chu
 /// requested chunk with the oracle's FEATURES dump.
 fn set_oracle(root: &str, name: &str) -> Option<SetResult> {
     let dir = format!("{root}/{name}");
-    let done = read(&format!("{dir}/done.json"))?;
-    let seed: i64 = done.get("seed").s().parse().ok()?;
+    let Some(done) = read(&format!("{dir}/done.json")) else { println!("  {name}: done.json unreadable"); return None };
+    let Ok(seed) = done.get("seed").s().parse::<i64>() else { println!("  {name}: no seed"); return None };
     let dim = done.get("dimension").s().to_string();
     let req = read(&format!("{dir}/request.json")).unwrap_or(J::Null);
     let g = WorldGen::new(seed, &dim, None).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -49,6 +49,11 @@ fn set_oracle(root: &str, name: &str) -> Option<SetResult> {
         if !d.beards.contains_key(&k) { d.beards.insert(k, pl.st.beard(k.0, k.1)); }
     } } }
     d.structures = Some(pl);
+    // the oracle's procedure (wg-oracle.md "Stages"): every requested chunk is at CARVERS before the first chunk is decorated, so a feature
+    // reading two chunks away (WorldGenRegion.getChunk returns the chunk at whatever status it has) sees their blocks
+    if std::env::var("W7_NO_PREGEN").is_err() {
+        for c in req.get("chunks").arr() { d.ensure(c.at(0).i() as i32, c.at(1).i() as i32); }
+    }
     for &(cx, cz) in &order { d.decorate(cx, cz); }
     let ms = t0.elapsed().as_secs_f64() * 1000.0 / order.len().max(1) as f64;
     let pl = d.structures.as_ref()?;
@@ -60,8 +65,8 @@ fn set_oracle(root: &str, name: &str) -> Option<SetResult> {
     let mut per_chunk = vec![];
     for c in req.get("chunks").arr() {
         let (cx, cz) = (c.at(0).i() as i32, c.at(1).i() as i32);
-        let Some(o) = read(&format!("{dir}/features/{cx}_{cz}.json")) else { continue };
-        let Some(ch) = d.w.chunks.get(&(cx, cz)) else { continue };
+        let Some(o) = read(&format!("{dir}/features/{cx}_{cz}.json")) else { if verbose { println!("  {name} {cx},{cz}: no features dump"); } continue };
+        let Some(ch) = d.w.chunks.get(&(cx, cz)) else { if verbose { println!("  {name} {cx},{cz}: not generated"); } continue };
         chunks += 1;
         let refs = pl.st.references(cx, cz);
         let pal: Vec<&str> = o.get("palette").arr().iter().map(|p| p.s()).collect();
@@ -114,4 +119,33 @@ fn wg7_oracle_all_sets() {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(format!("\n{}\n", lines.join("\n")).as_bytes());
     let _ = out.flush();
+}
+
+#[test]
+fn wg7_every_block_tag_named_in_code_exists() {
+    // BlockTags.DRIPSTONE_REPLACEABLE is "dripstone_replaceable_blocks": a tag name the data lacks reads as an empty tag (W3a asked for
+    // "dripstone_replaceable", so no dripstone cluster, large dripstone or pointed dripstone ever found its stone)
+    let b = bs();
+    for n in ["stone", "deepslate", "tuff", "granite"] { assert!(b.tag(b.id(n), "minecraft:dripstone_replaceable_blocks"), "{n}"); }
+    assert!(!b.tag(b.id("dirt"), "minecraft:dripstone_replaceable_blocks"));
+    let tags = super::data().get("block_tags");
+    let mut dir = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src/wg"))];
+    let mut bad = vec![];
+    while let Some(d) = dir.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.filter_map(|e| e.ok()) {
+            let p = e.path();
+            if p.is_dir() { dir.push(p); continue; }
+            if p.extension().map_or(true, |x| x != "rs") { continue; }
+            let s = std::fs::read_to_string(&p).unwrap_or_default();
+            for (i, _) in s.match_indices("tag(") {
+                let rest = &s[i..s.len().min(i + 120)];
+                let Some(q) = rest.find("\"minecraft:") else { continue };
+                if rest[..q].contains(')') { continue; }
+                let name: String = rest[q + 1..].chars().take_while(|c| *c != '"').collect();
+                if tags.get(&name).is_null() { bad.push(format!("{}: {name}", p.display())); }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "unknown block tags: {bad:?}");
 }
