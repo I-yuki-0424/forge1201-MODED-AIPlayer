@@ -1378,16 +1378,29 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
     ));
 }
 
-/// go.js watch's `feed`: hunger is fed between steps.
+/// go.js watch's `feed`: hunger is fed between steps. A meal a reflex took the body from (a fight: the sword in hand, the use key
+/// let go) is eaten again once the reflex is over, at most twice more: before, the walk went on hurt and hungry with the food unused
+/// until its next step, and move_b's bot died at 2 health with 31 cooked beef in its pack (unit SIMDET).
 async fn feed(env: &mut dyn Env) {
-    let (food, health) = {
-        let b = env.io().bot();
-        (b.session.state.food, b.session.state.health)
-    };
-    let Some(food) = food else { return };
-    let hp = health.map_or(f64::NAN, f64::from);
-    if food <= 14 || (hp < 12.0 && food < 20) {
-        let _ = exec(env, "eat", j::o(vec![]), ticks(200)).await;
+    for _ in 0..3 {
+        let (food, health) = {
+            let b = env.io().bot();
+            (b.session.state.food, b.session.state.health)
+        };
+        let Some(food) = food else { return };
+        let hp = health.map_or(f64::NAN, f64::from);
+        if !(food <= 14 || (hp < 12.0 && food < 20)) {
+            return;
+        }
+        let r = exec(env, "eat", j::o(vec![]), ticks(200)).await;
+        if r.ok || r.reason() != "cancelled" || env.cancel().is_set() {
+            return;
+        }
+        let mut i = 0;
+        while i < 150 && env.rules().preempted() {
+            env.sleep(100.0).await;
+            i += 1;
+        }
     }
 }
 
