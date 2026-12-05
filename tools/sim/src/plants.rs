@@ -249,6 +249,7 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
         "budding_amethyst" => amethyst_random_tick(s, p),                      // unit DT7
         "red_mushroom" | "brown_mushroom" => mushroom_random_tick(s, p, st, n),   // unit DT7
         "chorus_flower" => chorus_flower_random_tick(s, p, st),                // unit DT7
+        "vine" => vine_random_tick(s, p, st),                                  // unit DT7
         _ if copper_age(n).is_some() => copper_random_tick(s, p, st, n),        // unit DT7
         _ if crop(n) => crop_random_tick(s, p, st, n),
         _ if stem(n) => stem_random_tick(s, p, st, n),
@@ -549,6 +550,68 @@ fn chorus_flower_random_tick(s: &mut Sim, p: P, st: u16) {
         }
         if bl3 { let pl = chorus_plant_at(s, p); set(s, p, pl, 2); } else { let f = flower(s, 5); set(s, p, f, 2); }
     } else { let f = flower(s, 5); set(s, p, f, 2); }
+}
+
+
+const FACE: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+fn cw6(d: usize) -> usize { match d { 2 => 5, 5 => 3, 3 => 4, 4 => 2, x => x } }
+fn ccw6(d: usize) -> usize { match d { 2 => 4, 4 => 3, 3 => 5, 5 => 2, x => x } }
+/// VineBlock.isAcceptableNeighbour (MultifaceBlock.canAttachTo: the face toward the vine full).
+fn vine_neighbour(s: &Sim, q: P, d: usize) -> bool { s.d.sturdy(get(s, q), d ^ 1) }
+fn vine_on(s: &Sim, st: u16, d: usize) -> bool { rs::pr(&s.d, st, FACE[d]) == "true" }
+fn vine_with(s: &Sim, st: u16, d: usize, v: bool) -> u16 { rs::with(&s.d, st, FACE[d], if v { "true" } else { "false" }) }
+fn vine_horizontal(s: &Sim, st: u16) -> bool { [2usize, 5, 3, 4].iter().any(|&d| vine_on(s, st, d)) }
+/// VineBlock.canSpread: fewer than 5 vines in the box (-4, -1, -4)..(4, 1, 4).
+fn vine_can_spread(s: &Sim, p: P) -> bool {
+    let mut j = 5;
+    for z in -4..=4 { for y in -1..=1 { for x in -4..=4 { if name_at(s, [p[0] + x, p[1] + y, p[2] + z]) == "vine" { j -= 1; if j <= 0 { return false; } } } } }
+    true
+}
+/// VineBlock.randomTick (doVinesSpread on): 1 in 4, a random Direction: sideways onto a wall, around a corner or up a ceiling; up (the face
+/// above, or a copy of random faces into the air above); down (random faces copied into the air or vine below). Flags 2.
+fn vine_random_tick(s: &mut Sim, p: P, st: u16) {
+    if s.rt.random.next_int_b(4) != 0 { return; }
+    let dir = s.rt.random.next_int_b(6) as usize;
+    let up = add(p, UP);
+    let vine = s.d.bid("vine");
+    if dir >= 2 && !vine_on(s, st, dir) {
+        if !vine_can_spread(s, p) { return; }
+        let q = add(p, dir);
+        if air_at(s, q) {
+            let (d2, d3) = (cw6(dir), ccw6(dir));
+            let (bl, bl2) = (vine_on(s, st, d2), vine_on(s, st, d3));
+            let (q4, q5) = (add(q, d2), add(q, d3));
+            if bl && vine_neighbour(s, q4, d2) { let v = vine_with(s, vine, d2, true); set(s, q, v, 2); }
+            else if bl2 && vine_neighbour(s, q5, d3) { let v = vine_with(s, vine, d3, true); set(s, q, v, 2); }
+            else {
+                let d4 = dir ^ 1;
+                if bl && air_at(s, q4) && vine_neighbour(s, add(p, d2), d4) { let v = vine_with(s, vine, d4, true); set(s, q4, v, 2); }
+                else if bl2 && air_at(s, q5) && vine_neighbour(s, add(p, d3), d4) { let v = vine_with(s, vine, d4, true); set(s, q5, v, 2); }
+                else if (s.rt.random.next_float() as f64) < 0.05 && vine_neighbour(s, add(q, UP), UP) { let v = vine_with(s, vine, UP, true); set(s, q, v, 2); }
+            }
+        } else if vine_neighbour(s, q, dir) { let v = vine_with(s, st, dir, true); set(s, p, v, 2); }
+        return;
+    }
+    if dir == UP && p[1] < crate::tile::MINY + crate::tile::HEIGHT - 1 {
+        if vine_neighbour(s, up, UP) { let v = vine_with(s, st, UP, true); set(s, p, v, 2); return; }
+        if air_at(s, up) {
+            if !vine_can_spread(s, p) { return; }
+            let mut b = st;
+            for d in [2usize, 5, 3, 4] { if s.rt.random.next_bool() || !vine_neighbour(s, add(up, d), d) { b = vine_with(s, b, d, false); } }
+            if vine_horizontal(s, b) { set(s, up, b, 2); }
+            return;
+        }
+    }
+    if p[1] > crate::tile::MINY {
+        let q = add(p, DOWN);
+        let b2 = get(s, q);
+        if is_air(s, b2) || nm(s, b2) == "vine" {
+            let b4 = if is_air(s, b2) { vine } else { b2 };
+            let mut b5 = b4;
+            for d in [2usize, 5, 3, 4] { if s.rt.random.next_bool() && vine_on(s, st, d) { b5 = vine_with(s, b5, d, true); } }
+            if b4 != b5 && vine_horizontal(s, b5) { set(s, q, b5, 2); }
+        }
+    }
 }
 
 #[cfg(test)]

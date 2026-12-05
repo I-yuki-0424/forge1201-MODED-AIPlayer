@@ -119,3 +119,9 @@ fn dtb_chorus_flower_grows() {
     assert_eq!(blk(&st[1], "4,0,4"), "minecraft:chorus_plant[down=true,east=false,north=false,south=false,up=true,west=false]");
     assert_eq!(blk(&st[1], "4,2,4"), "minecraft:chorus_flower[age=0]");
 }
+/// VineBlock.randomTick: the vine climbs into the air above with the faces it keeps (nextBoolean per side).
+#[test]
+fn dtb_vine_spreads_up() {
+    let st = scen("n1_rt_vines");
+    assert_eq!(blk(&st[1], "3,4,3"), "minecraft:vine[east=false,north=true,south=false,up=false,west=false]");
+}
