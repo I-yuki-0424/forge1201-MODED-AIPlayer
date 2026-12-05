@@ -2,13 +2,15 @@
 //! biomes of the chunk and its eight neighbours, FeatureSorter.buildFeaturesPerStep over the dimension's possible biomes, the decoration
 //! and feature seeds per step and index), PlacedFeature with every placement modifier, the configured features of the jar, the region
 //! (writes limited to the 3 x 3, heightmaps, postprocessing marks) and every non-tree feature type of 1.21.1. Trees, huge mushrooms and huge
-//! fungi are unit W3b (`features::trees_w3b`); structure pieces are unit W4 (`place_structures`).
+//! fungi are unit W3b (tree.rs, w3b.rs); structure pieces are unit W4 (`place_structures`).
 pub mod bs;
 pub mod features;
 pub mod features2;
 pub mod place;
 pub mod region;
 pub mod survive;
+pub mod tree;
+pub mod w3b;
 
 use crate::wg::rand::Rng;
 use crate::wg::surface::{biome_id, biome_table};

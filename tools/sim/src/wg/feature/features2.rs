@@ -183,7 +183,8 @@ fn monster_room(w: &mut World, r: &mut Rng, p: P) -> bool {
             }
         } else if !b.is(st, chest) && !b.is(st, spawner) { safe_set(w, p2, b.cave_air, cr); }
     } t -= 1; } }
-    'outer: for _ in 0..2 {
+    // two chests, each up to three tries (Java's break leaves only the tries' loop)
+    for _ in 0..2 {
         for _ in 0..3 {
             let ux = p.0 + r.next_int_b(j * 2 + 1) - j;
             let ww = p.2 + r.next_int_b(o * 2 + 1) - o;
@@ -195,7 +196,7 @@ fn monster_room(w: &mut World, r: &mut Rng, p: P) -> bool {
                 safe_set(w, p3, st, cr);
                 // RandomizableContainer.setBlockEntityLootTable: the loot seed when the chest (its block entity) is there
                 if b.is(w.get(p3), chest) { r.next_long(); }
-                break 'outer;
+                break;
             }
         }
     }
@@ -529,7 +530,8 @@ fn vines(w: &mut World, p: P) -> bool {
     let b = bs();
     if !w.is_empty(p) { return false; }
     for d in DIRS {
-        if d != Dir::Down && b.sturdy(w.get(rel(p, d)), d.opp()) {
+        // VineBlock.isAcceptableNeighbour = MultifaceBlock.canAttachTo (the collision shape counts: vines hang on leaves)
+        if d != Dir::Down && super::tree::can_attach_to(w.get(rel(p, d)), d) {
             let s = b.set_bool(b.id("vine"), d.name(), true);
             w.set(p, s);
             return true;

@@ -5,6 +5,15 @@ edition = "2021"
 description = "Skill-level Minecraft simulator for the RL training (docs/proposed/SIM-RUST-v1.md); std only, no dependencies"
 publish = false
 
+# no doc tests and no tests in the binary: a filtered test run ends with the library's tests (see wg3b_oracle_features_all_sets)
+[lib]
+doctest = false
+
+[[bin]]
+name = "forgeaip-sim"
+path = "src/main.rs"
+test = false
+
 [dependencies]
 
 [profile.release]

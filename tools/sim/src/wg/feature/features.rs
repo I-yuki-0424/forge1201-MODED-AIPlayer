@@ -1,8 +1,8 @@
 //! Unit W3a: ConfiguredFeature configurations and Feature.place for the general features of 1.21.1: ores and scattered ores, disk, lake,
 //! springs, random_patch / flower, simple_block, block_column, the selectors, vegetation_patch (also waterlogged), multiface_growth,
 //! seagrass, kelp, the corals, sea_pickle, freeze_top_layer. The cave, ice, nether and End features are in features2.rs; trees, huge
-//! mushrooms and huge fungi (unit W3b) in `trees_w3b`.
-use super::bs::{bs, rel, reln, Dir, S, DIRS, HORIZ, F_LIQUID, F_SOLID, F_SOURCE};
+//! mushrooms, huge fungi and the rest (unit W3b) in tree.rs and w3b.rs.
+use super::bs::{bs, rel, Dir, S, DIRS, HORIZ, F_LIQUID, F_SOLID, F_SOURCE};
 use super::place::{blocks_of, holds, is_arr, placed_ref, shuffle, Conf, IntP, PCtx, Placed, Pred, Prov, Registry, Rule, P};
 use super::region::{Hm, World};
 use crate::json::J;
@@ -28,6 +28,7 @@ pub enum Cfg {
     Lake { fluid: Prov, barrier: Prov },
     Spring { state: S, below: bool, rock: i32, hole: i32, valid: Vec<S> },
     Other(Box<super::features2::Cfg2>),
+    W3b(Box<super::w3b::Cfg3>),
 }
 impl Cfg {
     pub fn parse(r: &mut Registry, kind: &str, j: &J) -> Cfg {
@@ -71,6 +72,7 @@ impl Cfg {
             "minecraft:lake" => Cfg::Lake { fluid: Prov::parse(j.get("fluid")), barrier: Prov::parse(j.get("barrier")) },
             "minecraft:spring_feature" => Cfg::Spring { state: b.parse(j.get("state")), below: j.get("requires_block_below").b(), rock: j.get("rock_count").i() as i32,
                 hole: j.get("hole_count").i() as i32, valid: blocks_of(j.get("valid_blocks")) },
+            k if super::w3b::KINDS.contains(&k) => match super::w3b::parse(r, k, j) { Some(c) => Cfg::W3b(Box::new(c)), None => Cfg::None },
             _ => match super::features2::Cfg2::parse(r, kind, j) { Some(c) => Cfg::Other(Box::new(c)), None => Cfg::None },
         }
     }
@@ -193,13 +195,11 @@ pub fn place(c: &Conf, w: &mut World, r: &mut Rng, p: P) -> bool {
         (Cfg::None, "minecraft:kelp") => kelp(w, r, p),
         (Cfg::None, "minecraft:coral_tree" | "minecraft:coral_claw" | "minecraft:coral_mushroom") => coral(c.kind.as_str(), w, r, p),
         (Cfg::None, "minecraft:freeze_top_layer") => freeze_top_layer(w, p),
-        (Cfg::None, k) if super::features2::TREES_W3B.contains(&k) => trees_w3b(c, w, r, p),
+        (Cfg::W3b(c3), k) => super::w3b::place3(c3, k, w, r, p),
         _ => false,
     }
 }
 
-/// UNIT W3b: trees (minecraft:tree), huge mushrooms and huge fungi place nothing until unit W3b replaces this function.
-pub fn trees_w3b(_c: &Conf, _w: &mut World, _r: &mut Rng, _p: P) -> bool { false }
 
 /// Feature.markAboveForPostProcessing.
 pub fn mark_above(w: &mut World, p: P) {
@@ -430,8 +430,9 @@ fn multiface(w: &mut World, r: &mut Rng, p: P, block: S, range: i32, chance: f32
     for &d in &list {
         let mut l2: Vec<Dir> = dirs.iter().copied().filter(|&x| x != d.opp()).collect();
         shuffle(&mut l2, r);
-        for i in 0..range {
-            let q = reln(p, d, i + 1);
+        for _ in 0..range {
+            // mutableBlockPos.setWithOffset(blockPos, direction): every round tests the cell next to the origin again (vanilla)
+            let q = rel(p, d);
             let s = w.get(q);
             if !air_or_water(s) && !b.is(s, block) { break; }
             if growth_here(w, r, q, s, block, chance, on, &l2) { return true; }
@@ -463,7 +464,7 @@ fn multiface_state(w: &World, block: S, s: S, p: P, d: Dir) -> Option<S> {
     Some(b.set_bool(base, face, true))
 }
 /// MultifaceBlock.canAttachTo: the neighbour's support (or collision) face toward us is full.
-fn can_attach(w: &World, q: P, d: Dir) -> bool { bs().sturdy(w.get(q), d.opp()) }
+fn can_attach(w: &World, q: P, d: Dir) -> bool { super::tree::can_attach_to(w.get(q), d) }
 /// MultifaceSpreader.spreadFromFaceTowardRandomDirection with the default config (markPostProcessing true).
 fn spread_random(w: &mut World, r: &mut Rng, block: S, s: S, p: P, face: Dir) {
     let b = bs();
@@ -478,7 +479,9 @@ fn spread_random(w: &mut World, r: &mut Rng, block: S, s: S, p: P, face: Dir) {
         let mut found = None;
         for (q, f) in cands {
             let st = w.get(q);
-            let replaceable = b.air(st) || b.is(st, block) || (b.is(st, b.water) && b.source(st));
+            // SculkVeinBlock.getSpreader: SculkVeinSpreaderConfig; else DefaultSpreaderConfig
+            let replaceable = if b.name(block) == "sculk_vein" { super::w3b::vein_state_can_be_replaced(w, p, q, f, st) }
+                else { b.air(st) || b.is(st, block) || (b.is(st, b.water) && b.source(st)) };
             let valid = !(b.is(st, block) && b.get(st, f.name()).as_deref() == Some("true")) && can_attach(w, rel(q, f), f);
             if replaceable && valid { found = Some((q, f)); break; }
         }

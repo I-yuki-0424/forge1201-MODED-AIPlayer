@@ -340,7 +340,7 @@ impl Prov {
 pub enum Modifier {
     Count(IntP), CountOnEveryLayer(IntP), Rarity(i32), InSquare, Biome, Height(HeightP), Heightmap(Hm), SurfaceRelative(Hm, i32, i32),
     WaterDepth(i32), Filter(Pred), Scan { dir: Dir, target: Pred, allowed: Pred, steps: i32 }, Offset(IntP, IntP), NoiseCount(i32, f64, f64),
-    NoiseThreshold(f64, i32, i32), Fixed(Vec<P>), CarvingMask,
+    NoiseThreshold(f64, i32, i32), Fixed(Vec<P>), CarvingMask(bool),
 }
 impl Modifier {
     pub fn parse(j: &J) -> Modifier {
@@ -366,7 +366,7 @@ impl Modifier {
                 if j.get("noise_offset").is_null() { 0.0 } else { j.get("noise_offset").f() }),
             "minecraft:noise_threshold_count" => Modifier::NoiseThreshold(j.get("noise_level").f(), j.get("below_noise").i() as i32, j.get("above_noise").i() as i32),
             "minecraft:fixed_placement" => Modifier::Fixed(j.get("positions").arr().iter().map(off_of).collect()),
-            "minecraft:carving_mask" => Modifier::CarvingMask,
+            "minecraft:carving_mask" => Modifier::CarvingMask(j.get("step").s() == "liquid"),
             _ => Modifier::Filter(Pred::True),
         }
     }
@@ -434,7 +434,9 @@ impl Modifier {
                 let (i, j) = (p.0 >> 4, p.2 >> 4);
                 l.iter().copied().filter(|q| q.0 >> 4 == i && q.2 >> 4 == j).collect()
             }
-            Modifier::CarvingMask => {
+            // ChunkGenerator.applyCarvers runs only GenerationStep.Carving.AIR: the LIQUID mask stays empty (vanilla)
+            Modifier::CarvingMask(true) => vec![],
+            Modifier::CarvingMask(false) => {
                 // CarvingMask.stream(chunkPos): every set bit, index x | z << 4 | (y - minY) << 8
                 let (cx, cz) = (p.0 >> 4, p.2 >> 4);
                 match w.chunks.get(&(cx, cz)) {
