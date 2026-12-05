@@ -267,5 +267,18 @@ mod tests {
         assert!(blk(&st[2], "2,0,4").starts_with("minecraft:fire"), "{}", blk(&st[2], "2,0,4"));
     }
     #[test]
+    fn dt_shears_disarm_a_tripwire_which_its_hooks_write_back() {
+        // TripWireBlock.playerWillDestroy + TripWireHookBlock.calculateState: the hooks detach and rewrite the disarmed string (the real server)
+        let st = run(r#"{"id":"t","box":[0,-1,0,8,3,4],"setup":["setblock 1 0 1 minecraft:stone","setblock 6 0 1 minecraft:stone"],
+            "steps":[{"use_on":{"item":"minecraft:tripwire_hook","pos":[1,0,1],"face":"east","player":[3.5,0,1.5],"yaw":90}},
+              {"use_on":{"item":"minecraft:tripwire_hook","pos":[6,0,1],"face":"west","player":[3.5,0,1.5],"yaw":-90}},
+              {"use_on":{"item":"minecraft:string","pos":[2,-1,1],"face":"up","player":[2.5,0,3.5],"yaw":180}},{"use_on":{"item":"minecraft:string","pos":[3,-1,1],"face":"up","player":[3.5,0,3.5],"yaw":180}},
+              {"use_on":{"item":"minecraft:string","pos":[4,-1,1],"face":"up","player":[4.5,0,3.5],"yaw":180}},{"use_on":{"item":"minecraft:string","pos":[5,-1,1],"face":"up","player":[5.5,0,3.5],"yaw":180}},{"ticks":2},
+              {"break":{"item":"minecraft:shears","pos":[3,0,1],"player":[3.5,0,3.5]}}]}"#);
+        let last = st.last().unwrap();
+        assert!(blk(last, "3,0,1").contains("disarmed=true"), "{}", blk(last, "3,0,1"));
+        assert_eq!(blk(last, "2,0,1"), "minecraft:tripwire_hook[attached=false,facing=east,powered=false]");
+    }
+    #[test]
     fn dt_float_tags_print_as_java_floats() { assert_eq!(nj(&N::Float(0.98)).f(), 0.98); }
 }

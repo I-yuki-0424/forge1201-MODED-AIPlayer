@@ -131,6 +131,9 @@ impl Server {
         // the simulator's removal, with the tool in a scratch pack so its harvest rule sees it: what else is in the pack afterwards is the drop
         self.s.inv = vec![None; 36];
         if !tool.is_empty() { self.s.give(&tool, 1); }
+        // TripWireBlock.playerWillDestroy: shears disarm the string first (flags 4), so its removal leaves the hooks unpowered (and their
+        // calculateState writes the disarmed string back when they detach, as vanilla does)
+        if name == "tripwire" && tool == "shears" { let u = crate::redstone::with(&self.d, bid, "disarmed", "true"); crate::redstone::level_set(&mut self.s, c, u, 4); }
         let mut ev = vec![];
         self.s.break_block_pub(c, &mut ev);
         let mut broke: Vec<Item> = if creative || !harvest { vec![] } else { self.s.held().into_iter().filter_map(|(n, k)| { let k = if n == tool { k.saturating_sub(1) } else { k }; if k > 0 { Some(Item::new(&n, k)) } else { None } }).collect() };
