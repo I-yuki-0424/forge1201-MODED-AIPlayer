@@ -10,6 +10,7 @@ pub mod fortress;
 pub mod jigsaw;
 pub mod mineshaft;
 pub mod mspieces;
+pub mod nfpieces;
 pub mod pieces;
 pub mod place;
 pub mod post;

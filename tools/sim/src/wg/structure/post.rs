@@ -26,7 +26,8 @@ pub fn post_process(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
         "minecraft:jigsaw" => pool_piece(w, p, r, c),
         "minecraft:tesh" | "minecraft:tedp" | "minecraft:tejp" | "minecraft:btp" => super::pieces::post_process(w, p, r, c),
         id if id.starts_with("minecraft:ms") => super::mspieces::post_process(w, p, r, c),
-        // UNIT W5 (not ported): fortress, stronghold, ocean monument and woodland mansion pieces (unit-W5.md)
+        id if id.starts_with("minecraft:ne") => super::nfpieces::post_process(w, p, r, c),
+        // UNIT W5 (not ported): stronghold, ocean monument and woodland mansion pieces, the jungle temple (unit-W5.md)
         _ => {}
     }
 }
