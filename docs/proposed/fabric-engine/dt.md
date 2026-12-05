@@ -156,14 +156,13 @@ first differing step on: one cause early in a scenario shows up as many values l
 
 | scenario | cause |
 |---|---|
-| mob_villager, mob_zombie_villager, ds_dispense_buckets | the real side is not deterministic (below); unit DT6 seeds the item entities' random and ShufflingList |
-| pl_break_drops, pl_scaffolding | differ again after units DT3 and DT4 were merged together (each alone had them identical): one entity's values; open |
+| mob_villager, mob_zombie_villager, ds_dispense_buckets (59 of 62 identical, report-20261206-0457) | the real side is not deterministic (below); unit DT6 seeds the item entities' random and ShufflingList |
 
 Fixed since the first run: units DT2 (crafter, bone meal, tree growth: unit-DT2.md), DT3 (dispenser projectiles and shulker boxes, lazy
 attributes, summoned vehicles, tripwire, scaffolding items: unit-DT3.md) and DT4 (random ticks, TNT, comparators, container spills, found
 by Level.random traces on both sides: unit-DT4.md). Two causes were the runner's own: the first scenarios of a real run ticked 13 of the
 25 chunks (the forced chunks were still loading; tools/dt-mod now waits until every chunk -2..2 ticks) and a scenario's game rules stayed
-set for the next one (the runner resets them). dr_dropper_chain is identical since the chunk wait.
+set for the next one (the runner resets them). A third was the Rust runner's: a player action gave back every entity id drawn during it, not only the joining player's, so later drops reused ids (pl_break_drops, pl_scaffolding). dr_dropper_chain is identical since the chunk wait.
 
 ## Vanilla non-determinism that the runner does not seed
 

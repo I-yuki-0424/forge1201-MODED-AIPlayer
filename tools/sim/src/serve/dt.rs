@@ -99,11 +99,14 @@ fn q(srv: &mut Server, line: String) -> J { match json::parse(&line) { Ok(j) => 
 
 /// A player action as the real side's FakePlayer does it: the item in the main hand, the player at `player` looking (yaw, pitch).
 fn act(srv: &mut Server, kind: &str, a: &J) {
-    let (eid, nid) = (srv.next_eid, srv.s.next_id);                              // the FakePlayer's id is not drawn inside a scenario
+    // the FakePlayer was made before any scenario: its id (below the scenario's first) is not drawn from the counter, while the ids of
+    // what the action makes (drops, placed entities) are: only the join's draw is given back
+    let (eid, nid) = (srv.next_eid, srv.s.next_id);
+    srv.next_eid = 999; srv.s.next_id = 999;
     q(srv, r#"{"op":"join","p":"dt"}"#.into());
+    srv.next_eid = eid; srv.s.next_id = nid;
     act_as(srv, kind, a);
     q(srv, r#"{"op":"leave","p":"dt"}"#.into());
-    srv.next_eid = eid; srv.s.next_id = nid;
 }
 fn act_as(srv: &mut Server, kind: &str, a: &J) {
     let Some(pi) = srv.pidx("dt") else { return };
