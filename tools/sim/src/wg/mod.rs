@@ -20,6 +20,8 @@ mod wg2_tests;
 mod wg3a_tests;
 #[cfg(test)]
 mod wg3b_tests;
+#[cfg(test)]
+mod wg7_tests;
 
 use crate::json::J;
 pub use chunk::{Adapt, Beard, NoiseChunk, NoiseOut};
