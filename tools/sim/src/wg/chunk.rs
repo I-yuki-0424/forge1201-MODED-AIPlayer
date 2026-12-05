@@ -341,6 +341,8 @@ impl NoiseOut {
 pub struct NoiseChunk<'a> {
     rs: &'a RandomState, g: Graph, st: St, beard: Beard, pub router: Router, final_fill: Id, prelim: HashMap<(i32, i32), i32>,
     aq: Option<Aq>, palette: Vec<String>, sea_level: i32,
+    /// The context the aquifer samples the barrier noise in: None = this NoiseChunk, Some = a SinglePointContext (the carvers, unit W2).
+    pt: Ctx,
 }
 
 impl<'a> NoiseChunk<'a> {
@@ -415,7 +417,7 @@ impl<'a> NoiseChunk<'a> {
             let o = (size_x * m * size_z) as usize;
             Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false })
         } else { None };
-        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: HashMap::new(), aq, palette, sea_level: s.sea_level }
+        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: HashMap::new(), aq, palette, sea_level: s.sea_level, pt: None }
     }
 
     /// Evaluates a node of this chunk's graph at a single point (Climate.Sampler on cachedClimateSampler, the aquifer's point samples).
@@ -604,6 +606,14 @@ impl<'a> NoiseChunk<'a> {
         self.set_schedule(true);
         Some(bs)
     }
+    /// Aquifer.computeSubstance(new SinglePointContext(x, y, z), 0.0) as WorldCarver.getCarveState calls it (unit W2): the state's name,
+    /// None = the carver leaves the block.
+    pub fn carve_substance(&mut self, x: i32, y: i32, z: i32) -> Option<String> {
+        self.pt = Some((x, y, z));
+        let r = self.compute_substance(x, y, z, 0.0);
+        self.pt = None;
+        r.map(|b| self.palette[b as usize].clone())
+    }
     fn set_schedule(&mut self, b: bool) { if let Some(a) = self.aq.as_mut() { a.schedule = b; } }
 
     /// NoiseBasedAquifer.calculatePressure (the barrier noise sampled once per block, at the chunk's context).
@@ -620,7 +630,7 @@ impl<'a> NoiseChunk<'a> {
         let r = if !(q < -2.0) && !(q > 2.0) {
             if md.is_nan() {
                 let ev = Ev { g: &self.g, beard: &self.beard };
-                let t = ev.compute(&mut self.st, self.router.barrier, None);
+                let t = ev.compute(&mut self.st, self.router.barrier, self.pt);
                 *md = t;
                 t
             } else { *md }

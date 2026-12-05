@@ -4,12 +4,16 @@
 //! data (noises, density functions, noise settings, biome parameter lists) is data/wg-1.21.1.json, made by gen_wg.py from the server jar.
 // UNIT surface/carvers/features/structures: the later stages take a chunk from `WorldGen::generate` (the NOISE stage's blocks and biomes).
 pub mod biome;
+pub mod carver;
 pub mod chunk;
 pub mod density;
 pub mod noise;
 pub mod rand;
+pub mod surface;
 #[cfg(test)]
 mod wg1_tests;
+#[cfg(test)]
+mod wg2_tests;
 
 use crate::json::J;
 pub use chunk::{Adapt, Beard, NoiseChunk, NoiseOut};
@@ -24,7 +28,14 @@ pub fn data() -> &'static J {
 
 /// A dimension's generator: its RandomState (from the noise settings and the seed), its biome source, its level height.
 #[derive(Debug)]
-pub struct WorldGen { pub dim: String, pub rs: RandomState, pub biomes: biome::Source, pub level_min_y: i32, pub level_height: i32 }
+pub struct WorldGen {
+    pub dim: String, pub rs: RandomState, pub biomes: biome::Source, pub level_min_y: i32, pub level_height: i32,
+    /// Unit W2: the surface system with the settings' surface rule, and the configured carvers.
+    pub surface: surface::SurfaceSystem, pub carvers: carver::Carvers,
+}
+/// The chunk statuses the library generates up to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Status { Noise, Surface, Carvers }
 impl WorldGen {
     /// The generator of `dim` ("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end") for a world seed, with the default
     /// noise settings of the dimension (`settings` overrides them, e.g. "minecraft:large_biomes" or "minecraft:amplified").
@@ -34,8 +45,12 @@ impl WorldGen {
             "minecraft:the_end" => ("minecraft:end", 0, 256),
             _ => ("minecraft:overworld", -64, 384),
         };
-        let rs = RandomState::new(data(), settings.unwrap_or(def), seed)?;
-        Ok(WorldGen { dim: dim.to_string(), rs, biomes: biome::Source::for_dimension(data(), dim), level_min_y: min_y, level_height: h })
+        let sid = settings.unwrap_or(def);
+        let rs = RandomState::new(data(), sid, seed)?;
+        let biomes = biome::Source::for_dimension(data(), dim);
+        let surface = surface::SurfaceSystem::new(&rs, min_y, h, sid)?;
+        let carvers = carver::Carvers::new(&biomes, surface.min_gen_y, surface.gen_depth)?;
+        Ok(WorldGen { dim: dim.to_string(), rs, biomes, level_min_y: min_y, level_height: h, surface, carvers })
     }
     /// The NoiseChunk of chunk (cx, cz) (NoiseChunk.forChunk) with the Beardifier's inputs of its structures.
     pub fn noise_chunk(&self, cx: i32, cz: i32, beard: Beard) -> NoiseChunk<'_> {
@@ -48,6 +63,16 @@ impl WorldGen {
         let b = biome::fill_biomes(&self.biomes, &mut nc, cx, cz, self.level_min_y, self.level_height);
         let out = nc.fill(self.level_min_y, self.level_height);
         (out, b)
+    }
+    /// Chunk (cx, cz) through BIOMES, NOISE and, up to `status`, SURFACE and CARVERS (unit W2), on one NoiseChunk as ProtoChunk keeps it.
+    pub fn generate_to(&self, cx: i32, cz: i32, beard: Beard, status: Status) -> surface::Proto {
+        let mut nc = self.noise_chunk(cx, cz, beard);
+        let b = biome::fill_biomes(&self.biomes, &mut nc, cx, cz, self.level_min_y, self.level_height);
+        let out = nc.fill(self.level_min_y, self.level_height);
+        let mut p = surface::Proto::from_noise(cx, cz, &out, b);
+        if status >= Status::Surface { self.surface.build_surface(self, &mut nc, &mut p); }
+        if status >= Status::Carvers { carver::apply_carvers(self, &mut nc, &mut p); }
+        p
     }
     /// The six climate values at a quart (Climate.Sampler.sample on RandomState.sampler(): the router without its caches).
     pub fn climate(&self, qx: i32, qy: i32, qz: i32) -> [i64; 6] {

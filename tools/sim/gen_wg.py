@@ -4,6 +4,10 @@ written to data/wg-1.21.1.json:
   noise         worldgen/noise/*.json: id -> [firstOctave, [amplitudes]]
   df            worldgen/density_function/**.json: id -> the function, verbatim
   settings      worldgen/noise_settings/*.json without surface_rule and spawn_target (other units read those): id -> settings
+  surface_rule  (unit W2) each noise settings' surface_rule, verbatim: id -> rule
+  carvers       (unit W2) worldgen/configured_carver/*.json without debug_settings, "replaceable" resolved from the block tags to a sorted
+                list of block ids: id -> carver
+  biomes        (unit W2) worldgen/biome/*.json: id -> [temperature, temperature_modifier ("none"|"frozen"), [air carvers in order]]
   biome_params  MultiNoiseBiomeSourceParameterList presets (overworld = OverworldBiomeBuilder's list, nether), in list order, from the oracle
                 mod's biome_parameters.json (scripts/wg/oracle.sh with "biomeParameters": true): id -> [[tmin, tmax, hmin, hmax, cmin, cmax, emin,
                 emax, dmin, dmax, wmin, wmax, offset, biome], ...] as quantized longs (Climate.quantizeCoord)
@@ -49,10 +53,50 @@ def check_floats(node, raw, path, bad):
         for i, (a, b) in enumerate(zip(node, raw)):
             check_floats(a, b, path + '/' + str(i), bad)
 
+def resolve_tag(z, ref, seen=None):
+    """the blocks of a block tag reference ("#minecraft:x") or of a block id, as Tags resolve them"""
+    if not ref.startswith("#"):
+        return {ref}
+    seen = seen or set()
+    if ref in seen:
+        return set()
+    seen.add(ref)
+    ns, path = ref[1:].split(":", 1)
+    out = set()
+    for v in json.loads(z.read("data/%s/tags/block/%s.json" % (ns, path)).decode())["values"]:
+        v = v["id"] if isinstance(v, dict) else v
+        out |= resolve_tag(z, v, seen)
+    return out
+
+def check_plain_floats(j, raw, path, bad):
+    """every non-integer number of a carver config must read the same through a double as Float.parseFloat"""
+    if isinstance(j, dict):
+        for k in j:
+            check_plain_floats(j[k], raw[k], path + "/" + k, bad)
+    elif isinstance(j, list):
+        for i, (a, b) in enumerate(zip(j, raw)):
+            check_plain_floats(a, b, path + "/" + str(i), bad)
+    elif isinstance(j, float) and f32_exact(raw) != via_double(j):
+        bad.append((path, raw))
+
 def main(jar, params):
-    out = {"noise": {}, "df": {}, "settings": {}, "biome_params": {}}
+    out = {"noise": {}, "df": {}, "settings": {}, "biome_params": {}, "surface_rule": {}, "carvers": {}, "biomes": {}}
     bad = []
     with zipfile.ZipFile(jar) as z:
+        for n in sorted(z.namelist()):
+            if n.startswith("data/minecraft/worldgen/configured_carver/") and n.endswith(".json"):
+                key = "minecraft:" + n.split("/")[-1][:-5]
+                text = z.read(n).decode()
+                j = json.loads(text)
+                check_plain_floats(j, json.loads(text, parse_float=str, parse_int=str), key, bad)
+                j["config"].pop("debug_settings", None)
+                j["config"]["replaceable"] = sorted(resolve_tag(z, j["config"]["replaceable"]))
+                out["carvers"][key] = j
+            elif n.startswith("data/minecraft/worldgen/biome/") and n.endswith(".json"):
+                key = "minecraft:" + n.split("/")[-1][:-5]
+                j = json.loads(z.read(n).decode())
+                c = j.get("carvers", {}).get("air", [])
+                out["biomes"][key] = [j["temperature"], j.get("temperature_modifier", "none"), [c] if isinstance(c, str) else c]
         for n in sorted(z.namelist()):
             for kind in ("noise", "density_function", "noise_settings"):
                 p = "data/minecraft/worldgen/%s/" % kind
@@ -66,7 +110,7 @@ def main(jar, params):
                     elif kind == "density_function":
                         out["df"][key] = j
                     else:
-                        j.pop("surface_rule", None)
+                        out["surface_rule"][key] = j.pop("surface_rule", None)
                         j.pop("spawn_target", None)
                         out["settings"][key] = j
     if bad:
@@ -78,7 +122,8 @@ def main(jar, params):
         json.dump(out, f, separators=(",", ":"), sort_keys=True)
         f.write("\n")
     print(dst, len(out["noise"]), "noises,", len(out["df"]), "functions,", len(out["settings"]), "settings,",
-          {k: len(v) for k, v in out["biome_params"].items()}, "biome entries")
+          {k: len(v) for k, v in out["biome_params"].items()}, "biome entries,",
+          len(out["surface_rule"]), "surface rules,", len(out["carvers"]), "carvers,", len(out["biomes"]), "biomes")
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
