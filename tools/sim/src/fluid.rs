@@ -953,15 +953,16 @@ mod tests {
         assert!(f.falling && !f.source);
     }
     #[test]
-    fn flowing_water_breaks_a_torch_and_pops_it_as_an_item() {
+    /// The torch's drop goes to the server as Effect::Drop (its loot table there, unit DT9).
+    fn flowing_water_breaks_a_torch_and_queues_its_drop() {
         let (mut s, c) = world();
-        s.set(c + 1, 64, c, s.d.bid("torch"));
+        let torch = s.d.bid("torch");
+        s.set(c + 1, 64, c, torch);
         s.fl.ev.clear();
         s.set(c, 64, c, src(&s, "water"));
         adv(&mut s, 5);
         assert_eq!(s.name(c + 1, 64, c), "water");
-        assert!(s.fl.items.iter().any(|e| e.item == "torch" && e.n == 1 && e.delay <= 10));
-        assert!(matches!(s.fl.ev.first(), Some(ItemEv::Spawn(_))));
+        assert!(s.rs.out.iter().any(|e| matches!(e, crate::redstone::Effect::Drop(p, st) if *p == [c + 1, 64, c] && s.d.block(*st).name == "torch")));
     }
     #[test]
     fn lava_spreads_three_cells_in_the_overworld_and_seven_in_the_nether() {
