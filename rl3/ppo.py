@@ -106,26 +106,35 @@ def wilson(k, n, z=1.96):
     return (p, max(0.0, c - h), min(1.0, c + h))
 
 
+def _episodes(policy, st, p_noise):
+    """HORIZON steps of every environment: (arrived, died, perturbed) up to the end of each one's episode. Finished environments step on, unrecorded."""
+    def body(c, _):
+        st, fin, arr, dead, pf = c
+        a = policy(st)
+        ns, out = E.step_open_batch(st, a, 0.0, p_noise)
+        arr = arr | (out.arrived & ~fin); dead = dead | (out.died & ~fin); pf = pf | (out.perturbed_now & ~fin)
+        return (ns, fin | out.done, arr, dead, pf), None
+    z = jnp.zeros(st.t.shape[0], bool)
+    (_, _, arr, dead, pf), _ = jax.lax.scan(body, (st, z, z, z, st.perturbed), None, length=S.HORIZON)
+    return arr, dead, pf
+
+
+@jax.jit
+def _run_greedy(params, st, p_noise):
+    return _episodes(Greedy(params), st, p_noise)
+
+
 def evaluate(policy, bank, key, n_per, p_pert, p_noise=1.0):
     """Greedy episodes on a held-out bank. policy(states) -> actions. Returns per-scenario dict of counts. The bank is laid out so that entry i has scenario bank['scen'][i]."""
     n = bank['w'].shape[0]
     keys = jax.random.split(key, n)
     st = jax.vmap(lambda i, k: G.state_from(E.take(bank, i), k, p_pert))(jnp.arange(n), keys)
 
-    @jax.jit
-    def run(st):
-        def body(c, _):
-            st, fin, arr, dead = c
-            a = policy(st)
-            ns, out = jax.vmap(lambda s, a: S.step(s, a, 0.0, p_noise))(st, a)
-            ns = jax.tree_util.tree_map(lambda new, old: jnp.where(fin.reshape((-1,) + (1,) * (new.ndim - 1)), old, new), ns, st)
-            arr = arr | (out.arrived & ~fin); dead = dead | (out.died & ~fin)
-            return (ns, fin | out.done, arr, dead), None
-        z = jnp.zeros(n, bool)
-        (st, fin, arr, dead), _ = jax.lax.scan(body, (st, z, z, z), None, length=S.HORIZON)
-        return st, arr, dead
-    st, arr, dead = run(st)
-    arr = np.asarray(arr); dead = np.asarray(dead); pf = np.asarray(st.perturbed); scen = np.asarray(bank['scen'])
+    if isinstance(policy, Greedy):
+        arr, dead, pf = _run_greedy(policy.params, st, p_noise)
+    else:
+        arr, dead, pf = jax.jit(lambda st: _episodes(policy, st, p_noise))(st)
+    arr = np.asarray(arr); dead = np.asarray(dead); pf = np.asarray(pf); scen = np.asarray(bank['scen'])
     res = {}
     for i, name in enumerate(G.SCEN_NAMES):
         m = scen == i
@@ -135,12 +144,19 @@ def evaluate(policy, bank, key, n_per, p_pert, p_noise=1.0):
     return res
 
 
-def greedy_policy(params):
-    def pol(st):
+class Greedy:
+    """The argmax of the policy's masked logits; `evaluate` knows it and passes the parameters to one compiled program."""
+    def __init__(self, params):
+        self.params = params
+
+    def __call__(self, st):
         obs = jax.vmap(O.observe)(st); mask = jax.vmap(S.valid_mask)(st)
-        logits, _ = forward(params, obs)
+        logits, _ = forward(self.params, obs)
         return jnp.argmax(masked_logits(logits, mask), -1)
-    return pol
+
+
+def greedy_policy(params):
+    return Greedy(params)
 
 
 def summarise(res):

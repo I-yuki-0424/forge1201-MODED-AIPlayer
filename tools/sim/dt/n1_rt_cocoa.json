@@ -1,0 +1,1 @@
+{"id": "n1_rt_cocoa", "doc": "Cocoa pods on a jungle log growing.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 3 0 3 3 1 3 minecraft:jungle_log", "setblock 3 0 4 minecraft:cocoa[facing=north]", "setblock 2 1 3 minecraft:cocoa[facing=east]"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 200}}

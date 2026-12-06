@@ -1,0 +1,1 @@
+{"id": "n2_kill_drops", "doc": "A cow killed by /kill: death animation, loot table drops.", "box": [-1, -1, -1, 8, 3, 8], "setup": ["fill -1 -1 -1 8 3 8 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:cow 4 0 4"]}, {"ticks": 5}, {"run": ["kill @e[type=minecraft:cow]"]}, {"ticks": 1}, {"ticks": 10}, {"ticks": 20}, {"ticks": 20}]}

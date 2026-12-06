@@ -18,6 +18,7 @@ pub mod syncmatica;
 
 use crate::proto::codec::{Reader, Wr};
 use crate::proto::{ClientInfo, Dir, Event, KnownPack, Out, Protocol, State};
+use aipcore::fx::FxMap;
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
@@ -194,8 +195,8 @@ pub enum Incoming<P: Protocol> {
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
     /// name -> (count, wire bytes, body bytes)
-    pub inbound: HashMap<&'static str, (u64, u64, u64)>,
-    pub outbound: HashMap<&'static str, (u64, u64, u64)>,
+    pub inbound: FxMap<&'static str, (u64, u64, u64)>,
+    pub outbound: FxMap<&'static str, (u64, u64, u64)>,
     pub frames_in: u64,
     /// packets of known ids that did not decode
     pub bad: u64,

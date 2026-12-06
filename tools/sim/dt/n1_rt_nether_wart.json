@@ -1,0 +1,1 @@
+{"id": "n1_rt_nether_wart", "doc": "Nether wart on soul sand growing.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 1 -1 1 5 -1 2 minecraft:soul_sand", "fill 1 0 1 5 0 2 minecraft:nether_wart"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 200}}

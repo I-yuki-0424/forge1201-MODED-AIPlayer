@@ -925,7 +925,7 @@ impl Server {
             hurt_by: None, hurt_by_ts: 0, hurt_by_player: None, hurt_by_player_time: 0, last_hurt_mob: None, last_damage: None, last_damage_stamp: 0,
             xxa: 0.0, yya: 0.0, zza: 0.0, speed: 0.0, jumping: false, no_jump_delay: 0, no_action: 0, ambient: 0,
             in_water: false, fh_water: 0.0, fh_lava: 0.0, eye_water: false, was_eye_water: false, stuck: [0.0; 3], move_dist: 0.0, next_step: 1.0, walk_dist: 0.0,
-            persistent: false, baby: false, left_handed: false, aggressive: false, can_pick_up: false,
+            persistent: false, baby: false, left_handed: false, aggressive: false, can_pick_up: super::dt8::ctor_can_pick_up(kind),
             equip: Default::default(), drop_chance: [0.085; 6],
             goals: Sel::default(), targets: Sel::default(), look: goals::Look::default(), mv: goals::Move::default(), jump_ctl: false, body_ctl: (0, yaw), nav: Nav::new(follow),
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
@@ -1255,6 +1255,8 @@ impl Server {
         // Camel.CamelBodyRotationControl: none while it refuses to move
         if !(m.kind == Kind::Camel && horse::camel::refuse_to_move(m)) { self.body_rotation(m); }
         m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
+        // LivingEntity.tick's refreshDirtyAttributes: a health above a lowered max health is cut (unit DT8)
+        if m.hp > m.max_hp() { let f = m.max_hp(); m.set_hp(f); }
         // Mob.tick: updateControlFlags every 5 ticks (nobody rides: every flag stays on); Spider.tick: climbing while blocked sideways
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
         // Villager.tick after super.tick
@@ -1580,7 +1582,13 @@ impl Server {
         // Allay.travel (mob/boss/allay.rs)
         if self.boss_travel(m, input) { return; }
         // Shulker: getDeltaMovement is always zero (shulker.rs)
-        if m.kind == Kind::Shulker { m.vel = [0.0; 3]; return; }
+        if m.kind == Kind::Shulker {
+            m.vel = [0.0; 3];
+            // Entity.move of the zero motion still ends with the fire check: no fire or lava inside, fire ticks <= 0 become -1 (unit DT8)
+            let b = m.bb(); let c = [(b[0] + 1e-6).floor() as i32, (b[1] + 1e-6).floor() as i32, (b[2] + 1e-6).floor() as i32];
+            if m.fire <= 0 && !matches!(self.s.name(c[0], c[1], c[2]), "fire" | "soul_fire" | "lava") { m.fire = -1; }
+            return;
+        }
         // Entity.isNoGravity: the flying parrot (pet/parrot.rs)
         let d = if pet::no_gravity(m) || boss::no_gravity(m) { 0.0 } else { m.a.gravity.value() };
         let bl = m.vel[1] <= 0.0;
@@ -1623,7 +1631,7 @@ impl Server {
             if (m.hcoll || m.jumping) && self.on_climbable(m) { v[1] = 0.2; }
             let q = v[1] - d;
             // LivingEntity.shouldDiscardFriction (the breeze's long jump: mob/boss/; pet::discard_friction)
-            m.vel = if boss::discard_friction(m) || pet::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64] };
+            m.vel = if boss::discard_friction(m) || pet::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, if matches!(m.kind, Kind::Bee | Kind::Parrot) { q * f as f64 } else { q * 0.98f32 as f64 }, v[2] * f as f64] };   // FlyingAnimal: q * f (unit DT8)
         }
     }
     /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).
@@ -1707,11 +1715,13 @@ impl Server {
         let bp = self.on_pos(m, 0.2);
         let st = self.s.blk(bp[0], bp[1], bp[2]).unwrap_or(self.d.air);
         // LivingEntity.checkFallDamage: out of water the water push runs again
-        if !m.in_water {
+        // FlyingMob, Bat, Bee, Parrot, Allay: checkFallDamage does nothing (unit DT8)
+        let nf = super::dt8::no_fall_check(m.kind);
+        if !m.in_water && !nf {
             let (w, hw) = crate::fluid::entity_push(&mut self.s, m.bb(), &mut m.vel, false, 0.014);
             if w { if !m.in_water && !m.first_tick { self.splash(m); } m.fall = 0.0; m.in_water = true; m.fh_water = hw; if m.fire > 0 { m.fire = 0; m.dirty.flags = true; } } else { m.in_water = false; }
         }
-        if m.ground {
+        if nf {} else if m.ground {
             // Entity.checkFallDamage: fallOn, then GameEvent.HIT_GROUND with the supporting block (boss/vibration.rs)
             if m.fall > 0.0 { self.mech_mob_changed_block(m, true); self.fall_on(m, st, bp); let l = m.liv(); self.game_event(boss::vibration::Ge::HitGround, m.pos, Some(&l), Some(st)); }
             m.fall = 0.0;
@@ -1829,7 +1839,7 @@ impl Server {
                 "cactus" => { self.mob_hurt(m, 1.0, Src::env("cactus")); }
                 // NetherPortalBlock / EndPortalBlock.entityInside (serve/portal.rs)
                 "nether_portal" | "end_portal" => self.mob_portal_inside(m, [x, y, z], b),
-                "fire" | "soul_fire" => { if !m.kind.fire_immune() { if m.fire < 0 { m.fire += 1; } else if m.fire == 0 { m.fire = 160; m.dirty.flags = true; } } self.mob_hurt(m, if n == "fire" { 1.0 } else { 2.0 }, Src::env("in_fire")); }
+                "fire" | "soul_fire" => { if !m.kind.fire_immune() { m.fire += 1; if m.fire == 0 { m.fire = 160; m.dirty.flags = true; } } self.mob_hurt(m, if n == "fire" { 1.0 } else { 2.0 }, Src::env("in_fire")); }
                 _ => {}
             }
         } } }
@@ -1911,7 +1921,7 @@ impl Server {
                 let (mut d, mut e) = (0.0, 0.0);
                 if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
                 else if let Some(p) = src.pos { d = p[0] - m.pos[0]; e = p[2] - m.pos[2]; }
-                knockback(m, 0.4, d, e);
+                knockback(m, 0.4f32 as f64, d, e);                         // LivingEntity.hurt: knockback(0.4F, ...) (unit DT8)
             }
         }
         if m.hp <= 0.0 {
@@ -2076,7 +2086,7 @@ impl Server {
                 let (mut d, mut e) = (0.0, 0.0);
                 if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
                 else if let Some(q) = src.pos { d = q[0] - self.players[pi].pos[0]; e = q[2] - self.players[pi].pos[2]; }
-                self.player_knockback(pi, 0.4, d, e);
+                self.player_knockback(pi, 0.4f32 as f64, d, e);
             }
         }
         // the owner goals' memory and Player.hurt's removeEntitiesOnShoulder (pet/)

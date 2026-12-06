@@ -1,0 +1,1 @@
+{"id": "n1_pop_bamboo", "doc": "Bamboo whose dirt is replaced by glass breaks.", "box": [0, -1, 0, 7, 4, 7], "setup": ["setblock 2 -1 3 minecraft:dirt", "fill 2 0 3 2 3 3 minecraft:bamboo"], "steps": [{"ticks": 1}, {"run": ["setblock 2 -1 3 minecraft:glass"]}, {"ticks": 1}, {"ticks": 1}, {"ticks": 1}, {"ticks": 5}, {"ticks": 20}]}

@@ -18,7 +18,8 @@ fn a_spawned_horse_has_random_attributes_u2fam() {
         let id = spawn::summon(&mut s, Kind::Horse, [2.5, 64.0, 2.5]);
         let m = s.ents.get(id).unwrap();
         let hp = m.a.max_health.base;
-        assert!((15.0..=30.0).contains(&hp) && hp.fract() == 0.0 && m.hp as f64 == hp, "{}", hp);
+        // the health stays at the constructor's 53 until the first tick's refreshDirtyAttributes (the real server saves 53: unit DT8)
+        assert!((15.0..=30.0).contains(&hp) && hp.fract() == 0.0 && m.hp == 53.0, "{}", hp);
         assert!((min_speed()..=max_speed()).contains(&m.a.speed.base), "{}", m.a.speed.base);
         assert!((min_jump()..=max_jump()).contains(&m.a.jump.base), "{}", m.a.jump.base);
         let v = m.hb.as_ref().unwrap().variant;

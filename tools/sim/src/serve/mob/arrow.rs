@@ -137,6 +137,8 @@ impl Server {
             self.arrow_hit_entity(&mut a, &l);
         } else if let Some((hp, c)) = block_hit {
             a.last_state = self.s.blk(c[0], c[1], c[2]);
+            // Projectile.onHitBlock: BlockState.onProjectileHit (TargetBlock: unit DT7, the face from the hit point)
+            if self.name_at(c) == "target" { crate::redstone::target_hit(&mut self.s, c, hp, super::super::dt7::hit_face(hp, c), true); }
             let d = [hp[0] - a.pos[0], hp[1] - a.pos[1], hp[2] - a.pos[2]];
             a.vel = d;
             let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();

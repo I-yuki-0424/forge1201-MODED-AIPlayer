@@ -1,0 +1,1 @@
+{"id": "n1_rt_turtle_egg", "doc": "Turtle eggs on sand at night cracking and hatching.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 1 -1 1 5 -1 5 minecraft:sand", "setblock 3 0 3 minecraft:turtle_egg[eggs=2]", "time set 18000"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}, {"ticks": 320}], "rules": {"randomTickSpeed": 300}}

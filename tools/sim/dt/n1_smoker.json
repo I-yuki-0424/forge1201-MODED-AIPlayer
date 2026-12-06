@@ -1,0 +1,1 @@
+{"id": "n1_smoker", "doc": "A smoker cooking beef (100 ticks).", "box": [0, -1, 0, 7, 4, 7], "setup": ["setblock 2 0 3 minecraft:smoker{Items:[{Slot:0b,id:\"minecraft:beef\",count:3},{Slot:1b,id:\"minecraft:coal\",count:1}]}"], "steps": [{"ticks": 1}, {"ticks": 50}, {"ticks": 50}, {"ticks": 100}, {"ticks": 200}]}

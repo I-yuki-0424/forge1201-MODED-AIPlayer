@@ -86,6 +86,11 @@ def fall_from(w, x, y, z, col_air_at=None):
     col = w[x + PAD, :, z + PAD]
     if col_air_at is not None:
         col = col.at[col_air_at + PAD].set(AIR)
+    return fall_column(col, y)
+
+
+def fall_column(col, y):
+    """`fall_from` on the column itself (padded y)."""
     yp = jnp.arange(col.shape[0])
     below = yp < (y + PAD)
     blocking = below & (col != AIR) & (col != WATER)
@@ -255,25 +260,31 @@ def apply_edits(w, edits):
     return w
 
 
-def perturb(s):
+def perturb_draws(key):
+    """The random numbers of `perturb`: (kind, ox, oz, oy)."""
+    k1, k2, k3 = jax.random.split(key, 3)
+    kind = jax.random.randint(k1, (), 0, 2)
+    ox = jax.random.randint(k2, (48,), -5, 6); oz = jax.random.randint(k3, (48,), -5, 6); oy = jax.random.randint(k3, (48,), -5, 3)
+    return kind, ox, oz, oy
+
+
+def perturb(s, draws=None):
     """The world hurts the bot once (recovery training): scaffolding near it collapses, or it is moved to another cell nearby.
     Returns (window, start, pos, hp, dead): only a 5 x 4 x 5 window of the world can change, so only that is written back."""
-    k1, k2, k3 = jax.random.split(s.key, 3)
-    kind = jax.random.randint(k1, (), 0, 2)
+    kind, ox, oz, oy = perturb_draws(s.key) if draws is None else draws
     x, y, z = s.pos[0], s.pos[1], s.pos[2]
     start = jnp.stack([x - 2 + PAD, y - 3 + PAD, z - 2 + PAD])
     win = jax.lax.dynamic_slice(s.w, start, (5, 4, 5))
     win_air = jnp.where(win == OWN, jnp.int8(AIR), win)
-    w_col = jax.lax.dynamic_update_slice(s.w, win_air, start)
-    ny, dead, dmg = fall_from(w_col, x, y, z)
+    col = jax.lax.dynamic_update_slice(s.w[x + PAD, :, z + PAD], win_air[2, :, 2], (start[1],))   # the bot's column after the collapse (the window's middle column)
+    ny, dead, dmg = fall_column(col, y)
     # displacement: the first standable of 48 random cells within 5 blocks, up to 5 below and 2 above
-    ox = jax.random.randint(k2, (48,), -5, 6); oz = jax.random.randint(k3, (48,), -5, 6); oy = jax.random.randint(k3, (48,), -5, 3)
     cx = jnp.clip(x + ox, 0, NX - 1); cz = jnp.clip(z + oz, 0, NZ - 1); cy = jnp.clip(y + oy, 1, NY - 3)
     ok = jax.vmap(lambda a, b, c: standable(s.w, a, b, c))(cx, cy, cz)
     first = jnp.argmax(ok); found = jnp.any(ok)
     disp = jnp.where(found, jnp.stack([cx[first], cy[first], cz[first]]), s.pos)
     # a collapse that kills (an abyss) or drops the bot into water (the live planner swims it out) is not a movement failure the policy can recover from: it becomes a displacement
-    collapsed = (kind == 0) & ~dead & (cell(w_col, x, ny, z) != WATER)
+    collapsed = (kind == 0) & ~dead & (col[ny + PAD] != WATER)
     dead = dead & collapsed
     pos = jnp.where(collapsed, jnp.stack([x, ny, z]), disp)
     window = jnp.where(collapsed, win_air, win)
@@ -281,18 +292,22 @@ def perturb(s):
     return window, start, pos, hp, jnp.where(collapsed, dead, False)
 
 
-def bots_move(s, key):
-    """Other bots wander: each tries a random walk step now and then (a moving obstacle)."""
-    def one(b, k):
-        k1, k2 = jax.random.split(k)
-        d = jax.random.randint(k1, (), 0, 4)
+def bot_draws(key):
+    """The random numbers of one other bot's move: (direction, whether it tries)."""
+    k1, k2 = jax.random.split(key)
+    return jax.random.randint(k1, (), 0, 4), jax.random.uniform(k2)
+
+
+def bots_move(s, key, draws=None):
+    """Other bots wander: each tries a random walk step now and then (a moving obstacle). `draws`: bot_draws of split(key, MAX_BOTS), needed only for bots that exist."""
+    def one(b, d, u):
         dxz = jnp.array(DIRS, jnp.int32)[d]
         nx, nz = b[0] + dxz[0], b[2] + dxz[1]
         fake = s._replace(pos=b)
-        ok = standable(s.w, nx, b[1], nz) & (b[0] > -500) & (jax.random.uniform(k2) < 0.4)
+        ok = standable(s.w, nx, b[1], nz) & (b[0] > -500) & (u < 0.4)
         return jnp.where(ok, jnp.stack([nx, b[1], nz]), b)
-    keys = jax.random.split(key, MAX_BOTS)
-    return jax.vmap(one)(s.bots, keys)
+    d, u = jax.vmap(bot_draws)(jax.random.split(key, MAX_BOTS)) if draws is None else draws
+    return jax.vmap(one)(s.bots, d, u)
 
 
 class Out(NamedTuple):
@@ -303,9 +318,36 @@ class Out(NamedTuple):
     perturbed_now: jnp.ndarray
 
 
+def own_count(w):
+    """Own temporary blocks left in the world (one world)."""
+    return jnp.sum(w == OWN, dtype=jnp.int32)
+
+
+def end_reward(rew, arr, dead, left):
+    """The end-of-episode terms: arriving pays less for every own block left behind (`left`, read only where `arr`), dying costs 1."""
+    return rew + jnp.where(arr, 1.0 - jnp.minimum(0.05 * left.astype(jnp.float32), 0.5), 0.0) + jnp.where(dead, -1.0, 0.0)
+
+
 def step(s, a, shaping=1.0, p_noise=1.0):
     """One decision. Returns (state, Out). An invalid action is a wait that costs 0.05."""
-    k0, k1, k2, k3 = jax.random.split(s.key, 4)
+    ns, out = step_open(s, a, shaping, p_noise)
+    return ns, out._replace(reward=end_reward(out.reward, out.arrived, out.died, own_count(ns.w)))
+
+
+def step_keys(key):
+    """The keys of one step: (next state's key, move noise, other bots, perturbation)."""
+    return jax.random.split(key, 4)
+
+
+def pert_fires(s):
+    """Whether the next step of `s` perturbs the world (bool, per environment)."""
+    return (s.pert_t == s.t + 1) & ~s.perturbed
+
+
+def step_open(s, a, shaping=1.0, p_noise=1.0, draws=None, bdraws=None):
+    """`step` with a reward that still lacks `end_reward`. A batch may draw some random numbers itself, only where they are read (None = drawn here):
+    `draws` = perturb_draws(step_keys(s.key)[3]), read where pert_fires(s); `bdraws` = the `draws` of bots_move with step_keys(s.key)[2]."""
+    k0, k1, k2, k3 = step_keys(s.key)
     rs = all_results(s)
     pick = lambda x: x[a]
     r = jax.tree_util.tree_map(pick, rs)
@@ -321,11 +363,11 @@ def step(s, a, shaping=1.0, p_noise=1.0):
     dead = ok & r.dead
     near_other = jnp.any((jnp.abs(s.bots[:, 0] - pos[0]) <= 1) & (jnp.abs(s.bots[:, 2] - pos[2]) <= 1) & (s.bots[:, 0] > -500))
     on_other = cell(w, pos[0], pos[1] - 1, pos[2]) == OTHER
-    bots = bots_move(s._replace(w=w), k2)
+    bots = bots_move(s._replace(w=w), k2, bdraws)
     s2 = s._replace(w=w, pos=pos, pack=pack, hp=hp, bots=bots, t=s.t + 1, last=jnp.where(valid, a, A_WAIT).astype(jnp.int32), key=k0)
     # the world hurts the bot once
     fire = (s2.pert_t == s2.t) & ~s2.perturbed
-    window, start, ppos, php, dead_p = perturb(s2._replace(key=k3))
+    window, start, ppos, php, dead_p = perturb(s2._replace(key=k3), draws)
     old_win = jax.lax.dynamic_slice(s2.w, start, (5, 4, 5))
     s2 = s2._replace(w=jax.lax.dynamic_update_slice(s2.w, jnp.where(fire, window, old_win), start), pos=jnp.where(fire, ppos, s2.pos),
                      hp=jnp.where(fire, php, s2.hp), perturbed=s2.perturbed | fire)
@@ -338,10 +380,8 @@ def step(s, a, shaping=1.0, p_noise=1.0):
     arr = arrived(s2.pos, s2.tgt, s2.near, s2.near_y) & ~dead
     timeout = s2.t >= HORIZON
     done = arr | dead | timeout
-    left = jnp.sum((s2.w == OWN).astype(jnp.float32))
     rew = -0.01 - jnp.where(valid, 0.0, 0.05) + shaping * 0.02 * (d_old - d_new)
     rew = rew - 0.2 * ((r.kind == 1) & ok & near_other).astype(jnp.float32) - 0.2 * on_other.astype(jnp.float32)
     rew = rew - 0.004 * jnp.minimum(s2.visits[s2.pos[0], s2.pos[2]].astype(jnp.float32), 12.0)       # going round the same cells again and again costs a little more each time
-    rew = rew + jnp.where(arr, 1.0 - jnp.minimum(0.05 * left, 0.5), 0.0) + jnp.where(dead, -1.0, 0.0)
     s4 = s2._replace(since=since, best=best, visits=jnp.minimum(visits, 100))
     return s4, Out(rew, done, arr, dead, fire)

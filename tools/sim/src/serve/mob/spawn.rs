@@ -269,6 +269,7 @@ pub fn summon(srv: &mut Server, kind: Kind, pos: [f64; 3]) -> i32 {
     let mut m = srv.new_mob(kind, pos, 0.0);
     m.fire = 0;                                                                 // Entity.load of the command's tag: no Fire = 0 (until its first move)
     crate::serve::save_keys::summon_load(&mut m);                              // its readAdditionalSaveData's getAttribute (unit SV2)
+    super::super::dt8::summon_load(srv, &mut m);                              // the families' readAdditionalSaveData of the tag (unit DT8)
     // Villager.readAdditionalSaveData of the command's tag: refreshBrain (new sensors and ShufflingLists after the constructor's)
     if kind == Kind::Villager { if let Some(mut br) = m.brain.take() { srv.villager_refresh_brain(&mut m, &mut br); m.brain = Some(br); } }
     let mut g = None;

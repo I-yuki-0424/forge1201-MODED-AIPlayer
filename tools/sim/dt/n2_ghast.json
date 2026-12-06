@@ -1,0 +1,1 @@
+{"id": "n2_ghast", "doc": "A ghast in a large room (random float).", "box": [-1, -1, -1, 12, 9, 12], "setup": ["fill -1 -1 -1 12 9 12 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:ghast 6 3 6"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 60}, {"ticks": 120}]}

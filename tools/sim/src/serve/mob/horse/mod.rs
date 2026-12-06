@@ -342,7 +342,7 @@ impl Server {
             Kind::SkeletonHorse | Kind::ZombieHorse => { m.a.jump.base = 0.4f32 as f64 + r.next_double() * 0.2 + r.next_double() * 0.2 + r.next_double() * 0.2; }
             _ => {}
         }
-        if m.hp > m.max_hp() { let f = m.max_hp(); m.set_hp(f); }
+        // the health stays above the new max health until the tick's refreshDirtyAttributes (mob/mod.rs, unit DT8)
         // AgeableMob.finalizeSpawn
         if let Some(Group::Ageable { count, baby_chance, should_spawn_baby } | Group::Herd { count, baby_chance, should_spawn_baby, .. }) = group {
             let baby = *should_spawn_baby && *count > 0 && self.s.rt.random.next_float() <= *baby_chance;

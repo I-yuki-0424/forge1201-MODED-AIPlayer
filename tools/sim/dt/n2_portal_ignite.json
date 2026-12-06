@@ -1,0 +1,1 @@
+{"id": "n2_portal_ignite", "doc": "An obsidian frame lit with flint and steel: a nether portal.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 1 0 2 4 4 2 minecraft:obsidian", "fill 2 1 2 3 3 2 minecraft:air"], "steps": [{"use_on": {"item": "minecraft:flint_and_steel", "pos": [2, 0, 2], "face": "up", "player": [2.5, 0, 5.5], "yaw": 180}}, {"ticks": 1}, {"ticks": 20}]}

@@ -57,12 +57,15 @@ pub mod save; pub mod save_ents; pub mod save_more;
 pub mod save_keys; pub mod save_brain; pub mod mth_tab;
 pub mod wgen;
 pub mod dt;
+mod dt7;
+mod dt8;
 #[cfg(test)]
 mod wgen_tests;
 #[cfg(test)] mod save_tests;
 #[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
 #[cfg(test)] mod dtr_tests;
+#[cfg(test)] mod dtb_tests;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};

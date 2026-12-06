@@ -1,0 +1,1 @@
+{"id": "n1_rt_berry", "doc": "Sweet berry bushes growing.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 1 -1 1 5 -1 2 minecraft:grass_block", "fill 1 0 1 5 0 2 minecraft:sweet_berry_bush"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 200}}
