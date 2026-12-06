@@ -955,20 +955,20 @@ mod tests {
         let a = mk();
         let saved = {
             let mut l = lk(&a.ledger);
-            let (rid, n) = l
-                .regions
-                .values()
-                .next()
-                .map(|r| (r.id.clone(), r.n))
-                .expect("region");
-            assert!(n >= 2, "{n} units");
-            l.done("Bd1", &rid, 0, 1000.0);
-            l.done("Bd1", &rid, n - 1, 1000.0);
+            // the first unit of every region (and the last one where a region has more)
+            let all: Vec<(String, usize)> =
+                l.regions.values().map(|r| (r.id.clone(), r.n)).collect();
+            assert!(!all.is_empty());
+            for (rid, n) in &all {
+                l.done("Bd1", rid, 0, 1000.0);
+                l.done("Bd1", rid, n - 1, 1000.0);
+            }
             saved_of(&l)
         };
         let b = mk();
         let (_, units) = adopt_saved(&mut lk(&b.ledger), &saved);
-        assert_eq!(units, 2);
+        assert_eq!(units as f64, lk(&a.ledger).progress().done);
+        assert!(units >= 1);
         assert_eq!(lk(&a.ledger).done_ranges(), lk(&b.ledger).done_ranges());
         assert_eq!(
             lk(&a.ledger).progress().to_json().to_string(),
