@@ -7,9 +7,9 @@
 # BOT_RUNTIME=js scripts/t26/creative.sh restart-console goes back to the JS bots on the same console data (and removes the host container).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
-# The creative console stays on the JS bots by default (orchestrator 2026-12-03, TASK-20261201-087): its structure library, Syncmatica download and
-# map/inventory pages are not served by the Rust host yet (docs/implemented/BOT-RUST-v1.md). BOT_RUNTIME=rust overrides.
-export BOT_RUNTIME=${BOT_RUNTIME:-js}
+# The creative console runs the Rust bots (owner 2026-12-07, REMAINING-WORK-20261206 section 11, after A3 ported the structure library, Syncmatica
+# placements and builds, restart resume, scripts and routines); the map/inventory pages still answer 501 on the Rust host. BOT_RUNTIME=js goes back.
+export BOT_RUNTIME=${BOT_RUNTIME:-rust}
 H=/mnt/data/forgeaip-play/creative121; mkdir -p "$H/console-data/creative"
 [ -f "$H/.env" ] || { umask 077; echo "RCON_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9 | head -c 24)" > "$H/.env"; }
 . "$H/.env"; export RCON_PASSWORD
