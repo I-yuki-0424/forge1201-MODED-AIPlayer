@@ -1194,6 +1194,21 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
             ));
         }
         let list = steps(&planned.path);
+        if nav_trace() {
+            let l: Vec<String> = list
+                .iter()
+                .map(|s| {
+                    let c: Vec<String> = s.cells.iter().map(|n| format!("{},{},{}", n.x, n.y, n.z)).collect();
+                    format!("{}[{}]", s.kind, c.join(" "))
+                })
+                .collect();
+            eprintln!(
+                "[nav] {:?} plan{} {}",
+                env.here(),
+                if planned.partial { " (partial)" } else { "" },
+                l.join(" ")
+            );
+        }
         let mut failed: Option<Failed> = None;
         for s in &list {
             if env.cancel().is_set() {
@@ -1304,6 +1319,9 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
             }
         }
         if let Some(f) = failed.as_ref() {
+            if nav_trace() {
+                eprintln!("[nav] {:?} failed {}", env.here(), f.json());
+            }
             info.add("replans", 1.0);
             let k = format!("{},{},{}:{}", f.at[0], f.at[1], f.at[2], f.step);
             if f.reason.as_deref() != Some("interrupted") {
@@ -1376,6 +1394,12 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
             j::s(&format!("more than {max_seg} segments"))
         )]))
     ));
+}
+
+/// NAV_TRACE=1: the walker prints each plan (steps and cells) and each failed step to stderr (diagnosis of a simulated run, unit B1).
+fn nav_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("NAV_TRACE").is_ok_and(|v| v == "1"))
 }
 
 /// `feed`'s rule: eat between steps when the food bar is below 18, hurt or not, or below 20 when hurt below 12. Vanilla heals only from
