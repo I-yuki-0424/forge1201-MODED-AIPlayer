@@ -117,6 +117,14 @@ impl Server {
         let y = if falling && (v[1] - 0.005).abs() >= 0.003 && (v[1] - d / 16.0).abs() < 0.003 { -0.003 } else { v[1] - d / 16.0 };
         [v[0], y, v[2]]
     }
+    /// Player.aiStep after the touches: playShoulderEntityAmbientSound(getShoulderEntityLeft()), then the right one. The shoulder tags are empty
+    /// compounds, not null, and not "Silent", so each draws `level.random.nextInt(200)` (a parrot's sound only when one sits there and it is 0):
+    /// two Level.random draws per living player per tick (found by the DT_TRACE of n3_fire: Player.aiStep -> playShoulderEntityAmbientSound).
+    pub(super) fn player_shoulder_draws(&mut self, pi: usize) {
+        if self.players[pi].dead { return; }                                     // (a dead player's aiStep is not modelled)
+        self.s.rt.random.next_int_b(200);
+        self.s.rt.random.next_int_b(200);
+    }
     /// The physics part of ServerPlayer.doTick: LivingEntity.aiStep (motion components under 0.003 dropped, then travel with no input) and
     /// Player.travel (a swimmer's pull towards the look). The caller (conn_tick) moves the player back to firstGood afterwards.
     pub(super) fn player_travel(&mut self, pi: usize) {
@@ -373,5 +381,20 @@ mod dt11_more {
         assert_eq!(s.players[0].pose_eye, 0.4);
         for _ in 0..30 { q(&mut s, r#"{"op":"tick"}"#); }
         assert!(s.players[0].hp >= 19.0);
+    }
+}
+#[cfg(test)]
+mod dt11_draws {
+    use super::super::tests::world;
+    use crate::jrand::JRandom;
+    /// Player.aiStep's two playShoulderEntityAmbientSound calls: two Level.random nextInt(200) draws a tick (the real server's trace, n3_fire).
+    #[test]
+    fn dt11_shoulder_sounds_draw_level_random_twice() {
+        let mut s = world();
+        s.s.rt.random = JRandom::new(5);
+        s.player_shoulder_draws(0);
+        let mut r = JRandom::new(5);
+        r.next_int_b(200); r.next_int_b(200);
+        assert_eq!(s.s.rt.random.next_int(), r.next_int());
     }
 }

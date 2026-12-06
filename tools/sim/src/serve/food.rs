@@ -109,6 +109,8 @@ impl Server {
         }
         // LivingEntity.aiStep's travel: the server's own motion (pmove.rs, unit DT11)
         self.player_travel(pi);
+        // Player.aiStep's end: playShoulderEntityAmbientSound of both (empty) shoulder tags draws Level.random twice (pmove.rs, unit DT11)
+        self.player_shoulder_draws(pi);
         self.food_tick(pi);
         // Player.tick's end: updatePlayerPose (pmove.rs, unit DT11)
         self.player_pose(pi);
