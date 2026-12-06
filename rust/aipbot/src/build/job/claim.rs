@@ -629,16 +629,6 @@ impl BuildJob {
             // (A1) help outside its tour area only at about its own height: a climb of 30 blocks for one cell of another area,
             // and the descent after it, cost more than the cell (run f9d14f67: 81 claims outside the area); nor fetch for such cells
             let n0 = ready.len();
-            // ready place cells per area, before the bot's own filter (for the move below)
-            let mut per_area = vec![0usize; self.tour.areas.len()];
-            for t in ready.iter() {
-                let tk = t.get();
-                if tk.kind == Kind::Place {
-                    if let Some(i) = self.tour.areas.iter().position(|q| q.has(tk.x, tk.y, tk.z)) {
-                        per_area[i] += 1;
-                    }
-                }
-            }
             ready.retain(|t| {
                 let tk = t.get();
                 tk.kind == Kind::Untemp
@@ -648,36 +638,6 @@ impl BuildJob {
             if ready.is_empty() && n0 > 0 {
                 self.inc("tourWait");
                 self.tour.waiting.set(name.to_string(), now);
-                // (A1) a bot that has found nothing ready for `TOUR_IDLE_MS` moves to the area with the most ready cells per bot
-                // (run 08acc104: 1 076 bot-seconds idle while about 100 to 200 place cells were ready in other areas)
-                let since = *self.tour.idle_since.get(&name.to_string()).unwrap_or(&now);
-                self.tour.idle_since.set(name.to_string(), since);
-                if now - since >= super::tour::TOUR_IDLE_MS {
-                    let mine = self.tour.of.get(&name.to_string()).copied();
-                    let mut bots_in = vec![0usize; self.tour.areas.len()];
-                    for (b, i) in self.tour.of.iter() {
-                        if b != name {
-                            if let Some(c) = bots_in.get_mut(*i) {
-                                *c += 1;
-                            }
-                        }
-                    }
-                    let best = (0..per_area.len())
-                        .filter(|&i| Some(i) != mine)
-                        .max_by(|&i, &j| {
-                            let fi = per_area[i] as f64 / (bots_in[i] + 1) as f64;
-                            let fj = per_area[j] as f64 / (bots_in[j] + 1) as f64;
-                            fi.total_cmp(&fj).then(j.cmp(&i))
-                        });
-                    if let Some(b) = best.filter(|&b| {
-                        per_area[b] as f64 / (bots_in[b] + 1) as f64 >= super::tour::TOUR_IDLE_READY
-                    }) {
-                        self.inc("tourIdleMove");
-                        self.tour.of.set(name.to_string(), b);
-                        self.tour.checked.set(name.to_string(), now);
-                        self.tour.idle_since.delete(&name.to_string());
-                    }
-                }
                 self.nothing_why = Some(format!(
                     "nothing ready in its tour area or at its height ({n0} elsewhere)"
                 ));
@@ -1623,7 +1583,6 @@ impl BuildJob {
                 self.inc("stationAccess");
             }
             if let Some(a) = &tour {
-                self.tour.idle_since.delete(&name.to_string());
                 self.inc(if a.has(seed.x, seed.y, seed.z) {
                     "tourIn"
                 } else {
