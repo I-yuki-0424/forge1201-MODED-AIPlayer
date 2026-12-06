@@ -158,7 +158,11 @@ impl Server {
         }
         p.track_ticks = tick + 1;
         p.sent = Some((base, y0 as f64, x0 as f64, h0 as f64));
-        for (name, j) in pk { for v in 0..self.players.len() { if v != q && self.players[v].tracking.contains(&eid) { self.send(v, name, j.clone()); } } }
+        // unit E5: the watchers once (send does not change tracking); the last one takes the packet, the others a clone
+        if pk.is_empty() { return; }
+        let ws: Vec<usize> = (0..self.players.len()).filter(|&v| v != q && self.players[v].tracking.contains(&eid)).collect();
+        let Some((&last, rest)) = ws.split_last() else { return };
+        for (name, j) in pk { for &v in rest { self.send(v, name, j.clone()); } self.send(last, name, j); }
     }
 }
 
