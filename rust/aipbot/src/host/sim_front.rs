@@ -487,6 +487,8 @@ pub struct Front {
     down: BTreeMap<String, (u64, u64)>,
     /// SIM_TRACE=1: every packet's name both ways to stderr (diagnosis)
     trace: bool,
+    /// SIM_TRACE=2: also every outbound packet's length and FNV-1a hash (the first packet two runs differ in, unit SIMDET2)
+    trace_bytes: bool,
     /// the Syncmatica server side (front/syncmatica.js)
     sync: super::sim_sync::SyncServer,
 }
@@ -710,7 +712,8 @@ impl Front {
             hash: false,
             hashes: BTreeMap::new(),
             down: BTreeMap::new(),
-            trace: std::env::var("SIM_TRACE").is_ok_and(|v| v == "1"),
+            trace: std::env::var("SIM_TRACE").is_ok_and(|v| v == "1" || v == "2"),
+            trace_bytes: std::env::var("SIM_TRACE").is_ok_and(|v| v == "2"),
             sync: super::sim_sync::SyncServer::default(),
         }
     }
@@ -773,6 +776,18 @@ impl Front {
             }
         }
         let b = body(p);
+        if self.trace_bytes {
+            if let Some(c) = self.clients.get(ci) {
+                let h = super::sim::fnv(0xcbf2_9ce4_8422_2325, &b);
+                eprintln!(
+                    "[sim] t{} {} <# {} {} {h:016x}",
+                    self.now,
+                    c.name,
+                    p.name(),
+                    b.len()
+                );
+            }
+        }
         if let Some(c) = self.clients.get(ci) {
             if self.hash {
                 let e = self

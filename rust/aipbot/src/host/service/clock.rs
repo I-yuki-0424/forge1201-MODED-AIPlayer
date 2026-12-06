@@ -92,6 +92,16 @@ pub fn event(t: f64) -> String {
     super::proto::event("clock", j::o(vec![("t", j::n(t))]))
 }
 
+/// The `clock` event with the traffic of the simulator's outside clients (`ext`: connections, closed, bytes in, bytes out;
+/// net::mem::external_counts) once one has connected: the harness that runs them grants time only when its own counts agree (unit SIMDET2).
+pub fn event_ext(t: f64, ext: [u64; 4]) -> String {
+    if ext[0] == 0 {
+        return event(t);
+    }
+    let e = j::a(ext.iter().map(|v| j::n(*v as f64)).collect());
+    super::proto::event("clock", j::o(vec![("t", j::n(t)), ("ext", e)]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +127,12 @@ mod tests {
         g.grant(0.0, 950.0);
         assert_eq!(g.until(), None);
         assert_eq!(event(1250.0), r#"{"ev":"clock","d":{"t":1250}}"#);
+        assert_eq!(event_ext(1250.0, [0; 4]), event(1250.0));
+        assert_eq!(
+            event_ext(50.0, [1, 0, 30, 4000]),
+            r#"{"ev":"clock","d":{"t":50,"ext":[1,0,30,4000]}}"#
+        );
+        assert!(!acts_on(&event_ext(50.0, [1, 0, 30, 4000])));
         assert!(!acts_on(&event(1250.0)));
         assert!(!acts_on(r#"{"ev":"views","d":{}}"#));
         assert!(!acts_on(r#"{"ev":"note","d":{}}"#));

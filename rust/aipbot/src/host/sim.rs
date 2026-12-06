@@ -867,6 +867,12 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     let mut ls = Lockstep::new(wo.open(reg)?);
     // the determinism check (unit SIMDET): every client's packet streams, both directions, hashed; `[det]` lines on the game clock and at stop
     ls.front.hash = true;
+    // SIM_DET_EVERY=N (unit SIMDET2): a `[det] t=` line every N ticks instead of DET_EVERY, to bisect the first tick two runs part at
+    let det_every = std::env::var("SIM_DET_EVERY")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(DET_EVERY);
     // SIM_EPOCH_MS (scripts/bot/sim_run.sh): the host's dates count from a fixed epoch (the harness's clock uses the same), and the service's
     // own `wall()` reads the game clock, so no date, time limit or random seed of the host depends on when or how fast the run went
     if let Some(ep) = std::env::var("SIM_EPOCH_MS")
@@ -964,6 +970,8 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     let (mut raced, mut racing, mut grants) = (0u64, false, 0u64);
     // the game time of the last clock event (follow)
     let mut clock_sent = -1.0f64;
+    // the outside clients' traffic in the last clock event (net::mem::external_counts; unit SIMDET2)
+    let mut ext_sent = [0u64; 4];
     let mut last_report = Instant::now();
     loop {
         match &pass {
@@ -1003,11 +1011,17 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             // granted again, so how many ticks a request, an event's handling or the harness's own CPU time cost depended on wall time and
             // the same commit and seed gave different runs. Now a request takes effect at the tick the game stopped at, and the game moves
             // only to the times the harness grants (its next timer, when nothing is in flight): every tick is a function of the game state.
-            if clock_sent != ls.now() {
-                clock_sent = ls.now();
-                svc.broadcast(&service::clock::event(clock_sent));
+            // and whenever an outside client's traffic moved (place_c's sharing bot over SIM_GAME_PORT): the harness that runs it grants
+            // again only once its own counts agree with these (follow.js `extReady`), so the client's packets reach the server at the
+            // tick the game stands still at (unit SIMDET2: they came in at wall-time ticks, t665 in one run, t670 in the next)
+            let ext = crate::net::mem::external_counts();
+            if clock_sent != ls.now() || ext != ext_sent {
+                (clock_sent, ext_sent) = (ls.now(), ext);
+                svc.broadcast(&service::clock::event_ext(clock_sent, ext));
             }
-            match rcon_rx.recv_timeout(Duration::from_millis(50)) {
+            // an outside connection open: look again soon (its bytes come on the game port's thread, not on this channel)
+            let wait = if ext[0] > ext[1] { 5 } else { 50 };
+            match rcon_rx.recv_timeout(Duration::from_millis(wait)) {
                 Ok(SimReq::Rcon(line, answer)) => {
                     svc.gate.withdraw();
                     let _ = answer.send(ls.front.rcon(&line));
@@ -1020,7 +1034,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             continue;
         }
         ls.step();
-        if ls.counts.ticks.is_multiple_of(DET_EVERY) {
+        if ls.counts.ticks.is_multiple_of(det_every) {
             println!("[det] t={} {:016x}", ls.counts.ticks, ls.front.det());
         }
         if last_report.elapsed() >= Duration::from_secs(60) {
@@ -1042,12 +1056,19 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         if let Some(u) = grant {
             raced += 1;
             racing = true;
-            if ls.now() >= u {
+            let ext = crate::net::mem::external_counts();
+            // the server sent an outside client something (or one came or went) in this tick: the grant ends here, as an event the
+            // harness acts on would end it, so the client answers at the next tick in every run (unit SIMDET2)
+            let cut = follow && (ext[0], ext[1], ext[3]) != (ext_sent[0], ext_sent[1], ext_sent[3]);
+            if cut {
+                svc.gate.withdraw();
+            }
+            if ls.now() >= u || cut {
                 svc.gate.reached(u);
                 grants += 1;
                 svc.pass();
-                clock_sent = ls.now();
-                svc.broadcast(&service::clock::event(clock_sent));
+                (clock_sent, ext_sent) = (ls.now(), ext);
+                svc.broadcast(&service::clock::event_ext(clock_sent, ext));
             }
             continue;
         }
@@ -1057,7 +1078,8 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             (base, tick0) = (Instant::now(), ls.counts.ticks);
         }
         if follow {
-            svc.broadcast(&service::clock::event(ls.now()));
+            ext_sent = crate::net::mem::external_counts();
+            svc.broadcast(&service::clock::event_ext(ls.now(), ext_sent));
         }
         if let Pace::Speed(k) = pace {
             // a pace that fell behind (CPU) does not catch up in a burst (front.js: a late poll slows the game)
