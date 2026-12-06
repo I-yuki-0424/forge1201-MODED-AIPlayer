@@ -325,6 +325,12 @@ impl Server {
             if stored.iter().any(|e| pos_of(e) == Some(p)) || self.name_at(p) != "comparator" { continue; }
             stored.push(comp(vec![("id", N::Str("minecraft:comparator".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("OutputSignal", N::Int(o))]));
         }
+        // CampfireBlockEntity.saveAdditional of a campfire the server cooks nothing on (unit DT11; the cooking itself is not modelled, unit DT7)
+        for &p in cells_be {
+            if stored.iter().any(|e| pos_of(e) == Some(p)) || made.contains(&p) || !matches!(self.name_at(p).as_str(), "campfire" | "soul_campfire") { continue; }
+            stored.push(comp(vec![("id", N::Str("minecraft:campfire".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("Items", N::List(vec![])),
+                ("CookingTimes", N::Ints(vec![0; 4])), ("CookingTotalTimes", N::Ints(vec![0; 4]))]));
+        }
         let mut gw: Vec<(&[i32; 3], &super::portal::Gateway)> = self.dims.gateways.iter().filter(|(k, _)| k.0 == d && mine(k.1)).map(|(k, g)| (&k.1, g)).collect();
         gw.sort_by_key(|x| *x.0);
         for (&p, g) in gw {
