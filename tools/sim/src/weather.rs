@@ -222,6 +222,7 @@ pub fn precipitation_at(s: &Sim, p: P) -> Precip { let b = biome_at(s, p); preci
 
 // ---- heightmaps ----
 fn blocks_motion_or_fluid(s: &Sim, id: u16) -> bool {
+    if id == s.d.air { return false; }                                         // unit E3: the column's air above the ground, without the name tests
     let n = s.d.block(id).name.as_str();
     s.d.fact(id).motion || matches!(n, "water" | "lava" | "bubble_column") || rs::pr(&s.d, id, "waterlogged") == "true"
 }

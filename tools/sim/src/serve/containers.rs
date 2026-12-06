@@ -592,6 +592,19 @@ impl Server {
     /// The same for the inventory menu whatever menu is open (handleSetCreativeModeSlot calls `inventoryMenu.broadcastChanges()`).
     pub fn sync_inventory(&mut self, pi: usize) { self.sync_menu(pi, true) }
     fn sync_menu(&mut self, pi: usize, inventory: bool) {
+        // unit E3: the player's own inventory (no menu open, or asked for) compared in place, an item copied only when it changed
+        if inventory || self.players[pi].open.is_none() {
+            let p = &mut self.players[pi];
+            let (state, remote, rc) = (&mut p.inv_state, &mut p.inv_remote, &mut p.inv_rcarried);
+            if remote.len() != p.inv.len() { *remote = vec![None; p.inv.len()]; }
+            let mut pk = vec![];
+            for (i, it) in p.inv.iter().enumerate() {
+                if remote[i] != *it { *state += 1; remote[i] = it.clone(); pk.push(J::o(vec![("windowId", J::n(0)), ("stateId", J::n(*state)), ("slot", J::n(i as f64)), ("item", slot_json(it))])); }
+            }
+            if *rc != p.carried { *state += 1; *rc = p.carried.clone(); pk.push(J::o(vec![("windowId", J::n(-1)), ("stateId", J::n(*state)), ("slot", J::n(-1)), ("item", slot_json(&p.carried))])); }
+            for p in pk { self.send(pi, "set_slot", p); }
+            return;
+        }
         let (items, carried) = if inventory { (self.players[pi].inv.clone(), self.players[pi].carried.clone()) } else { self.menu_items(pi) };
         let p = &mut self.players[pi];
         let (id, state, remote, rc) = match &mut p.open { Some(o) if !inventory => (o.id as i32, &mut o.state, &mut o.remote, &mut o.rcarried), _ => (0, &mut p.inv_state, &mut p.inv_remote, &mut p.inv_rcarried) };

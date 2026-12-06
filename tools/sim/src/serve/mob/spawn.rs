@@ -61,7 +61,9 @@ pub enum Group { Zombie { baby: bool, jockey: bool }, Ageable { count: i32, baby
     /// Axolotl.AxolotlGroupData: the two variants and AgeableMobGroupData(false)'s count (mob/amphib/).
     Axolotl { vars: [i32; 2], count: i32 } }
 /// NaturalSpawner.SpawnState: the spawnable chunk count, the counts per category, the per-player counts.
-pub struct State { pub chunks: i32, pub counts: HashMap<Cat, i32>, pub per_player: HashMap<i32, HashMap<Cat, i32>>, near: HashMap<(i32, i32), Vec<i32>> }
+/// (Unit E3: Fx maps, only looked up, never iterated.)
+pub struct State { pub chunks: i32, pub counts: FxMap<Cat, i32>, pub per_player: FxMap<i32, FxMap<Cat, i32>>, near: FxMap<(i32, i32), std::rc::Rc<[i32]>> }
+type FxMap<K, V> = crate::wg::fx::FxMap<K, V>;
 
 /// ChunkMap.playerIsCloseEnoughForSpawning: not a spectator, within chunk distance 8 and under 128 blocks of the chunk centre.
 fn close_for_spawning(p: [f64; 3], cx: i32, cz: i32) -> bool {
@@ -71,24 +73,34 @@ fn close_for_spawning(p: [f64; 3], cx: i32, cz: i32) -> bool {
 }
 
 impl Server {
-    fn players_near(&self, st: &mut State, cx: i32, cz: i32) -> Vec<i32> {
+    /// (Unit E3: the cached list shared, not copied per call.)
+    fn players_near(&self, st: &mut State, cx: i32, cz: i32) -> std::rc::Rc<[i32]> {
         if let Some(v) = st.near.get(&(cx, cz)) { return v.clone(); }
-        let v: Vec<i32> = self.players.iter().filter(|p| p.gm != 3 && close_for_spawning(p.pos, cx, cz)).map(|p| p.eid).collect();
+        let v: std::rc::Rc<[i32]> = self.players.iter().filter(|p| p.gm != 3 && close_for_spawning(p.pos, cx, cz)).map(|p| p.eid).collect();
         st.near.insert((cx, cz), v.clone());
         v
     }
     /// NaturalSpawner.createState with LocalMobCapCalculator; DistanceManager.getNaturalSpawnChunkCount: the chunks within 8 (Chebyshev) of
     /// any player.
     pub fn spawn_state(&mut self) {
-        let mut cells: std::collections::HashSet<(i32, i32)> = Default::default();
-        for p in &self.players { let (px, pz) = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4); for x in -8..=8 { for z in -8..=8 { cells.insert((px + x, pz + z)); } } }
-        let mut st = State { chunks: cells.len() as i32, counts: HashMap::new(), per_player: HashMap::new(), near: HashMap::new() };
+        // unit E3: the chunks within 8 of a player counted on a grid over the players' box (was a set of every player's 17 x 17)
+        let pc: Vec<(i32, i32)> = self.players.iter().map(|p| ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4)).collect();
+        let chunks = match (pc.iter().map(|c| c.0).min(), pc.iter().map(|c| c.1).min(), pc.iter().map(|c| c.0).max(), pc.iter().map(|c| c.1).max()) {
+            (Some(x0), Some(z0), Some(x1), Some(z1)) if (x1 - x0 + 17) as i64 * ((z1 - z0 + 17) as i64) <= 1 << 20 => {
+                let (w, h) = ((x1 - x0 + 17) as usize, (z1 - z0 + 17) as usize);
+                let mut g = vec![false; w * h];
+                for &(px, pz) in &pc { for z in 0..17 { let r = (pz - z0) as usize + z; for x in 0..17 { g[r * w + (px - x0) as usize + x] = true; } } }
+                g.iter().filter(|&&b| b).count()
+            }
+            _ => { let mut cells: crate::wg::fx::FxSet<(i32, i32)> = Default::default(); for &(px, pz) in &pc { for x in -8..=8 { for z in -8..=8 { cells.insert((px + x, pz + z)); } } } cells.len() }
+        };
+        let mut st = State { chunks: chunks as i32, counts: Default::default(), per_player: Default::default(), near: Default::default() };
         let mobs: Vec<(Cat, [f64; 3], bool)> = self.ents.live().map(|m| (m.kind.cat(), m.pos, m.persistent)).collect();
         for (cat, pos, persistent) in mobs {
             if persistent || cat == Cat::Misc { continue; }
             let (cx, cz) = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
             if self.s.blk(cx * 16, 0, cz * 16).is_none() { continue; }
-            for pid in self.players_near(&mut st, cx, cz) { *st.per_player.entry(pid).or_default().entry(cat).or_insert(0) += 1; }
+            for &pid in self.players_near(&mut st, cx, cz).iter() { *st.per_player.entry(pid).or_default().entry(cat).or_insert(0) += 1; }
             *st.counts.entry(cat).or_insert(0) += 1;
         }
         self.ents.spawning = Some(st);
@@ -184,7 +196,7 @@ impl Server {
                 // afterSpawn
                 *st.counts.entry(cat).or_insert(0) += 1;
                 let (mx, mz) = ((mpos[0].floor() as i32) >> 4, (mpos[2].floor() as i32) >> 4);
-                for pid in self.players_near(st, mx, mz) { *st.per_player.entry(pid).or_default().entry(cat).or_insert(0) += 1; }
+                for &pid in self.players_near(st, mx, mz).iter() { *st.per_player.entry(pid).or_default().entry(cat).or_insert(0) += 1; }
                 if j >= super::nether::max_cluster(kind).unwrap_or_else(|| super::water::max_spawn_cluster(kind)) { return; }
                 if lone { break; }
             }
