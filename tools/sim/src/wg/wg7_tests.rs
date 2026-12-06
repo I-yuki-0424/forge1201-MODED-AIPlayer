@@ -15,7 +15,9 @@ fn read(p: &str) -> Option<J> { json::parse(&std::fs::read_to_string(p).ok()?).o
 fn sets(root: &str) -> Vec<String> {
     fn walk(root: &str, rel: &str, out: &mut Vec<String>) {
         let d = if rel.is_empty() { root.to_string() } else { format!("{root}/{rel}") };
-        if std::path::Path::new(&format!("{d}/done.json")).exists() { out.push(rel.to_string()); return; }
+        // a flat set (request levelType, unit W9) is compared through the server by wg9_oracle_flat, not by the noise library
+        let flat = std::fs::read_to_string(format!("{d}/request.json")).map_or(false, |t| t.contains("\"levelType\""));
+        if std::path::Path::new(&format!("{d}/done.json")).exists() { if !flat { out.push(rel.to_string()); } return; }
         let Ok(rd) = std::fs::read_dir(&d) else { return };
         let mut names: Vec<String> = rd.filter_map(|e| e.ok()).filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
         names.sort();
