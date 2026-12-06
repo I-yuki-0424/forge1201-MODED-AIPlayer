@@ -188,6 +188,7 @@ impl Server {
         for x in self.ents.ill.snowballs.iter().filter(|x| !x.removed) { out.push((ch(x.pos), self.snowball_tag(x))); }   // serve/dispense.rs
         for b in self.ents.neth.balls.iter().filter(|b| !b.removed) { out.push((ch(b.pos), self.ball_tag(b))); }          // serve/dt10.rs
         for o in self.ents.thrown.orbs.iter().filter(|o| !o.removed) { out.push((ch(o.pos), self.orb_tag(o))); }          // serve/dt10.rs
+        out.extend(self.hang_tags());                                                                                  // serve/hanging.rs
         out
     }
     /// ServerPlayer's RootVehicle: the vehicle tree the player rides (Attach: its direct vehicle), None when it rides nothing.
@@ -201,6 +202,7 @@ impl Server {
     /// EntityType.loadEntityRecursive for the types of this file: Some(the new id or None when skipped), None for other types.
     pub fn load_more_entity(&mut self, t: &N) -> Option<Option<i32>> {
         let idn = t.get("id")?.str().to_string();
+        if super::hanging::HK::of(&idn).is_some() { return Some(self.hang_load(t, None)); }   // unit DT14
         if !modelled(&idn) { return None; }
         let Some(pos) = list3(t.get("Pos")).filter(|p| p.iter().all(|v| v.is_finite())) else { return Some(None) };
         let vel = list3(t.get("Motion")).map_or([0.0; 3], |v| v.map(|x| if x.abs() > 10.0 { 0.0 } else { x }));

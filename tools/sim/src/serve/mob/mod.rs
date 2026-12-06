@@ -56,6 +56,7 @@ pub mod hatch;
 pub mod sculk;
 pub mod u15;
 pub mod mech;
+pub mod armor_stand;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -170,6 +171,7 @@ pub enum Kind {
     Bat,
     WanderingTrader,
     SnowGolem,
+    ArmorStand,
 }
 /// Which unit owns a kind's behaviour (docs/proposed/FABRIC-ENGINE-v1.md section 9): Base = the first mobs (done), Golem and Villager (done, 8a-8f),
 /// the rest one unit each.
@@ -263,6 +265,7 @@ pub const INFO: &[Info] = &[
     inf("bat", Cat::Ambient, 0.5, 0.9, 0.45, 5, false),
     inf("wandering_trader", Cat::Creature, 0.6, 1.95, 1.62, 10, false),
     inf("snow_golem", Cat::Misc, 0.7, 1.9, 1.7, 8, false),
+    inf("armor_stand", Cat::Misc, 0.5, 1.975, 1.7775, 10, false),
 ];
 /// MobCategory with its max instances per chunk, friendly and persistent flags, despawn distances.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -289,7 +292,7 @@ impl Kind {
         Kind::Wolf, Kind::Cat, Kind::Ocelot, Kind::Fox, Kind::Rabbit, Kind::Goat, Kind::Bee, Kind::Frog, Kind::Tadpole, Kind::Armadillo, Kind::Parrot,
         Kind::Turtle, Kind::Panda, Kind::PolarBear, Kind::Mooshroom, Kind::Sniffer, Kind::Camel, Kind::Axolotl,
         Kind::Squid, Kind::GlowSquid, Kind::Cod, Kind::Salmon, Kind::Pufferfish, Kind::TropicalFish, Kind::Dolphin,
-        Kind::Allay, Kind::Bat, Kind::WanderingTrader, Kind::SnowGolem,
+        Kind::Allay, Kind::Bat, Kind::WanderingTrader, Kind::SnowGolem, Kind::ArmorStand,
     ];
     pub fn info(self) -> &'static Info { &INFO[self as usize] }
     pub fn name(self) -> &'static str { self.info().name }
@@ -321,6 +324,8 @@ impl Kind {
             Kind::Bee | Kind::Goat | Kind::Armadillo | Kind::Panda | Kind::Sniffer => true,
             // unit U12 (mob/boss/: warden.rs, allay.rs)
             Kind::Warden | Kind::Allay => true,
+            // unit DT14 (mob/armor_stand.rs)
+            Kind::ArmorStand => true,
         }
     }
     /// An implemented kind by its id (with or without the namespace): what spawning, /summon and every other maker of mobs asks.
@@ -331,7 +336,7 @@ impl Kind {
     /// The unit that owns the kind.
     pub fn family(self) -> Fam {
         match self {
-            Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider | Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken => Fam::Base,
+            Kind::Zombie | Kind::Skeleton | Kind::Creeper | Kind::Spider | Kind::Cow | Kind::Pig | Kind::Sheep | Kind::Chicken | Kind::ArmorStand => Fam::Base,
             Kind::IronGolem => Fam::Golem,
             Kind::Villager => Fam::Villager,
             Kind::Pillager | Kind::Vindicator | Kind::Evoker | Kind::Illusioner | Kind::Ravager | Kind::Vex => Fam::Illager,
@@ -460,6 +465,8 @@ impl Kind {
             Kind::Bat => { a.max_health.base = 6.0; }
             Kind::WanderingTrader => {}
             Kind::SnowGolem => { a.max_health.base = 4.0; a.speed.base = f(0.2); }
+            // ArmorStand.createAttributes: the living ones and STEP_HEIGHT 0
+            Kind::ArmorStand => { a.step.base = 0.0; }
         }
         a
     }
@@ -638,11 +645,13 @@ pub struct Ents {
     pub disp: crate::serve::dispense::Store,
     /// Unit M's per-entity state (mech.rs).
     pub mech: mech::Store,
+    /// Item frames, paintings and the armour stands' own state (serve/hanging.rs, mob/armor_stand.rs; unit DT14).
+    pub hang: crate::serve::hanging::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: Default::default(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default() }
+            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default(), hang: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -1202,6 +1211,8 @@ impl Server {
         if !self.ents.boss.dragon.crystals.is_empty() { self.tick_crystals(); }
         // BlockAttachedEntity.tick of the leash knots (leash.rs)
         if !self.ents.leash.knots.is_empty() { self.tick_knots(); self.sweep_knots(); }
+        // BlockAttachedEntity.tick of the item frames and paintings (serve/hanging.rs)
+        if !self.ents.hang.list.is_empty() || !self.ents.hang.stands.is_empty() { self.tick_hangs(); }
         self.sweep_ents();
         // the sculk sensors' VibrationSystem.Ticker (block entities tick after the entities: mob/boss/vibration.rs)
         self.tick_vibrations();
@@ -1277,7 +1288,8 @@ impl Server {
         let _f = (d * d + e * e) as f32;
         // tickHeadTurn: Mob's is BodyRotationControl.clientTick
         // Camel.CamelBodyRotationControl: none while it refuses to move
-        if !(m.kind == Kind::Camel && horse::camel::refuse_to_move(m)) { self.body_rotation(m); }
+        if m.kind == Kind::ArmorStand { armor_stand::head_turn(m); }   // ArmorStand.tickHeadTurn
+        else if !(m.kind == Kind::Camel && horse::camel::refuse_to_move(m)) { self.body_rotation(m); }
         m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
         // LivingEntity.tick's refreshDirtyAttributes: a health above a lowered max health is cut (unit DT8)
         if m.hp > m.max_hp() { let f = m.max_hp(); m.set_hp(f); }
@@ -1386,8 +1398,8 @@ impl Server {
         if let Some(t) = m.hurt_by { if !self.liv(t).map_or(false, |l| l.alive) || m.tick_count - m.hurt_by_ts > 100 { m.hurt_by = None; m.hurt_by_ts = m.tick_count; } }
         self.mob_tick_effects(m);
         m.body_o = m.body; m.head_o = m.head; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
-        // Mob.baseTick: the ambient sound clock
-        if m.alive() {
+        // Mob.baseTick: the ambient sound clock (not a Mob: the armour stand)
+        if m.alive() && m.kind != Kind::ArmorStand {
             let r = m.rng.next_int_b(1000);
             let t = m.ambient; m.ambient += 1;
             // Villager.getAmbientSound: none while asleep
@@ -1481,7 +1493,7 @@ impl Server {
         if m.no_jump_delay > 0 { m.no_jump_delay -= 1; }
         for k in 0..3 { if m.vel[k].abs() < 0.003 { m.vel[k] = 0.0; } }
         if m.hp <= 0.0 || horse::immobile(m) || illager::immobile(m) { m.jumping = false; m.xxa = 0.0; m.zza = 0.0; }
-        else { self.server_ai_step(m); }
+        else if m.kind != Kind::ArmorStand { self.server_ai_step(m); }   // LivingEntity.serverAiStep: nothing
         if m.jumping {
             let g = if m.in_lava() { m.fh_lava } else { m.fh_water };
             let bl = m.in_water && g > 0.0;
@@ -1498,7 +1510,7 @@ impl Server {
         if !self.travel_ridden(m, input) { if !horse::refuse_travel(m) { self.travel(m, input); } else { m.vel = [0.0, m.vel[1], 0.0]; self.travel(m, [0.0, input[1], 0.0]); } }
         // LivingEntity.aiStep's removeFrost: getAttribute(MOVEMENT_SPEED) creates the instance (saved from then on)
         m.a.speed.touch();
-        if m.kind != Kind::Bat { self.push_entities(m); }
+        if m.kind != Kind::Bat && m.kind != Kind::ArmorStand { self.push_entities(m); }   // ArmorStand.pushEntities: rideable minecarts only (not modelled)
         if cave::mine(m.kind) { self.cave_ai_step_post(m); }
         if water::mine(m.kind) { self.water_ai_step_post(m); }
         if nether::mine(m.kind) { self.neth_ai_step_post(m); }
@@ -1606,6 +1618,8 @@ impl Server {
 
     /// LivingEntity.travel for a mob (no elytra, no riding, no effects).
     fn travel(&mut self, m: &mut Mob, input: [f64; 3]) {
+        // ArmorStand.travel: only with physics (not a marker, gravity on)
+        if m.kind == Kind::ArmorStand && !self.ents.hang.stands.get(&m.id).map_or(true, |s| s.physics()) { return; }
         if self.u1_travel(m, input) { return; }
         if self.cave_travel(m, input) { return; }
         if self.water_travel(m, input) { return; }
@@ -1881,7 +1895,7 @@ impl Server {
     /// LivingEntity.pushEntities: the pushable entities meeting the box (cramming after 24), each pushed and pushing.
     fn push_entities(&mut self, m: &mut Mob) {
         self.vehicles_pushed_by(m);
-        let list: Vec<Liv> = self.entities_in(m.bb(), Some(m.id)).into_iter().filter(|l| l.alive && !l.spectator && l.kind != Some(Kind::Bat))
+        let list: Vec<Liv> = self.entities_in(m.bb(), Some(m.id)).into_iter().filter(|l| l.alive && !l.spectator && l.kind != Some(Kind::Bat) && l.kind != Some(Kind::ArmorStand))
             // AbstractHorse.isPushable: not while it carries someone (mob/horse/)
             .filter(|l| !self.ents.get(l.id).map_or(false, |o| o.hb.is_some() && !self.passengers_of(o.id).is_empty())).collect();
         if list.is_empty() { return; }
@@ -1913,6 +1927,7 @@ impl Server {
     // ---- damage ----
     /// LivingEntity.hurt for a mob (with Mob.playHurtSound, Zombie's reinforcement roll on hard): whether it counted.
     pub fn mob_hurt(&mut self, m: &mut Mob, mut f: f32, src: Src) -> bool {
+        if m.kind == Kind::ArmorStand { return self.stand_hurt(m, f, src); }   // ArmorStand.hurt (armor_stand.rs)
         if m.removed || m.hp <= 0.0 { return false; }
         // Raider.hurt: the raid's boss bar before the damage (mob/illager/)
         if m.ill.is_some() { self.ill_hurt(m); }
@@ -2203,6 +2218,8 @@ impl Server {
         if self.vehicle(target).is_some() { return self.attack_vehicle(pi, target); }
         // an end crystal, a part of the ender dragon (mob/boss/crystal.rs, dragon.rs)
         if self.crystal_attacked(pi, target) { return; }
+        // an item frame or a painting (serve/hanging.rs)
+        if self.hang_attacked(pi, target) { return; }
         let target = self.dragon_part_target(target);
         // a fireball redirected (mob/fireball.rs)
         if self.deflect_ball(pi, target) { return; }

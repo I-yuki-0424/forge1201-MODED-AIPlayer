@@ -141,7 +141,10 @@ fn act_as(srv: &mut Server, kind: &str, a: &J) {
         "use" => { q(srv, r#"{"op":"use","p":"dt","hand":0,"seq":1}"#.into()); }
         // unit DT8: Player.interactOn / Player.attack on the entity of type `target` nearest to the player (the first in spawn order on a tie)
         "interact" | "attack" => if let Some(t) = nearest(srv, a.get("target").s(), p) {
-            q(srv, format!(r#"{{"op":"{}","p":"dt","target":{},"hand":0}}"#, kind, t));
+            // unit DT14: `at` (relative to the entity) makes the interaction an INTERACT_AT first (ArmorStand.interactAt)
+            let at = a.get("at").arr();
+            if kind == "interact" && at.len() == 3 { q(srv, format!(r#"{{"op":"interact","p":"dt","target":{},"hand":0,"at":[{},{},{}]}}"#, t, at[0].f(), at[1].f(), at[2].f())); }
+            else { q(srv, format!(r#"{{"op":"{}","p":"dt","target":{},"hand":0}}"#, kind, t)); }
         },
         _ => { srv.destroy(pi, c); }
     }
@@ -154,7 +157,8 @@ fn nearest(srv: &Server, ty: &str, p: [f64; 3]) -> Option<i32> {
     let mobs = srv.ents.live().filter(|m| m.kind.name() == ty).map(|m| (d2(m.pos), m.id));
     let carts = srv.ents.ride.vehicles.iter().flatten().filter(|v| !v.removed && v.kind.name() == ty).map(|v| (d2(v.pos), v.id));
     let crystals = srv.ents.boss.dragon.crystals.iter().filter(|c| !c.removed && ty == "end_crystal").map(|c| (d2(c.pos), c.id));
-    mobs.chain(carts).chain(crystals).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1)
+    let hangs = srv.hang_near(ty, p).into_iter();                                // unit DT14: item frames, paintings
+    mobs.chain(carts).chain(crystals).chain(hangs).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1)
 }
 
 /// One scenario: the dumps after the setup and after every step.

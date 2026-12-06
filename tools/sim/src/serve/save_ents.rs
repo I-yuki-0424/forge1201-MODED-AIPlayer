@@ -114,6 +114,7 @@ pub fn effect_read(t: &N) -> Option<super::effect::Inst> {
 impl Server {
     /// Entity.saveAsPassenger of a modelled mob (no passengers: UNIT 9k).
     pub fn mob_tag(&self, m: &Mob) -> N {
+        if m.kind == super::mob::Kind::ArmorStand { return self.stand_tag(m); }   // not a Mob (mob/armor_stand.rs, unit DT14)
         let mut v: Vec<(String, N)> = vec![];
         let mut put = |k: &str, x: N| v.push((k.to_string(), x));
         // Entity.saveWithoutId
