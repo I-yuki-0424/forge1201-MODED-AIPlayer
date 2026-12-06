@@ -11,6 +11,7 @@
 //! bots' moves (proto::NOT_PORTED names where each plugs in: a job runs as a second kind of [`brain::Order`] on the same brain).
 
 pub mod brain;
+mod build_admin;
 pub mod builder;
 pub mod clock;
 pub mod construct;
@@ -1710,6 +1711,12 @@ impl Service {
             },
             Method::CreatePit(spec) => self.create_pit(&spec),
             Method::StartJob { id } => self.start_job(&id),
+            Method::DeleteJob { id } if self.is_build(&id) => self.build_delete(&id),
+            Method::RepairJob { id } if self.is_build(&id) => self.build_repair(&id),
+            Method::DeleteJob { .. } | Method::RepairJob { .. } => Err(Error::new(
+                "not_ported",
+                "delete_job / repair_job: only build jobs are ported (docs/proposed/bot-rust/unit-a3b.md)",
+            )),
             Method::NotPorted { method, port } => Err(Error::new(
                 "not_ported",
                 format!("{method} is not ported to BOT_RUNTIME=rust yet ({port})"),
