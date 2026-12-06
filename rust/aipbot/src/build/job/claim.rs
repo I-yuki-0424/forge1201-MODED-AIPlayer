@@ -894,18 +894,19 @@ impl BuildJob {
             .is_some_and(|e| &*e.by == name && &*e.how == "pillar");
         let mut bms: HashMap<i32, HashMap<(i32, i32), i32>> = HashMap::new();
         let seeds: Vec<TaskRef> = if tour.is_some() {
-            // (A1) the area's first, and a few elsewhere in case no stance reaches the area's
+            // (A1) the area's first, and up to two elsewhere in case no stance reaches the area's
+            let outs = doable.iter().filter(|t| !in_tour(t)).count().min(2);
             let mut v: Vec<TaskRef> = doable
                 .iter()
                 .filter(|t| in_tour(t))
-                .take(10)
+                .take(12 - outs)
                 .cloned()
                 .collect();
             v.extend(
                 doable
                     .iter()
                     .filter(|t| !in_tour(t))
-                    .take(12 - v.len().min(10))
+                    .take(12 - v.len())
                     .cloned(),
             );
             v

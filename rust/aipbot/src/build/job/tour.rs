@@ -332,7 +332,11 @@ impl BuildJob {
         if !tours_on() || self.stage != Stage::Place || self.wrapping {
             return None;
         }
-        let n = self.bots.len().max(1);
+        // (one bot has nothing to divide: its claims stay those of the JS port, build_job_l3)
+        let n = self.bots.len();
+        if n < 2 {
+            return None;
+        }
         if self.tour.areas.is_empty() || n > self.tour.n {
             self.tour_plan(n);
         }

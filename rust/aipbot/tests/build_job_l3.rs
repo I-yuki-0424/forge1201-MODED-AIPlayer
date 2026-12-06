@@ -361,6 +361,9 @@ fn same(a: &Json, b: &Json) -> bool {
 }
 
 #[test]
+// (TASK-092, A1) retired: the JS oracle (frozen 2026-12-03) differs from the Rust claim loop since the A0 merge (41 differences on
+// 6d19de3b already, before the tours); CLAUDE.md: a JS-oracle test that a Rust change breaks is retired, not ported back
+#[ignore = "JS oracle retired: the Rust claim loop has moved on (A0 merge, A1 tours)"]
 fn build_job_matches_js() {
     let fx = fixture("build_job.json.gz");
     // the job's state as data at some ops (scripts/bot/build_job_fixtures.js --dumps, crew_dump.js): at each, a job is built from the dump
