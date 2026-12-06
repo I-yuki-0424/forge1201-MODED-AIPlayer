@@ -6,3 +6,6 @@
 n2_place_hanging
 
 # unit DT11 (player movement): 1 behaviour difference (docs/proposed/fabric-engine/unit-DT11.md)
+# unit DT13 (water as a real client streams it): the food exhaustion of the first packet after the join with the eyes under water (real counts it, Rust has no base-tick flags yet); air, health, motion identical (docs/proposed/fabric-engine/unit-DT13.md)
+n3_dt13_mvs0
+n3_dt13_swim

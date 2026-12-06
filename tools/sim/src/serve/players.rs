@@ -66,6 +66,8 @@ pub struct Player {
     /// unit DT11 (pmove.rs): the server's own motion, air supply, hurt time, last horizontal collision, stuck multiplier, position at the last
     /// level tick (xOld), touching water and the eyes in water (baseTick)
     pub vel: [f64; 3], pub air: i32, pub hurt_time: i32, pub hcoll: bool, pub stuck: [f64; 3], pub old_pos: [f64; 3], pub in_water: bool, pub eye_water: bool,
+    /// the air supply the client was last sent (SynchedEntityData DATA_AIR_SUPPLY_ID; unit DT13)
+    pub air_sent: i32,
     /// the eye height of the pose Player.updatePlayerPose chose at the end of the last tick (pmove.rs pose_eye; only isInWall reads it)
     pub pose_eye: f64,
 }
@@ -85,7 +87,7 @@ impl Player {
             tp_wait: None, next_tp: 1, dig: None, delayed: None, dig_last: ([0; 3], 0), invulnerable_time: 0, last_hurt: 0.0, spawn_invulnerable: 60, drop_spam: (0, 0), tick_count: 0,
             track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false, attack_ticker: 0,
             fx: Default::default(), attrs: super::mob::attr::Attrs::player(), fire: -super::burn::FIRE_IMMUNE, fire_flag: false, ender: vec![None; 27], xp_seed: 0,
-            vel: [0.0; 3], air: 300, hurt_time: 0, hcoll: false, stuck: [0.0; 3], old_pos: [0.5, 100.0, 0.5], in_water: false, eye_water: false, pose_eye: 1.62 }
+            vel: [0.0; 3], air: 300, hurt_time: 0, hcoll: false, stuck: [0.0; 3], old_pos: [0.5, 100.0, 0.5], in_water: false, eye_water: false, pose_eye: 1.62, air_sent: 300 }
     }
     /// LivingEntity.getMaxHealth (20 and health boost).
     pub fn max_hp(&self) -> f64 { self.attrs.max_health.value() as f32 as f64 }
@@ -348,6 +350,11 @@ impl Server {
     /// (health follows on the connection's tick). The new player has 60 ticks of spawn protection and no hurt cooldown.
     pub fn respawn_player(&mut self, pi: usize) {
         if !self.players[pi].dead { return; }
+        { let p = &mut self.players[pi];
+        // the new ServerPlayer's Entity fields (unit DT13): the air supply full (its entity data's default, also what the new client entity holds), no motion,
+        // no hurt time, out of the water, standing
+        p.air = 300; p.air_sent = 300; p.vel = [0.0; 3]; p.hurt_time = 0; p.in_water = false; p.eye_water = false; p.swim = false; p.pose_eye = 1.62;
+        }
         // the respawn dimension and the End's credits (dims.rs)
         if !self.dims.parked.is_empty() || !self.dims.won.is_empty() { if self.dims_respawn(pi) { return; } }
         // the new ServerPlayer's remainingFireTicks (burn.rs)

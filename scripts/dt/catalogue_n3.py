@@ -148,3 +148,62 @@ def add(sc, T, R):
        ["summon minecraft:item 3.5 0 3.5 {Item:{id:\"minecraft:stick\",count:2},PickupDelay:30s}"], [J(*P), M(stand(P, 40))])
     sc("n3_xp_orb", "An experience orb near a standing player: it moves to the player and is picked up (XpTotal, XpLevel, Score).", B,
        ["summon minecraft:experience_orb 5.5 0.5 3.5 {Value:7s}"], [J(*P), M(stand(P, 40))])
+
+    # ---------------- unit DT13: water as a real client's stream sends it (docs/proposed/fabric-engine/unit-DT13.md) ----------------
+    import math, os
+    def mvs0():
+        """Bot MvS0's own packets in move_a on the simulated CI, from its fall into a lake (sea level 63) to its first drowning damage: x + 7,
+        y - 63, z - 474 (the lake's top water cell at y 62 becomes the shaft's -1); a missing tick is a tick without a packet."""
+        rows = [l.split() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "streams", "dt13_mvs0.txt")) if l.strip() and not l.startswith("#")]
+        out, t0 = [], int(rows[0][0])
+        by = {int(r[0]): r for r in rows}
+        for t in range(t0, int(rows[-1][0]) + 1):
+            r = by.get(t)
+            out.append({"still": True} if r is None else [round(float(r[1]) + 7, 5), round(float(r[2]) - 63, 5), round(float(r[3]) - 474, 5), False])
+        return out
+    S = mvs0()
+    WELL = [0, -12, 0, 7, 1, 7]
+    sc("n3_dt13_mvs0", "Bot MvS0's real packet stream on the simulated CI: it falls into deep water and sinks at the client's own -0.025 a tick (no jump "
+       "held) until it drowns: the air supply and the drowning damage.", WELL, ["fill 2 -11 2 4 -1 4 minecraft:water"],
+       [J(*S[0][:3]), M(S[1:101]), M(S[101:201]), M(S[201:301]), M(S[301:])])
+    def sink(x, z, y, n):
+        """A client sinking in still water with no input: v = v * 0.8 - 0.005 (LivingEntity.travel in water and getFluidFallingAdjustedMovement)."""
+        out, v = [], 0.0
+        for _ in range(n):
+            y += v; v = v * 0.8 - 0.005; out.append([x, y, z, False])
+        return out
+    s = sink(3.5, 3.5, -1.3, 360)
+    sc("n3_dt13_sink", "A player sinking from the surface of a deep shaft of water at the client's own speed for 360 ticks: eyes under, air down, drowning.",
+       WELL, ["fill 2 -11 2 4 -1 4 minecraft:water"], [J(3.5, -1.3, 3.5), M(s[:100]), M(s[100:200]), M(s[200:300]), M(s[300:])])
+    tread = [[3.5, -1.70 + 0.12 * math.sin(2 * math.pi * k / 14), 3.5, False] for k in range(1, 201)]
+    sc("n3_dt13_tread", "A player treading water at the surface (the eyes bob 0.12 around the water's 8/9 height): the air goes down and back up by turns.",
+       WELL, ["fill 2 -11 2 4 -1 4 minecraft:water"], [J(3.5, -1.70, 3.5), M(tread[:50]), M(tread[50:100]), M(tread[100:200])])
+    POOL = [0, -5, 0, 7, 1, 7]
+    swim = cmd([[0.5 + 0.2 * k, -2.5, 3.5, False] for k in range(1, 35)], "start_sprinting") + [[7.3 - 0.2 * k, -2.5, 3.5, False] for k in range(1, 35)]
+    sc("n3_dt13_swim", "A player sprint-swimming under water across a pool 4 deep and back (Player.updateSwimming, the swimming pose's eyes at 0.4).",
+       POOL, ["fill 0 -4 0 7 -1 7 minecraft:water"], [J(0.5, -2.5, 3.5, -90), M(swim[:34]), M(swim[34:]), M(stand((0.7, -2.5, 3.5), 20, False))])
+    dive = [[3.5, -1.6 - 2.3 * k / 25, 3.5, False] for k in range(1, 26)] + [[3.5, -3.9, 3.5, False]] * 40 + [[3.5, -3.9 + 2.3 * k / 25, 3.5, False] for k in range(1, 26)] \
+        + [[3.5, -1.6, 3.5, False]] * 60
+    sc("n3_dt13_dive", "A player diving 2.3 blocks, staying down 40 ticks and coming back up: air down one a tick, then four up a tick.", POOL,
+       ["fill 0 -4 0 7 -1 7 minecraft:water"], [J(3.5, -1.6, 3.5), M(dive[:25]), M(dive[25:65]), M(dive[65:90]), M(dive[90:])])
+    sc("n3_dt13_shallow", "A player standing in water one block deep: the feet in water, the eyes out, the air full.", B, ["fill 2 -1 2 4 -1 4 minecraft:water"],
+       [J(3.5, -1, 3.5), M(stand((3.5, -1, 3.5), 60))])
+    sc("n3_dt13_ladder_head", "A player standing in a column of waterlogged ladders (the head in a waterlogged block, no flowing water): drowning.", B,
+       ["fill 2 0 2 4 2 4 minecraft:stone", "fill 3 0 3 3 1 3 minecraft:ladder[facing=east,waterlogged=true]"],
+       [J(3.5, 0, 3.5), M(stand(P, 100)), M(stand(P, 100)), M(stand(P, 140))])
+    def pillar():
+        """The bot's pillar step: a jump, the block placed under the feet at the top (a run step), the landing on it."""
+        up, v, y = [], 0.42, 0.0
+        while v > 0:
+            y += v; v = (v - 0.08) * 0.98; up.append([3.5, y, 3.5, False])
+        down = []
+        while True:
+            y += v; v = (v - 0.08) * 0.98
+            if y <= 1: down.append([3.5, 1, 3.5, True]); break
+            down.append([3.5, y, 3.5, False])
+        return up, down
+    up, down = pillar()
+    sc("n3_dt13_pillar", "A pillar step as the bot does it: a jump, cobblestone set under the feet at the top, the landing on it, twice (isInWall, the "
+       "fall, the server's own travel step between).", B, [],
+       [J(*P), M(stand(P, 3)), M(up), R("setblock 3 0 3 minecraft:cobblestone"), M(down, stand((3.5, 1, 3.5), 3)),
+        M([[e[0], e[1] + 1, e[2], e[3]] for e in up]), R("setblock 3 1 3 minecraft:cobblestone"), M([[e[0], e[1] + 1, e[2], e[3]] for e in down], stand((3.5, 2, 3.5), 5))])

@@ -124,8 +124,11 @@ impl Server {
         };
         let tick = p.track_ticks;
         let dirty = p.meta_dirty;
+        // the air supply (DATA_AIR_SUPPLY_ID) changed: the entity data is dirty too (unit DT13)
+        let air_dirty = p.air != p.air_sent;
         let mut pk: Vec<(&str, J)> = vec![];
-        if tick % 2 == 0 || dirty {
+        let mut own: Option<J> = None;
+        if tick % 2 == 0 || dirty || air_dirty {
             p.track_delay += 1;
             let (i, j) = (angle_i(yaw), angle_i(pitch));
             let moved = (0..3).map(|k| (pos[k] - base[k]).powi(2)).sum::<f64>() >= MOVE_SQR;
@@ -150,6 +153,12 @@ impl Server {
             }
             // sendDirtyEntityData: the crouching flag and pose
             if dirty { p.meta_dirty = false; pk.push(("player_meta", J::o(vec![("entityId", J::n(eid)), ("sneak", J::Bool(p.sneak)), ("onFire", J::Bool(p.fire_flag))]))); }
+            // the air supply, broadcastAndSend: to the watchers and to the player itself (its client's air bar; mineflayer's oxygenLevel; unit DT13)
+            if air_dirty {
+                p.air_sent = p.air;
+                let m = J::o(vec![("entityId", J::n(eid)), ("metadata", J::Arr(vec![J::Arr(vec![J::n(1.0), J::st("int"), J::n(p.air as f64)])]))]);
+                pk.push(("mob_meta", m.clone())); own = Some(m);
+            }
             if sent_pos { base = pos; }
             if sent_look { y0 = i; x0 = j; }
             // the head rotation (yHeadRot = the yaw here), after the move packet
@@ -158,6 +167,7 @@ impl Server {
         }
         p.track_ticks = tick + 1;
         p.sent = Some((base, y0 as f64, x0 as f64, h0 as f64));
+        if let Some(m) = own { self.send(q, "mob_meta", m); }                   // unit DT13: the player's own air
         // unit E5: the watchers once (send does not change tracking); the last one takes the packet, the others a clone
         if pk.is_empty() { return; }
         let ws: Vec<usize> = (0..self.players.len()).filter(|&v| v != q && self.players[v].tracking.contains(&eid)).collect();

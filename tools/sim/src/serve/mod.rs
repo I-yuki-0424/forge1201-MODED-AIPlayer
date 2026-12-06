@@ -59,6 +59,7 @@ pub mod save_keys; pub mod save_brain; pub mod mth_tab;
 pub mod wgen;
 pub mod dt;
 mod dt11;
+mod dt13;
 mod pmove;
 mod dt7;
 mod dt8;
@@ -396,6 +397,7 @@ impl Server {
     pub fn hurt(&mut self, pi: usize, amount: f64, cause: &str) {
         // LivingEntity.hurt: fire is refused under fire resistance
         if matches!(cause, "in_fire" | "campfire" | "on_fire" | "onFire" | "lava" | "hot_floor" | "inFire") && self.players[pi].fx.has(effect::Eff::FireResistance) { return; }
+        if food::air_trace() { self.air_trace_line(pi, cause); }
         let Some(dmg) = self.players[pi].take_damage(amount as f32, cause) else { return };
         let p = &mut self.players[pi];
         // actuallyHurt: resistance (getDamageAfterMagicAbsorb), then the absorption amount (effect.rs)

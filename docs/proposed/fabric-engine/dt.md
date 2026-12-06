@@ -250,7 +250,7 @@ in KNOWN_DIFF.txt with the causes in the last column.
 
 ## Catalogue 3: player movement (unit DT11)
 
-51 scenarios with ids `n3_` (scripts/dt/catalogue_n3.py): a real player that moves. Three new step kinds: `{"join": {pos, yaw, pitch}}` (a
+51 scenarios with ids `n3_` (scripts/dt/catalogue_n3.py), 59 since unit DT13 (water from real client streams, `n3_dt13_*`): a real player that moves. Three new step kinds: `{"join": {pos, yaw, pitch}}` (a
 player `dtp` logs in with entity id 999 and is teleported to `pos`), `{"move": [entry, ...]}` (one entry = the serverbound packets of one
 client tick, then one server tick: the pending teleport confirmed unless `noconfirm`, the player commands `cmd`, one
 ServerboundMovePlayerPacket.PosRot unless `still`; an entry is `[x, y, z, ground]` or `{pos, ground, yaw, pitch, cmd, noconfirm, still}`) and
@@ -314,6 +314,14 @@ AbsorptionAmount, active_effects, Inventory, SelectedItemSlot, XpP, XpLevel, XpT
 | n3_walk | 4 | identical |
 | n3_wall | 3 | identical |
 | n3_xp_orb | 3 | identical |
+| n3_dt13_mvs0 | 6 | unit DT13: bot MvS0's real packets up to its drowning; Air and Health identical at every step; foodExhaustionLevel 0.0002 apart from step 2 (the first packet after the join, eyes under water) |
+| n3_dt13_sink | 6 | identical (unit DT13; FallDistance fixed) |
+| n3_dt13_tread | 5 | identical (unit DT13) |
+| n3_dt13_swim | 5 | foodExhaustionLevel 0.002 apart from step 2 (the first packet after the join, eyes under water; unit DT13) |
+| n3_dt13_dive | 6 | identical (unit DT13) |
+| n3_dt13_shallow | 3 | identical (unit DT13) |
+| n3_dt13_ladder_head | 5 | identical (unit DT13) |
+| n3_dt13_pillar | 9 | identical (unit DT13) |
 
 ## What the test found and this unit fixed (each with a `dt_*` test in serve/dt.rs, or a vanilla-derived test updated)
 
@@ -345,6 +353,7 @@ AbsorptionAmount, active_effects, Inventory, SelectedItemSlot, XpP, XpLevel, XpT
 | scenario | cause |
 |---|---|
 | n2_place_hanging | item frames, paintings and armor stands are not modelled entities (HangingEntityItem / ArmorStandItem placement, their ticks and saved keys): unit-DT12.md |
+| n3_dt13_mvs0, n3_dt13_swim | unit DT13: the real server counts the food exhaustion (WALK_UNDER_WATER / SWIM) of the first move packet after the join when the eyes start under water; the Rust server has no base-tick flags before the player's first tick; not traced further (air, health, motion identical); unit-DT13.md |
 | (none) | every scenario of the catalogue is identical once unit DT6 is merged (the seeding table above); with unit SV2 also in strict mode (64 of 64, report-20261206-070002) |
 
 Fixed since the first run: units DT2 (crafter, bone meal, tree growth: unit-DT2.md), DT3 (dispenser projectiles and shulker boxes, lazy
