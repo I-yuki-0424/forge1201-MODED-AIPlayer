@@ -229,8 +229,25 @@ fn blocks_motion_or_fluid(s: &Sim, id: u16) -> bool {
 /// Heightmap MOTION_BLOCKING: the cell above the highest that blocks motion or holds a fluid (MINY when none).
 pub fn motion_blocking(s: &Sim, x: i32, z: i32) -> i32 {
     let mut y = MINY + HEIGHT - 1;
-    while y >= MINY { if let Some(id) = s.blk(x, y, z) { if blocks_motion_or_fluid(s, id) { return y + 1; } } y -= 1; }
+    while y >= MINY {
+        // unit E5: a section the tile holds as one state that neither blocks motion nor holds a fluid (the air above the ground): only
+        // its edited cells are read, top down as before
+        if (y - MINY) & 15 == 15 {
+            if let Some(crate::tile::Section::Uniform(b)) = tile_section(&s.tile, x, y, z) { if !blocks_motion_or_fluid(s, *b) {
+                if !s.edits.is_empty() { for yy in (y - 15..=y).rev() { if let Some(&e) = s.edits.get(&(x, yy, z)) { if blocks_motion_or_fluid(s, e) { return yy + 1; } } } }
+                y -= 16; continue;
+            } }
+        }
+        if let Some(id) = s.blk(x, y, z) { if blocks_motion_or_fluid(s, id) { return y + 1; } }
+        y -= 1;
+    }
     MINY
+}
+/// The tile's section holding (x, y, z), y in the level (Tile::get's indexing); None for a chunk outside the tile or not loaded.
+fn tile_section(t: &crate::tile::Tile, x: i32, y: i32, z: i32) -> Option<&crate::tile::Section> {
+    let (cx, cz) = (x.div_euclid(16) - t.cx0, z.div_euclid(16) - t.cz0);
+    if cx < 0 || cz < 0 || cx >= t.w || cz >= t.h { return None; }
+    t.chunks[(cz * t.w + cx) as usize].as_ref()?.secs.get(((y - MINY) >> 4) as usize)
 }
 /// Heightmap WORLD_SURFACE: the cell above the highest non-air block (MINY when none).
 pub fn world_surface(s: &Sim, x: i32, z: i32) -> i32 {
