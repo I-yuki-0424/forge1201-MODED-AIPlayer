@@ -444,6 +444,32 @@ impl BuildJob {
         let busy = self.busy_sectors(name);
         // (TASK-092, A1) the bot's tour area: claims there first, its supply for it, the rest only when it has nothing (job/tour.rs)
         let tour = self.tour_area(name);
+        if tour.is_some() && now - self.tour.diag_at > 60000.0 {
+            // (A1) what the place tasks wait for, once a minute: with less travel the crew waits for ready work
+            self.tour.diag_at = now;
+            let list: Vec<TaskRef> = self
+                .tasks
+                .values()
+                .filter(|t| t.get().kind == Kind::Place)
+                .cloned()
+                .collect();
+            let mut why = Counts::new();
+            for tr in list.iter().take(3000) {
+                let k = tr.get().k.clone();
+                if self.claims.has(&k) {
+                    bump(&mut why, "claimed", 1.0);
+                    continue;
+                }
+                let w = self.why_not(tr, bot, now);
+                bump(&mut why, &head(&cut_space_digit(&w), 40), 1.0);
+            }
+            why.sort_by(|a, b| js_cmp(b.1 - a.1));
+            why.truncate(14);
+            self.say(&format!(
+                "[tours] place tasks wait for: {}",
+                counts_json(&why)
+            ));
+        }
         let mut keys: Vec<(String, f64)> = self
             .buckets
             .keys()

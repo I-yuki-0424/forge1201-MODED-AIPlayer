@@ -61,6 +61,8 @@ pub struct Tours {
     pub need_at: OrdMap<String, f64>,
     /// bot -> when its claim last found nothing in its area or at its height: it waits there (no walk to the bench)
     pub waiting: OrdMap<String, f64>,
+    /// when the crew's "why not ready" was last said (once a minute)
+    pub diag_at: f64,
 }
 
 /// A bot helps outside its area only with cells at most this far above or below its feet.
@@ -340,6 +342,7 @@ impl BuildJob {
             checked: OrdMap::new(),
             need_at: OrdMap::new(),
             waiting: OrdMap::new(),
+            diag_at: 0.0,
         };
     }
 
