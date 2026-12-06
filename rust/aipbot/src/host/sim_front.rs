@@ -779,7 +779,13 @@ impl Front {
         if self.trace_bytes {
             if let Some(c) = self.clients.get(ci) {
                 let h = super::sim::fnv(0xcbf2_9ce4_8422_2325, &b);
-                eprintln!("[sim] t{} {} <# {} {} {h:016x}", self.now, c.name, p.name(), b.len());
+                eprintln!(
+                    "[sim] t{} {} <# {} {} {h:016x}",
+                    self.now,
+                    c.name,
+                    p.name(),
+                    b.len()
+                );
             }
         }
         if let Some(c) = self.clients.get(ci) {

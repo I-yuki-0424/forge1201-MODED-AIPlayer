@@ -36,12 +36,46 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     // read already; unit SIMDET: the smaller of the two let a handler see a time that depended on how the lines were split into reads)
     const now = () => (remote === null ? own : remote);
 
+    // Outside clients (unit SIMDET2): a client of the test's own that connects to the simulator's TCP game port (place_c's sharing bot,
+    // createBot to MC_HOST:MC_PORT) is not a host request. Its packets used to reach the server at whatever tick the game had run to
+    // when the bytes crossed the socket (wall time). Now the host's clock events carry its counts of that traffic (`ext`: connections,
+    // closed, bytes in, bytes out; it also ends a grant at a tick that sent such a client anything) and the harness grants only when
+    // its own sockets agree: every connection made and every one ended has reached the host, every byte written has reached the
+    // server's side, every byte the server queued has been read here (and handled: the check runs after the read's handlers).
+    const GAME_PORT = Number(process.env.SIM_GAME_PORT ? String(process.env.SIM_GAME_PORT).split(':').pop() : process.env.MC_PORT || 25565);
+    const outside = []; let hostExt = [0, 0, 0, 0], unsettled = 0;
+    const origConnect = net.Socket.prototype.connect;
+    net.Socket.prototype.connect = function connectCounted(...a) {
+        const o = Array.isArray(a[0]) ? a[0][0] : a[0];
+        const port = o && typeof o === 'object' ? o.port : o;
+        if (o && !(typeof o === 'object' && o.path) && Number(port) === GAME_PORT && !outside.includes(this)) {
+            outside.push(this);
+            this.once('connect', () => { this.simConnected = true; later(); });
+            this.on('data', later); this.once('close', later);
+        }
+        return origConnect.apply(this, a);
+    };
+    const extReady = () => {
+        if (!outside.length) return true;
+        const live = outside.filter((s) => s.simConnected || (s.connecting && !s.destroyed)), on = outside.filter((s) => s.simConnected);
+        const ended = on.filter((s) => s.writableEnded || s.destroyed), open = on.length > ended.length;
+        const wrote = on.reduce((a, s) => a + s.bytesWritten, 0), read = on.reduce((a, s) => a + s.bytesRead, 0);
+        return hostExt[0] >= live.length && hostExt[1] >= ended.length && hostExt[2] >= wrote && (!open || read >= hostExt[3]);
+    };
+
     /** The harness is parked: nothing in flight, its next timer in the future -> ask the host to run there unpaced. */
     const check = () => {
         if (checking) return; checking = true;
         setImmediate(() => {
             checking = false;
             if (!sock || fallback || inflight > 0) return;
+            if (!extReady()) {
+                // a client that never settles (its socket died unread) must not hang the test: after 5 s of wall time the harness grants anyway
+                if (!unsettled) { unsettled = clk.real.now(); clk.real.setTimeout(check, 5100); return; }
+                if (clk.real.now() - unsettled < 5000) return;
+                log(`[det] outside client not settled after 5 s at t${Math.round(clk.game / 50)}: host ${hostExt.join(',')}, harness ${outside.length} sockets`);
+            }
+            unsettled = 0;
             if (remote !== null && (actsRemote < actsOwn || remote < own)) return;   // the service's connection has not handled an event or a time this one has seen
             const due = clk.nextDue(); if (due === null) return;
             const until = Math.ceil(due / 50) * 50;
@@ -97,7 +131,12 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
         while ((k = buf.indexOf('\n')) >= 0) {
             const line = buf.slice(0, k); buf = buf.slice(k + 1);
             let v; try { v = JSON.parse(line); } catch (_) { continue; }
-            if (v.ev === 'clock' && v.d && Number.isFinite(v.d.t)) { stats.events++; own = Math.max(own, v.d.t); later(); }
+            if (v.ev === 'clock' && v.d && Number.isFinite(v.d.t)) {
+                stats.events++; own = Math.max(own, v.d.t);
+                // the outside clients' traffic moved: a grant that was running was cut there (sim.rs), grant again once settled
+                if (Array.isArray(v.d.ext) && v.d.ext.join() !== hostExt.join()) { hostExt = v.d.ext.map(Number); granted = 0; }
+                later();
+            }
             // an event the harness may act on (a finished command, a script's end): the host withdrew the grant (clock.rs acts_on); grant again once parked
             else if (v.ev && v.ev !== 'views' && v.ev !== 'note') { actsOwn++; granted = 0; check(); }
             else if (v.id && v.ok && v.r && Number.isFinite(v.r.t)) {

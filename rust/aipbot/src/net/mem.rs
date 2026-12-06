@@ -13,7 +13,7 @@ use super::{Stream, WriterState};
 use crate::proto::Protocol;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -28,6 +28,19 @@ pub(super) struct Link {
     to_server: Mutex<Vec<u8>>,
     client_closed: AtomicBool,
     server_closed: AtomicBool,
+    /// a client outside this process's net (the simulator's TCP game port): its traffic is counted in [`external_counts`]
+    external: bool,
+}
+
+/// The traffic of every external connection of this process (unit SIMDET2): connections made, connections closed, bytes the clients
+/// wrote that reached the server's side, bytes the server queued for them (less what a closed connection never took).
+static EXT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+/// `[connections, closed, bytes in, bytes out]` of the external connections ([`external`]) so far. The simulated host puts them in
+/// its clock events, and the harness that runs the outside client grants game time only when both ends agree (scripts/sim/front/
+/// follow.js): an outside client's packets then reach the server at the tick the game stood still at, not at a wall-time tick.
+pub fn external_counts() -> [u64; 4] {
+    [0, 1, 2, 3].map(|i| EXT[i].load(Ordering::SeqCst))
 }
 
 impl Link {
@@ -144,6 +157,9 @@ impl Peer {
             k += 1;
         }
         let mut q = lock(&self.link.to_client);
+        if self.link.external && !self.link.client_closed.load(Ordering::SeqCst) {
+            EXT[3].fetch_add((k + body.len()) as u64, Ordering::SeqCst);
+        }
         q.extend(&h[..k]);
         q.extend(body);
     }
@@ -263,15 +279,22 @@ pub struct External(Arc<Link>);
 impl External {
     /// The client's frames (whole frames only: a partial one would end the server's [`Peer::take`]).
     pub fn write(&self, frames: &[u8]) -> io::Result<()> {
-        self.0.to_server(frames)
+        self.0.to_server(frames)?;
+        EXT[2].fetch_add(frames.len() as u64, Ordering::SeqCst);
+        Ok(())
     }
     /// What the server sent since the last call (whole frames).
     pub fn take(&self) -> Vec<u8> {
         lock(&self.0.to_client).drain(..).collect()
     }
-    /// The client went away.
+    /// The client went away: what the server queued and the client never took leaves the count of bytes out.
     pub fn close(&self) {
-        self.0.client_close();
+        let mut q = lock(&self.0.to_client);
+        if !self.0.client_closed.swap(true, Ordering::SeqCst) {
+            EXT[3].fetch_sub(q.len() as u64, Ordering::SeqCst);
+            q.clear();
+            EXT[1].fetch_add(1, Ordering::SeqCst);
+        }
     }
     /// The server closed the connection.
     pub fn server_closed(&self) -> bool {
@@ -284,7 +307,10 @@ impl External {
 pub fn external(addr: &str, name: &str) -> io::Result<External> {
     let server = find(addr)
         .ok_or_else(|| io::Error::new(io::ErrorKind::ConnectionRefused, addr.to_string()))?;
-    let link = Arc::new(Link::default());
+    let link = Arc::new(Link {
+        external: true,
+        ..Link::default()
+    });
     server
         .send(Peer {
             link: link.clone(),
@@ -292,6 +318,7 @@ pub fn external(addr: &str, name: &str) -> io::Result<External> {
             pump: Box::new(|| {}),
         })
         .map_err(|_| io::Error::new(io::ErrorKind::ConnectionRefused, "listener gone"))?;
+    EXT[0].fetch_add(1, Ordering::SeqCst);
     Ok(External(link))
 }
 
