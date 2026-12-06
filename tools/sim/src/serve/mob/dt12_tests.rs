@@ -155,3 +155,15 @@ fn dt12_primed_tnt_cart_spares_rails() {
         assert_eq!((name(&s, 64) == "activator_rail", name(&s, 63) == "redstone_block"), (primed, primed), "primed {primed}");
     }
 }
+
+/// Entity.collide includes Level.getEntityCollisions: a boat lands on another boat (Boat.canVehicleCollide: boats can be collided with), so a
+/// boat dropped onto one standing on the ground rests on its top (n1_disp_boat: the second dispensed boat stays on the first, OnGround).
+#[test]
+fn dt12_boat_lands_on_a_boat() {
+    let mut s = world();
+    let low = s.add_vehicle(ride::VKind::Boat, 0, [20.5, 64.0, 20.5], 0.0);
+    let high = s.add_vehicle(ride::VKind::Boat, 0, [20.5, 66.0, 20.5], 0.0);
+    for _ in 0..60 { tick(&mut s); }
+    let (a, b) = (s.vehicle(low).map(|v| v.pos[1]).expect("low"), s.vehicle(high).map(|v| (v.pos[1], v.ground)).expect("high"));
+    assert!((b.0 - (a + 0.5625)).abs() < 1e-6 && b.1, "low {a} high {b:?}");
+}
