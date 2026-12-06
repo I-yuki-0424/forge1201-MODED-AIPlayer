@@ -248,6 +248,7 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16) {
         "lava" => crate::fire::lava_random_tick(s, p),                             // LiquidBlock.randomTick -> LavaFluid.randomTick
         "turtle_egg" => crate::serve::mob::hatch::turtle_egg_random_tick(s, p, st),   // TurtleEggBlock (serve/mob/hatch.rs)
         "frosted_ice" => crate::serve::mob::mech::frosted_random_tick(s, p, st),      // IceBlock.randomTick (serve/mob/mech.rs)
+        "pointed_dripstone" => crate::dripstone::random_tick(s, p, st),               // PointedDripstoneBlock.randomTick (dripstone.rs, unit DT9)
         _ => crate::plants::random_tick(s, p, st, &n),
     }
 }
@@ -263,6 +264,7 @@ pub fn tick(s: &mut Sim, p: P, st: u16) -> bool {
     // SculkCatalystBlock.tick: the bloom ends (serve/mob/sculk.rs)
     if n == "sculk_catalyst" { crate::serve::mob::sculk::catalyst_tick(s, p, st); return true; }
     if crate::gravity::is_fallable(&n) { crate::gravity::tick(s, p, st, &n); return true; }
+    if n == "pointed_dripstone" { crate::dripstone::tick(s, p, st); return true; }  // dripstone.rs (unit DT9)
     crate::plants::tick(s, p, st, &n)
 }
 /// BlockBehaviour.updateShape of the state at p for its neighbour in `dir` (now nst); None when no block of this unit owns it.

@@ -113,6 +113,7 @@ fn comps_of(t: &Nbt) -> Comps {
             "damage" => c.damage = val.num().max(0.0) as u32,
             "custom_name" => c.name = val.str().map(|s| s.trim_matches('"').to_string()),
             "potion_contents" => c.extra.push(("potion_contents".into(), super::save_keys::potion_snbt(val))),   // unit SV2
+            "writable_book_content" => c.extra.push(("writable_book_content".into(), super::dt9::writable_snbt(val))),   // unit DT9
             "container" => if let Nbt::List(l) = val {
                 for e in l { if let (Some(sl), Some(it)) = (e.get("slot"), e.get("item")) { if let Some(it) = item_any(it) { c.container.push((sl.num() as u8, it)); } } }
             },

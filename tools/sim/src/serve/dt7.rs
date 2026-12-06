@@ -15,6 +15,7 @@ impl Server {
     /// when the command's blockUpdated reaches them).
     pub(super) fn load_be_tag(&mut self, c: [i32; 3], tag: &str) {
         let Some(t) = parse_snbt(tag) else { return };
+        if self.dt9_load(c, &t) { return; }                                        // campfires, jukeboxes, lecterns, brewing times (unit DT9)
         if container_of(&self.name_at(c)).is_none() { return; }
         if let Some(Nbt::List(l)) = t.get("Items") {
             let d = self.d.clone();

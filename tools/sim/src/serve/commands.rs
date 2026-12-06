@@ -547,6 +547,7 @@ impl Server {
             }
             ("merge", "block") => {
                 let Some(c) = self.cell(w, 3, ctx) else { return "Expected integer".into() };
+                if let Some(r) = parse_snbt(a(6)).and_then(|t| self.dt9_merge(c, &t)) { return r; }   // campfires, jukeboxes, lecterns (unit DT9)
                 if container_of(&self.name_at(c)).is_none() { return "The target block is not a block entity".into(); }
                 let Some(tag) = parse_snbt(a(6)) else { return "Invalid NBT".into() };
                 if let Some(Nbt::List(l)) = tag.get("Items") {
