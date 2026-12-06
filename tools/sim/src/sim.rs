@@ -1115,7 +1115,7 @@ pub(crate) mod tests {
         let (stone, air) = (d.bid("stone"), d.air);
         let chunks = (0..w * w).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|i| Section::Uniform(if i < 8 { stone } else { air })).collect() })).collect();
         let c = w * 8;
-        let tile = Rc::new(Tile { name: "flat".into(), site: [c, 64, c], cx0: 0, cz0: 0, w, h: w, chunks });
+        let tile = Rc::new(Tile { extra: Default::default(), name: "flat".into(), site: [c, 64, c], cx0: 0, cz0: 0, w, h: w, chunks });
         let mut s = Sim::new(d, tile, 7);
         s.pos = [c, 64, c]; s.site = s.pos;
         s

@@ -97,6 +97,8 @@ pub struct Light {
     pub no_sky: bool,
     cx0: i32, cz0: i32, w: i32, h: i32,
     present: Vec<bool>,
+    /// Unit W10: the columns of the chunks beyond the window (indexes after the window's `w * h`) and the indexes freed by unloading.
+    extra: crate::wg::fx::FxMap<(i32, i32), usize>, free: Vec<usize>,
     /// LevelChunkSection.nonEmptyBlockCount per (column, section index); during the build also whether a section may hold an emitter
     /// (LevelChunkSection.maybeHas).
     non_air: Vec<u32>, emits: Vec<bool>,
@@ -151,8 +153,7 @@ fn src_ext(v: i32) -> i32 { if v == SRC_MIN_Y { i32::MIN } else { v } }
 impl Light {
     #[inline] fn col(&self, cx: i32, cz: i32) -> Option<usize> {
         let (x, z) = (cx - self.cx0, cz - self.cz0);
-        if x < 0 || z < 0 || x >= self.w || z >= self.h { return None; }
-        let c = (z * self.w + x) as usize;
+        let c = if x < 0 || z < 0 || x >= self.w || z >= self.h { if self.extra.is_empty() { return None; } *self.extra.get(&(cx, cz))? } else { (z * self.w + x) as usize };
         if self.present[c] { Some(c) } else { None }
     }
     #[inline] fn has_chunk(&self, cx: i32, cz: i32) -> bool { self.col(cx, cz).is_some() }
@@ -632,20 +633,23 @@ pub fn build(s: &mut Sim) {
     let mut l = std::mem::take(&mut s.rt.light);
     let t = s.tile.clone();
     l.cx0 = t.cx0; l.cz0 = t.cz0; l.w = t.w; l.h = t.h;
-    let n = (t.w * t.h) as usize;
-    l.present = t.chunks.iter().map(|c| c.is_some()).collect();
+    let wh = (t.w * t.h) as usize;
+    let n = wh + t.extra.seq.len();                                             // unit W10: the extra chunks' columns after the window's
+    l.present = t.chunks.iter().map(|c| c.is_some()).chain(t.extra.seq.iter().map(|_| true)).collect();
+    l.extra = t.extra.seq.iter().enumerate().map(|(i, &c)| (c, wh + i)).collect(); l.free.clear();
     l.non_air = vec![0; n * SECS];
     l.sources = vec![vec![SRC_MIN_Y; 256]; n];
     for (sky, e) in [(false, &mut l.block), (true, &mut l.skyl)] {
         *e = Eng { sky, states: vec![0; n * LSECS as usize], layers: vec![None; n * LSECS as usize], lit: vec![false; n], top: vec![None; n], lowest: i32::MAX, ..Eng::default() };
     }
-    let cols: Vec<(usize, i32, i32)> = (0..t.h).flat_map(|z| (0..t.w).map(move |x| (z, x))).filter_map(|(z, x)| { let c = (z * t.w + x) as usize; if l.present[c] { Some((c, t.cx0 + x, t.cz0 + z)) } else { None } }).collect();
+    let mut cols: Vec<(usize, i32, i32)> = (0..t.h).flat_map(|z| (0..t.w).map(move |x| (z, x))).filter_map(|(z, x)| { let c = (z * t.w + x) as usize; if l.present[c] { Some((c, t.cx0 + x, t.cz0 + z)) } else { None } }).collect();
+    cols.extend(t.extra.seq.iter().enumerate().map(|(i, &(cx, cz))| (wh + i, cx, cz)));
     // LevelChunkSection.recalcBlockCounts over the current blocks: the tile's palettes, cell by cell in chunks with edits
     l.emits = vec![false; n * SECS];
     let edited: HashSet<(i32, i32)> = s.edits.keys().map(|&(x, _, z)| (x >> 4, z >> 4)).collect();
     let (air_of, emit_of) = (|s: &Sim, id: u16| is_air(s, id), |s: &Sim, id: u16| emission_of(s, id) > 0);
     for &(c, cx, cz) in &cols {
-        let ch = t.chunks[c].as_ref().expect("present");
+        let Some(ch) = t.chunk(cx, cz) else { continue };
         for si in 0..SECS {
             let (cnt, em) = if edited.contains(&(cx, cz)) {
                 let (mut cnt, mut em) = (0, false);
@@ -708,12 +712,26 @@ pub fn build(s: &mut Sim) {
 
 /// Unit W6 (serve/gen.rs): a chunk the server generated after the build, as ThreadedLevelLightEngine starts a chunk without saved light:
 /// its sections and sky sources, initializeLight's section statuses, setLightEnabled(false), then lightChunk (propagateLightSources).
-pub fn add_chunk(s: &mut Sim, cx: i32, cz: i32) {
-    if !s.rt.light.built { return; }
+pub fn add_chunk(s: &mut Sim, cx: i32, cz: i32) { add_chunk_lit(s, cx, cz, None) }
+/// Unit W10: a chunk that came into the level after the build, read from a region file with its saved light (`disk`: ChunkSerializer.read
+/// with isLightOn: queueSectionData + retainData, the section statuses, setLightEnabled(true), no lightChunk) or without (as `add_chunk`);
+/// a chunk beyond the window gets a new column. Before the build its saved light waits in `disk` for the build.
+pub fn add_chunk_lit(s: &mut Sim, cx: i32, cz: i32, disk: Option<Vec<(i32, Option<Layer>, Option<Layer>)>>) {
+    if !s.rt.light.built { if let Some(d) = disk { s.rt.light.disk.insert((cx, cz), d); } return; }
     let mut l = std::mem::take(&mut s.rt.light);
     let (x, z) = (cx - l.cx0, cz - l.cz0);
-    if x >= 0 && z >= 0 && x < l.w && z < l.h && !l.present[(z * l.w + x) as usize] {
-        let c = (z * l.w + x) as usize;
+    let inside = x >= 0 && z >= 0 && x < l.w && z < l.h;
+    if !inside && !l.extra.contains_key(&(cx, cz)) {
+        let c = match l.free.pop() { Some(c) => c, None => {
+            let c = l.present.len();
+            l.present.push(false); l.non_air.extend([0; SECS]); l.sources.push(vec![SRC_MIN_Y; 256]);
+            for e in [&mut l.block, &mut l.skyl] { e.states.extend([0; LSECS as usize]); e.layers.extend((0..LSECS).map(|_| None)); e.lit.push(false); e.top.push(None); }
+            c
+        } };
+        l.extra.insert((cx, cz), c);
+    }
+    let slot = if inside { Some((z * l.w + x) as usize) } else { l.extra.get(&(cx, cz)).copied() };
+    if let Some(c) = slot.filter(|&c| !l.present[c]) {
         l.present[c] = true;
         l.emits = vec![false; l.present.len() * SECS];
         // unit E2: a chunk without edits counted from its sections' palettes (as `build` does), else cell by cell
@@ -738,12 +756,43 @@ pub fn add_chunk(s: &mut Sim, cx: i32, cz: i32) {
             l.emits[c * SECS + si] = em;
         }
         l.fill_sources(s, c, cx, cz);
+        let saved = disk.is_some();
+        if let Some(secs) = disk {
+            for e in [&mut l.block, &mut l.skyl] { e.retain.insert(c); }
+            for (sy, sky, blk) in secs {
+                let Some(k) = l.sec(cx, sy, cz) else { continue };
+                if let Some(b) = blk { l.block.queued.insert(k, b); l.block.inconsistent = true; }
+                if let Some(b) = sky { l.skyl.queued.insert(k, b); l.skyl.inconsistent = true; }
+            }
+        }
         for si in 0..SECS { if l.non_air[c * SECS + si] > 0 { l.section_status(cx, si as i32 + (MINY >> 4), cz, false); } }
         l.run_updates(s);
-        l.set_light_enabled(c, false);
-        l.propagate_sources(s, cx, cz);
+        l.set_light_enabled(c, saved);
+        if saved { for e in [&mut l.block, &mut l.skyl] { e.retain.remove(&c); } } else { l.propagate_sources(s, cx, cz); }
         l.run_updates(s);
         l.emits = vec![];
+    }
+    s.rt.light = l;
+}
+/// Unit W10: a chunk beyond the window leaves the level (ThreadedLevelLightEngine.updateChunkStatus on unload: every section empty,
+/// setLightEnabled(false), its data dropped); its column is freed for the next chunk.
+pub fn remove_chunk(s: &mut Sim, cx: i32, cz: i32) {
+    if !s.rt.light.built { s.rt.light.disk.remove(&(cx, cz)); return; }
+    let mut l = std::mem::take(&mut s.rt.light);
+    if let Some(c) = l.col(cx, cz).filter(|_| l.extra.contains_key(&(cx, cz))) {
+        for sy in MIN_LSEC..MIN_LSEC + LSECS { l.section_status(cx, sy, cz, true); }
+        l.run_updates(s);
+        l.set_light_enabled(c, false);
+        let r = c * LSECS as usize..(c + 1) * LSECS as usize;
+        for e in [&mut l.block, &mut l.skyl] {
+            for k in r.clone() { e.states[k] = 0; e.layers[k] = None; e.queued.remove(&k); e.to_remove.retain(|&x| x != k); }
+            e.retain.remove(&c); e.top[c] = None; e.lit[c] = false;
+        }
+        for si in 0..SECS { l.non_air[c * SECS + si] = 0; }
+        l.sources[c] = vec![SRC_MIN_Y; 256];
+        l.present[c] = false;
+        l.extra.remove(&(cx, cz));
+        l.free.push(c);
     }
     s.rt.light = l;
 }

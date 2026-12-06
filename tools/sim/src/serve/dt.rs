@@ -22,7 +22,7 @@ pub const DIRS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
 pub fn world(d: Rc<Data>) -> Server {
     let stone = d.bid("stone");
     let chunks = (0..25).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|s| Section::Uniform(if (s as i32) * 16 + MINY < 0 { stone } else { 0 })).collect() })).collect();
-    let tile = Rc::new(Tile { name: "dt".into(), site: [0, 0, 0], cx0: -2, cz0: -2, w: 5, h: 5, chunks });
+    let tile = Rc::new(Tile { extra: Default::default(), name: "dt".into(), site: [0, 0, 0], cx0: -2, cz0: -2, w: 5, h: 5, chunks });
     let mut s = Sim::new(d.clone(), tile, 1);
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);

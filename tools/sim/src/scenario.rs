@@ -651,7 +651,7 @@ mod tests {
         let c = chunks[0].as_mut().unwrap();
         let mut raw = vec![stone; 4096]; raw[(3 << 8) | (4 << 4) | 5] = ore;        // y = -64 + 3*16... section 3 covers y -16..-1: local y 3 => -13
         c.secs[3] = crate::tile::Section::Raw(raw);
-        s.tile = Rc::new(crate::tile::Tile { name: "natural-coal".into(), site: s.tile.site, cx0: 0, cz0: 0, w, h: w, chunks });
+        s.tile = Rc::new(crate::tile::Tile { extra: Default::default(), name: "natural-coal".into(), site: s.tile.site, cx0: 0, cz0: 0, w, h: w, chunks });
         s.cols.get_mut().clear();
         let p = [5, -64 + 48 + 3, 4];
         assert_eq!(s.name(p[0], p[1], p[2]), "coal_ore");

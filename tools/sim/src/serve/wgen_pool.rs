@@ -99,8 +99,9 @@ impl super::Server {
     pub(super) fn w8_prefetch(&mut self, centres: &[(i32, i32)], r: i32) {
         let Some(mut g) = self.wgen.take() else { return };
         if g.pool.is_some() {
+            let grows = self.w10_grows();
             let t = &self.s.tile;
-            let missing = |c: (i32, i32)| c.0 >= t.cx0 && c.1 >= t.cz0 && c.0 < t.cx0 + t.w && c.1 < t.cz0 + t.h && t.chunks[((c.1 - t.cz0) * t.w + c.0 - t.cx0) as usize].is_none();
+            let missing = |c: (i32, i32)| (grows || t.in_window(c.0, c.1)) && !t.has(c.0, c.1);   // unit W10
             let mut list: Vec<(i32, (i32, i32))> = vec![];
             for &(cx, cz) in centres { for z in cz - r - 2..=cz + r + 2 { for x in cx - r - 2..=cx + r + 2 {
                 if !missing((x, z)) || list.iter().any(|e| e.1 == (x, z)) { continue; }

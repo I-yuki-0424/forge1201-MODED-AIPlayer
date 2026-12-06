@@ -245,9 +245,7 @@ pub fn motion_blocking(s: &Sim, x: i32, z: i32) -> i32 {
 }
 /// The tile's section holding (x, y, z), y in the level (Tile::get's indexing); None for a chunk outside the tile or not loaded.
 fn tile_section(t: &crate::tile::Tile, x: i32, y: i32, z: i32) -> Option<&crate::tile::Section> {
-    let (cx, cz) = (x.div_euclid(16) - t.cx0, z.div_euclid(16) - t.cz0);
-    if cx < 0 || cz < 0 || cx >= t.w || cz >= t.h { return None; }
-    t.chunks[(cz * t.w + cx) as usize].as_ref()?.secs.get(((y - MINY) >> 4) as usize)
+    t.chunk(x.div_euclid(16), z.div_euclid(16))?.secs.get(((y - MINY) >> 4) as usize)
 }
 /// Heightmap WORLD_SURFACE: the cell above the highest non-air block (MINY when none).
 pub fn world_surface(s: &Sim, x: i32, z: i32) -> i32 {
