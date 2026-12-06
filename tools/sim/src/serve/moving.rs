@@ -200,6 +200,7 @@ impl Server {
         // containsInvalidValues
         if x.is_nan() || y.is_nan() || z.is_nan() || !(yaw as f32).is_finite() || !(pitch as f32).is_finite() { return self.kick(pi, "multiplayer.disconnect.invalid_player_movement"); }
         if self.players[pi].conn.tick == 0 { self.reset_position(pi); }
+        if super::food::air_trace() && (self.players[pi].in_water || self.players[pi].air < 300) { eprintln!("AIRT pkt t{} {} {:.5} {:.5} {:.5} g{} tpw{}", self.now, self.players[pi].name, x, y, z, client_ground as u8, self.players[pi].tp_wait.is_some() as u8); }
         if self.updating_teleport(pi) { return; }
         if self.ride_look(pi, yaw, pitch) { return; }
         let (d, e, f) = (x.clamp(-3.0e7, 3.0e7), y.clamp(-2.0e7, 2.0e7), z.clamp(-3.0e7, 3.0e7));
@@ -246,6 +247,7 @@ impl Server {
             self.move_exhaustion(pi, [i, j, k]);
             self.players[pi].conn.last_good = self.players[pi].pos;
         } else {
+            if super::food::air_trace() { self.air_trace_line(pi, "refused"); }
             self.conn_teleport(pi, i, j, k, g, h);
             self.check_fall(pi, 0.0, client_ground);
         }

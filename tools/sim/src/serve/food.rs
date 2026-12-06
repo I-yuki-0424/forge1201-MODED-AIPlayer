@@ -115,6 +115,15 @@ impl Server {
         // Player.tick's end: updatePlayerPose (pmove.rs, unit DT11)
         self.player_pose(pi);
         self.send_health(pi);
+        if air_trace() { self.air_trace_line(pi, "tick"); }
+    }
+    /// SIM_AIR_TRACE=1 (diagnosis, unit DT13): a player's position, flags, motion, air and health at the end of its tick while it touches water,
+    /// lacks air or was hurt; one line to stderr.
+    pub(super) fn air_trace_line(&self, pi: usize, what: &str) {
+        let p = &self.players[pi];
+        if what == "tick" && !p.in_water && p.air >= 300 && p.hurt_time == 0 { return; }
+        eprintln!("AIRT {} t{} {} pos {:.5} {:.5} {:.5} g{} spr{} swim{} snk{} pose{} vel {:.5} {:.5} {:.5} inw{} eyew{} air{} hp{:.2} ht{}", what, self.now, p.name, p.pos[0], p.pos[1], p.pos[2],
+            p.ground as u8, p.sprint as u8, p.swim as u8, p.sneak as u8, p.pose_eye, p.vel[0], p.vel[1], p.vel[2], p.in_water as u8, p.eye_water as u8, p.air, p.hp, p.hurt_time);
     }
     /// ServerPlayer.doTick's packet: update_health when the health or the food level changed, or when the saturation became or stopped being exactly 0
     /// (not on every change of its value).
@@ -239,3 +248,6 @@ mod tests {
         assert_eq!(count(&mut s), 1);
     }
 }
+
+/// SIM_AIR_TRACE=1 (unit DT13): the air trace's switch, read once.
+pub(super) fn air_trace() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *T.get_or_init(|| std::env::var("SIM_AIR_TRACE").is_ok_and(|v| v == "1")) }
