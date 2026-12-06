@@ -115,6 +115,7 @@ impl Server {
         std::mem::swap(&mut self.obj_sent, &mut o.obj_sent);
         if self.dims.merged.is_none() { std::mem::swap(&mut self.players, &mut o.players); }
         std::mem::swap(&mut self.wgen, &mut o.wgen);
+        std::mem::swap(&mut self.w10, &mut o.w10);                              // unit W11: each level follows its players with its own state
         std::mem::swap(&mut self.dims.dim, &mut o.dims.dim);
         self.dims.parked.insert(i, o);
     }

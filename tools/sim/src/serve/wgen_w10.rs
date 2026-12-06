@@ -18,8 +18,10 @@ use std::rc::Rc;
 
 /// SIM_FOLLOW=0 keeps the fixed window (chunks outside it stay unloaded, as before unit W10).
 pub fn enabled() -> bool { static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SIM_FOLLOW").map_or(true, |v| v != "0")) }
-/// SIM_UNLOAD_TICKS: the ticks a chunk beyond the window stays loaded with no player near (default 100).
-pub fn keep_ticks() -> i64 { static V: std::sync::OnceLock<i64> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SIM_UNLOAD_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(100)) }
+/// SIM_UNLOAD_TICKS: the ticks a chunk beyond the window stays loaded with no player near (default 1, unit W11: vanilla's player ticket
+/// leaves the chunk the tick after the chunk left the player's view (DistanceManager.PlayerTicketTracker.onLevelChange -> removeTicket on
+/// the main thread), and ChunkMap.processUnloads drops it in that tick's ServerChunkCache.tick; no ticket type delays it).
+pub fn keep_ticks() -> i64 { static V: std::sync::OnceLock<i64> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SIM_UNLOAD_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(1)) }
 
 /// A chunk beyond the window parked with saving off: its cells and its biomes.
 pub struct Parked { pub ch: Chunk, pub biomes: Option<Vec<[u16; 64]>>, pub ents: Vec<N> }
@@ -47,6 +49,8 @@ pub struct Follow {
     pub view: Option<bool>, pub follow: bool, pub ent_unloads: usize, pub ent_restores: usize,
     /// Unit W11: chunks not loaded whose entities (moved there) the level stored; loaded with the chunk whichever way it comes.
     pub stored: FxSet<(i32, i32)>,
+    /// Unit W11: the chunks due to unload that something held at the last pass (rechecked every 20 ticks, not every tick).
+    pub stay: FxSet<(i32, i32)>,
 }
 
 /// The folder of storage `kind` (region, entities, poi) of dimension `dim` in world folder `root`.
@@ -111,7 +115,9 @@ impl Server {
         for &c in &self.s.tile.extra.seq {
             if centres.iter().any(|&(a, b)| (c.0 - a).abs() <= m && (c.1 - b).abs() <= m) { self.w10.seen.insert(c, now); }
         }
-        if now % 20 == 0 { self.w10_unload_pass(); }
+        // unit W11: the unloads in the tick they are due (ChunkMap.tick every tick), the hidden entity sections every 20 ticks at the latest
+        let keep = self.w10.keep.unwrap_or_else(keep_ticks);
+        if now % 20 == 0 || self.s.tile.extra.seq.iter().any(|c| !self.w10.stay.contains(c) && now - self.w10.seen.get(c).copied().unwrap_or(i64::MIN / 2) >= keep) { self.w10_unload_pass(); }
     }
 
     /// Brings the chunks of `list` (outside the window, not loaded) into the level from the parked ones or the region files, in order;
@@ -223,7 +229,8 @@ impl Server {
             s.bes.keys().any(|p| (p[0] >> 4, p[2] >> 4) == c) || !s.s.rs.ticks.of_chunk(c.0, c.1).is_empty() || !s.s.fl.ticks.of_chunk(c.0, c.1).is_empty()
                 || s.dims.gateways.keys().any(|k| (k.1[0] >> 4, k.1[2] >> 4) == c) || s.forced.contains(&c)
         };
-        let go: Vec<(i32, i32)> = old.into_iter().filter(|&c| saving || !held(self, c)).collect();
+        let go: Vec<(i32, i32)> = old.iter().copied().filter(|&c| saving || !held(self, c)).collect();
+        self.w10.stay = old.into_iter().filter(|c| !go.contains(c)).collect();
         if go.is_empty() && hidden.is_empty() { return 0; }
         // ChunkMap.save before the unload: the level's chunks (the dropped ones among them) and its entities to the save folder
         if saving && self.w10_save_level().is_err() { return 0; }

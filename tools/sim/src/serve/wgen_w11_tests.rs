@@ -48,8 +48,9 @@ fn scene(s: &mut Server) {
     let cow = s.ents.live().find(|m| m.kind == Kind::Cow).map(|m| m.id).expect("cow");
     if let Some(m) = s.ents.get_mut(cow) { m.hp = 7.0; }
     crate::fluid::spawn(&mut s.s, "diamond", 3, [485.25, -60.0, 6.75], [0.0; 3], 10);
-    s.w10.keep = Some(0);
+    s.w10.keep = Some(1);
     put(s, 0, 8.5, -60.0, 8.5);
+    s.now += 1;   // the next tick's unload (the test calls the pass alone)
 }
 
 /// Saving on: the cow, the zombie and the items leave the level with their chunk (written to entities/r.0.0.mca), and the chunk comes
@@ -219,4 +220,22 @@ fn wg11_light_across_loading_chunk_borders() {
     println!("ORACLE wg11 light window {ea}/{n} extra {eb}/{n} cells equal to the whole area lit at once ({lit} block-lit cells)", n = whole.len());
     assert!(lit > 1000);
     assert_eq!((ea, eb), (whole.len(), whole.len()));
+}
+
+/// The unload delay of vanilla's player ticket: a chunk beyond the window leaves the level the tick after the player's view (radius + 2)
+/// left it, not after a fixed delay.
+#[test]
+fn wg11_unload_the_tick_after_the_view_leaves() {
+    let dir = tmp("delay");
+    write_level(&dir);
+    let mut s = open(&dir, 2, 2);
+    q(&mut s, r#"{"op":"join","p":"A"}"#);
+    put(&mut s, 0, 30.0 * 16.0 + 8.5, -60.0, 8.5);
+    tick(&mut s, 3);
+    assert!(s.s.tile.has(30, 0) && s.w10.keep.is_none());
+    put(&mut s, 0, 60.0 * 16.0 + 8.5, -60.0, 8.5);
+    tick(&mut s, 1);
+    println!("ORACLE wg11 delay: one tick after leaving, chunk 30,0 loaded {}, 60,0 loaded {}, parked {}", s.s.tile.has(30, 0), s.s.tile.has(60, 0), s.w10.parked.len());
+    assert!(!s.s.tile.has(30, 0) && s.s.tile.has(60, 0) && s.w10.parked.contains_key(&(30, 0)));
+    let _ = std::fs::remove_dir_all(&dir);
 }
