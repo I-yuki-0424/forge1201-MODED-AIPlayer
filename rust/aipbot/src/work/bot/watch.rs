@@ -345,6 +345,53 @@ fn foe(cx: &Cx<'_>, hurt: bool) -> Option<Foe> {
     best
 }
 
+/// Unit DT13: the way away from a creeper. Of 16 directions, the one whose two cells ahead (0.8 and 1.6 blocks) the bot can walk into (feet
+/// and head free over a floor less than three down, or a one-block step with the room above) and that leaves it farthest from the creeper; None
+/// when no free way gains at least 0.3 blocks. Running straight away put move_b's bot into a cave corner, where it jumped against the wall until
+/// two creepers blew it up. Returns the yaw (mineflayer's: forward is (-sin, -cos)).
+fn flee_yaw(kind: &mut dyn FnMut(i32, i32, i32) -> K, p: [f64; 3], from: [f64; 3]) -> Option<f64> {
+    let free = |k: K| matches!(k, K::Air | K::Climb);
+    let y = (p[1] + 0.01).floor() as i32;
+    let here = ((p[0] - from[0]).powi(2) + (p[2] - from[2]).powi(2)).sqrt();
+    let mut best: Option<(f64, f64)> = None;
+    for i in 0..16 {
+        let a = f64::from(i) * std::f64::consts::PI / 8.0;
+        let (ux, uz) = (a.cos(), a.sin());
+        let mut ok = true;
+        let mut up = 0;
+        for s in [0.8, 1.6] {
+            let (x, z) = (
+                (p[0] + ux * s).floor() as i32,
+                (p[2] + uz * s).floor() as i32,
+            );
+            let y = y + up;
+            if free(kind(x, y, z)) && free(kind(x, y + 1, z)) {
+                if drop_below(kind, x, y, z, 3).is_none_or(|d| d >= 3) {
+                    ok = false;
+                    break;
+                }
+            } else if up == 0
+                && free(kind(x, y + 1, z))
+                && free(kind(x, y + 2, z))
+                && free(kind(p[0].floor() as i32, y + 2, p[2].floor() as i32))
+            {
+                up = 1;
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let g = ((p[0] + ux * 1.6 - from[0]).powi(2) + (p[2] + uz * 1.6 - from[2]).powi(2)).sqrt();
+        if g >= here + 0.3 && best.is_none_or(|b| g > b.0) {
+            best = Some((g, atan2(-ux, -uz)));
+        }
+    }
+    best.map(|b| b.1)
+}
+
 /// A drop of three or more blocks 0.7 blocks ahead of `p` on the way to `to` (the cell there free down to the floor).
 fn ledge_ahead(kind: &mut dyn FnMut(i32, i32, i32) -> K, p: [f64; 3], to: [f64; 3]) -> bool {
     let (dx, dz) = (to[0] - p[0], to[2] - p[2]);
@@ -1012,8 +1059,16 @@ impl Fight {
                         }
                     }
                     let p = cx.pos();
-                    if f.name == "creeper" && f.d > 2.6 {
-                        let yaw = atan2(-(p[0] - f.pos[0]), -(p[2] - f.pos[2]));
+                    // a creeper: away by a free way (unit DT13); with none and the creeper near, the sword (a cornered bot that only ran
+                    // jumped against the wall until it blew up)
+                    let way = if f.name == "creeper" {
+                        flee_yaw(&mut cx.kinds(), p, f.pos)
+                    } else {
+                        None
+                    };
+                    if f.name == "creeper" && (way.is_some() || f.d > 3.5) {
+                        let yaw =
+                            way.unwrap_or_else(|| atan2(-(p[0] - f.pos[0]), -(p[2] - f.pos[2])));
                         cx.bot.look(yaw, 0.0, true);
                         self.cur = Some(f);
                         self.pc = 2;
@@ -1786,6 +1841,44 @@ mod tests {
         }
         assert!(b.act.body.controls.get(Key::Jump), "the jump is held again");
         assert!(r.preempted() && w.active());
+    }
+
+    /// Unit DT13: away from a creeper by a free way: along a wall when straight away is the wall; none in a corner (the sword then).
+    #[test]
+    fn dt13_flee_from_a_creeper_by_a_free_way() {
+        let mut wall = |x: i32, y: i32, _z: i32| if y <= 0 || x <= -1 { K::Solid } else { K::Air };
+        let yaw = super::flee_yaw(&mut wall, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5])
+            .expect("a way along the wall");
+        let (fx, fz) = (-yaw.sin(), -yaw.cos());
+        assert!(
+            fx.abs() < 1e-9 && (fz.abs() - 1.0).abs() < 1e-9,
+            "along the wall: {fx} {fz}"
+        );
+        let mut corner = |x: i32, y: i32, z: i32| {
+            if y <= 0 || x <= -1 || z >= 1 {
+                K::Solid
+            } else {
+                K::Air
+            }
+        };
+        assert_eq!(
+            super::flee_yaw(&mut corner, [0.5, 1.0, 0.5], [2.5, 1.0, -1.5]),
+            None
+        );
+        // open ground: straight away; a drop of three is no way
+        let mut open = |_x: i32, y: i32, _z: i32| if y <= 0 { K::Solid } else { K::Air };
+        let yaw = super::flee_yaw(&mut open, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5]).expect("open");
+        assert!((-yaw.sin() + 1.0).abs() < 1e-9);
+        let mut pit = |x: i32, y: i32, _z: i32| {
+            if (y <= 0 && x >= 0) || y <= -3 {
+                K::Solid
+            } else {
+                K::Air
+            }
+        };
+        let yaw =
+            super::flee_yaw(&mut pit, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5]).expect("not into the pit");
+        assert!(-yaw.sin() > -1e-9, "no step towards -x: {}", -yaw.sin());
     }
 
     #[test]
