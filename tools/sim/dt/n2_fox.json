@@ -1,0 +1,1 @@
+{"id": "n2_fox", "doc": "A fox in a closed room (daytime: sleeping goals).", "box": [-1, -1, -1, 8, 3, 8], "setup": ["fill -1 -1 -1 8 3 8 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:fox 4 0 4"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 60}, {"ticks": 120}]}

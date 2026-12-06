@@ -1,0 +1,1 @@
+{"id": "n2_silverfish_block", "doc": "A player breaking infested stone: a silverfish comes out.", "box": [0, -1, 0, 7, 4, 7], "setup": ["setblock 3 0 3 minecraft:infested_stone"], "steps": [{"break": {"pos": [3, 0, 3], "player": [3.5, 0, 5.5]}}, {"ticks": 1}, {"ticks": 20}, {"ticks": 40}]}

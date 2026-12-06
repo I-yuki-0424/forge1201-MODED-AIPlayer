@@ -1,0 +1,1 @@
+{"id": "n2_sheep_grass", "doc": "A sheep on grass: strolling and EatBlockGoal (grass to dirt).", "box": [-1, -1, -1, 8, 3, 8], "setup": ["fill -1 -1 -1 8 3 8 minecraft:glass hollow", "fill 0 -1 0 7 -1 7 minecraft:grass_block"], "steps": [{"run": ["summon minecraft:sheep 4 0 4"]}, {"ticks": 1}, {"ticks": 40}, {"ticks": 100}, {"ticks": 200}]}

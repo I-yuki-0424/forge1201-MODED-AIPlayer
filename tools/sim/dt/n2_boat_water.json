@@ -1,0 +1,1 @@
+{"id": "n2_boat_water", "doc": "A boat summoned above water: falling in, floating and bobbing.", "box": [0, -1, 0, 6, 4, 6], "setup": ["fill 0 -1 0 6 0 6 minecraft:water"], "steps": [{"run": ["summon minecraft:boat 3 2 3"]}, {"ticks": 1}, {"ticks": 10}, {"ticks": 20}, {"ticks": 40}]}

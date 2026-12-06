@@ -1,0 +1,1 @@
+{"id": "n2_cactus", "doc": "A pig in a pit next to a cactus: contact damage.", "box": [-1, -1, -1, 2, 3, 2], "setup": ["fill -1 -1 -1 2 3 2 minecraft:glass hollow", "fill 0 -1 0 1 -1 1 minecraft:sand", "setblock 1 0 1 minecraft:cactus"], "steps": [{"run": ["summon minecraft:pig 0.5 0 0.5"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 40}, {"ticks": 40}]}
