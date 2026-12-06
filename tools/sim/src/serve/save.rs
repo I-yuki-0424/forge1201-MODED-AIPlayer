@@ -60,7 +60,7 @@ fn be_id(name: &str) -> &'static str {
     match name { "trapped_chest" => "minecraft:trapped_chest", "barrel" => "minecraft:barrel", "hopper" => "minecraft:hopper", "dispenser" => "minecraft:dispenser", "dropper" => "minecraft:dropper", "crafter" => "minecraft:crafter",
         "furnace" => "minecraft:furnace", "blast_furnace" => "minecraft:blast_furnace", "smoker" => "minecraft:smoker", n if n.ends_with("shulker_box") => "minecraft:shulker_box", _ => "minecraft:chest" }
 }
-fn pos_of(t: &N) -> Option<[i32; 3]> { Some([t.get("x")?.int() as i32, t.get("y")?.int() as i32, t.get("z")?.int() as i32]) }
+pub(crate) fn pos_of(t: &N) -> Option<[i32; 3]> { Some([t.get("x")?.int() as i32, t.get("y")?.int() as i32, t.get("z")?.int() as i32]) }
 /// The fluid tick types of fluid.rs (FS.ty).
 const FLUIDS: [&str; 4] = ["minecraft:water", "minecraft:flowing_water", "minecraft:lava", "minecraft:flowing_lava"];
 
@@ -312,6 +312,7 @@ impl Server {
             if name == "crafter" { self.crafter_save(p, &mut e); }
             stored.push(e);
         }
+        super::dt10::default_bes(self, cells_be, &made, &mut stored);                 // campfires, signs, beehives (unit DT10)
         // PistonMovingBlockEntity and ComparatorBlockEntity (saveAdditional)
         let mut mv: Vec<[i32; 3]> = self.s.rs.movers.keys().filter(|p| mine(**p)).copied().collect();
         mv.sort();

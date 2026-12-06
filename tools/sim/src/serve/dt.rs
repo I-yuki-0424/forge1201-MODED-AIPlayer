@@ -28,6 +28,7 @@ pub fn world(d: Rc<Data>) -> Server {
     let mut srv = Server::new(d, s);
     srv.spawn = [8.5, 0.0, 8.5]; srv.s.rt.pop_drops = true;
     srv.set_world_seed(1);                                                      // the real side's level-seed: the loot tables' random sequences
+    srv.keys.fake = Some("dt".into());                                       // the action player has the FakePlayer's UUID (unit DT10)
     srv
 }
 
@@ -123,6 +124,8 @@ fn act_as(srv: &mut Server, kind: &str, a: &J) {
     q(srv, format!(r#"{{"op":"confirm","p":"dt","tp":{}}}"#, tp));
     { let pl = &mut srv.players[pi]; pl.gm = 0; pl.yaw = yaw; pl.pitch = pitch; pl.sneak = a.get("sneak") == &J::Bool(true);
       for s in pl.inv.iter_mut() { *s = None; } pl.held = 0;
+      // an attack at full strength, as the real side's FakePlayer is given (tools/dt-mod LivingAccess; unit DT10)
+      if kind == "attack" { pl.attack_ticker = 100; }
       if !a.get("item").s().is_empty() { pl.inv[36] = Some(Item::new(a.get("item").s(), if a.get("count").is_null() { 1 } else { a.get("count").i().max(1) as u32 })); } }
     let c = v3("pos", [0.0; 3]); let c = [c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32];
     match kind {

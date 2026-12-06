@@ -1,0 +1,228 @@
+//! Unit DT10: the entity and player-action differences of the differential test (docs/proposed/fabric-engine/unit-DT10.md).
+//! - The keys vanilla 1.21.1 saves that the families' writers left out (strict mode): Allay and Pillager `Inventory`
+//!   (InventoryCarrier.writeInventoryToTag), Allay `listener` (VibrationSystem.Data.CODEC), Skeleton `StrayConversionTime`, SnowGolem
+//!   `Pumpkin`, NeutralMob `AngryAt` (the iron golem), Entity `NoGravity` (written only when set), BeehiveBlockEntity `bees` /
+//!   `flower_pos`, CampfireBlockEntity `Items` / `CookingTimes` / `CookingTotalTimes`, SignBlockEntity `front_text` / `back_text` /
+//!   `is_waxed`.
+//! - AttributeMap.getInstance makes an instance only through getAttribute: Goat.finalizeSpawn's ageBoundaryReached, Rabbit.setVariant,
+//!   LivingEntity.detectEquipmentUpdates (an item's attribute modifiers, only for the attributes the type supports),
+//!   decreaseAirSupply (oxygen_bonus).
+//! - The players: a UUID outlives its player (LoveCause, Owner, AngryAt are UUIDs in vanilla); the differential test's action player
+//!   has Fabric's FakePlayer UUID.
+use super::items::Item;
+use super::mob::{Kind, Mob};
+use super::Server;
+use crate::nbt::{comp, uuid as nuuid, N};
+
+/// Fabric API's FakePlayer.DEFAULT_PROFILE: 41C82C87-7AFB-4024-BA57-13D2C99CAE77 (the real side's action player).
+pub const FAKE_UUID: u128 = 0x41C8_2C87_7AFB_4024_BA57_13D2_C99C_AE77;
+
+impl Server {
+    /// A player's UUID: offline-mode's from the name, the differential test's FakePlayer's for `keys.fake`.
+    pub fn player_uuid(&self, name: &str) -> u128 {
+        if self.keys.fake.as_deref() == Some(name) { FAKE_UUID } else { super::players::offline_uuid(name) }
+    }
+    /// A player leaves: its UUID stays known by its entity id (what a mob or a projectile stored keeps resolving for its save).
+    pub fn player_gone(&mut self, pi: usize) {
+        let Some(p) = self.players.get(pi) else { return };
+        let (eid, u) = (p.eid, self.player_uuid(&p.name));
+        self.keys.gone.insert(eid, u);
+    }
+}
+
+/// Entity.isNoGravity of a mob: the flying pets' and the bosses' FlyingMoveControl, the vex after its first tick.
+pub fn no_gravity(m: &Mob) -> bool {
+    super::mob::pet::no_gravity(m) || super::mob::boss::no_gravity(m) || (m.kind == Kind::Vex && m.ill.as_ref().map_or(false, |i| i.no_grav))
+}
+
+fn b(x: bool) -> N { N::Byte(x as i8) }
+fn items(v: &[&Item]) -> N { N::List(v.iter().map(|it| super::save_ents::item_tag(it)).collect()) }
+
+/// The families' addAdditionalSaveData keys the writers in save_ents.rs leave out.
+pub fn own_keys(srv: &Server, m: &Mob, t: &mut N) {
+    if no_gravity(m) { t.put("NoGravity", b(true)); }
+    match m.kind {
+        Kind::Allay => {
+            // SimpleContainer.createTag: the non-empty stacks; VibrationSystem.Data with no event: event_delay 0, selector tick -1
+            let bag: Vec<&Item> = m.boss.as_ref().and_then(|x| x.bag.as_ref()).into_iter().filter(|i| i.n > 0).collect();
+            t.put("Inventory", items(&bag));
+            t.put("listener", comp(vec![("event_delay", N::Int(0)), ("selector", comp(vec![("tick", N::Long(-1))]))]));
+        }
+        Kind::Pillager => { let v: Vec<&Item> = m.ill.as_ref().map_or(vec![], |i| i.inv.iter().filter(|i| i.n > 0).collect()); t.put("Inventory", items(&v)); }
+        Kind::Skeleton => { let c = m.und.as_ref().map_or(-1, |u| if u.freeze { u.freeze_time } else { -1 }); t.put("StrayConversionTime", N::Int(c)); }
+        Kind::SnowGolem => t.put("Pumpkin", b(m.ill.as_ref().map_or(true, |i| i.pumpkin))),
+        _ => {}
+    }
+    // NeutralMob.addPersistentAngerSaveData: AngryAt while there is a persistent anger target
+    if m.kind == Kind::IronGolem { if let Some(u) = m.own.anger_target.and_then(|e| srv.uuid_of(e)) { t.put("AngryAt", nuuid(u)); } }
+}
+
+/// The attribute instances finalizeSpawn's getAttribute calls make: Goat.ageBoundaryReached (attack damage), Rabbit.setVariant
+/// (attack damage: removeModifier, or the killer bunny's modifier).
+pub fn finalize_attrs(m: &mut Mob) {
+    if matches!(m.kind, Kind::Goat | Kind::Rabbit) { m.a.damage.touch(); }
+}
+
+/// The types whose AttributeSupplier has no attack damage among those that hold items (getInstance gives null there).
+fn no_attack_damage(k: Kind) -> bool { matches!(k, Kind::Villager | Kind::WanderingTrader) }
+
+/// The attributes an item's default attribute modifiers name in equipment slot `s` (0 main hand, 1 off hand, 2 feet .. 5 head):
+/// ItemAttributeModifiers of the tools (attack damage, attack speed: main hand), armor (armor, toughness, netherite's knockback
+/// resistance: its own slot).
+pub fn item_attrs(id: &str, s: usize) -> &'static [usize] {
+    const TOOL: &[usize] = &[3, 15]; const ARMOR: &[usize] = &[4, 5]; const NETH: &[usize] = &[4, 5, 6];
+    let tool = ["_sword", "_axe", "_pickaxe", "_shovel", "_hoe"].iter().any(|x| id.ends_with(x)) || id == "trident" || id == "mace";
+    if tool { return if s == 0 { TOOL } else { &[] }; }
+    let piece = [(2, "_boots"), (3, "_leggings"), (4, "_chestplate"), (5, "_helmet")].iter().find(|x| id.ends_with(x.1)).map(|x| x.0);
+    match piece { Some(p) if p == s => if id.starts_with("netherite_") { NETH } else { ARMOR }, _ => &[] }
+}
+
+/// LivingEntity.detectEquipmentUpdates on a tick after the equipment changed: each item's modifiers go through getInstance.
+pub fn equip_attrs(m: &mut Mob) {
+    for s in 0..6 {
+        let Some(id) = m.equip[s].as_ref().map(|i| i.id.clone()) else { continue };
+        for &i in item_attrs(&id, s) {
+            // mobs have no attack speed (the supplier's createInstance is null); some types no attack damage
+            if i == 15 || (i == 3 && no_attack_damage(m.kind)) { continue; }
+            super::save_more::attr_at_mut(&mut m.a, i).touch();
+        }
+    }
+}
+
+/// The block entities whose saved keys the server held no state for (a cell with such a block and no tag yet): campfires, signs,
+/// beehives (with their occupants and flower).
+/// `made`: the cells the generator left a tag for (chunk_tag adds those).
+pub fn default_bes(srv: &Server, cells: &[[i32; 3]], made: &[[i32; 3]], stored: &mut Vec<N>) {
+    for &p in cells {
+        if made.contains(&p) || stored.iter().any(|e| super::save::pos_of(e) == Some(p)) { continue; }
+        let name = srv.name_at(p);
+        let mut e = comp(vec![("id", N::Str(format!("minecraft:{}", be_id(&name)))), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2]))]);
+        if !be_keys(srv, p, &name, &mut e) { continue; }
+        stored.push(e);
+    }
+}
+fn be_id(name: &str) -> &str {
+    if name.ends_with("_hanging_sign") { "hanging_sign" } else if name.ends_with("_sign") { "sign" } else if name == "bee_nest" { "beehive" } else { name }
+}
+/// The keys of one such block entity; false for the other blocks.
+pub fn be_keys(srv: &Server, p: [i32; 3], name: &str, e: &mut N) -> bool {
+    if name == "campfire" || name == "soul_campfire" {
+        // CampfireBlockEntity.saveAdditional: ContainerHelper.saveAllItems(.., true) and the two cooking arrays
+        e.put("Items", N::List(vec![])); e.put("CookingTimes", N::Ints(vec![0; 4])); e.put("CookingTotalTimes", N::Ints(vec![0; 4]));
+    } else if name.ends_with("_sign") {
+        // SignBlockEntity.saveAdditional: SignText.DIRECT_CODEC of both sides (four empty messages, black, not glowing), is_waxed
+        let text = || comp(vec![("messages", N::List(vec![N::Str("\"\"".into()); 4])), ("color", N::Str("black".into())), ("has_glowing_text", b(false))]);
+        e.put("front_text", text()); e.put("back_text", text()); e.put("is_waxed", b(false));
+    } else if super::mob::pet::bee::hive_block(name) {
+        // BeehiveBlockEntity.saveAdditional: bees (Occupant: entity_data without IGNORED_BEE_TAGS, ticks_in_hive, min_ticks_in_hive), flower_pos
+        let h = srv.ents.pet.hives.get(&p);
+        let bees: Vec<N> = h.map_or(vec![], |h| h.stored.iter().map(|(bee, t, min)| {
+            let mut d = srv.mob_tag(bee);
+            if let N::Comp(v) = &mut d { v.retain(|(k, _)| !IGNORED_BEE_TAGS.contains(&k.as_str())); }
+            comp(vec![("entity_data", d), ("ticks_in_hive", N::Int(*t)), ("min_ticks_in_hive", N::Int(*min))])
+        }).collect());
+        e.put("bees", N::List(bees));
+        if let Some(f) = h.and_then(|h| h.flower) { e.put("flower_pos", N::Ints(f.to_vec())); }
+    } else { return false; }
+    true
+}
+/// BeehiveBlockEntity.IGNORED_BEE_TAGS.
+const IGNORED_BEE_TAGS: [&str; 30] = ["Air", "ArmorDropChances", "ArmorItems", "Brain", "CanPickUpLoot", "DeathTime", "FallDistance", "FallFlying", "Fire",
+    "HandDropChances", "HandItems", "HurtByTimestamp", "HurtTime", "LeftHanded", "Motion", "NoGravity", "OnGround", "PortalCooldown", "Pos", "Rotation",
+    "SleepingX", "SleepingY", "SleepingZ", "CannotEnterHiveTicks", "TicksSincePollination", "CropsGrownSincePollination", "hive_pos", "Passengers", "leash", "UUID"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn dtw() -> Server { super::super::dt::world(super::super::tests::d()) }
+    fn tag_of(s: &Server, ty: &str) -> N { s.more_entity_tags().into_iter().map(|x| x.1).find(|t| t.get("id").map(|v| v.str()) == Some(ty)).expect("entity") }
+    fn attr_ids(t: &N) -> Vec<String> { t.get("attributes").map_or(vec![], |l| l.list().iter().map(|a| a.get("id").map_or(String::new(), |v| v.str().to_string())).collect()) }
+
+    /// The FakePlayer's UUID as the real side writes it (LoveCause / Owner ints of n2_cow_breed, n2_throw_snowball).
+    #[test]
+    fn dt10_fake_player_uuid() {
+        let v: Vec<i32> = (0..4).rev().map(|i| (FAKE_UUID >> (32 * i)) as u32 as i32).collect();
+        assert_eq!(v, vec![1103637639, 2063286308, -1168698414, -912478601]);
+    }
+    /// Creeper `powered`, Hoglin `CannotBeHunted` / `IsImmuneToZombification`, Zoglin and Piglin `IsBaby` only when true.
+    #[test]
+    fn dt10_flags_written_only_when_set() {
+        let mut s = dtw();
+        for m in ["creeper", "hoglin", "zoglin", "piglin"] { s.command(&format!("summon minecraft:{} 4 0 4", m)); }
+        let c = tag_of(&s, "minecraft:creeper"); assert!(c.get("powered").is_none() && c.get("ignited").is_some());
+        let h = tag_of(&s, "minecraft:hoglin"); assert!(h.get("CannotBeHunted").is_none() && h.get("IsImmuneToZombification").is_none() && h.get("TimeInOverworld").is_some());
+        assert!(tag_of(&s, "minecraft:zoglin").get("IsBaby").is_none());
+        let p = tag_of(&s, "minecraft:piglin"); assert!(p.get("IsBaby").is_none() && p.get("CannotHunt").is_none() && p.get("Inventory").is_some());
+    }
+    /// Allay / Pillager Inventory, the allay's listener, Skeleton StrayConversionTime -1, SnowGolem Pumpkin.
+    #[test]
+    fn dt10_family_keys() {
+        let mut s = dtw();
+        for m in ["allay", "pillager", "skeleton", "snow_golem"] { s.command(&format!("summon minecraft:{} 4 0 4", m)); }
+        let a = tag_of(&s, "minecraft:allay");
+        assert!(a.get("Inventory").map_or(false, |l| l.list().is_empty()));
+        assert_eq!(a.get("listener").and_then(|l| l.get("selector")).and_then(|x| x.get("tick")).map(|v| v.int()), Some(-1));
+        assert!(tag_of(&s, "minecraft:pillager").get("Inventory").is_some());
+        assert_eq!(tag_of(&s, "minecraft:skeleton").get("StrayConversionTime").map(|v| v.int()), Some(-1));
+        assert_eq!(tag_of(&s, "minecraft:snow_golem").get("Pumpkin").map(|v| v.int()), Some(1));
+    }
+    /// AttributeMap.save of lazily made instances: a camel none of the randomized three, a llama max health only (then the movement
+    /// speed from its first aiStep), a goat and a rabbit attack damage at once, a vex attack damage after its first tick (its sword's
+    /// modifier) and never attack speed.
+    #[test]
+    fn dt10_attributes_made_by_use() {
+        let mut s = dtw();
+        for m in ["camel", "llama", "goat", "rabbit", "vex"] { s.command(&format!("summon minecraft:{} 4 0 4", m)); }
+        // follow_range is always there (Mob.finalizeSpawn's random_spawn_bonus)
+        assert_eq!(attr_ids(&tag_of(&s, "minecraft:camel")), vec!["minecraft:generic.follow_range"]);
+        let l = attr_ids(&tag_of(&s, "minecraft:llama"));
+        assert!(l.contains(&"minecraft:generic.max_health".to_string()) && l.len() == 2, "{:?}", l);
+        assert!(attr_ids(&tag_of(&s, "minecraft:goat")).contains(&"minecraft:generic.attack_damage".to_string()));
+        assert!(attr_ids(&tag_of(&s, "minecraft:rabbit")).contains(&"minecraft:generic.attack_damage".to_string()));
+        assert!(!attr_ids(&tag_of(&s, "minecraft:vex")).contains(&"minecraft:generic.attack_damage".to_string()));
+        s.tick();
+        let v = attr_ids(&tag_of(&s, "minecraft:vex"));
+        assert!(v.contains(&"minecraft:generic.attack_damage".to_string()) && !v.contains(&"minecraft:generic.attack_speed".to_string()));
+        assert!(attr_ids(&tag_of(&s, "minecraft:llama")).contains(&"minecraft:generic.movement_speed".to_string()));
+    }
+    /// Item modifiers by slot: a sword in the main hand only, armor in its own slot, netherite with knockback resistance.
+    #[test]
+    fn dt10_item_attrs_by_slot() {
+        assert_eq!(item_attrs("iron_sword", 0), &[3, 15]); assert!(item_attrs("iron_sword", 1).is_empty());
+        assert_eq!(item_attrs("golden_boots", 2), &[4, 5]); assert!(item_attrs("golden_boots", 5).is_empty());
+        assert_eq!(item_attrs("netherite_helmet", 5), &[4, 5, 6]); assert!(item_attrs("crossbow", 0).is_empty());
+    }
+    /// Vex.tick: gravity acts in the first tick (NoGravity is set after super.tick), never after; NoGravity saved from then on.
+    #[test]
+    fn dt10_vex_first_tick_gravity() {
+        let mut s = dtw();
+        s.command("fill -1 -1 -1 8 3 8 minecraft:glass hollow");
+        s.command("summon minecraft:vex 4 0 4");
+        assert!(tag_of(&s, "minecraft:vex").get("NoGravity").is_none());
+        s.tick();
+        let m = s.ents.live().find(|m| m.kind == Kind::Vex).expect("vex");
+        assert!(m.vel[1] < -0.05, "{}", m.vel[1]);
+        assert_eq!(tag_of(&s, "minecraft:vex").get("NoGravity").map(|v| v.int()), Some(1));
+    }
+    /// A dolphin under water makes its oxygen_bonus instance with its first decreaseAirSupply.
+    #[test]
+    fn dt10_oxygen_bonus_made_under_water() {
+        let mut s = dtw();
+        s.command("fill 0 0 0 8 3 8 minecraft:water");
+        s.command("summon minecraft:dolphin 4 0 4");
+        assert!(!attr_ids(&tag_of(&s, "minecraft:dolphin")).contains(&"minecraft:generic.oxygen_bonus".to_string()));
+        s.tick();
+        assert!(attr_ids(&tag_of(&s, "minecraft:dolphin")).contains(&"minecraft:generic.oxygen_bonus".to_string()));
+    }
+    /// Campfire, sign and beehive block entities save vanilla's new keys.
+    #[test]
+    fn dt10_block_entity_defaults() {
+        let mut s = dtw();
+        s.command("setblock 1 0 1 minecraft:campfire"); s.command("setblock 2 0 1 minecraft:oak_sign"); s.command("setblock 3 0 1 minecraft:beehive");
+        let t = s.chunk_tag(0, 0, super::super::dims::OVERWORLD, None);
+        let be = |x: i64| t.get("block_entities").map_or(&[][..], |l| l.list()).iter().find(|e| e.get("x").map(|v| v.int()) == Some(x)).cloned().expect("be");
+        assert!(matches!(be(1).get("CookingTimes"), Some(N::Ints(v)) if v == &vec![0; 4]));
+        assert_eq!(be(2).get("front_text").and_then(|f| f.get("color")).map(|v| v.str().to_string()), Some("black".to_string()));
+        assert!(be(3).get("bees").map_or(false, |l| l.list().is_empty()));
+    }
+}

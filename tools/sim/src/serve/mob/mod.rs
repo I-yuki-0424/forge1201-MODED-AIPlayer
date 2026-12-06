@@ -995,6 +995,7 @@ impl Server {
     /// Mob.finalizeSpawn and the type's own (Zombie, AbstractSkeleton, Sheep, Chicken, AgeableMob): the level's random draws in vanilla's
     /// order. `group` carries SpawnGroupData between the mobs of one pack (Zombie: baby; AgeableMob: the group count).
     pub fn finalize_spawn(&mut self, m: &mut Mob, reason: &str, group: &mut Option<spawn::Group>) {
+        super::dt10::finalize_attrs(m);                                         // Goat.ageBoundaryReached, Rabbit.setVariant (unit DT10)
         // the cave family's own finalizeSpawn before Mob's (cave.rs); CaveSpider's skips it
         if cave::mine(m.kind) && self.cave_finalize_pre(m, reason) { return; }
         if water::mine(m.kind) { self.water_finalize_pre(m); }
@@ -1275,6 +1276,8 @@ impl Server {
         m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
         // LivingEntity.tick's refreshDirtyAttributes: a health above a lowered max health is cut (unit DT8)
         if m.hp > m.max_hp() { let f = m.max_hp(); m.set_hp(f); }
+        // LivingEntity.tick's detectEquipmentUpdates: a changed slot's item modifiers make their instances (unit DT10)
+        if m.dirty.equip { super::dt10::equip_attrs(m); }
         // Mob.tick: updateControlFlags every 5 ticks (nobody rides: every flag stays on); Spider.tick: climbing while blocked sideways
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
         // Villager.tick after super.tick
@@ -1350,7 +1353,7 @@ impl Server {
             if m.eye_water && !self.bf(eye_cell).bubble {
                 if !m.kind.breathes_water() && !m.kind.keeps_air() {
                     // decreaseAirSupply with respiration's oxygen bonus (enchant_more.rs)
-                    m.air = enchant_more::decrease_air(m.air, enchant_more::oxygen_bonus(m.equip[5].as_ref()), &mut m.rng);
+                    m.air = enchant_more::decrease_air(m.air, enchant_more::oxygen_bonus(m.equip[5].as_ref()), &mut m.rng); m.a.oxygen.touch();
                     if m.air == -20 {
                         m.air = 0;
                         for _ in 0..8 { for _ in 0..6 { m.rng.next_double(); } }

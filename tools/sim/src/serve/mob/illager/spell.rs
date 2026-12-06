@@ -207,7 +207,9 @@ impl Server {
         }
         m.ground = false;
         m.pos = [m.pos[0] + m.vel[0], m.pos[1] + m.vel[1], m.pos[2] + m.vel[2]];
-        m.vel = [m.vel[0] * 0.91f32 as f64, m.vel[1] * 0.98f32 as f64, m.vel[2] * 0.91f32 as f64];
+        // LivingEntity.travel's gravity: none once Vex.tick has set NoGravity (from the end of its first tick; unit DT10)
+        let g = if m.ill.as_ref().map_or(false, |i| i.no_grav) { 0.0 } else { m.a.gravity.value() };
+        m.vel = [m.vel[0] * 0.91f32 as f64, (m.vel[1] - g) * 0.98f32 as f64, m.vel[2] * 0.91f32 as f64];
     }
     /// Ravager.aiStep after super.aiStep.
     pub fn ravager_ai_step(&mut self, m: &mut Mob) {

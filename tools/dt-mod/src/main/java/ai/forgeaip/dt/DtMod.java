@@ -121,6 +121,9 @@ public class DtMod implements ModInitializer {
         if (type == EntityType.ITEM || type == EntityType.EXPERIENCE_ORB) { itemSeed = lcg(itemSeed); random.setSeed(itemSeed); }
         else if (type == EntityType.FALLING_BLOCK) { fallSeed = lcg(fallSeed); random.setSeed(fallSeed); }
         else { mobSeed = lcg(mobSeed); random.setSeed(mobSeed); }
+        // Seeding 8 (unit DT10): a mob's UUID is drawn from the unseeded random before the reseed above; it is set to the Rust server's
+        // (mob/mod.rs Mob::new: most bits 0x4000 | id, least Long.MIN_VALUE) so the UUIDs a save holds (AngryAt, an arrow's Owner) compare
+        if (e instanceof net.minecraft.world.entity.Mob) e.setUUID(new java.util.UUID(0x4000L | e.getId(), Long.MIN_VALUE));
     }
     /** Seeding 5 (mixin.ShufflingSeed): every new ShufflingList's random from the fourth counter (Rust: Ents.shuffle_rng). */
     public static void onShuffling(RandomSource random) { shuffleSeed = lcg(shuffleSeed); random.setSeed(shuffleSeed); }
@@ -311,6 +314,8 @@ public class DtMod implements ModInitializer {
                     double d = e.position().distanceToSqr(p[0], p[1], p[2]);
                     if (d < bd || (d == bd && best != null && e.getId() < best.getId())) { bd = d; best = e; }
                 }
+                // unit DT10: an attack as a player that has held the item for a while (mixin.LivingAccess): its modifiers applied, full strength
+                if (kind.equals("attack")) { ((ai.forgeaip.dt.mixin.LivingAccess) fp).dt$detectEquipmentUpdates(); ((ai.forgeaip.dt.mixin.LivingAccess) fp).dt$setAttackStrengthTicker(100); }
                 if (best != null) { if (kind.equals("attack")) fp.attack(best); else fp.interactOn(best, InteractionHand.MAIN_HAND); }
             }
             default -> fp.gameMode.destroyBlock(bp);

@@ -27,6 +27,9 @@ pub struct Keys {
     pub rec_used: HashMap<[i32; 3], Vec<(String, i32)>>,
     /// Projectile.ownerUUID of arrows whose owner was not loaded yet (cachedOwner null), by arrow id.
     pub owners: HashMap<i32, u128>,
+    /// Unit DT10: the UUIDs of players that left, by entity id (a LoveCause, an Owner, an AngryAt keeps the UUID: vanilla stores it, not
+    /// the entity), and the one player name whose UUID is fixed (the differential test's FakePlayer: dt10::FAKE_UUID).
+    pub gone: HashMap<i32, u128>, pub fake: Option<String>,
 }
 
 /// The 1.21.1 cooking recipes (data/minecraft/recipe, from the server jar): furnace type (0 smelting, 1 blasting, 2 smoking), recipe id,

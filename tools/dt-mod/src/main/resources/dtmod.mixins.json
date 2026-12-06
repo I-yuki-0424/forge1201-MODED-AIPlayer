@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "ai.forgeaip.dt.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["EntitySeed", "LevelAccess", "ChunkTickOrder", "ChunkMapAccess", "ChunkAndHolderAccess", "EntityCounter", "RandomTrace", "NavTrace", "MoveTrace", "BlockPosTrace", "ExplosionTrace", "ShufflingSeed", "SensorAccess"],
+  "mixins": ["EntitySeed", "LevelAccess", "ChunkTickOrder", "ChunkMapAccess", "ChunkAndHolderAccess", "EntityCounter", "RandomTrace", "NavTrace", "MoveTrace", "BlockPosTrace", "ExplosionTrace", "ShufflingSeed", "SensorAccess", "LivingAccess"],
   "injectors": { "defaultRequire": 1 }
 }
