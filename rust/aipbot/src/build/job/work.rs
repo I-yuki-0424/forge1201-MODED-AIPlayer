@@ -36,6 +36,8 @@ pub struct Cand {
     pub dug: bool,
     pub reach: Vec<TaskRef>,
     pub score: f64,
+    /// what the stance's pillar costs (0 standing; TASK-092: weighed against its batch when the station is chosen)
+    pub tall: f64,
 }
 
 /// `standBlocked(name)`'s answer: the cells a station must not take.

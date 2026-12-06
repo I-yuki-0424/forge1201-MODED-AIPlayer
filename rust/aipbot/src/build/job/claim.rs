@@ -30,6 +30,8 @@ struct Best<W, C> {
     batch: Vec<Claimed<W, C>>,
     reach: usize,
     no_way: i64,
+    /// the batch weighed against the stance's pillar (TASK-092): batch length - tall / 4
+    worth: f64,
 }
 
 /// Stances whose batches are built and compared per seed (the first with a way to the seed was taken before).
@@ -866,6 +868,8 @@ impl BuildJob {
             let mut best: Option<Best<B::Way, B::Click>> = None;
             let mut cands: Vec<Cand> = Vec::new();
             let mut rej = Counts::new();
+            // (TASK-092) what became of the access columns' cells as stances: accepted, or the reason they were not
+            let mut col_rej: Vec<String> = Vec::new();
             for k in [
                 "blocked",
                 "lava",
@@ -930,15 +934,50 @@ impl BuildJob {
                             }],
                             reach: 0,
                             no_way: 0,
+                            worth: 1.0,
                         });
                     }
                 }
+                // (TASK-092) the access columns' cells within reach first: standing in one costs no pillar, and nearer stances
+                // (pillars) filled the 40 candidates before a column three columns away was looked at
+                let c0 = tk_c(&seed);
+                let col_cells: Vec<Cell> = self
+                    .f
+                    .scaffold_cols
+                    .iter()
+                    .filter(|col| col.temp)
+                    .flat_map(|col| {
+                        (c0.1 - 2..=c0.1 + 1)
+                            .filter(move |&y| y >= col.y0 && y <= col.y1)
+                            .map(move |y| (col.x, y, col.z))
+                    })
+                    .filter(|f| js::hypot((f.0 - c0.0) as f64, (f.2 - c0.2) as f64) <= self.o.reach)
+                    .collect();
                 let stations = if best.is_some() {
                     Vec::new()
                 } else {
-                    stations_around(tk_c(&seed), self.o.reach, down)
+                    let mut v = col_cells.clone();
+                    v.extend(stations_around(c0, self.o.reach, down));
+                    v
+                };
+                let mut prev: Option<(bool, Counts, usize)> = None;
+                let judge = |prev: Option<(bool, Counts, usize)>,
+                             rej: &Counts,
+                             n: usize,
+                             out: &mut Vec<String>| {
+                    let Some((true, snap, n0)) = prev else { return };
+                    if n > n0 {
+                        out.push("colAccepted".into());
+                        return;
+                    }
+                    let grew = rej
+                        .iter()
+                        .find(|(k, v)| snap.iter().find(|(a, _)| a == k).map_or(0.0, |e| e.1) < *v);
+                    out.push(format!("colRej:{}", grew.map_or("other", |e| e.0.as_str())));
                 };
                 for f in stations {
+                    judge(prev.take(), &rej, cands.len(), &mut col_rej);
+                    prev = Some((col_cells.contains(&f), rej.clone(), cands.len()));
                     if cands.len() >= 40 || self.ms() - t0 > 400.0 {
                         break;
                     }
@@ -1165,8 +1204,13 @@ impl BuildJob {
                         dug,
                         reach,
                         score,
+                        tall,
                     });
                 }
+                judge(prev.take(), &rej, cands.len(), &mut col_rej);
+            }
+            for k in col_rej {
+                self.inc(&k);
             }
             cands.sort_by(|a, b| js_cmp(b.score - a.score));
             if best.is_none() {
@@ -1204,12 +1248,15 @@ impl BuildJob {
                     }
                     let nw = c.reach.len() as i64 + 1 - batch.len() as i64;
                     tried += 1;
-                    if best.as_ref().is_none_or(|b| batch.len() > b.batch.len()) {
+                    // (TASK-092: weighing the pillar here, batch - tall / 4, made build_ci worse in both arms: 1202 / 1043 vs 910 / 961)
+                    let worth = batch.len() as f64;
+                    if best.as_ref().is_none_or(|b| worth > b.worth) {
                         best = Some(Best {
                             f: c.f,
                             batch,
                             reach: c.reach.len(),
                             no_way: nw,
+                            worth,
                         });
                     }
                     if c.reach.len() < 2 {
@@ -1237,6 +1284,7 @@ impl BuildJob {
                         }],
                         reach: 0,
                         no_way: 0,
+                        worth: 1.0,
                     });
                 }
             }
@@ -1419,6 +1467,15 @@ impl BuildJob {
                     pos: Some(me),
                 },
             );
+            // (TASK-092) a station in an access column
+            if self
+                .f
+                .scaffold_cols
+                .iter()
+                .any(|c| c.temp && c.x == bf.0 && c.z == bf.2)
+            {
+                self.inc("stationAccess");
+            }
             return Some(Claim::Work {
                 station: bf,
                 tasks,
@@ -1714,6 +1771,15 @@ impl BuildJob {
         );
         self.inc("runSteps");
         self.stall_since = 0.0;
+        // (TASK-092) a station in an access column
+        if self
+            .f
+            .scaffold_cols
+            .iter()
+            .any(|c| c.temp && c.x == bf.0 && c.z == bf.2)
+        {
+            self.inc("stationAccess");
+        }
         Some(Claim::Work {
             station: bf,
             tasks: batch,
