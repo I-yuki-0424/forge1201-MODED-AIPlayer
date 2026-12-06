@@ -89,6 +89,8 @@ Server completeness (C1..C9) and efficiency leftovers (E1..E3) hang on nothing a
 
 ### P0-2 `.gitignore` hides `rust/aipbot/src/build/`
 
+**Done before this list (checked 2026-12-07):** `.gitignore` has carried `!rust/aipbot/src/build/` since `0bd37629` (TASK-087, 2026-12-01); `git check-ignore` passes a new file there on main and on every builder worktree (t090-ci-build, t090-b2, t090-climb, t091, t092), and no source file anywhere in the tree is ignored (only Gradle `build/` outputs).
+
 - **Overview:** the root rule `build/` matches the builder's source directory; files there were added with `git add -f`
   (`bot-rust/skills.md`, `work-data.md`).
 - **Scope and time:** one line (`!rust/aipbot/src/build/`), ten minutes, plus `git status` to see whether anything is untracked now.
@@ -109,6 +111,8 @@ Server completeness (C1..C9) and efficiency leftovers (E1..E3) hang on nothing a
 - **Dependencies:** none. Blocks C6 and any real use of saving.
 
 ### P0-4 The simulated CI in a worktree
+
+**Done 2026-12-07 (`ad116fed`):** `scripts/sim/ci.sh` and `scripts/bot/builder_sim.sh` use `NODE_MODULES` if given, else this checkout's `node_modules` when it holds `mineflayer`, else the main checkout's (`git worktree list`), and stop with exit 2 when none is usable. Checked from a fresh worktree with an empty `node_modules`: `TESTS=tags` passed 2/2, no `Cannot find module`.
 
 - **Overview:** `scripts/sim/ci.sh` mounts `$HERE/node_modules`; a worktree has none (or an empty directory), and every test then fails
   with `Cannot find module`. Two units lost time to it and worked around it with a symlink.
