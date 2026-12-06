@@ -809,7 +809,7 @@ pub(crate) mod tests {
         s.out.clear();
         s.players[0].exh = 0.0;
         s.hurt(0, 3.0, "cactus");
-        assert_eq!((s.players[0].hp, s.players[0].exh), (17.0, 0.1));
+        assert_eq!((s.players[0].hp, s.players[0].exh), (17.0, 0.1f32 as f64));   // FoodData keeps floats (unit DT11)
         assert!(s.out.iter().all(|p| p.at(1).s() != "update_health"));
         let t = q(&mut s, r#"{"op":"tick"}"#);
         assert_eq!(packets(&t, "update_health")[0].get("health").f(), 17.0);

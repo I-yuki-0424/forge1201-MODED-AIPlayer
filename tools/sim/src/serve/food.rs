@@ -201,7 +201,7 @@ mod tests {
         assert!((s.players[0].exh - 1.0).abs() < 1e-9, "{}", s.players[0].exh);
         q(&mut s, r#"{"op":"action","p":"A","a":4}"#);
         q(&mut s, r#"{"op":"move","p":"A","x":10.5,"y":64.42,"z":0.5,"ground":false}"#);
-        assert!((s.players[0].exh - 1.05).abs() < 1e-9, "{}", s.players[0].exh);
+        assert!((s.players[0].exh - 1.05).abs() < 1e-6, "{}", s.players[0].exh);   // FoodData keeps floats (unit DT11)
     }
     /// Player.aiStep on Peaceful counts on the player's own tickCount (not the server's): a heart every 20 ticks, saturation + 1 every 20 up to 20, a
     /// food point every 10. ServerPlayer.doTick's update_health goes out when health or food changed, or when the saturation became or stopped being

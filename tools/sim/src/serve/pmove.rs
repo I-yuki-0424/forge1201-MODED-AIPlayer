@@ -8,7 +8,8 @@
 //! cactus, berry bush, cobweb, fire) and the block speed factor (soul sand, honey). Also LivingEntity.baseTick's air supply (drowning), the
 //! in-wall suffocation and the hurt time.
 //! Not modelled: the fluid current's push (Entity.updateFluidHeightAndDoFluidPushing), bubble columns, honey sliding, powder snow freezing
-//! and walking, the elytra, creative flight (abilities.flying), the respiration enchantment's draw, the big dripleaf's tilt.
+//! and walking, the elytra, creative flight (abilities.flying), the respiration enchantment's draw, Player.updatePlayerPose's box (only its eye
+//! height for isInWall).
 use super::mob::DEG;
 use super::Server;
 use crate::jrand::{mth_cos, mth_sin};
@@ -260,6 +261,8 @@ impl Server {
                 // NetherPortalBlock / EndPortalBlock / EndGatewayBlock.entityInside (portal.rs)
                 "nether_portal" | "end_portal" | "end_gateway" => self.portal_inside(pi, [x, y, z], b),
                 "cactus" => self.hurt(pi, 1.0, "cactus"),
+                // BigDripleafBlock.entityInside (redstone.rs)
+                "big_dripleaf" => { let (g, py) = (self.players[pi].ground, self.players[pi].pos[1]); crate::redstone::dripleaf_tilt(&mut self.s, [x, y, z], g, py); }
                 "cobweb" => { let p = &mut self.players[pi]; p.fall = 0.0; p.stuck = [0.25, 0.05f32 as f64, 0.25]; }
                 "sweet_berry_bush" => {
                     { let p = &mut self.players[pi]; p.fall = 0.0; p.stuck = [0.8f32 as f64, 0.75, 0.8f32 as f64]; }
@@ -339,5 +342,36 @@ mod tests {
         s.players[0].yaw = -90.0; s.players[0].ground = true;
         q(&mut s, r#"{"op":"move","p":"A","x":0.5,"y":64.42,"z":0.5,"yaw":-90,"pitch":0,"ground":false}"#);
         assert!((s.players[0].vel[1] - 0.41999998688697815).abs() < 1e-12 && (s.players[0].vel[0] - 0.2).abs() < 1e-6, "{:?}", s.players[0].vel);
+    }
+}
+#[cfg(test)]
+mod dt11_more {
+    use super::super::tests::{cmd, put, q, world};
+    /// BigDripleafBlock: a player standing on the leaf tilts it UNSTABLE, PARTIAL 10 ticks later, FULL 10 after that (the real server: tilt=full
+    /// with its tick 92 ticks away after 30 ticks, scripts/dt n3_dripleaf).
+    #[test]
+    fn dt11_dripleaf_tilts_under_a_player() {
+        let mut s = world();
+        cmd(&mut s, "setblock 1 64 0 minecraft:big_dripleaf[facing=west]");
+        put(&mut s, 0, 1.5, 64.9375, 0.5);
+        s.players[0].ground = true;
+        q(&mut s, r#"{"op":"tick"}"#);
+        q(&mut s, r#"{"op":"tick"}"#);
+        assert_eq!(s.prop([1, 64, 0], "tilt"), "unstable", "the server's own move lands on the leaf");
+        for _ in 0..10 { q(&mut s, r#"{"op":"tick"}"#); }
+        assert_eq!(s.prop([1, 64, 0], "tilt"), "partial");
+    }
+    /// Entity.isInWall reads the pose of the last tick: the first tick with a block at the head hurts, then the swimming pose (eyes 0.4) fits.
+    #[test]
+    fn dt11_in_wall_once_then_the_crawling_pose() {
+        let mut s = world();
+        s.players[0].spawn_invulnerable = 0;
+        q(&mut s, r#"{"op":"tick"}"#);
+        cmd(&mut s, "setblock 0 65 0 minecraft:stone");
+        q(&mut s, r#"{"op":"tick"}"#);
+        assert_eq!(s.players[0].hp, 19.0);
+        assert_eq!(s.players[0].pose_eye, 0.4);
+        for _ in 0..30 { q(&mut s, r#"{"op":"tick"}"#); }
+        assert!(s.players[0].hp >= 19.0);
     }
 }

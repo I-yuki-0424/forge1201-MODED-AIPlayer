@@ -113,8 +113,9 @@ mod tests {
         let exh = s.players[0].exh;
         for _ in 0..41 { q(&mut s, r#"{"op":"tick"}"#); }
         assert_eq!(s.players[0].hp, 18.0);
-        // the first tick after joining runs no connection tick for the player: 40 burning ticks
-        assert_eq!(s.players[0].fire, 0);
+        // the first tick after joining runs no connection tick for the player: 40 burning ticks; at 0 the server's own move (Entity.move outside
+        // fire: remainingFireTicks <= 0 -> -getFireImmuneTicks()) makes it -20, as the real server saves it (unit DT11, scripts/dt n3_stand)
+        assert_eq!(s.players[0].fire, -20);
         assert!(!s.players[0].fire_flag);
         assert_eq!(s.players[0].exh, exh);
     }
