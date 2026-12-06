@@ -76,3 +76,20 @@ and a wide window lets bots chase ranks across the site). `BUILD_ORDER` stays of
 2. Multi-bot tours (split the order into areas), one supply trip per tour.
 3. Block entity contents in the dry build (a filter goes in while its hopper is reachable).
 4. Circuit classes (CIRCUIT-CLASSES-v1) only as hints: a recognised unit may reuse an order that is known to work.
+
+## 7. Where it stands (2026-12-06, stopped at the owner's request)
+
+The order is solved per blueprint as a constraint search (Fable's design, the evolution strategy was dropped: after 110 generations the
+held-out CI-build scored worse than the untrained order): hard edges from block semantics (`graph.rs`), a topological order with stance,
+temporary-block and travel tie-breaks and cycle breaking (`plan.rs`), and counterexample repair from the dry build's faults (`solve.rs`).
+CI-build: faults 202 -> about 71; the rest are rails that reshape each other (temporary rails are their remedy) and states a running machine
+sets. The builder follows it as a partial order (`BUILD_ORDER`, off by default).
+
+The crew's time, measured (build_ci, 8 bots, game minute 14): walking 62 %, climbing and descending about half of all bot time, waiting
+negligible. Access columns (`access.rs`, builder `drive/column.rs`, kit `SCAFFOLDS=n`) are raised but the claim loop never chooses a stance in
+one (0 of 82 climbs; 971 column candidates accepted, 0 chosen: the final choice is the largest batch). Best result: 910 wrong (partial order +
+access columns) against 960 for the builder alone; CI-build does not finish.
+
+Next: replace the per-claim stance search with per-area tours (stations from the plan's stances, columns inside each area, a batch per
+station, tours sized by inventory); merge main (d56c8172 or later: fingerprints change) before new numbers. Measure with the ledger keys
+(walk, walk_up, walk_down, untemp) and the stats climbAccess/climbOther, colAccepted/colRej:*, stationAccess, walkAccessOk/Fail.
