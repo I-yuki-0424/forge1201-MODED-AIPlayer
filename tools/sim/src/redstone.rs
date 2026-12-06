@@ -125,6 +125,8 @@ pub struct Rs {
     pub out: Vec<Effect>,
     /// SculkSensorBlockEntity.lastVibrationFrequency per sensor (serve/mob/boss/vibration.rs sets it).
     pub sculk_freq: HashMap<P, i32>,
+    /// The jukeboxes playing a song (JukeboxSongPlayer.isPlaying), their signal 15 (serve/dt9.rs).
+    pub playing: HashMap<P, i32>,
     pub skipped: u64,
     /// The players' boxes (entity id, AABB) pressure plates and tripwire see; the server keeps them current (spectators and the dead left out).
     pub bodies: Vec<(u32, [f64; 6])>,
@@ -143,7 +145,7 @@ pub struct Rs {
 impl Default for Rs {
     fn default() -> Rs {
         Rs { time: 0, ticks: LevelTicks::default(), sub: 0, events: VecDeque::new(), count_events: 0, movers: HashMap::new(), tickers: Tickers::default(), output: HashMap::new(), toggles: VecDeque::new(),
-            stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0, sculk_freq: HashMap::new(),
+            stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0, sculk_freq: HashMap::new(), playing: HashMap::new(),
             bodies: vec![], carts: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false, custom_done: false }
     }
 }

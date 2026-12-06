@@ -157,6 +157,7 @@ impl Server {
             let used = self.keys.rec_used.get(&p).map_or(vec![], |v| v.iter().map(|(k, n)| (k.clone(), N::Int(*n))).collect());
             e.put("RecipesUsed", N::Comp(used));
         }
+        if name == "brewing_stand" { self.brew_keys(p, e); }                     // unit DT9
         if name == "hopper" { e.put("TransferCooldown", N::Int(self.hop.get(&p).map_or(-1, |h| h.cooldown))); }
         e.put("keepPacked", N::Byte(0));
     }

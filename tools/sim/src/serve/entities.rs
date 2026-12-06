@@ -153,7 +153,8 @@ impl Server {
     /// lerpDiscrete(f, 0, 15) = floor(f * 14) + (f > 0). A blocked chest (ChestBlock.isChestBlockedAt) reads 0: redstone.rs checks that when
     /// the comparator reads.
     pub fn signal_of(&self, c: [i32; 3]) -> i32 {
-        if self.name_at(c) == "crafter" { return self.crafter_signal(c); }                // CrafterBlock.getAnalogOutputSignal (crafter.rs)
+        if self.name_at(c) == "crafter" { return self.crafter_signal(c); }
+        if let Some(v) = self.dt9_signal(c) { return v; }                              // jukeboxes, lecterns (unit DT9)                // CrafterBlock.getAnalogOutputSignal (crafter.rs)
         let mut cells = vec![c];
         if let Some(o) = self.chest_partner(c) { if self.prop(c, "type") == "right" { cells.push(o); } else { cells.insert(0, o); } }
         let (mut f, mut size) = (0.0f32, 0usize);

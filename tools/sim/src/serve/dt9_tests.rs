@@ -1,0 +1,117 @@
+//! Unit DT9's tests (`cargo test dt9`): the block entities of dt9.rs on the n1_ scenarios, with the values of the real Fabric 1.21.1
+//! server's dumps (real-20261206-094301).
+use super::dt::run_one;
+use super::dt9::*;
+use super::items::Item;
+use crate::json::{self, J};
+
+fn scen(name: &str) -> Vec<J> {
+    let p = format!("{}/dt/{}.json", env!("CARGO_MANIFEST_DIR"), name);
+    let sc = json::parse(&std::fs::read_to_string(p).expect("scenario")).expect("json");
+    run_one(super::tests::d(), &sc).get("steps").arr().to_vec()
+}
+fn blk(st: &J, at: &str) -> String { st.get("blocks").get(at).s().trim_start_matches("minecraft:").to_string() }
+fn be<'a>(st: &'a J, at: &str) -> &'a J { st.get("bes").get(at) }
+fn items(st: &J) -> Vec<String> { st.get("entities").arr().iter().filter(|e| e.get("type").s() == "minecraft:item").map(|e| e.get("nbt").get("Item").get("id").s().to_string()).collect() }
+fn wire(st: &J) -> String { blk(st, "2,0,4") }
+
+/// PotionBrewing: water + nether wart -> awkward; gunpowder makes any potion a splash potion; awkward + nether wart is no mix.
+#[test]
+fn dt9_potion_mixes() {
+    let water = super::mob::potion::stack("potion", "water");
+    assert!(has_mix(&water, "nether_wart") && is_ingredient("nether_wart") && !is_ingredient("dirt"));
+    assert_eq!(potion_of(&mix("nether_wart", &water)).as_deref(), Some("awkward"));
+    let s = mix("gunpowder", &water);
+    assert_eq!((s.id.as_str(), potion_of(&s).as_deref()), ("splash_potion", Some("water")));
+    assert!(!has_mix(&super::mob::potion::stack("potion", "awkward"), "nether_wart"));
+    assert!(brew_can_place(4, &Item::new("blaze_powder", 1), &None) && !brew_can_place(0, &Item::new("dirt", 1), &None));
+    assert_eq!(song_of(&Item::new("music_disc_cat", 1)), Some((3700, 2)));
+}
+/// BrewingStandBlockEntity.serverTick: fuel 20 from blaze powder, 400 ticks, the bottles' states with flags 2, awkward potions.
+#[test]
+fn dt9_brewing_stand_brews() {
+    let st = scen("n1_brewing");
+    let b = be(&st[1], "2,0,3");
+    assert_eq!((b.get("BrewTime").i(), b.get("Fuel").i()), (400, 19));
+    assert_eq!(blk(&st[1], "2,0,3"), "brewing_stand[has_bottle_0=true,has_bottle_1=true,has_bottle_2=false]");
+    assert_eq!(be(&st[3], "2,0,3").get("BrewTime").i(), 1);
+    let it = be(&st[4], "2,0,3").get("Items").arr().to_vec();
+    assert_eq!(it[0].get("components").get("minecraft:potion_contents").get("potion").s(), "minecraft:awkward");
+    assert_eq!(it[2].get("count").i(), 1);
+}
+/// A comparator reads the brewing stand as a 5-slot container; data merge's blaze powder is taken as fuel at the next tick.
+#[test]
+fn dt9_brewing_stand_comparator() {
+    let st = scen("n1_comp_brewing");
+    assert!(wire(&st[3]).contains("power=3"), "{}", wire(&st[3]));
+    assert!(wire(&st[6]).contains("power=6"), "{}", wire(&st[6]));
+    assert_eq!(be(&st[6], "2,0,2").get("Fuel").i(), 20);
+}
+/// CampfireBlockEntity.cookTick: a tag with no CookingTotalTimes cooks at the first tick; the results drop (Containers.dropItemStack).
+#[test]
+fn dt9_campfire_cooks() {
+    let st = scen("n1_campfire_cook");
+    let mut got = items(&st[1]); got.sort();
+    assert_eq!(got, ["minecraft:baked_potato", "minecraft:cooked_beef", "minecraft:cooked_porkchop"]);
+    let c = be(&st[1], "2,0,3");
+    assert_eq!(c.get("CookingTimes").arr().iter().map(|x| x.i()).collect::<Vec<_>>(), [1, 0, 1, 0]);
+    assert!(c.get("Items").arr().is_empty());
+}
+/// JukeboxBlockEntity: the comparator reads the song's output (cat: 2); setblock clears the record without telling the comparator.
+#[test]
+fn dt9_jukebox_comparator() {
+    let st = scen("n1_comp_jukebox");
+    assert!(wire(&st[3]).contains("power=2"), "{}", wire(&st[3]));
+    assert_eq!(blk(&st[5], "2,0,2"), "jukebox[has_record=false]");
+    assert!(wire(&st[6]).contains("power=2"), "{}", wire(&st[6]));
+}
+/// A dropper puts a disc into the jukebox (ContainerSingleItem): has_record, the song plays (ticks_since_song_started), the second disc stays.
+#[test]
+fn dt9_dropper_feeds_a_jukebox() {
+    let st = scen("n1_dropper_jukebox");
+    assert_eq!(blk(&st[2], "2,0,3"), "jukebox[has_record=true]");
+    assert_eq!(be(&st[2], "2,0,3").get("ticks_since_song_started").i(), 2);
+    assert_eq!(be(&st[st.len() - 1], "2,0,3").get("ticks_since_song_started").i(), 36);
+    assert_eq!(be(&st[st.len() - 1], "1,0,3").get("Items").arr().len(), 1);
+    assert!(items(&st[st.len() - 1]).is_empty());
+}
+/// LecternBlockEntity.getRedstoneSignal: page 1 of 5 -> 4, page 4 by data merge -> 15, no page-turn pulse.
+#[test]
+fn dt9_lectern_page_signal() {
+    let st = scen("n1_comp_lectern");
+    assert!(wire(&st[3]).contains("power=4"), "{}", wire(&st[3]));
+    assert_eq!(be(&st[5], "2,0,2").get("Page").i(), 4);
+    assert!(wire(&st[6]).contains("power=15"), "{}", wire(&st[6]));
+    assert_eq!(blk(&st[6], "2,0,2"), "lectern[facing=north,has_book=true,powered=false]");
+}
+/// ComposterBlock's InputContainer (from a hopper above, Level.random's chance) and OutputContainer (bone meal to the hopper below).
+#[test]
+fn dt9_composter_containers() {
+    let st = scen("n1_composter_hopper");
+    assert_eq!(blk(&st[1], "3,0,3"), "composter[level=1]");
+    assert_eq!(blk(&st[5], "3,0,3"), "composter[level=1]");
+    let below = be(&st[5], "3,-1,3").get("Items").arr().to_vec();
+    assert_eq!((below[0].get("id").s(), below[0].get("count").i()), ("minecraft:bone_meal", 2));
+    // a dropper beside it: no slots for that face, nothing thrown, nothing taken
+    let st = scen("n1_dropper_composter");
+    let last = &st[st.len() - 1];
+    assert!(items(last).is_empty());
+    assert_eq!(blk(last, "2,0,3"), "composter[level=0]");
+    assert_eq!(be(last, "1,0,3").get("Items").arr()[0].get("count").i(), 16);
+}
+/// The keys vanilla saves: signs (front_text, back_text, is_waxed), beehives (bees), sculk sensors (listener: the selector's candidate,
+/// then the vibration in travel with its delay; last_vibration_frequency).
+#[test]
+fn dt9_saved_keys() {
+    let st = scen("n1_pop_banner_sign");
+    assert_eq!(be(&st[0], "2,0,4").get("front_text").get("color").s(), "black");
+    assert_eq!(be(&st[0], "2,0,4").get("is_waxed").i(), 0);
+    let st = scen("n1_comp_beehive");
+    assert!(be(&st[2], "2,0,2").get("bees").arr().is_empty() && !matches!(be(&st[2], "2,0,2").get("bees"), J::Null));
+    let st = scen("n1_sculk_noteblock");
+    let l = be(&st[1], "5,0,3").get("listener");
+    assert_eq!((l.get("selector").get("tick").i(), l.get("selector").get("event").get("game_event").s()), (6000, "minecraft:note_block_play"));
+    let l = be(&st[2], "5,0,3").get("listener");
+    assert_eq!((l.get("event_delay").i(), l.get("event").get("distance").f()), (3, 4.0));
+    assert_eq!(be(&st[5], "5,0,3").get("last_vibration_frequency").i(), 10);
+}

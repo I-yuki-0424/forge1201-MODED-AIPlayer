@@ -48,7 +48,8 @@ pub(super) fn signal(s: &Sim, q: P, st: u16, _dir: usize) -> i32 {
         "target" | "daylight_detector" | "sculk_sensor" => power(d, st),
         "calibrated_sculk_sensor" => if _dir != facing(d, st) { power(d, st) } else { 0 },   // CalibratedSculkSensorBlock.getSignal
         "trapped_chest" => s.rs.openers.get(&q).copied().unwrap_or(0).clamp(0, 15),   // TrappedChestBlock: ChestBlockEntity.getOpenCount
-        _ => 0,                                                                           // jukebox: a record playing (none in serve)
+        "jukebox" => s.rs.playing.get(&q).copied().unwrap_or(0),                       // JukeboxBlock.getSignal: 15 while a song plays (unit DT9)
+        _ => 0,
     }
 }
 /// BlockBehaviour.getDirectSignal of the components here.
@@ -78,7 +79,7 @@ pub(super) fn analog_of(d: &Data, st: u16) -> Option<i32> {
         "beehive" | "bee_nest" => int("honey_level"),
         _ if bulb(n) => if on(d, st, "lit") { 15 } else { 0 },
         // block entities serve does not keep: no book, record, last slot, cart, vibration or command (each reads 0 then)
-        "lectern" | "jukebox" | "chiseled_bookshelf" | "detector_rail" | "sculk_sensor" | "calibrated_sculk_sensor" | "command_block"
+        "chiseled_bookshelf" | "detector_rail" | "sculk_sensor" | "calibrated_sculk_sensor" | "command_block"
         | "chain_command_block" | "repeating_command_block" | "crafter" => 0,
         _ => return None,
     })
