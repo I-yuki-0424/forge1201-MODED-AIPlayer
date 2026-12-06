@@ -138,6 +138,10 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Priority:** P1, first step of the goal chain.
 - **Failure today:** results measured on the branch are on an older server and an older bot.
 - **Dependencies:** P0-2. Blocks A1.
+- **Done 2026-12-07** (main `b4768141`): main merged into `t092-plan-order` (no textual conflict; one semantic: the dry build's `Tile`
+  gained `extra`, `6d19de3b`), the JS-oracle test `crew_claims_on_the_corpus` retired (the TASK-090 builder changes claims on purpose), every
+  other aipbot test green, simulated CI 8/10 with nothing worse (`1207-0426-b4768141-a0-full`): `build_ci` 912 wrong (builder alone, main had
+  1 078), `place_c` 1 156 (unchanged). Fast-forwarded to main; `BUILD_ORDER` stays off by default.
 
 ### A1 Per-area tours with access columns in the claim loop
 
@@ -206,6 +210,24 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Failures today:** unknown, which is the point. The swim deaths were proven real-server behaviour by replaying the bot's packets, so
   the earlier real-world deaths in move_a may have had the same cause.
 - **Dependencies:** none (the test worlds exist). Blocks A4, B2, B4, F2.
+- **Done 2026-12-07** (main `2c9b14fb`, Rust host, worlds 1-6, `REPLAY=0`, runs `*-b1-1207-0358` in `/mnt/data/forgeaip-play/t26/out/`):
+
+  | Test | Result | Required | Failures |
+  | :-- | :-- | :-- | :-- |
+  | place_a | 12/12 (100 %) | 100 % | none |
+  | place_b | 3/3 (100 %) | 100 % | none |
+  | mine_a | 10/12 (83 %) | 90 % | one `unreachable` at the 2 304 s timeout; one `raw_gold` step cancelled at 784 s |
+  | mine_b | 0/3 | 100 % | w5 finished but 2 dirty layers (y 31, 33); w4 5 stuck cells and 1 pumpkin left; w6 timeout at 4 805 s |
+  | move_a | 1/12 (8 %) | 100 % | 11 x `unreachable` ("no move gets the bot any closer", 9 000 nodes) after 20 to 85 s, 1 600-1 900 blocks short |
+  | move_b | 2/3 (67 %) | 80 % | w5: the bot reported ok at y 74 with no sky above it |
+
+  Reading: every `move_a` failure stops exactly on a chunk border of the travel axis (x 304, 192, 144, -176; z 400, 208, 144, -48) at
+  y 61-64: most likely the Rust host's nav treats chunks the real server has not sent yet as closed and gives up instead of waiting
+  (one plausible account, not tested); the simulated CI's `move_a` passes 4/4, so it does not model the real server's chunk sending
+  pace. That is the first item of B2. First try (`*-b1-1207-0239`, logs in `/mnt/data/forgeaip-play/b1/try1/`) lost most worlds:
+  ServerReplay's `/replay start players` stalled the server up to 76 s (`Running 76239ms or 1524 ticks behind`), RCON timed out and the
+  bots were dropped; replays are therefore off for measurements until that stall is fixed (D-type item). The machine was also running
+  four Rust builds of other units; the servers stayed at 6-40 % CPU.
 
 ### B2 Bring the rates to the required values
 
