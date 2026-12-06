@@ -848,13 +848,14 @@ impl Server {
         for pi in 0..self.players.len() {
             let (eid, pos) = (self.players[pi].eid, self.players[pi].pos);
             // unit E3: a player at the position of the last look stays in its section (the position kept with the entry)
-            if let Some(c) = self.player_sections.get_mut(&eid) { if c.2 == pos { continue; } c.2 = pos; }
+            // (and its index in `players` for this call)
+            if let Some(c) = self.player_sections.get_mut(&eid) { c.3 = pi; if c.2 == pos { continue; } c.2 = pos; }
             let sec = section_of(pos);
             let cur = self.player_sections.get(&eid).copied();
             if cur.map(|c| c.0) != Some(sec) {
-                if let Some((old, _, _)) = cur { self.ents.unfile(eid, old); }
+                if let Some((old, _, _, _)) = cur { self.ents.unfile(eid, old); }
                 let st = self.ents.file(eid, sec);
-                self.player_sections.insert(eid, (sec, st, pos));
+                self.player_sections.insert(eid, (sec, st, pos, pi));
             }
         }
         let (x0, x1) = (((b[0] - 2.0).floor() as i32) >> 4, ((b[3] + 2.0).floor() as i32) >> 4);
@@ -871,11 +872,19 @@ impl Server {
         secs.sort_by_key(|s| (s.0, (s.2 as i64) & 0x3FFFFF, (s.1 as i64) & 0xFFFFF));
         let mut out = vec![];
         for s in secs {
-            let mut v = self.ents.sections[&s].clone();
-            v.sort_by_key(|e| e.0);
-            for (_, id) in v {
+            // unit E3: a section's entries are filed with rising stamps, so already in order (copied and sorted only if not); every current
+            // player was filed above with its index, so an id is looked up there instead of `liv`'s scan of the players
+            let Some(v) = self.ents.sections.get(&s) else { continue };
+            let sorted;
+            let v = if v.is_sorted_by_key(|e| e.0) { v } else { let mut w = v.clone(); w.sort_by_key(|e| e.0); sorted = w; &sorted };
+            for &(_, id) in v {
                 if Some(id) == except { continue; }
-                if let Some(l) = self.liv(id) { if meets(&l.bb(), &b) { out.push(l); } }
+                let l = match self.player_sections.get(&id) {
+                    Some(c) if self.players.get(c.3).is_some_and(|p| p.eid == id) => Some(self.player_liv(c.3)),
+                    Some(_) => self.liv(id),
+                    None => self.ents.get(id).map(|m| m.liv()),
+                };
+                if let Some(l) = l { if meets(&l.bb(), &b) { out.push(l); } }
             }
         }
         out

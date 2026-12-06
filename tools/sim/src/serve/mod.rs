@@ -162,7 +162,7 @@ pub struct Server {
     pub saved: saved::Saved,
     /// Each player's entity section and entry stamp (EntitySectionStorage order of getEntities); the last position and motion sent of
     /// each arrow and primed TNT.
-    pub player_sections: crate::wg::fx::FxMap<i32, ((i32, i32, i32), u64, [f64; 3])>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
+    pub player_sections: crate::wg::fx::FxMap<i32, ((i32, i32, i32), u64, [f64; 3], usize)>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
     /// The other levels and the players' travel (dims.rs, unit U16).
     pub dims: dims::Dims,
     /// Saving (save.rs, unit SV): off unless a save directory is set.
