@@ -245,6 +245,7 @@ impl Server {
         let Some(mut g) = self.wgen.take() else { return 0 };
         let made = match g.source.clone() {
             Source::Noise(_) => match g.init() { Ok(()) => { if !g.protos_read { self.load_protos(&mut g); } self.gen_noise(&mut g, &todo) } Err(_) => 0 },
+            Source::Flat(..) if g.init_flat() => { if !g.protos_read { self.load_protos(&mut g); } self.gen_noise(&mut g, &todo) }   // unit W9
             src => {
                 let t0 = std::time::Instant::now();
                 let n = todo.len();

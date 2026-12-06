@@ -111,6 +111,37 @@ impl Server {
     }
 }
 
+impl Gen {
+    /// Unit W9: a flat level with structures (FlatLevelSource with structure_overrides, features and lakes off, generate_features on):
+    /// the generator over the flat layers and its one biome, a decorator without features whose Placer places the overrides' structures
+    /// (ChunkGenerator.applyBiomeDecoration: structure pieces step by step; FlatLevelGeneratorSettings.adjustGenerationSettings: no
+    /// features). True when made (then the chunks go through the noise path's decoration); false keeps the plain layers. A flat level
+    /// without structure_overrides is left as before (vanilla would take every structure set: not done), as are features or lakes on.
+    pub(super) fn init_flat(&mut self) -> bool {
+        if self.dec.is_some() { return true; }
+        let super::Source::Flat(layers, biome) = &self.source else { return false };
+        if !self.features || self.root.is_empty() { return false; }
+        let Some(lvl) = crate::rsupport::read_gz_nbt(&format!("{}/level.dat", self.root)) else { return false };
+        let key = super::super::dims::KEYS[self.dim as usize];
+        let Some(set) = lvl.get("Data").and_then(|d| d.get("WorldGenSettings")).and_then(|w| w.get("dimensions")).and_then(|d| d.get(key)).and_then(|d| d.get("generator")).and_then(|g| g.get("settings")) else { return false };
+        let on = |k: &str| set.get(k).map_or(false, |v| v.int() != 0);
+        if on("features") || on("lakes") { return false; }
+        let sets: Vec<String> = match set.get("structure_overrides") { Some(N::List(l)) => l.iter().map(|v| v.str().to_string()).collect(), Some(N::Str(x)) => vec![x.clone()], _ => return false };
+        let b = crate::wg::feature::bs::bs();
+        let mut column = vec![];
+        for (st, h) in layers { let n = b.from_str(st).map_or_else(|| "minecraft:air".to_string(), |id| b.to_str(id)); for _ in 0..(*h).max(0) { column.push(n.clone()); } }
+        let flat = crate::wg::Flat { column, biome: biome.clone(), sets };
+        let Ok(wg) = crate::wg::WorldGen::new_flat(self.seed, flat) else { return false };
+        let wg: &'static crate::wg::WorldGen = Box::leak(Box::new(wg));
+        let Ok(mut dec) = crate::wg::feature::Decorator::new(wg) else { return false };
+        dec.steps = vec![];
+        dec.structures = Some(crate::wg::structure::place::Placer::new(wg));
+        self.dec = Some(dec);
+        self.wg = Some(wg);
+        true
+    }
+}
+
 #[cfg(test)]
 thread_local!(/** The entity ids w9_spawn made (tests). */ pub static MADE: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) });
 

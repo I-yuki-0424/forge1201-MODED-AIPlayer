@@ -154,6 +154,7 @@ fn served_group(seed: i64, ents: &J, made: &J, group: &[(i32, i32)], label: &str
     let (cx, cz) = ((x0 + x1).div_euclid(2), (z0 + z1).div_euclid(2));
     let radius = (x1 - cx).max(cx - x0).max(z1 - cz).max(cz - z0);
     let world = tmp(&format!("o{cx}_{cz}"));
+    if label.starts_with("flat/") { classic_flat(&world, seed); }
     let regions = world.join("region").display().to_string();
     let Ok(mut s) = super::super::super::open(d(), &regions, "", cx, cz, radius + 4) else { return (0, 0, 0) };
     s.set_world_seed(seed);
@@ -209,7 +210,7 @@ fn wg9_oracle_structure_entities() {
     let Ok(root) = std::env::var("SIM_WG_ORACLE") else { println!("SKIP wg9 structure entities: SIM_WG_ORACLE unset"); return };
     let mut lines = vec![];
     // the overworld sets with structure mobs (villages, a mansion, swamp huts, an outpost's set); the End's city lies outside any window
-    for set in ["w7v/1", "w7m/1", "w5/42", "w4/42", "w7v/42"] {
+    for set in ["w7v/1", "w7m/1", "w5/42", "w4/42", "w7v/42", "flat/42"] {
         let dir = std::path::Path::new(&root).join("w9").join(set);
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok().and_then(|t| json::parse(&t).ok());
         let (Some(ents), Some(made), Some(req)) = (read("entities.json"), read("structure_entities.json"), read("request.json")) else { println!("SKIP wg9 {set}: no structure_entities.json"); continue };
@@ -225,10 +226,21 @@ fn wg9_oracle_structure_entities() {
     let _ = out.flush();
 }
 
-/// Part 4 measured: a classic flat world (bedrock, two dirt, grass; plains; features and lakes off; structure_overrides
+/// level.dat of the oracle's classic flat set: bedrock, two dirt, grass; plains; features and lakes off; structure_overrides villages.
+fn classic_flat(world: &std::path::Path, seed: i64) {
+    let l: Vec<N> = [("minecraft:bedrock", 1), ("minecraft:dirt", 2), ("minecraft:grass_block", 1)].iter().map(|(b, h)| comp(vec![("block", N::Str(b.to_string())), ("height", N::Int(*h))])).collect();
+    let set = comp(vec![("layers", N::List(l)), ("biome", N::Str("minecraft:plains".into())), ("features", N::Byte(0)), ("lakes", N::Byte(0)),
+        ("structure_overrides", N::List(vec![N::Str("minecraft:villages".into())]))]);
+    let g = comp(vec![("type", N::Str("minecraft:flat".into())), ("settings", set)]);
+    let dims = comp(vec![("minecraft:overworld", comp(vec![("type", N::Str("minecraft:overworld".into())), ("generator", g)]))]);
+    let w = comp(vec![("seed", N::Long(seed)), ("generate_features", N::Byte(1)), ("bonus_chest", N::Byte(0)), ("dimensions", dims)]);
+    let lvl = comp(vec![("Data", comp(vec![("WorldGenSettings", w), ("LevelName", N::Str("wg9flat".into()))]))]);
+    let _ = std::fs::write(world.join("level.dat"), crate::deflate::gzip(&crate::nbt::write(&lvl)));
+}
+
+/// Part 4: a classic flat world (bedrock, two dirt, grass; plains; features and lakes off; structure_overrides
 /// [minecraft:villages]) served around the village the real server starts at chunk 9, 11 for seed 42 (SIM_WG_ORACLE/w9/flat/42), each
-/// chunk's FULL and post-processed cells against the oracle. FlatLevelSource's structure overrides are not generated here (unit-W9.md),
-/// so the line counts the chunks the village does not reach as the exact ones.
+/// chunk's FULL and post-processed cells against the oracle (Gen::init_flat: the village through the flat generator's Placer).
 #[test]
 fn wg9_oracle_flat() {
     use std::io::Write;
@@ -236,14 +248,7 @@ fn wg9_oracle_flat() {
     let dir = format!("{root}/w9/flat/42");
     if !std::path::Path::new(&format!("{dir}/done.json")).exists() { println!("SKIP wg9 flat: no {dir}"); return; }
     let world = tmp("flat");
-    let l: Vec<N> = [("minecraft:bedrock", 1), ("minecraft:dirt", 2), ("minecraft:grass_block", 1)].iter().map(|(b, h)| comp(vec![("block", N::Str(b.to_string())), ("height", N::Int(*h))])).collect();
-    let set = comp(vec![("layers", N::List(l)), ("biome", N::Str("minecraft:plains".into())), ("features", N::Byte(0)), ("lakes", N::Byte(0)),
-        ("structure_overrides", N::List(vec![N::Str("minecraft:villages".into())]))]);
-    let g = comp(vec![("type", N::Str("minecraft:flat".into())), ("settings", set)]);
-    let dims = comp(vec![("minecraft:overworld", comp(vec![("type", N::Str("minecraft:overworld".into())), ("generator", g)]))]);
-    let w = comp(vec![("seed", N::Long(42)), ("generate_features", N::Byte(1)), ("bonus_chest", N::Byte(0)), ("dimensions", dims)]);
-    let lvl = comp(vec![("Data", comp(vec![("WorldGenSettings", w), ("LevelName", N::Str("wg9flat".into()))]))]);
-    let _ = std::fs::write(world.join("level.dat"), crate::deflate::gzip(&crate::nbt::write(&lvl)));
+    classic_flat(&world, 42);
     let Ok(mut s) = super::super::super::open(d(), &world.join("region").display().to_string(), "", 9, 11, 4) else { println!("SKIP wg9 flat: open"); return };
     s.set_world_seed(42);
     s.gen_enable(&world.display().to_string(), 0);
