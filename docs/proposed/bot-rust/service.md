@@ -162,7 +162,8 @@ reconnects, finished commands, view events, the delayed save), one connect threa
 
 ## 6. Not ported (answered `not_ported` / 501, by design of this stage)
 
-Jobs (pit, construct, build, layout, gather, crew), routines (`startRoutine`, runLoop), the stored-script API (`runScript(name)`, `listScripts` ...),
+Jobs (layout, gather; pit, construct and build jobs are ported, and since unit a3c they come back after a host restart and the crew members
+`assign` / `unassign` / `unassignMany` / `resumeBot` answer: unit-a3c.md), `kitBot`, routines (`startRoutine`, runLoop), the stored-script API (`runScript(name)`, `listScripts` ...),
 `leave_pit`, the operator's meta commands other than move_to / deposit / withdraw / build_bridge / surface (journey, obtain, gather, bridge,
 break_bedrock, trade, come, set_spawn, expert_*), operator RCON helpers, structures, maps, inventories pages, the problem log, the bot object's
 world reads (`bot.blockAt`, `blockUpdate`: the tests read through `svc.blockAt` / `svc.blocks` or RCON, test-reads.md). Consequence for
