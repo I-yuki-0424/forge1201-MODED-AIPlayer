@@ -639,6 +639,15 @@ impl BuildJob {
             {
                 continue;
             }
+            // (A1) help outside its tour area only at about its own height: a climb of 30 blocks for one cell of another area,
+            // and the descent after it, cost more than the cell (run f9d14f67: 81 claims outside the area)
+            if tour.as_ref().is_some_and(|a| {
+                tk.kind != Kind::Untemp
+                    && !a.has(tk.x, tk.y, tk.z)
+                    && (tk.y - me.1).abs() > super::tour::TOUR_HELP_DY
+            }) {
+                continue;
+            }
             if matches!(tk.kind, Kind::Clear | Kind::Fix | Kind::Untemp) || self.carries(&tk, has) {
                 doable.push(tr.clone());
             }

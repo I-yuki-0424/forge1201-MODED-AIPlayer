@@ -61,6 +61,9 @@ pub struct Tours {
     pub need_at: OrdMap<String, f64>,
 }
 
+/// A bot helps outside its area only with cells at most this far above or below its feet.
+pub const TOUR_HELP_DY: i32 = 6;
+
 /// A bot is sent for its area's supply at most this often.
 pub const TOUR_NEED_MS: f64 = 60000.0;
 
