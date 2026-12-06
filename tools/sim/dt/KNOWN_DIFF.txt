@@ -1,15 +1,12 @@
 # Differential-test scenarios known to differ from the real server (one id per line; docs/proposed/fabric-engine/dt.md lists each cause).
 # /mnt/data/forgeaip-play/briefs/validate.sh fails when a scenario outside this list differs, and says so when one in it has become identical.
 # unit DT7 (blocks): 17 behaviour differences (docs/proposed/fabric-engine/unit-DT7.md) and 8 with block-entity keys only the real server writes (strict)
-n1_composter_hopper
 n1_disp_boat
 n1_disp_fire_charge
 n1_dripstone_fall
 n1_dropper_shulker
 n1_piston_destroy
 n1_rt_dripstone
-n1_rt_kelp
-n1_water_breaks_plants
 # unit DT8 (entities and player actions): 23 behaviour differences (docs/proposed/fabric-engine/unit-DT8.md) and 17 with NBT keys only one side writes (strict)
 n2_allay
 n2_armadillo
