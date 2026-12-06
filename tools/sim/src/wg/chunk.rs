@@ -84,7 +84,8 @@ impl Beard {
 /// The cache state of a wrapper node.
 #[derive(Clone, Debug)]
 enum Slot {
-    Interp { slice0: Vec<Vec<f64>>, slice1: Vec<Vec<f64>>, n: [f64; 8], xz: [f64; 4], z: [f64; 2], value: f64 },
+    /// `np`: unit E6, the corners of the cell before the last select_cell_yz (see `St::ver_v`).
+    Interp { slice0: Vec<Vec<f64>>, slice1: Vec<Vec<f64>>, n: [f64; 8], np: [f64; 8], xz: [f64; 4], z: [f64; 2], value: f64 },
     Flat(Vec<Vec<f64>>),
     C2D { last: Option<(i32, i32)>, value: f64 },
     Once { last_counter: i64, last_array_counter: i64, last_value: f64, last_array: Option<Vec<f64>> },
@@ -114,8 +115,40 @@ struct St {
     /// Unit E6: the tests run the evaluator without its fast paths (the old evaluator) to compare bit patterns (wg/e6_tests.rs).
     #[cfg(test)]
     old: bool,
+    /// Unit E6: the interpolators' updateForY/X/Z are recorded, not applied to every interpolator per block: `nver` counts
+    /// select_cell_yz calls, `ver_y` = (nver, d) of the last updateForY, `ver_x` = ver_y then d of the last updateForX, `ver_v` = ver_x then
+    /// d of the last updateForZ. An interpolator's value (`interp_value`) is computed when read, from its corners of that version (`n`
+    /// for the current one, `np` for the one before) with the same lerps updateForY/X/Z do. A select_cell_yz that would drop corners a
+    /// record still needs makes the values real (`materialize`) and turns `eager` on: from then on the updates run as vanilla's.
+    nver: u32, ver_y: (u32, f64), ver_x: (u32, f64, f64), ver_v: (u32, f64, f64, f64), eager: bool,
 }
+/// Unit E6: valueXZ (updateForY), valueZ (updateForX) and value (updateForZ) of one interpolator from its corners and the fractions.
+fn xz_of(n: &[f64; 8], dy: f64) -> [f64; 4] { [lerp(dy, n[0], n[2]), lerp(dy, n[4], n[6]), lerp(dy, n[1], n[3]), lerp(dy, n[5], n[7])] }
+fn z_of(xz: &[f64; 4], dx: f64) -> [f64; 2] { [lerp(dx, xz[0], xz[1]), lerp(dx, xz[2], xz[3])] }
 impl St {
+    /// Unit E6: the corners of version `v` (the current cell's or the one before).
+    fn corners<'a>(&self, n: &'a [f64; 8], np: &'a [f64; 8], v: u32) -> &'a [f64; 8] { if v == self.nver { n } else { np } }
+    /// Unit E6: the value updateForZ would have left in this interpolator (see `ver_v`).
+    fn interp_value(&self, slot: usize) -> f64 {
+        let Slot::Interp { n, np, value, .. } = &self.slots[slot] else { return 0.0 };
+        if self.eager { return *value; }
+        let (v, dy, dx, dz) = self.ver_v;
+        let z = z_of(&xz_of(self.corners(n, np, v), dy), dx);
+        lerp(dz, z[0], z[1])
+    }
+    /// Unit E6: the recorded updates applied to every interpolator, then vanilla's eager updates from here on.
+    fn materialize(&mut self) {
+        let (vy, vx, vv) = (self.ver_y, self.ver_x, self.ver_v);
+        for k in 0..self.interpolators.len() {
+            let slot = self.interpolators[k].0 as usize;
+            let (nn, pp) = match &self.slots[slot] { Slot::Interp { n, np, .. } => (*n, *np), _ => continue };
+            let new_xz = xz_of(self.corners(&nn, &pp, vy.0), vy.1);
+            let new_z = z_of(&xz_of(self.corners(&nn, &pp, vx.0), vx.1), vx.2);
+            let zv = z_of(&xz_of(self.corners(&nn, &pp, vv.0), vv.1), vv.2);
+            if let Slot::Interp { xz, z, value, .. } = &mut self.slots[slot] { *xz = new_xz; *z = new_z; *value = lerp(vv.3, zv[0], zv[1]); }
+        }
+        self.eager = true;
+    }
     /// Unit E6: the fast paths are on (always outside the tests).
     #[inline(always)]
     fn fast(&self) -> bool {
@@ -183,6 +216,7 @@ impl Ev<'_> {
             Mark::Interpolated => {
                 if ctx.is_some() || !st.interpolating { return self.compute(st, w, ctx); }
                 if let Slot::Interp { n, value, .. } = &st.slots[slot] {
+                    if !st.filling_cell && !st.eager { return st.interp_value(slot); }
                     if st.filling_cell {
                         // unit E6: the fractions from the tables (the same divisions) when the position is inside the cell
                         let (fx, fy, fz) = match (st.fw.get(st.in_x as usize), st.fh.get(st.in_y as usize), st.fw.get(st.in_z as usize)) {
@@ -514,6 +548,7 @@ impl<'a> NoiseChunk<'a> {
             spare: vec![], fw: (0..w).map(|i| i as f64 / w as f64).collect(), fh: (0..h).map(|i| i as f64 / h as f64).collect(), pure: vec![],
             #[cfg(test)]
             old: false,
+            nver: 0, ver_y: (0, 0.0), ver_x: (0, 0.0, 0.0), ver_v: (0, 0.0, 0.0, 0.0), eager: false,
         };
         let mut g = Graph { noises: rs.g.noises.clone(), blended: rs.g.blended.clone(), islands: rs.g.islands.clone(), ..Default::default() };
         let mut memo = HashMap::new();
@@ -529,7 +564,7 @@ impl<'a> NoiseChunk<'a> {
                         Mark::Interpolated => {
                             let a = vec![vec![0.0; st.cell_count_y as usize + 1]; cell_count_xz as usize + 1];
                             st.interpolators.push((slot, w0));
-                            Slot::Interp { slice0: a.clone(), slice1: a, n: [0.0; 8], xz: [0.0; 4], z: [0.0; 2], value: 0.0 }
+                            Slot::Interp { slice0: a.clone(), slice1: a, n: [0.0; 8], np: [0.0; 8], xz: [0.0; 4], z: [0.0; 2], value: 0.0 }
                         }
                         Mark::FlatCache => {
                             let k = st.noise_size_xz as usize + 1;
@@ -648,9 +683,13 @@ impl<'a> NoiseChunk<'a> {
     }
     pub fn select_cell_yz(&mut self, i: i32, j: i32) {
         let st = &mut self.st;
+        // unit E6: a record that refers to the corners before the current ones would lose them
+        if !st.eager && (st.ver_y.0 != st.nver || st.ver_x.0 != st.nver || st.ver_v.0 != st.nver) { st.materialize(); }
+        st.nver = st.nver.wrapping_add(1);
         for &(slot, _) in &st.interpolators {
-            if let Slot::Interp { slice0, slice1, n, .. } = &mut st.slots[slot as usize] {
+            if let Slot::Interp { slice0, slice1, n, np, .. } = &mut st.slots[slot as usize] {
                 let (i, j) = (i as usize, j as usize);
+                *np = *n;
                 *n = [slice0[j][i], slice0[j + 1][i], slice0[j][i + 1], slice0[j + 1][i + 1], slice1[j][i], slice1[j + 1][i], slice1[j][i + 1], slice1[j + 1][i + 1]];
             }
         }
@@ -674,6 +713,7 @@ impl<'a> NoiseChunk<'a> {
     pub fn update_for_y(&mut self, i: i32, d: f64) {
         let st = &mut self.st;
         st.in_y = i - st.cell_start_y;
+        if !st.eager { st.ver_y = (st.nver, d); return; }
         for &(slot, _) in &st.interpolators {
             if let Slot::Interp { n, xz, .. } = &mut st.slots[slot as usize] {
                 // valueXZ00 = lerp(d, noise000, noise010) ...
@@ -684,6 +724,7 @@ impl<'a> NoiseChunk<'a> {
     pub fn update_for_x(&mut self, i: i32, d: f64) {
         let st = &mut self.st;
         st.in_x = i - st.cell_start_x;
+        if !st.eager { st.ver_x = (st.ver_y.0, st.ver_y.1, d); return; }
         for &(slot, _) in &st.interpolators {
             if let Slot::Interp { xz, z, .. } = &mut st.slots[slot as usize] { *z = [lerp(d, xz[0], xz[1]), lerp(d, xz[2], xz[3])]; }
         }
@@ -692,6 +733,7 @@ impl<'a> NoiseChunk<'a> {
         let st = &mut self.st;
         st.in_z = i - st.cell_start_z;
         st.interp_counter += 1;
+        if !st.eager { st.ver_v = (st.ver_x.0, st.ver_x.1, st.ver_x.2, d); return; }
         for &(slot, _) in &st.interpolators {
             if let Slot::Interp { z, value, .. } = &mut st.slots[slot as usize] { *value = lerp(d, z[0], z[1]); }
         }
@@ -1010,7 +1052,7 @@ fn similarity(i: i32, j: i32) -> f64 { 1.0 - (j - i).abs() as f64 / 25.0 }
 /// Unit E6: hooks for wg/e6_tests.rs (the evaluator with and without its fast paths).
 #[cfg(test)]
 impl NoiseChunk<'_> {
-    pub fn set_old_evaluator(&mut self, old: bool) { self.st.old = old; }
+    pub fn set_old_evaluator(&mut self, old: bool) { self.st.old = old; self.st.eager = old; }
     /// doFill's loops without the block rules: the bits of every cell cache after each select_cell_yz, of compute(final_fill) at every
     /// block and, at every 61st block, of every router function computed in this NoiseChunk's context.
     pub fn fill_trace(&mut self) -> Vec<u64> {
@@ -1049,6 +1091,36 @@ impl NoiseChunk<'_> {
             }
             self.swap_slices();
         }
+        self.stop_interpolation();
+        out
+    }
+    /// Calls out of doFill's order (cells selected without updates, an updateForY or X with no updateForZ before a read): the bits of every
+    /// router function after each step.
+    pub fn odd_trace(&mut self) -> Vec<u64> {
+        let ids = self.router.ids();
+        let mut out = vec![];
+        let read = |nc: &mut Self, out: &mut Vec<u64>| { let ev = Ev { g: &nc.g, beard: &nc.beard }; for &id in &ids { out.push(ev.compute(&mut nc.st, id, None).to_bits()); } };
+        let (x0, z0) = (self.st.first_cell_x * self.st.cell_width, self.st.first_cell_z * self.st.cell_width);
+        let (c, h, ny) = (self.st.cell_count_y / 2, self.st.cell_height, self.st.cell_noise_min_y * self.st.cell_height);
+        self.initialize_for_first_cell_x();
+        self.advance_cell_x(0);
+        read(self, &mut out);
+        self.select_cell_yz(c, 0);
+        self.update_for_y(c * h + ny + 3, 0.375);
+        self.update_for_x(x0 + 1, 0.25);
+        read(self, &mut out);
+        self.update_for_z(z0 + 2, 0.5);
+        read(self, &mut out);
+        self.select_cell_yz(c + 1, 1);
+        read(self, &mut out);
+        self.select_cell_yz(c - 1, 0);
+        self.update_for_y((c - 1) * h + ny + 1, 0.125);
+        read(self, &mut out);
+        self.update_for_x(x0 + 3, 0.75);
+        self.update_for_z(z0 + 9, 0.25);
+        read(self, &mut out);
+        self.advance_cell_x(1);
+        read(self, &mut out);
         self.stop_interpolation();
         out
     }

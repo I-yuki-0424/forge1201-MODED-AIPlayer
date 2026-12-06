@@ -25,6 +25,10 @@ fn e6_density_equal() {
                 checked += a.len();
                 let mut old = g.noise_chunk(cx, cz, bd.clone());
                 old.set_old_evaluator(true);
+                let mut new = g.noise_chunk(cx, cz, bd.clone());
+                assert_eq!(old.odd_trace(), new.odd_trace(), "{seed} {dim} chunk {cx} {cz}: calls out of order");
+                let mut old = g.noise_chunk(cx, cz, bd.clone());
+                old.set_old_evaluator(true);
                 let mut new = g.noise_chunk(cx, cz, bd);
                 let (oa, ob) = (old.fill(g.level_min_y, g.level_height), new.fill(g.level_min_y, g.level_height));
                 assert!(oa.blocks == ob.blocks && old.post == new.post, "{seed} {dim} chunk {cx} {cz}: NOISE blocks differ");
