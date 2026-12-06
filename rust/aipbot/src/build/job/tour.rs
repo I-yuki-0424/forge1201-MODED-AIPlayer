@@ -56,7 +56,9 @@ pub struct Tours {
     /// the crew size the areas were cut for
     pub n: usize,
     /// bot -> when its area was last checked for work left
-    checked: OrdMap<String, f64>,
+    pub checked: OrdMap<String, f64>,
+    /// bot -> since when its claims have found nothing ready (reset by a work claim)
+    pub idle_since: OrdMap<String, f64>,
     /// bot -> when it was last sent for its area's supply (one trip per tour: not again within `TOUR_NEED_MS`)
     pub need_at: OrdMap<String, f64>,
     /// bot -> when its claim last found nothing in its area or at its height: it waits there (no walk to the bench)
@@ -67,6 +69,11 @@ pub struct Tours {
 
 /// A bot helps outside its area only with cells at most this far above or below its feet.
 pub const TOUR_HELP_DY: i32 = 6;
+
+/// A bot that found nothing ready this long moves to the area with the most ready cells per bot ...
+pub const TOUR_IDLE_MS: f64 = 20000.0;
+/// ... when that area has at least this many ready place cells per bot (itself counted).
+pub const TOUR_IDLE_READY: f64 = 4.0;
 
 /// A bot is sent for its area's supply at most this often.
 pub const TOUR_NEED_MS: f64 = 60000.0;
@@ -340,6 +347,7 @@ impl BuildJob {
             of: OrdMap::new(),
             n,
             checked: OrdMap::new(),
+            idle_since: OrdMap::new(),
             need_at: OrdMap::new(),
             waiting: OrdMap::new(),
             diag_at: 0.0,
