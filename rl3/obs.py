@@ -2,6 +2,7 @@
 (golden file: tests/golden_move3.json, written by `python -m rl3.cli golden`). Nothing here looks beyond what the live bot's world model gives it."""
 import jax
 import jax.numpy as jnp
+import numpy as np
 from .sim import *   # noqa: F401,F403
 from . import sim as S
 
@@ -39,17 +40,14 @@ def patch_of(s):
     return jnp.stack([sol, dig, p == S.WATER, p == S.LAVA, other]).astype(jnp.float32)
 
 
+_RAYS = np.array([[(k * dx, k * dz) for k in range(1, RAY_LEN + 1)] for dx, dz in RAY_DIRS], np.int32)     # [8, RAY_LEN, 2]
+
+
 def rays_of(s):
+    """For each of the 8 directions: the share of RAY_LEN cells in a row that are standable at the bot's height."""
     x, y, z = s.pos[0], s.pos[1], s.pos[2]
-    out = []
-    for dx, dz in RAY_DIRS:
-        alive = jnp.asarray(True); run = jnp.float32(0)
-        for k in range(1, RAY_LEN + 1):
-            ok = S.standable(s.w, x + k * dx, y, z + k * dz)
-            alive = alive & ok
-            run = run + alive.astype(jnp.float32)
-        out.append(run / RAY_LEN)
-    return jnp.stack(out)
+    ok = S.standable(s.w, x + _RAYS[..., 0], y, z + _RAYS[..., 1])
+    return jnp.cumprod(ok, axis=1).sum(axis=1).astype(jnp.float32) / RAY_LEN
 
 
 def nearest_bots(s):
