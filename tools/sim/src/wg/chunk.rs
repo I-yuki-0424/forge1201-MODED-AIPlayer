@@ -616,6 +616,8 @@ impl Fluid { fn at(&self, y: i32) -> u8 { if y < self.level { self.block } else 
 struct Aq {
     pos: Pos, cache: Vec<Option<Fluid>>, loc: Vec<Option<(i32, i32, i32)>>, min_gx: i32, min_gy: i32, min_gz: i32, size_x: i32, size_z: i32,
     pub schedule: bool,
+    /// Unit E7: the last location scans (four slots).
+    scans: [Scan; 4],
 }
 
 /// The NOISE stage of one chunk: blocks (index (y - min_y) * 256 + z * 16 + x over the level's height) and their palette.
@@ -635,6 +637,11 @@ pub struct NoiseChunk<'a> {
     pt: Ctx,
     /// Unit W6: ChunkAccess.markPosForPostprocessing of NOISE (doFill) and CARVERS (WorldCarver.carveBlock), in call order (block positions).
     pub post: Vec<(i32, i32, i32)>,
+    /// Unit E7 tests: computeSubstance without the scan cache; the substance and schedule flag of every block doFill computes.
+    #[cfg(test)]
+    aq_old: bool,
+    #[cfg(test)]
+    aq_log: Option<Vec<u16>>,
 }
 
 impl<'a> NoiseChunk<'a> {
@@ -717,10 +724,15 @@ impl<'a> NoiseChunk<'a> {
             let min_gz = (cz * 16).div_euclid(16) - 1;
             let size_z = ((cz * 16 + 15).div_euclid(16) + 1) - min_gz + 1;
             let o = (size_x * m * size_z) as usize;
-            Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false })
+            Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false, scans: [Scan::EMPTY; 4] })
         } else { None };
         let fluid = palette.iter().map(|n| if n.starts_with("minecraft:lava") { 1 } else if n.starts_with("minecraft:water") { 2 } else { 0 }).collect();
-        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: Default::default(), aq, palette, sea_level: s.sea_level, fluid, pt: None, post: vec![] }
+        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: Default::default(), aq, palette, sea_level: s.sea_level, fluid, pt: None, post: vec![],
+            #[cfg(test)]
+            aq_old: false,
+            #[cfg(test)]
+            aq_log: None,
+        }
     }
 
     /// Unit E5: every Cache2D wrapper of this chunk's graph wraps a function that ignores y (no node below it reads the position's y). Then a
@@ -883,12 +895,108 @@ impl<'a> NoiseChunk<'a> {
         let d = ev.read(&mut self.st, self.final_fill);
         let (x, y, z) = Ev::pos(&self.st, None);
         let r = self.compute_substance(x, y, z, d);
+        #[cfg(test)]
+        if let Some(l) = self.aq_log.as_mut() { l.push(r.map_or(0x100, |b| b as u16) | if self.aq.as_ref().map_or(false, |a| a.schedule) { 0x200 } else { 0 }); }
         if r.is_some() { return r; }
         if self.rs.settings.ore_veins { return self.ore(x, y, z); }
         None
     }
 
     fn compute_substance(&mut self, i: i32, j: i32, k: i32, d: f64) -> Option<u8> {
+        #[cfg(test)]
+        if self.aq_old { return self.compute_substance_old(i, j, k, d); }
+        if self.aq.is_none() {
+            // Aquifer.createDisabled
+            return if d > 0.0 { None } else { Some(self.global_fluid(i, j, k).at(j)) };
+        }
+        if d > 0.0 { self.set_schedule(false); return None; }
+        let fs = self.global_fluid(i, j, k);
+        if self.is_lava(fs.at(j)) { self.set_schedule(false); return Some(LAVA); }
+        let l = (i - 5).div_euclid(16);
+        let m = (j + 1).div_euclid(12);
+        let n = (k - 5).div_euclid(16);
+        let a = self.aq.as_mut()?;
+        // Unit E7: the 12 aquifer cells around the block (vanilla's aquiferLocationCache reads, same cells in the same order) are looked up
+        // once per (l, m, n), not per block; each entry keeps the location cache's index, which is also the aquiferCache index of its centre
+        // (a centre lies in its own grid cell: rand(10) < 16, rand(9) < 12).
+        // Four slots by the parity of l and n: a 4-block cell column crossing a grid boundary at x or z = 5 (mod 16) alternates between
+        // two keys per row.
+        let (mgx, mgy, mgz, szx, szz) = (a.min_gx, a.min_gy, a.min_gz, a.size_x, a.size_z);
+        let Aq { scans, loc, pos, .. } = a;
+        let sc = &mut scans[((l & 1) * 2 + (n & 1)) as usize];
+        if sc.key != (l, m, n) {
+            let mut c = 0;
+            for u in 0..=1 {
+                for v in -1..=1 {
+                    for w in 0..=1 {
+                        let (x, y, z) = (l + u, m + v, n + w);
+                        let aa = (((y - mgy) * szz + (z - mgz)) * szx + (x - mgx)).max(0) as usize; // Aq::idx
+                        let ac = match loc[aa] {
+                            Some(c) => c,
+                            None => {
+                                let mut rs = pos.at(x, y, z);
+                                let c = (x * 16 + rs.next_int_b(10), y * 12 + rs.next_int_b(9), z * 16 + rs.next_int_b(10));
+                                loc[aa] = Some(c);
+                                c
+                            }
+                        };
+                        (sc.x[c], sc.y[c], sc.z[c], sc.idx[c]) = (ac.0, ac.1, ac.2, aa);
+                        c += 1;
+                    }
+                }
+            }
+            sc.key = (l, m, n);
+            sc.row = None;
+        }
+        // ad * ad + ae * ae (the same sum vanilla adds af * af to) per centre, once per (x, y) row
+        if sc.row != Some((i, j)) {
+            for c in 0..12 { let (ad, ae) = (sc.x[c] - i, sc.y[c] - j); sc.dxy[c] = ad * ad + ae * ae; }
+            sc.row = Some((i, j));
+        }
+        let (mut o, mut p, mut q) = (i32::MAX, i32::MAX, i32::MAX);
+        let (mut r, mut s, mut t) = (0usize, 0usize, 0usize);
+        for c in 0..12 {
+            let af = sc.z[c] - k;
+            let ag = sc.dxy[c] + af * af;
+            if o >= ag { t = s; s = r; r = c; q = p; p = o; o = ag; }
+            else if p >= ag { t = s; s = c; q = p; p = ag; }
+            else if q >= ag { t = c; q = ag; }
+        }
+        let (r, s, t) = (r & 15, s & 15, t & 15); // < 12: lets the reads below go without bounds checks
+        let (r, s, t) = ((sc.x[r], sc.y[r], sc.z[r], sc.idx[r]), (sc.x[s], sc.y[s], sc.z[s], sc.idx[s]), (sc.x[t], sc.y[t], sc.z[t], sc.idx[t]));
+        let fs2 = self.status_at(r);
+        let e = similarity(o, p);
+        let bs = fs2.at(j);
+        if e <= 0.0 { self.set_schedule(e >= similarity(100, 144)); return Some(bs); }
+        if self.is_water(bs) && self.is_lava(self.global_fluid(i, j - 1, k).at(j - 1)) { self.set_schedule(true); return Some(bs); }
+        let mut barrier = f64::NAN;
+        let fs3 = self.status_at(s);
+        let f = e * self.pressure(i, j, k, &mut barrier, fs2, fs3);
+        if d + f > 0.0 { self.set_schedule(false); return None; }
+        let fs4 = self.status_at(t);
+        let g = similarity(o, q);
+        if g > 0.0 {
+            let h = e * g * self.pressure(i, j, k, &mut barrier, fs2, fs4);
+            if d + h > 0.0 { self.set_schedule(false); return None; }
+        }
+        let h = similarity(p, q);
+        if h > 0.0 {
+            let ah = e * h * self.pressure(i, j, k, &mut barrier, fs3, fs4);
+            if d + ah > 0.0 { self.set_schedule(false); return None; }
+        }
+        self.set_schedule(true);
+        Some(bs)
+    }
+    /// getAquiferStatus of a centre from the scan (unit E7: its aquiferCache index known).
+    fn status_at(&mut self, c: (i32, i32, i32, usize)) -> Fluid {
+        if let Some(f) = self.aq.as_ref().and_then(|a| a.cache[c.3]) { return f; }
+        let f = self.compute_fluid(c.0, c.1, c.2);
+        if let Some(a) = self.aq.as_mut() { a.cache[c.3] = Some(f); }
+        f
+    }
+    /// Unit E7: computeSubstance before E7 (a location scan per block), kept for wg/e7_tests.rs.
+    #[cfg(test)]
+    fn compute_substance_old(&mut self, i: i32, j: i32, k: i32, d: f64) -> Option<u8> {
         if self.aq.is_none() {
             // Aquifer.createDisabled
             return if d > 0.0 { None } else { Some(self.global_fluid(i, j, k).at(j)) };
@@ -978,6 +1086,7 @@ impl<'a> NoiseChunk<'a> {
         } else { 0.0 };
         2.0 * (r + q)
     }
+    #[cfg(test)]
     fn aquifer_status(&mut self, c: (i32, i32, i32)) -> Fluid {
         let (i, j, k) = c;
         let Some(p) = self.aq.as_ref().map(|a| a.idx(i.div_euclid(16), j.div_euclid(12), k.div_euclid(16))) else { return self.global_fluid(i, j, k) };
@@ -1147,7 +1256,16 @@ impl<'a> NoiseChunk<'a> {
     }
 }
 
+/// Unit E7: a location scan of NoiseBasedAquifer.computeSubstance: the grid cell (l, m, n), its 12 centres in vanilla's scan order with their
+/// cache index, and the row (x, y) the partial squared distances `dxy` were computed for.
+/// (Arrays of 16 for unchecked reads by an index & 15; entries 12..16 unused.)
+struct Scan { key: (i32, i32, i32), x: [i32; 16], y: [i32; 16], z: [i32; 16], idx: [usize; 16], row: Option<(i32, i32)>, dxy: [i32; 16] }
+impl Scan {
+    const EMPTY: Scan = Scan { key: (i32::MIN, i32::MIN, i32::MIN), x: [0; 16], y: [0; 16], z: [0; 16], idx: [0; 16], row: None, dxy: [0; 16] };
+}
+
 impl Aq {
+    #[cfg(test)]
     fn idx(&self, i: i32, j: i32, k: i32) -> usize {
         let (l, m, n) = (i - self.min_gx, j - self.min_gy, k - self.min_gz);
         ((m * self.size_z + n) * self.size_x + l).max(0) as usize
@@ -1159,6 +1277,18 @@ fn similarity(i: i32, j: i32) -> f64 { 1.0 - (j - i).abs() as f64 / 25.0 }
 #[cfg(test)]
 impl NoiseChunk<'_> {
     pub fn set_old_evaluator(&mut self, old: bool) { self.st.old = old; self.st.eager = old; }
+    /// Unit E7: computeSubstance without the location scan cache (`old`), and the log of every block's substance and schedule flag.
+    pub fn set_old_aquifer(&mut self, old: bool) { self.aq_old = old; self.aq_log = Some(vec![]); }
+    pub fn aquifer_log(&mut self) -> Vec<u16> { self.aq_log.take().unwrap_or_default() }
+    /// Unit E7: computeSubstance at a single point (as the carvers call it, with any density) and the schedule flag after it.
+    pub fn substance_at(&mut self, x: i32, y: i32, z: i32, d: f64) -> (Option<u8>, bool) {
+        self.pt = Some((x, y, z));
+        let r = self.compute_substance(x, y, z, d);
+        self.pt = None;
+        (r, self.should_schedule())
+    }
+    /// Unit E7: the aquifer's caches (centres and fluid statuses per grid cell).
+    pub fn aquifer_caches(&self) -> String { self.aq.as_ref().map_or(String::new(), |a| format!("{:?} {:?}", a.loc, a.cache)) }
     /// doFill's loops without the block rules: the bits of every cell cache after each select_cell_yz, of compute(final_fill) at every
     /// block and, at every 61st block, of every router function computed in this NoiseChunk's context.
     pub fn fill_trace(&mut self) -> Vec<u64> {
