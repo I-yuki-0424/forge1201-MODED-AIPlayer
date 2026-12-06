@@ -126,3 +126,17 @@ fn dt12_fish_move_control_sets_zza() {
     water::swim::fish_move_control(&mut f);
     assert_eq!((f.speed, f.zza), (0.0, 0.0));
 }
+
+/// Animal's constructor sets DANGER_FIRE 16 and DAMAGE_FIRE -1 for every animal (a pig's path never crosses a fire block: n2_fire_block);
+/// Bee and Strider override them afterwards, monsters keep the defaults.
+#[test]
+fn dt12_animal_fire_maluses() {
+    use super::blocks::Pt;
+    let mut s = world();
+    let f = |m: &Mob| (m.malus[Pt::DangerFire as usize], m.malus[Pt::DamageFire as usize]);
+    assert_eq!(f(&s.new_mob(Kind::Pig, [0.5, 64.0, 0.5], 0.0)), (Some(16.0), Some(-1.0)));
+    assert_eq!(f(&s.new_mob(Kind::Cow, [0.5, 64.0, 0.5], 0.0)), (Some(16.0), Some(-1.0)));
+    assert_eq!(f(&s.new_mob(Kind::Bee, [0.5, 64.0, 0.5], 0.0)).0, Some(-1.0));
+    assert_eq!(f(&s.new_mob(Kind::Strider, [0.5, 64.0, 0.5], 0.0)), (Some(0.0), Some(0.0)));
+    assert_eq!(f(&s.new_mob(Kind::Zombie, [0.5, 64.0, 0.5], 0.0)), (None, None));
+}

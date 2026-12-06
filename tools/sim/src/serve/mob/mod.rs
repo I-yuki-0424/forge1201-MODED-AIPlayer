@@ -954,6 +954,8 @@ impl Server {
             sent: None, track_ticks: 0, track_delay: 0, track_ground: false, sent_vel: [0.0; 3], impulse: false, hurt_marked: false, section: (0, 0, 0), stamp: 0, nav_spider: None, brain: None, last_damage_by: None, vil: None,
             fx: Default::default(), und: None, hb: None, cave: None, wat: None, neth: None, ill: None, pet: None, amph: None, end: None, boss: None, leash: None,
         };
+        // Animal's constructor: DANGER_FIRE 16, DAMAGE_FIRE -1 (unit DT12; subclasses such as Bee and Strider override them in goals::register)
+        if kind.animal() { m.malus[blocks::Pt::DangerFire as usize] = Some(16.0); m.malus[blocks::Pt::DamageFire as usize] = Some(-1.0); }
         illager::init(&mut m);
         // the ambient sound timer starts at -getAmbientSoundInterval (Mob.resetAmbientSoundTime is not called at creation: 0)
         goals::register(self, &mut m);
