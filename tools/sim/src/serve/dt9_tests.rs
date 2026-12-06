@@ -135,3 +135,13 @@ fn dt9_kelp_conversion_schedules_no_water() {
     let at = |t: &J| (t.get("x").i(), t.get("y").i(), t.get("z").i());
     assert!(!st[2].get("fluid_ticks").arr().iter().any(|t| at(t) == (3, 1, 3)));
 }
+/// PistonMovingBlockEntity.moveCollidedEntities: the planks moving east push the torch's item to x = 3.51 + 0.125 then 4.01 + 0.125; its own
+/// move west in between collides with the moving block (MovingPistonBlock.getCollisionShape), so its x motion is 0.
+#[test]
+fn dt9_moving_blocks_push_items() {
+    let st = scen("n1_piston_destroy");
+    let x = |s: &J| s.get("entities").arr()[0].get("nbt").get("Pos").arr()[0].f();
+    assert!((x(&st[2]) - 3.635).abs() < 1e-9, "{}", x(&st[2]));
+    assert!((x(&st[3]) - 4.135).abs() < 1e-9, "{}", x(&st[3]));
+    assert_eq!(st[3].get("entities").arr()[0].get("nbt").get("Motion").arr()[0].f(), 0.0);
+}

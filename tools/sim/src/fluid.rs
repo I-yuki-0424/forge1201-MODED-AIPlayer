@@ -642,7 +642,7 @@ fn collide(r: &R, s: &Sim, b: &[f64; 6], v: [f64; 3], ctx: &Ctx) -> [f64; 3] {
     let lo = |i: usize| (b[i] + v[i].min(0.0)).floor() as i32 - 1; let hi = |i: usize| (b[i + 3] + v[i].max(0.0)).floor() as i32 + 1;
     let mut boxes = vec![];
     for x in lo(0)..=hi(0) { for y in lo(1)..=hi(1) { for z in lo(2)..=hi(2) {
-        for c in coll_ctx(r, r.id(s, [x, y, z]), y, ctx).iter() { boxes.push([x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]); }
+        for c in cell_coll(r, s, [x, y, z], ctx).iter() { boxes.push([x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]); }
     } } }
     let mut bb = *b; let mut out = [0.0; 3];
     let order = if v[0].abs() < v[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
@@ -662,12 +662,44 @@ fn coll_ctx<'a>(r: &'a R, id: u16, y: i32, ctx: &Ctx) -> std::borrow::Cow<'a, [[
     let st = std::borrow::Cow::Borrowed(coll(&r.d, id));
     if Ctx::dynamic(&r.d, id) { ctx.shapes(&r.d, id, y, st) } else { st }
 }
+/// The collision boxes of a cell: a moving block's (MovingPistonBlock.getCollisionShape: push.rs, unit DT9), else its state's.
+fn cell_coll<'a>(r: &'a R, s: &Sim, p: [i32; 3], ctx: &Ctx) -> std::borrow::Cow<'a, [[f64; 6]]> {
+    if !s.rs.movers.is_empty() && s.rs.movers.contains_key(&p) { return std::borrow::Cow::Owned(crate::push::moving_shape(s, p)); }
+    coll_ctx(r, r.id(s, p), p[1], ctx)
+}
+/// Entity.move(MoverType.PISTON, v) of an item entity: limitPistonMovement (one axis, at most 0.51 a game tick per axis with the earlier
+/// pushes), the block collisions, a blocked axis' motion zeroed, onGround from a downward vertical collision, fallDistance (unit DT9).
+pub(crate) fn piston_move(s: &mut Sim, id: u32, v: [f64; 3]) {
+    if v[0] * v[0] + v[1] * v[1] + v[2] * v[2] <= 1.0E-7 { return; }
+    let t = s.rs.time;
+    let e = s.rs.piston_deltas.entry(id).or_insert((t, [0.0; 3]));
+    if e.0 != t { *e = (t, [0.0; 3]); }
+    let ax = if v[0] != 0.0 { 0 } else if v[1] != 0.0 { 1 } else { 2 };
+    let c = (v[ax] + e.1[ax]).clamp(-0.51, 0.51);
+    let dd = c - e.1[ax];
+    e.1[ax] = c;
+    if dd.abs() <= 1.0E-5f32 as f64 { return; }
+    let mut v = [0.0; 3]; v[ax] = dd;
+    let r = R::of(s);
+    let Some(ix) = s.fl.items.iter().position(|e| e.id == id) else { return };
+    let ctx = item_ctx(&s.fl.items[ix]);
+    let b = bbox(s.fl.items[ix].pos);
+    let m = collide(&r, s, &b, v, &ctx);
+    let e = &mut s.fl.items[ix];
+    for k in 0..3 { e.pos[k] += m[k]; }
+    if m[0] != v[0] { e.vel[0] = 0.0; }
+    if m[2] != v[2] { e.vel[2] = 0.0; }
+    let vert = m[1] != v[1];
+    e.ground = vert && v[1] < 0.0;
+    if vert { e.vel[1] = 0.0; }
+    if e.ground { e.fall = 0.0; } else if m[1] < 0.0 { e.fall -= m[1] as f32; }
+}
 /// new EntityCollisionContext(item): its y, never descending (an item does not sneak), its fallDistance, no powder-snow walking.
 fn item_ctx(e: &ItemEnt) -> Ctx { Ctx { bottom: e.pos[1], descending: false, fall: e.fall, walks_on_powder: false } }
 /// !Level.noCollision for blocks: a block collision box meets `b`.
 fn blocked(r: &R, s: &Sim, b: &[f64; 6], ctx: &Ctx) -> bool {
     for x in b[0].floor() as i32 - 1..=b[3].floor() as i32 + 1 { for y in b[1].floor() as i32 - 1..=b[4].floor() as i32 + 1 { for z in b[2].floor() as i32 - 1..=b[5].floor() as i32 + 1 {
-        for c in coll_ctx(r, r.id(s, [x, y, z]), y, ctx).iter() { if meets(b, &[x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]) { return true; } }
+        for c in cell_coll(r, s, [x, y, z], ctx).iter() { if meets(b, &[x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]) { return true; } }
     } } }
     false
 }

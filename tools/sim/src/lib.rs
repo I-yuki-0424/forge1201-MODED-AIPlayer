@@ -24,6 +24,7 @@ pub mod obs;
 pub mod physics;
 pub mod plants;
 pub mod poi;
+pub mod push;
 pub mod redstone;
 pub mod replay;
 pub mod rsupport;

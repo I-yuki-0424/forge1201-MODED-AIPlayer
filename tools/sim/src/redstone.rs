@@ -127,6 +127,8 @@ pub struct Rs {
     pub sculk_freq: HashMap<P, i32>,
     /// The jukeboxes playing a song (JukeboxSongPlayer.isPlaying), their signal 15 (serve/dt9.rs).
     pub playing: HashMap<P, i32>,
+    /// PistonMovingBlockEntity.NOCLIP (push.rs) and each item entity's Entity.pistonDeltas with their game time.
+    pub noclip: Option<usize>, pub piston_deltas: HashMap<u32, (i64, [f64; 3])>,
     pub skipped: u64,
     /// The players' boxes (entity id, AABB) pressure plates and tripwire see; the server keeps them current (spectators and the dead left out).
     pub bodies: Vec<(u32, [f64; 6])>,
@@ -145,7 +147,7 @@ pub struct Rs {
 impl Default for Rs {
     fn default() -> Rs {
         Rs { time: 0, ticks: LevelTicks::default(), sub: 0, events: VecDeque::new(), count_events: 0, movers: HashMap::new(), tickers: Tickers::default(), output: HashMap::new(), toggles: VecDeque::new(),
-            stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0, sculk_freq: HashMap::new(), playing: HashMap::new(),
+            stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0, sculk_freq: HashMap::new(), playing: HashMap::new(), noclip: None, piston_deltas: HashMap::new(),
             bodies: vec![], carts: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false, custom_done: false }
     }
 }
@@ -988,7 +990,12 @@ fn mover_tick(s: &mut Sim, p: P) {
     let Some(m) = s.rs.movers.get_mut(&p) else { return };
     m.last_ticked = t;
     m.progress_o = m.progress;
-    if m.progress_o < 1.0 { m.progress = (m.progress + 0.5).min(1.0); return; }
+    if m.progress_o < 1.0 {
+        let f = m.progress + 0.5;
+        crate::push::move_collided(s, p, f);                                     // moveCollidedEntities (push.rs, unit DT9)
+        if let Some(m) = s.rs.movers.get_mut(&p) { m.progress = f.min(1.0); }
+        return;
+    }
     let moved = m.moved;
     remove_mover(s, p);
     if nm(&s.d, get(s, p)) != "moving_piston" { return; }
