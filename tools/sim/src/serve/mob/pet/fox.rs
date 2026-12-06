@@ -35,12 +35,25 @@ pub enum GF {
     Sleep { countdown: i32 },
     /// FoxEatBerriesGoal (MoveToBlockGoal, ticksWaited).
     Berries { mtb: Mtb, waited: i32 },
+    /// SeekShelterGoal (FleeSunGoal 1.25; interval, the wanted position) (unit DT12).
+    Shelter { interval: i32, want: [f64; 3] },
+    /// FoxSearchForItemsGoal (unit DT12).
+    Items,
+    /// PerchAndSearchGoal (relX, relZ, lookTime, looksRemaining) (unit DT12).
+    Perch { rel: [f64; 2], look_time: i32, looks: i32 },
+    /// DefendTrustedTargetGoal (a NearestAttackableTargetGoal with randomInterval reducedTickDelay(10)) (unit DT12).
+    Defend,
 }
 /// The extra conditions of the wrapped goals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cond_ { Float, Panic, Melee, Parent, Look }
 impl GF {
-    pub fn flags(&self) -> u8 { match self { GF::Wrap(g, _) => goals::flags_of_pub(g), GF::Sleep { .. } => goals::MOVE | goals::LOOK | goals::JUMP, GF::Berries { .. } => goals::MOVE | goals::JUMP } }
+    pub fn flags(&self) -> u8 {
+        match self {
+            GF::Wrap(g, _) => goals::flags_of_pub(g), GF::Sleep { .. } => goals::MOVE | goals::LOOK | goals::JUMP, GF::Berries { .. } => goals::MOVE | goals::JUMP,
+            GF::Shelter { .. } | GF::Items => goals::MOVE, GF::Perch { .. } => goals::MOVE | goals::LOOK, GF::Defend => goals::TARGET,
+        }
+    }
     pub fn every_tick(&self) -> bool { matches!(self, GF::Berries { .. }) || matches!(self, GF::Wrap(g, _) if goals::every_tick_pub(g)) }
 }
 
@@ -54,13 +67,19 @@ pub fn register(_srv: &mut Server, m: &mut Mob) {
     g.add(3, G::Breed { speed: 1.0, partner: None, love: 0 });
     g.add(4, G::Pet(super::avoid(PW::Player, 16.0, 1.6, 1.4)));
     g.add(4, G::Pet(super::avoid(PW::Wolf, 8.0, 1.6, 1.4)));
+    g.add(6, G::Pet(GP::Fox(GF::Shelter { interval: reduced(100), want: [0.0; 3] })));
     g.add(7, w(G::Melee { speed: 1.2, unseen: true, path: None, pt: [0.0; 3], recalc: 0, attack: 0, last: i64::MIN / 2, raise: 0, zombie: false, spider: false, skeleton: false }, Cond_::Melee));
     g.add(7, G::Pet(GP::Fox(GF::Sleep { countdown })));
     g.add(8, w(G::FollowParent { speed: 1.25, parent: None, recalc: 0 }, Cond_::Parent));
     g.add(10, G::Pet(GP::Fox(GF::Berries { mtb: Mtb::new(1.2, 12, 1), waited: 0 })));
     g.add(10, G::Leap { target: None, yd: 0.4 });
     g.add(11, super::stroll(1.0, 0.001));
+    g.add(11, G::Pet(GP::Fox(GF::Items)));
     g.add(12, w(G::LookAt { dist: 24.0, prob: 0.02, at: None, time: 0 }, Cond_::Look));
+    g.add(13, G::Pet(GP::Fox(GF::Perch { rel: [0.0; 2], look_time: 0, looks: 0 })));
+    m.targets.add(3, G::Pet(GP::Fox(GF::Defend)));
+    // UNIT fox: ClimbOnTopOfPowderSnowGoal, FaceplantGoal, the polar bear avoid goal, StalkPreyGoal, FoxPounceGoal, FoxStrollThroughVillageGoal
+    // (no draws by day, without prey, powder snow or a faceplant)
 }
 /// Fox.setTargetGoals: red foxes hunt on land first, snow foxes fish first.
 pub fn set_target_goals(m: &mut Mob) {
@@ -111,13 +130,64 @@ pub fn can_use(srv: &mut Server, m: &mut Mob, g: &mut GF) -> bool {
             mtb.next_start = reduced(200 + m.rng.next_int_b(200));
             match find_nearest_block(srv, m, mtb.range, mtb.vrange, &mut |s: &mut Server, p| berries_at(s, p)) { Some(p) => { mtb.pos = p; true } None => false }
         }
+        GF::Shelter { interval, want } => {
+            if flag(m, SLEEPING) || m.target.is_some() { return false; }
+            let c = m.cell();
+            if srv.s.rt.wx.is_thundering() && crate::weather::can_see_sky(&mut srv.s, c) { return hide_pos(srv, m, want); }
+            if *interval > 0 { *interval -= 1; return false; }
+            *interval = 100;
+            // ServerLevel.isVillage: no village sections here (no POI sections counted: // UNIT villages)
+            srv.is_day() && crate::weather::can_see_sky(&mut srv.s, c) && hide_pos(srv, m, want)
+        }
+        GF::Items => {
+            if m.equip[0].is_some() || m.target.is_some() || m.hurt_by.is_some() || !can_move(m) { return false; }
+            if m.rng.next_int_b(reduced(10)) != 0 { return false; }
+            first_item(srv, m).is_some() && m.equip[0].is_none()
+        }
+        GF::Perch { .. } => {
+            m.hurt_by.is_none() && m.rng.next_float() < 0.02 && !flag(m, SLEEPING) && m.target.is_none() && m.nav.is_done() && !alertable(srv, m)
+                && !flag(m, POUNCING) && !flag(m, CROUCHING)
+        }
+        GF::Defend => {
+            if m.rng.next_int_b(reduced(10)) != 0 { return false; }
+            // the trusted entities' attackers: players carry no getLastHurtByMob here (// UNIT fox), so nothing to defend
+            false
+        }
     }
+}
+/// FleeSunGoal.getHidePos (and setWantedPos): ten random cells within 10 / 3 / 10 of the fox, the first without sky and with a walk target
+/// value below 0, at its bottom centre.
+fn hide_pos(srv: &mut Server, m: &mut Mob, want: &mut [f64; 3]) -> bool {
+    let c = m.cell();
+    for _ in 0..10 {
+        let p = [c[0] + m.rng.next_int_b(20) - 10, c[1] + m.rng.next_int_b(6) - 3, c[2] + m.rng.next_int_b(20) - 10];
+        if !crate::weather::can_see_sky(&mut srv.s, p) && goals::walk_target(srv, m, p) < 0.0 { *want = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5]; return true; }
+    }
+    false
+}
+/// Fox.canMove.
+fn can_move(m: &Mob) -> bool { !flag(m, SLEEPING) && !flag(m, SITTING) && !flag(m, FACEPLANTED) }
+/// The first item entity within the fox's box inflated by 8 that ALLOWED_ITEMS lets through (no pickup delay, alive); the item list's order.
+fn first_item(srv: &Server, m: &Mob) -> Option<[f64; 3]> {
+    let b = m.bb();
+    let q = [b[0] - 8.0, b[1] - 8.0, b[2] - 8.0, b[3] + 8.0, b[4] + 8.0, b[5] + 8.0];
+    srv.s.fl.items.iter().find(|e| e.n > 0 && e.delay == 0 && crate::fluid::meets(&crate::fluid::bbox(e.pos), &q)).map(|e| e.pos)
+}
+/// PerchAndSearchGoal.resetLook: a random direction, then lookTime adjustedTickDelay(80 + nextInt(20)).
+fn reset_look(m: &mut Mob, rel: &mut [f64; 2], look_time: &mut i32) {
+    let d = std::f64::consts::PI * 2.0 * m.rng.next_double();
+    *rel = [d.cos(), d.sin()];
+    *look_time = reduced(80 + m.rng.next_int_b(20));
 }
 pub fn can_continue(srv: &mut Server, m: &mut Mob, g: &mut GF) -> bool {
     match g {
         GF::Wrap(g, c) => { if *c == Cond_::Melee && (flag(m, SITTING) || flag(m, SLEEPING)) { return false; } goals::goal_continue(srv, m, g) }
         GF::Sleep { countdown } => can_sleep(srv, m, countdown),
         GF::Berries { mtb, .. } => mtb.try_ticks >= -mtb.max_stay && mtb.try_ticks <= 1200 && berries_at(srv, mtb.pos),
+        GF::Shelter { .. } => !m.nav.is_done(),
+        GF::Items => true,
+        GF::Perch { looks, .. } => *looks > 0,
+        GF::Defend => false,
     }
 }
 pub fn start(srv: &mut Server, m: &mut Mob, g: &mut GF) {
@@ -129,19 +199,31 @@ pub fn start(srv: &mut Server, m: &mut Mob, g: &mut GF) {
             let p = m.pos; set_wanted(m, p, 0.0);
         }
         GF::Berries { mtb, waited } => { *waited = 0; set_flag(m, SITTING, false); mtb_start(srv, m, mtb); }
+        GF::Shelter { want, .. } => { clear_states(m); let w = *want; srv.move_to_pos(m, w, 1.25); }
+        GF::Items => { if let Some(p) = first_item(srv, m) { srv.move_to_pos(m, p, 1.2); } }
+        GF::Perch { rel, look_time, looks } => { reset_look(m, rel, look_time); *looks = 2 + m.rng.next_int_b(3); set_flag(m, SITTING, true); m.nav.stop(); }
+        GF::Defend => {}
     }
 }
 pub fn stop(srv: &mut Server, m: &mut Mob, g: &mut GF) {
     match g {
         GF::Wrap(g, _) => goals::goal_stop(srv, m, g),
         GF::Sleep { countdown } => { *countdown = m.rng.next_int_b(reduced(140)); clear_states(m); }
-        GF::Berries { .. } => {}
+        GF::Berries { .. } | GF::Shelter { .. } | GF::Items | GF::Defend => {}
+        GF::Perch { .. } => set_flag(m, SITTING, false),
     }
 }
 pub fn tick(srv: &mut Server, m: &mut Mob, g: &mut GF) {
     match g {
         GF::Wrap(g, _) => goals::goal_tick(srv, m, g),
-        GF::Sleep { .. } => {}
+        GF::Sleep { .. } | GF::Shelter { .. } | GF::Defend => {}
+        GF::Items => { if m.equip[0].is_none() { if let Some(p) = first_item(srv, m) { srv.move_to_pos(m, p, 1.2); } } }
+        GF::Perch { rel, look_time, looks } => {
+            *look_time -= 1;
+            if *look_time <= 0 { *looks -= 1; reset_look(m, rel, look_time); }
+            let w = [m.pos[0] + rel[0], m.eye_y(), m.pos[2] + rel[1]];
+            goals::set_look_at(m, w, 75.0, 40.0);                                // getMaxHeadYRot 75, getMaxHeadXRot 40
+        }
         GF::Berries { mtb, waited } => {
             if mtb.reached { if *waited >= 40 { srv.fox_pick_berries(m, mtb.pos); } else { *waited += 1; } }
             else if m.rng.next_float() < 0.05 { /* the sniff sound */ }
@@ -160,11 +242,11 @@ fn can_sleep(srv: &mut Server, m: &mut Mob, countdown: &mut i32) -> bool {
     if *countdown > 0 { *countdown -= 1; return false; }
     srv.is_day() && has_shelter(srv, m) && !alertable(srv, m)
 }
-/// FoxBehaviorGoal.hasShelter: no sky seen from the box's top and a walk target value of at least 0.
+/// FoxBehaviorGoal.hasShelter: no sky seen from the box's top (the sky light below 15) and a walk target value of at least 0.
 fn has_shelter(srv: &mut Server, m: &Mob) -> bool {
     let b = m.bb();
     let p = [m.pos[0].floor() as i32, b[4].floor() as i32, m.pos[2].floor() as i32];
-    let sky = p[1] >= srv.top(p[0], p[2]);
+    let sky = crate::weather::can_see_sky(&mut srv.s, p);                    // LevelReader.canSeeSky: sky light 15 (glass lets it through; unit DT12)
     !sky && goals::walk_target(srv, m, p) >= 0.0
 }
 /// FoxBehaviorGoal.alertable: a living entity within 12 / 6 the fox would be alerted by (FoxAlertableEntitiesSelector: a hostile mob, or a

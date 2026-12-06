@@ -183,3 +183,18 @@ fn dt12_powder_snow_landing_is_accepted() {
     assert!(matches!(pl.get("nbt").get("dt:events"), J::Arr(v) if v.is_empty()), "{:?}", pl.get("nbt").get("dt:events"));
     assert!(matches!(pl.get("nbt").get("Pos"), J::Arr(v) if matches!(v.get(1), Some(J::Num(y)) if *y == 0.0)));
 }
+
+/// FoxBehaviorGoal.hasShelter asks LevelReader.canSeeSky (the sky light 15), so a glass roof is no shelter: a fox under glass by day never
+/// sleeps (n2_fox); the fox's SeekShelterGoal, FoxSearchForItemsGoal, PerchAndSearchGoal and DefendTrustedTargetGoal are registered (their draws).
+#[test]
+fn dt12_fox_under_glass_stays_awake() {
+    let mut s = world();
+    let g = s.d.bid("glass");
+    for x in 15..=25 { for z in 15..=25 { s.s.set(x, 67, z, g); } }
+    let id = spawn::summon(&mut s, Kind::Fox, [20.5, 64.0, 20.5]);
+    for _ in 0..400 { tick(&mut s); assert!(!s.ents.get(id).map_or(false, |m| pet::fox::flag(m, pet::fox::SLEEPING)), "asleep under glass"); }
+    let m = s.ents.get(id).expect("fox");
+    let has = |f: &dyn Fn(&pet::fox::GF) -> bool| m.goals.list.iter().chain(m.targets.list.iter()).any(|w| matches!(&w.g, goals::G::Pet(pet::GP::Fox(x)) if f(x)));
+    assert!(has(&|x| matches!(x, pet::fox::GF::Shelter { .. })) && has(&|x| matches!(x, pet::fox::GF::Perch { .. })));
+    assert!(has(&|x| matches!(x, pet::fox::GF::Items)) && has(&|x| matches!(x, pet::fox::GF::Defend)));
+}

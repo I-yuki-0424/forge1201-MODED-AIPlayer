@@ -2,7 +2,6 @@
 # /mnt/data/forgeaip-play/briefs/validate.sh fails when a scenario outside this list differs, and says so when one in it has become identical.
 # unit DT7 (blocks): 17 behaviour differences (docs/proposed/fabric-engine/unit-DT7.md) and 8 with block-entity keys only the real server writes (strict)
 # unit DT8 (entities and player actions): 23 behaviour differences (docs/proposed/fabric-engine/unit-DT8.md) and 17 with NBT keys only one side writes (strict)
-n2_fox
 
 n2_place_hanging
 
