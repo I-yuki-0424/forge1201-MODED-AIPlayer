@@ -3,9 +3,7 @@
 # unit DT7 (blocks): 17 behaviour differences (docs/proposed/fabric-engine/unit-DT7.md) and 8 with block-entity keys only the real server writes (strict)
 n1_disp_boat
 n1_disp_fire_charge
-n1_dripstone_fall
 n1_dropper_shulker
-n1_rt_dripstone
 # unit DT8 (entities and player actions): 23 behaviour differences (docs/proposed/fabric-engine/unit-DT8.md) and 17 with NBT keys only one side writes (strict)
 n2_allay
 n2_armadillo

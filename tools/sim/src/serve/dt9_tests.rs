@@ -145,3 +145,25 @@ fn dt9_moving_blocks_push_items() {
     assert!((x(&st[3]) - 4.135).abs() < 1e-9, "{}", x(&st[3]));
     assert_eq!(st[3].get("entities").arr()[0].get("nbt").get("Motion").arr()[0].f(), 0.0);
 }
+/// PointedDripstoneBlock: the ceiling removed schedules the stalactite's tick (2); both blocks fall, the tip hurting entities (6 per block,
+/// 40 at most); a stalactite cannot survive on the floor, so each breaks into its item.
+#[test]
+fn dt9_stalactite_falls_and_breaks() {
+    let st = scen("n1_dripstone_fall");
+    let t = st[2].get("ticks").arr().to_vec();
+    assert!(t.iter().any(|x| x.get("y").i() == 3 && x.get("t").i() == 2), "{:?}", t.len());
+    let fb: Vec<&J> = st[4].get("entities").arr().iter().filter(|e| e.get("type").s() == "minecraft:falling_block").collect();
+    assert_eq!(fb.len(), 2);
+    assert!(fb.iter().any(|e| e.get("nbt").get("FallHurtMax").i() == 40));
+    assert!(st[st.len() - 1].get("entities").arr().iter().all(|e| e.get("type").s() == "minecraft:item"));
+    assert!(blk(&st[4], "3,2,3").is_empty() && blk(&st[4], "3,3,3").is_empty());
+}
+/// PointedDripstoneBlock.randomTick: under a dripstone block with water above the stalactite grows a stalagmite up from the floor until
+/// the tips merge (randomTickSpeed 1000, the real server's draws).
+#[test]
+fn dt9_dripstone_grows_and_merges() {
+    let st = scen("n1_rt_dripstone");
+    assert_eq!(blk(&st[3], "3,1,3"), "pointed_dripstone[thickness=tip,vertical_direction=up,waterlogged=false]");
+    assert_eq!(blk(&st[4], "3,2,3"), "pointed_dripstone[thickness=tip_merge,vertical_direction=up,waterlogged=false]");
+    assert_eq!(blk(&st[4], "3,3,3"), "pointed_dripstone[thickness=tip_merge,vertical_direction=down,waterlogged=false]");
+}
