@@ -22,22 +22,24 @@ impl Server {
     pub fn exhaust(&mut self, pi: usize, x: f64) {
         let p = &mut self.players[pi];
         if p.gm == 1 || p.gm == 3 { return; }
-        p.exh = (p.exh + x).min(40.0);
+        p.exh = (p.exh as f32 + x as f32).min(40.0) as f64;          // FoodData.addExhaustion in floats (unit DT11)
     }
+    /// `exhaust` of a float amount.
+    pub fn exhaust_f(&mut self, pi: usize, x: f32) { let p = &mut self.players[pi]; if p.gm == 1 || p.gm == 3 { return; } p.exh = (p.exh as f32 + x).min(40.0) as f64; }
     /// Player.checkMovementStatistics for one move (distances in whole centimetres, as the stats count them): swimming or under water 0.01
     /// per metre of the 3D move, in water 0.01 per metre horizontally, sprinting on the ground 0.1 per metre; walking and sneaking cost nothing.
     /// (The jump's 0.05, 0.2 sprinting, is Player.jumpFromGround, which handleMovePlayer calls before the move: `jump_exhaustion`.)
     pub fn move_exhaustion(&mut self, pi: usize, from: [f64; 3]) {
+        // ServerPlayer.checkMovementStatistics (unit DT11: the flags of the last base tick, the distances and the exhaustion in floats)
+        let climbing = self.player_climbing(pi);
         let p = &self.players[pi];
-        let (to, ground, sprint) = (p.pos, p.ground, p.sprint);
-        let (dx, dy, dz) = (to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-        let eye = p.eye();
-        let water = |c: [f64; 3]| self.name_at([c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32]) == "water";
-        let cm = |d: f64| (d * 100.0).round();
-        let x = if water(eye) { cm((dx * dx + dy * dy + dz * dz).sqrt()) * 0.01 * EXH_SWIM }
-            else if water(to) { cm((dx * dx + dz * dz).sqrt()) * 0.01 * EXH_SWIM }
-            else if ground && sprint { cm((dx * dx + dz * dz).sqrt()) * 0.01 * EXH_SPRINT } else { 0.0 };
-        if x > 0.0 { self.exhaust(pi, x); }
+        let to = p.pos;
+        let (d, e, f) = (to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+        if d * d + e * e + f * f < 1.0e-5 * 1.0e-5 { return; }  // didNotMove
+        let cm = |x: f64| ((x.sqrt() as f32) * 100.0f32 + 0.5).floor() as i32;
+        let (i, k) = if p.swim || p.eye_water { (cm(d * d + e * e + f * f), EXH_SWIM as f32) } else if p.in_water { (cm(d * d + f * f), EXH_SWIM as f32) }
+            else if climbing { return } else if p.ground { (cm(d * d + f * f), if p.sprint { EXH_SPRINT as f32 } else { 0.0 }) } else { return };
+        if i > 0 && k > 0.0 { self.exhaust_f(pi, k * i as f32 * 0.01f32); }
     }
     /// Player.jumpFromGround: causeFoodExhaustion 0.05, 0.2 sprinting.
     pub fn jump_exhaustion(&mut self, pi: usize) { let sprint = self.players[pi].sprint; self.exhaust(pi, if sprint { EXH_SPRINT_JUMP } else { EXH_JUMP }); }
@@ -49,17 +51,17 @@ impl Server {
         let diff = self.difficulty;
         let p = &mut self.players[pi];
         if p.exh > 4.0 {
-            p.exh -= 4.0;
-            if p.sat > 0.0 { p.sat = (p.sat - 1.0).max(0.0); } else if diff != 0 { p.food = (p.food - 1).max(0); }
+            p.exh = (p.exh as f32 - 4.0) as f64;
+            if p.sat > 0.0 { p.sat = (p.sat as f32 - 1.0).max(0.0) as f64; } else if diff != 0 { p.food = (p.food - 1).max(0); }
         }
         let max = p.max_hp();
         let hurt = p.hp > 0.0 && p.hp < max;
         if regen && p.sat > 0.0 && hurt && p.food >= 20 {
             p.food_timer += 1;
-            if p.food_timer >= 10 { let f = p.sat.min(6.0); p.hp = (p.hp + f / 6.0).min(max); p.food_timer = 0; self.exhaust(pi, f); }
+            if p.food_timer >= 10 { let f = (p.sat as f32).min(6.0); p.heal(f / 6.0); p.food_timer = 0; self.exhaust_f(pi, f); }
         } else if regen && p.food >= 18 && hurt {
             p.food_timer += 1;
-            if p.food_timer >= 80 { p.hp = (p.hp + 1.0).min(max); p.food_timer = 0; self.exhaust(pi, EXH_HEAL); }
+            if p.food_timer >= 80 { p.heal(1.0); p.food_timer = 0; self.exhaust(pi, EXH_HEAL); }
         } else if p.food <= 0 {
             p.food_timer += 1;
             if p.food_timer >= 80 {
@@ -81,14 +83,18 @@ impl Server {
         // LivingEntity.baseTick's start: EnchantmentHelper.tickEffects (mob/mech.rs)
         if !self.players[pi].dead { self.mech_player_tick_effects(pi); }
         if !self.players[pi].dead {
+            self.player_fluids(pi);                                              // unit DT11 (pmove.rs)
             self.update_swimming(pi);
             // the fire ticks and lavaHurt (burn.rs)
             self.player_fire_tick(pi);
             if !self.players[pi].dead && self.players[pi].pos[1] < (MINY - 64) as f64 { self.hurt(pi, 4.0, "outOfWorld"); }
+            // LivingEntity.baseTick: in a wall, the air supply (pmove.rs, unit DT11)
+            if !self.players[pi].dead { self.player_base_tick(pi); }
         }
         // the armour's onEquipItem and the lastPos check: onChangedBlock (mob/mech.rs)
         self.mech_player_tick(pi);
-        // LivingEntity.baseTick's end: tickEffects (effect.rs)
+        // LivingEntity.baseTick: the hurt time (unit DT11), then at its end tickEffects (effect.rs)
+        self.player_hurt_time(pi);
         if !self.players[pi].dead { self.player_tick_effects(pi); }
         // a dead player's connection still ticks: the health packet with 0 health is what tells the client
         if self.players[pi].dead { self.send_health(pi); return; }
@@ -101,6 +107,8 @@ impl Server {
             if p.sat < 20.0 && p.tick_count % 20 == 0 { p.sat += 1.0; }
             if p.food < 20 && p.tick_count % 10 == 0 { p.food += 1; }
         }
+        // LivingEntity.aiStep's travel: the server's own motion (pmove.rs, unit DT11)
+        self.player_travel(pi);
         self.food_tick(pi);
         self.send_health(pi);
     }

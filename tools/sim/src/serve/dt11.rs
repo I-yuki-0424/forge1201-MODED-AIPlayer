@@ -99,3 +99,15 @@ pub fn entity(srv: &Server) -> Option<J> {
     nbt.sort_by(|a, b| a.0.cmp(&b.0));
     Some(J::o(vec![("type", J::st("minecraft:player")), ("k", J::n(-1)), ("nbt", J::Obj(nbt))]))
 }
+
+impl Server {
+    /// `summon minecraft:experience_orb x y z {Value:n}`: ExperienceOrb(EntityType, Level) draws nothing (no yaw, no motion; its random from the
+    /// item counter, as the DT mod's EntitySeed), the tag's Value (Count 1, Health 5).
+    pub(super) fn summon_orb(&mut self, pos: [f64; 3], tag: &str) -> String {
+        let value = super::items::parse_snbt(tag).and_then(|t| t.get("Value").map(|v| if let super::items::Nbt::Num(x) = v { *x as i32 } else { 0 })).unwrap_or(0);
+        let id = self.add_orb(pos, value);
+        let seed = self.s.rt.item_seed;
+        if let Some(o) = self.ents.thrown.orbs.iter_mut().find(|o| o.id == id) { o.yaw = 0.0; o.vel = [0.0; 3]; o.rng = crate::jrand::JRandom::new(seed); }
+        "Summoned new Experience Orb".into()
+    }
+}

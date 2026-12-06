@@ -491,9 +491,9 @@ impl Server {
         let gm = p.gm as i32;
         let abil = comp(vec![("walkSpeed", N::Float(0.1)), ("flySpeed", N::Float(0.05)), ("mayfly", N::Byte((gm == 1 || gm == 3) as i8)), ("flying", N::Byte((gm == 3) as i8)), ("invulnerable", N::Byte((gm == 1 || gm == 3) as i8)),
             ("mayBuild", N::Byte((gm == 0 || gm == 1) as i8)), ("instabuild", N::Byte((gm == 1) as i8))]);
-        let mut v = vec![("Pos", dl(&p.pos)), ("Motion", dl(&[0.0; 3])), ("Rotation", fl(&[p.yaw as f32, p.pitch as f32])), ("FallDistance", N::Float(p.fall as f32)), ("Fire", N::Short(p.fire.clamp(-32768, 32767) as i16)),
-            ("Air", N::Short(300)), ("OnGround", N::Byte(p.ground as i8)), ("Invulnerable", N::Byte(0)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(super::players::offline_uuid(&p.name))),
-            ("Health", N::Float(p.hp as f32)), ("HurtTime", N::Short(0)), ("HurtByTimestamp", N::Int(0)), ("DeathTime", N::Short(0)), ("AbsorptionAmount", N::Float(p.fx.absorption)),
+        let mut v = vec![("Pos", dl(&p.pos)), ("Motion", dl(&p.vel)), ("Rotation", fl(&[p.yaw as f32, p.pitch as f32])), ("FallDistance", N::Float(p.fall as f32)), ("Fire", N::Short(p.fire.clamp(-32768, 32767) as i16)),
+            ("Air", N::Short(p.air as i16)), ("OnGround", N::Byte(p.ground as i8)), ("Invulnerable", N::Byte(0)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(super::players::offline_uuid(&p.name))),
+            ("Health", N::Float(p.hp as f32)), ("HurtTime", N::Short(p.hurt_time as i16)), ("HurtByTimestamp", N::Int(0)), ("DeathTime", N::Short(0)), ("AbsorptionAmount", N::Float(p.fx.absorption)),
             ("attributes", N::List(vec![comp(vec![("id", N::Str("minecraft:generic.max_health".into())), ("base", N::Double(p.attrs.max_health.base))])])),
             ("FallFlying", N::Byte(0)), ("Brain", comp(vec![("memories", N::Comp(vec![]))])), ("DataVersion", N::Int(DATA_VERSION)),
             ("Inventory", N::List(inv)), ("SelectedItemSlot", N::Int(p.held as i32)), ("SleepTimer", N::Short(0)), ("XpP", N::Float(0.0)), ("XpLevel", N::Int(0)), ("XpTotal", N::Int(0)), ("XpSeed", N::Int(0)), ("Score", N::Int(0)),

@@ -58,6 +58,7 @@ pub mod save_keys; pub mod save_brain; pub mod mth_tab;
 pub mod wgen;
 pub mod dt;
 mod dt11;
+mod pmove;
 mod dt7;
 mod dt8;
 #[cfg(test)]
@@ -295,6 +296,7 @@ impl Server {
         for pi in 0..self.players.len() {
             // ServerPlayer.tick: gameMode.tick (delayed destroys), spawnInvulnerableTime and invulnerableTime count down, stillValid of the menu.
             // The rest of the player's tick (eating, regeneration, FoodData, the void, the health packet) is the connection's: `conn_tick`.
+            self.players[pi].old_pos = self.players[pi].pos;                      // ServerLevel.tickNonPassenger: setOldPosAndRot (unit DT11)
             self.players[pi].tick_damage_timers();
             self.players[pi].attack_ticker += 1;
             // Player.tick's takeXpDelay, the orbs touched, set_experience (mob/xp.rs)

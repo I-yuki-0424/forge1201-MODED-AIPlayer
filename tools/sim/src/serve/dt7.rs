@@ -34,9 +34,11 @@ impl Server {
     /// (Motion, Rotation, Fire, Health, Age, PickupDelay absent: all 0), moveTo the position.
     pub(super) fn summon_item(&mut self, pos: [f64; 3], tag: &str) -> String {
         let d = self.d.clone();
-        let Some(it) = parse_snbt(tag).and_then(|t| t.get("Item").and_then(|i| Item::from_nbt(i, &d))) else { return "Unable to summon entity".into() };
+        let t = parse_snbt(tag);
+        let Some(it) = t.as_ref().and_then(|t| t.get("Item").and_then(|i| Item::from_nbt(i, &d))) else { return "Unable to summon entity".into() };
+        let delay = t.as_ref().and_then(|t| t.get("PickupDelay")).map_or(0, |v| if let Nbt::Num(x) = v { *x as i32 } else { 0 });   // ItemEntity.readAdditionalSaveData (unit DT11)
         let id = crate::fluid::spawn(&mut self.s, &it.id, it.n, pos, [0.0; 3], 0);
-        if let Some(e) = self.s.fl.items.iter_mut().find(|e| e.id == id) { e.hp = 0.0; e.fire = 0; e.yrot = 0.0; }
+        if let Some(e) = self.s.fl.items.iter_mut().find(|e| e.id == id) { e.hp = 0.0; e.fire = 0; e.yrot = 0.0; e.delay = delay; }
         self.keep(id, it);
         "Summoned new Item".into()
     }

@@ -51,7 +51,7 @@ impl Server {
         out
     }
     /// Level.noCollision(player, box): no block shape intersects the box.
-    fn no_collision(&self, pi: usize, bx: &Bx) -> bool { self.cell_shapes(pi, bx).is_empty() }
+    pub(super) fn no_collision(&self, pi: usize, bx: &Bx) -> bool { self.cell_shapes(pi, bx).is_empty() }
     /// Player.canFallAtLeast: nothing solid in the column `f` below the feet, shifted by (dx, dz).
     fn can_fall_at_least(&self, pi: usize, dx: f64, dz: f64, f: f32) -> bool {
         let b = self.box_at(pi, self.players[pi].pos);
@@ -59,7 +59,7 @@ impl Server {
     }
     /// Player.maybeBackOffFromEdge (Entity.move, MoverType.PLAYER): a sneaking player standing above ground does not walk off an edge: the move
     /// is shortened in 0.05 steps while the box would be over a drop of the step height.
-    fn back_off(&self, pi: usize, v: [f64; 3]) -> [f64; 3] {
+    pub(super) fn back_off(&self, pi: usize, v: [f64; 3]) -> [f64; 3] {
         let p = &self.players[pi];
         // Player.isAboveGround
         let above = p.ground || ((p.fall as f32) < STEP && !self.can_fall_at_least(pi, 0.0, 0.0, STEP - p.fall as f32));
@@ -77,7 +77,7 @@ impl Server {
     /// Entity.collide: the move `v` of the player's box against the block shapes (y, then the longer horizontal axis first), and when it was stopped
     /// horizontally while on the ground or landing, the step-up: the highest shape edges within 0.6 above the feet tried in rising order, the first
     /// that gets further horizontally taken.
-    fn collide(&self, pi: usize, v: [f64; 3]) -> [f64; 3] {
+    pub(super) fn collide(&self, pi: usize, v: [f64; 3]) -> [f64; 3] {
         let bx = self.box_at(pi, self.players[pi].pos);
         let flat = |c: &Vec<Vec<Bx>>| -> Vec<Bx> { c.iter().flatten().copied().collect() };
         let v32 = if v.iter().map(|x| x * x).sum::<f64>() == 0.0 { v } else { collide_with_shapes(v, bx, &flat(&self.cell_shapes(pi, &expand(&bx, v)))) };
@@ -104,13 +104,8 @@ impl Server {
     /// Entity.move(MoverType.PLAYER, v) for a player: the move through `back_off` and `collide`, the position, and verticalCollisionBelow (the
     /// onGround flag it sets is the client's again afterwards; ServerPlayer.checkFallDamage does nothing). A spectator has no physics.
     fn player_move(&mut self, pi: usize, v: [f64; 3]) {
-        if self.players[pi].gm == 3 { let p = &mut self.players[pi]; for k in 0..3 { p.pos[k] += v[k]; } return; }
-        let v = self.back_off(pi, v);
-        let v32 = self.collide(pi, v);
-        let p = &mut self.players[pi];
-        if v32.iter().map(|x| x * x).sum::<f64>() > 1.0e-7 { for k in 0..3 { p.pos[k] += v32[k]; } }
-        p.conn.vcb = v[1] != v32[1] && v[1] < 0.0;
-        p.ground = p.conn.vcb;
+        // unit DT11: the whole Entity.move (pmove.rs): stuck, collision flags, the motion, stepOn, checkInsideBlocks, the speed factor
+        self.entity_move(pi, v, true);
     }
     /// AABB cells of `Level.getBlockStates` are all air (ServerGamePacketListenerImpl.noBlocksAround): the box grown 0.0625 and 0.55 downwards.
     fn no_blocks_around(&self, pi: usize) -> bool {
@@ -181,6 +176,8 @@ impl Server {
     pub fn conn_tick(&mut self, pi: usize) -> bool {
         self.reset_position(pi);
         self.food_phase(pi);
+        // absMoveTo(firstGood): the server's own move of doTick is undone, its motion and flags stay (unit DT11)
+        if let Some(p) = self.players.get_mut(pi) { p.pos = p.conn.first_good; }
         let p = &mut self.players[pi];
         p.conn.tick += 1; p.conn.known = p.conn.moves;
         if p.conn.floating && !p.dead {
@@ -227,29 +224,10 @@ impl Server {
         l = d - lg[0]; m = e - lg[1]; n = f - lg[2];
         let rising = m > 0.0;
         // Player.jumpFromGround (food exhaustion; the motion it sets is not modelled)
-        if self.players[pi].ground && !client_ground && rising { self.jump_exhaustion(pi); }
+        if self.players[pi].ground && !client_ground && rising { self.player_jump(pi); self.jump_exhaustion(pi); }
         let was_vcb = self.players[pi].conn.vcb;
         self.player_move(pi, [l, m, n]);
-        // Entity.move ends with checkInsideBlocks (not for spectators: noPhysics): pressure plates and tripwire under the moved box
-        if self.players[pi].gm != 3 {
-            self.sync_bodies();
-            let b = self.box_at(pi, self.players[pi].pos);
-            for x in (b[0] + 1e-7).floor() as i32..=(b[3] - 1e-7).floor() as i32 { for y in (b[1] + 1e-7).floor() as i32..=(b[4] - 1e-7).floor() as i32 { for z in (b[2] + 1e-7).floor() as i32..=(b[5] - 1e-7).floor() as i32 {
-                if crate::redstone::triggers(&self.name_at([x, y, z])) { crate::redstone::inside_cell(&mut self.s, [x, y, z]); }
-                // NetherPortalBlock / EndPortalBlock / EndGatewayBlock.entityInside (portal.rs)
-                if matches!(self.s.name(x, y, z), "nether_portal" | "end_portal" | "end_gateway") { self.portal_inside(pi, [x, y, z], b); }
-            } } }
-            // fire and campfires inside, the fire count's reset and extinguishing (burn.rs)
-            self.player_move_fire(pi);
-            // Block.stepOn on the ground: SculkShriekerBlock.stepOn -> tryShriek for the player (getOnPosLegacy: 0.2 below the feet)
-            if self.players[pi].ground {
-                let p = self.players[pi].pos;
-                let c = [p[0].floor() as i32, (p[1] - 0.2).floor() as i32, p[2].floor() as i32];
-                if self.name_at(c) == "sculk_shrieker" { self.try_shriek(c, Some(pi)); }
-                // TurtleEggBlock.stepOn (mob/u15.rs)
-                if self.name_at(c) == "turtle_egg" { let sneak = self.players[pi].sneak; self.turtle_egg_step_on(super::mob::u15::Who::Player { sneak }, c); }
-            }
-        }
+        // Entity.move's checkInsideBlocks, fire, stepOn: in entity_move (pmove.rs, unit DT11)
         // `m` is zeroed by the game's test `m > -0.5 || m < 0.5` (always true): only the horizontal error counts
         let pos = self.players[pi].pos;
         let (l2, n2) = (d - pos[0], f - pos[2]);

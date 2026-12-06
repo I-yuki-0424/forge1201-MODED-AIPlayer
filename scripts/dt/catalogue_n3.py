@@ -27,6 +27,7 @@ def add(sc, T, R):
             out.append([x, y, z, False])
     def cmd(e, *c): e = list(e); return [{"pos": e[0][:3], "ground": e[0][3], "cmd": list(c)}] + e[1:]
     P = (3.5, 0, 3.5)
+    def WAIT(p): return M(stand(p, 61))   # ServerPlayer.spawnInvulnerableTime: 60 ticks after joining nothing but falls hurts
 
     # ---------------- the connection: accepted, refused, teleports ----------------
     sc("n3_stand", "A player standing still for 40 ticks: the server's own motion (gravity on the ground), food timer, nothing refused.", B, [],
@@ -103,19 +104,19 @@ def add(sc, T, R):
     sc("n3_turtle_egg", "A player walking back and forth over turtle eggs: TurtleEggBlock.stepOn's 1 in 100 draw each step.", B, ["setblock 4 0 3 minecraft:turtle_egg[eggs=4]"],
        [J(2.5, 0.4375, 3.5, -90), M(*[walk((2.5, 0.4375, 3.5), (5.5, 0.4375, 3.5), 10) + walk((5.5, 0.4375, 3.5), (2.5, 0.4375, 3.5), 10) for _ in range(6)])])
     sc("n3_magma", "A player standing on magma: MagmaBlock.stepOn hurts (1 a hit, the 10-tick cooldown).", B, ["setblock 3 -1 3 minecraft:magma_block"],
-       [J(*P), M(stand(P, 30))])
+       [J(*P), WAIT(P), M(stand(P, 30))])
     sc("n3_magma_sneak", "A sneaking player on magma: stepping carefully, no damage.", B, ["setblock 3 -1 3 minecraft:magma_block"],
-       [J(*P), M(cmd(stand(P, 30), "press_shift_key"))])
+       [J(*P), WAIT(P), M(cmd(stand(P, 30), "press_shift_key"))])
     sc("n3_cactus", "A player walking into a cactus: CactusBlock.entityInside hurts.", B, ["setblock 5 0 3 minecraft:cactus"],
-       [J(3.5, 0, 3.5, -90), M(walk((3.5, 0, 3.5), (4.76, 0, 3.5), 5), stand((4.76, 0, 3.5), 25))])
+       [J(3.5, 0, 3.5, -90), WAIT((3.5, 0, 3.5)), M(walk((3.5, 0, 3.5), (4.76, 0, 3.5), 5), stand((4.76, 0, 3.5), 25))])
     sc("n3_berry_bush", "A player walking through a sweet berry bush: stuck in it, hurt while moving.", B, ["setblock 4 0 3 minecraft:sweet_berry_bush[age=2]"],
-       [J(2.5, 0, 3.5, -90), M(walk((2.5, 0, 3.5), (5.5, 0, 3.5), 30), stand((5.5, 0, 3.5), 3))])
+       [J(2.5, 0, 3.5, -90), WAIT((2.5, 0, 3.5)), M(walk((2.5, 0, 3.5), (5.5, 0, 3.5), 30), stand((5.5, 0, 3.5), 3))])
     sc("n3_campfire", "A player standing on a lit campfire: CampfireBlock.entityInside hurts.", B, ["setblock 3 0 3 minecraft:campfire"],
-       [J(3.5, 0.4375, 3.5), M(stand((3.5, 0.4375, 3.5), 25))])
+       [J(3.5, 0.4375, 3.5), WAIT((3.5, 0.4375, 3.5)), M(stand((3.5, 0.4375, 3.5), 25))])
     sc("n3_fire", "A player standing in fire: fire ticks and in-fire damage, then walking out.", B, ["setblock 3 0 3 minecraft:fire"],
-       [J(*P), M(stand(P, 15), walk(P, (6.5, 0, 3.5), 10), stand((6.5, 0, 3.5), 25))])
+       [J(2.5, 0, 3.5), WAIT((2.5, 0, 3.5)), M(walk((2.5, 0, 3.5), P, 4), stand(P, 15), walk(P, (6.5, 0, 3.5), 10), stand((6.5, 0, 3.5), 25))])
     sc("n3_lava", "A player standing in a lava pit: set on fire for 15 s, lava damage.", [0, -2, 0, 7, 4, 7], ["setblock 3 -1 3 minecraft:lava"],
-       [J(3.5, -1, 3.5), M(stand((3.5, -1, 3.5), 25))])
+       [J(1.5, 0, 3.5), WAIT((1.5, 0, 3.5)), {"run": ["tp dtp 3.5 -1 3.5"]}, M(stand((3.5, -1, 3.5), 25))])
     sc("n3_dripleaf", "A player standing on a big dripleaf: it tilts (BigDripleafBlock.entityInside).", B, ["setblock 4 0 3 minecraft:big_dripleaf[facing=west]"],
        [J(4.5, 0.9375, 3.5), M(stand((4.5, 0.9375, 3.5), 30))])
     sc("n3_cobweb_walk", "A player walking into a cobweb at walking speed: the stuck move is shorter, refused.", B, ["setblock 4 0 3 minecraft:cobweb"],
@@ -127,7 +128,7 @@ def add(sc, T, R):
     sc("n3_drown", "A player standing at the bottom of a pool 3 deep: the air runs out, then drowning damage.", [0, -4, 0, 7, 1, 7], ["fill 2 -3 2 4 -1 4 minecraft:water"],
        [J(3.5, -3, 3.5), M(stand((3.5, -3, 3.5), 100)), M(stand((3.5, -3, 3.5), 100)), M(stand((3.5, -3, 3.5), 140)), M(walk((3.5, -3, 3.5), (3.5, 0, 3.5), 4), stand(P, 20))])
     sc("n3_suffocate", "A player whose head cell becomes stone: suffocation damage.", B, [],
-       [J(*P), {"run": ["setblock 3 1 3 minecraft:stone"]}, M(stand(P, 25))])
+       [J(*P), WAIT(P), {"run": ["setblock 3 1 3 minecraft:stone"]}, M(stand(P, 25))])
     sc("n3_void", "A player below the world (y -140): 4 damage a tick through the hurt cooldown until it dies.", B, [],
        [J(3.5, -140, 3.5), M([{"still": True} for _ in range(30)])])
     sc("n3_hunger", "A player with the hunger effect standing: exhaustion from the effect, the food level drops.", B, [],
