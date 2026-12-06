@@ -1020,7 +1020,18 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             )
             .await;
             let t2 = dx.now();
-            time_add(&mut dx.crew.job(), "idle", t2 - ti);
+            {
+                // (TASK-092, A1 diagnostics) idle seconds by the claim's last reason (`idleBy:<reason>`, the stats line)
+                let mut job = dx.crew.job();
+                time_add(&mut job, "idle", t2 - ti);
+                let why = if stage == Stage::Settle {
+                    "settle".to_string()
+                } else {
+                    let nw = job.nothing_why.clone().unwrap_or_default();
+                    super::work::head(&hash_digits(&nw), 32)
+                };
+                stat_add(&mut job, &format!("idleBy:{why}"), (t2 - ti) / 1000.0);
+            }
             continue;
         }
         idle = 0;
