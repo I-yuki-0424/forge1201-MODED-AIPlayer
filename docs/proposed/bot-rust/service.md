@@ -162,7 +162,8 @@ reconnects, finished commands, view events, the delayed save), one connect threa
 
 ## 6. Not ported (answered `not_ported` / 501, by design of this stage)
 
-Jobs (pit, construct, build, layout, gather, crew), `leave_pit`, the operator commands `trades`, `trade` and `break_bedrock` (unit a3d:
+Jobs (layout, gather; pit, construct and build jobs are ported, and since unit a3c they come back after a host restart and the crew members
+`assign` / `unassign` / `unassignMany` / `resumeBot` answer: unit-a3c.md), `kitBot`, `leave_pit`, the operator commands `trades`, `trade` and `break_bedrock` (unit a3d:
 docs/proposed/bot-rust/unit-a3d.md; the stored scripts, routines, `say`, `teleport`, `come`, `bridge` and `expert_*` are ported there), operator RCON helpers, maps, inventories pages, the problem log, the bot object's
 world reads (`bot.blockAt`, `blockUpdate`: the tests read through `svc.blockAt` / `svc.blocks` or RCON, test-reads.md). Consequence for
 the T26 tests: of the nine CI tests only those that use nothing but `addBot` / `runCommand` / RCON run on `rust` today (none of the nine: move_a reads

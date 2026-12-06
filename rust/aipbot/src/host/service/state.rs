@@ -1,7 +1,7 @@
 //! What the service keeps across restarts, in the JS service's own file (`<data>/state.json`, service/index.js `save` / `restore`), so a
-//! console can be switched between BOT_RUNTIME=js and rust on the same data: settings, seq, sites, placed, temps, bots, jobs. Jobs are
-//! not ported: their entries are kept as they were read and written back unchanged. Conversions between the registries and their JSON
-//! are here (the JS shapes, key order included).
+//! console can be switched between BOT_RUNTIME=js and rust on the same data: settings, seq, sites, placed, temps, bots, jobs. Construct,
+//! build and pit jobs are rebuilt (construct.rs, resume.rs); entries of other kinds are kept as they were read and written back unchanged.
+//! Conversions between the registries and their JSON are here (the JS shapes, key order included).
 
 use crate::proto::json::Json;
 use crate::skills::runner::j;

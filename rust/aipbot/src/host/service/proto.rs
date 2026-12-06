@@ -47,7 +47,7 @@ pub const COORD: i64 = 29_999_000;
 pub const MAX_Y: i64 = 4096;
 
 /// Every method the host knows (closed). `not_ported` ones are answered with that error and say where they will plug in.
-pub const METHODS: [&str; 45] = [
+pub const METHODS: [&str; 48] = [
     "hello",
     "restore",
     "status",
@@ -98,6 +98,10 @@ pub const METHODS: [&str; 45] = [
     "list_scripts",
     "put_script",
     "delete_script",
+    // a job's crew and a bot's way back to work (resume.rs, unit a3c)
+    "assign",
+    "unassign",
+    "resume_bot",
 ];
 
 /// The methods of the work layer that are not ported, each with the module of src/ the port replaces (and where it plugs in on the host).
@@ -424,6 +428,20 @@ pub enum Method {
     },
     /// the stored scripts and routines (service::scripts, unit a3d)
     Scripts(super::scripts::Req),
+    /// jobs.js `assign(id, names)` (resume.rs)
+    Assign {
+        id: String,
+        bots: Vec<String>,
+    },
+    /// jobs.js `unassign(id, name)` / `unassignMany(id, names)` (resume.rs)
+    Unassign {
+        id: String,
+        bots: Vec<String>,
+    },
+    /// workers.js `resumeBot(name)` (resume.rs)
+    ResumeBot {
+        name: String,
+    },
 }
 
 /// The checked arguments of `build_from`.
@@ -1147,6 +1165,22 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
         "create_pit" => Method::CreatePit(pit_args(a)?),
         "start_job" => Method::StartJob { id: job_id_arg(a)? },
         "pause_job" => Method::PauseJob { id: job_id_arg(a)? },
+        "assign" | "unassign" => {
+            let o = args_of(a, &["id", "bots"])?;
+            let id = match get(o, "id").str() {
+                Some(s) if plain_ok(s, 24) => s.to_string(),
+                _ => return Err(Error::invalid("id: a job id")),
+            };
+            let bots = bots_arg(get(o, "bots"))?;
+            if m == "assign" {
+                Method::Assign { id, bots }
+            } else {
+                Method::Unassign { id, bots }
+            }
+        }
+        "resume_bot" => Method::ResumeBot {
+            name: name_arg(args_of(a, &["name"])?)?,
+        },
         "remove_bot" => Method::RemoveBot {
             name: name_arg(args_of(a, &["name"])?)?,
         },
@@ -1562,6 +1596,9 @@ mod tests {
             ),
             ("start_job", r#"{"id":"j3"}"#),
             ("pause_job", r#"{"id":"j3"}"#),
+            ("assign", r#"{"id":"j3","bots":["Bd1","Bd2"]}"#),
+            ("unassign", r#"{"id":"j3","bots":["Bd1"]}"#),
+            ("resume_bot", r#"{"name":"Bd1"}"#),
             (
                 "run_command",
                 r#"{"bots":["Bot_1"],"command":"mine","args":{"x":1,"y":2,"z":3}}"#,

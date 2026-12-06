@@ -8,9 +8,11 @@
 //! containers is a `supply` problem, not a wait), a finished ledger finishes the job after the quick repair passes (`_maybeFinish`: stuck
 //! units requeued after 3, 6, 12, 24, 48, 60 s). Timers run on the service clock.
 //!
-//! Not ported (each answered as the JS service without it): entering another dimension through a gate (`_enterDim`: such a worker stops
-//! with a note), the automatic repair rounds of a finished job (`_watchRepair`), the end-of-job dump (`_endDump`), auto-kit, the tool
-//! scripts of `missing_tool` (the built-in replace-tool scripts are not in the host), rebuilding a build job after a host restart.
+//! A worker in another dimension than the job's first goes through a tagged gate (`_enterDim`: walk to the origin with `gateOnly`); a
+//! `wrong_dimension` end resumes it after 2 s, a failed entry is retried by the idle supervisor. Build jobs come back after a host
+//! restart with their done units and posts (resume.rs, unit a3c). Not ported (each answered as the JS service without it): the automatic
+//! repair rounds of a finished job (`_watchRepair`), the end-of-job dump (`_endDump`), auto-kit, the tool scripts of `missing_tool` (the
+//! built-in replace-tool scripts are not in the host).
 
 use super::brain::{JobMake, JobRun, Kind, Order, WorkCtx};
 use super::proto::{BuildSpec, Error};
@@ -174,6 +176,8 @@ struct WorkerSpec {
     name: String,
     wctx: WorkCtx,
     dim: Option<String>,
+    /// the job's origin `{x, y, z}` (where `_enterDim` walks to in the job's dimension)
+    origin: Json,
     scripts: bool,
     recent: Arc<Mutex<VecDeque<Json>>>,
 }
@@ -188,6 +192,27 @@ fn worker_run(w: WorkerSpec) -> JobRun {
             env.work.worker = true;
             env.sites = Some(sites_of(&w.wctx.ws));
             env.job_dim = w.dim.as_deref().map(canon_dim);
+            // workers.js `_enterDim`: into the job's dimension through a tagged gate first (never a server move)
+            if let Some(d) = env.job_dim.clone() {
+                if env.dimension() != d {
+                    let o = &w.origin;
+                    let at = j::o(vec![
+                        ("x", o.get("x").clone()),
+                        ("z", o.get("z").clone()),
+                        ("y", o.get("y").clone()),
+                        ("dim", j::s(&d)),
+                        ("gateOnly", j::b(true)),
+                    ]);
+                    let sites = sites_of(&w.wctx.ws);
+                    let r = crate::work::bot::journey::journey(&mut env, &sites, &at).await;
+                    if r.get("ok").bool() != Some(true) {
+                        return Outcome::failed(
+                            Reason::Unreachable,
+                            j::o(vec![("ended", j::s("enter_failed")), ("enter", r)]),
+                        );
+                    }
+                }
+            }
             // a pickaxe from the tools container first (the build's stock-tools script)
             let tools = env
                 .sites
@@ -353,6 +378,7 @@ impl super::Service {
                 name: name.clone(),
                 wctx,
                 dim: jb.dim.clone(),
+                origin: jb.spec.get("origin").clone(),
                 scripts,
                 recent: jb.recent.clone(),
             })),
@@ -654,10 +680,17 @@ impl super::Service {
         if running_job && !b.cancel.is_set() {
             match e.as_str() {
                 "died" => b.resume_at = Some(now + 4000.0),
-                "wrong_dimension" => {
-                    b.retired = Some(
-                        "not in the job's dimension (entering it through a gate is not ported to the host)"
-                            .into(),
+                // `_startWorker` walks it to the gate of the job's dimension (`_enterDim`); a failed entry is retried by the supervisor
+                "wrong_dimension" => b.resume_at = Some(now + 2000.0),
+                "enter_failed" => {
+                    line = format!(
+                        "{line}; bot {bot}: could not get into {} ({})",
+                        jb.dim.as_deref().unwrap_or("overworld"),
+                        o.detail
+                            .get("enter")
+                            .get("reason")
+                            .str()
+                            .unwrap_or("undefined")
                     )
                 }
                 "unhealthy" => {

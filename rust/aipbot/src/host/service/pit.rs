@@ -565,9 +565,9 @@ pub fn view(
     j::o(v)
 }
 
-/// The job as state.json keeps it (jobs.js's saved shape: id, kind, name, spec, state, bots, created).
+/// The job as state.json keeps it (jobs.js's saved shape: id, kind, name, spec, state, bots, created, homes; plus done).
 pub fn saved(jb: &PJob) -> Json {
-    j::o(vec![
+    let mut v = vec![
         ("id", j::s(&jb.id)),
         ("kind", j::s("pit")),
         ("name", j::s(&jb.name)),
@@ -575,7 +575,10 @@ pub fn saved(jb: &PJob) -> Json {
         ("state", j::s(&jb.state)),
         ("bots", j::a(jb.bots.iter().map(|n| j::s(n)).collect())),
         ("created", j::n(jb.created)),
-    ])
+    ];
+    // the posts and the done units, read back by a restart (resume.rs)
+    v.extend(super::resume::pit_progress(jb));
+    j::o(v)
 }
 
 fn overlap(a: &[i32; 6], b: &[i32; 6]) -> bool {
@@ -587,7 +590,7 @@ fn box6(b: &PitBox) -> [i32; 6] {
 
 /// What a pass decided that needs the service (orders to give, notes to write).
 #[derive(Default)]
-struct Todo {
+pub(super) struct Todo {
     notes: Vec<(&'static str, String)>,
     start: Vec<(String, String)>,
     dirty: bool,
@@ -628,7 +631,7 @@ impl Service {
         Ok(v)
     }
 
-    fn pit_notes(&self, todo: Todo) {
+    pub(super) fn pit_notes(&self, todo: Todo) {
         for (l, m) in todo.notes {
             self.note(l, &m);
         }
@@ -891,7 +894,7 @@ impl Service {
         ]))
     }
 
-    fn pit_assign(&self, g: &mut Inner, p: &mut Registry, id: &str, name: &str) {
+    pub(super) fn pit_assign(&self, g: &mut Inner, p: &mut Registry, id: &str, name: &str) {
         if let Some(r) = g.bots.get_mut(name) {
             r.job = j::s(id);
         }
@@ -969,7 +972,7 @@ impl Service {
     }
 
     /// Starts the workers the decisions asked for (`_startWorker`), with both locks held.
-    fn pit_apply(&self, g: &mut Inner, p: &mut Registry, todo: &mut Todo) {
+    pub(super) fn pit_apply(&self, g: &mut Inner, p: &mut Registry, todo: &mut Todo) {
         while !todo.start.is_empty() {
             let (id, n) = todo.start.remove(0);
             self.pit_start_worker(g, p, &id, &n, todo);
@@ -1298,7 +1301,14 @@ impl Service {
         Some(self.pit_view(&g, &p, jb, wall(), true))
     }
 
-    fn pit_view(&self, g: &Inner, p: &Registry, jb: &PJob, now: f64, full: bool) -> Json {
+    pub(super) fn pit_view(
+        &self,
+        g: &Inner,
+        p: &Registry,
+        jb: &PJob,
+        now: f64,
+        full: bool,
+    ) -> Json {
         let workers = jb
             .bots
             .iter()
@@ -1528,7 +1538,7 @@ impl Service {
     }
 
     /// workers.js `_resume(rec)`.
-    fn pit_resume(&self, g: &mut Inner, p: &mut Registry, name: &str, todo: &mut Todo) {
+    pub(super) fn pit_resume(&self, g: &mut Inner, p: &mut Registry, name: &str, todo: &mut Todo) {
         let Some(r) = g.bots.get(name) else { return };
         if r.state != "online" {
             return;
