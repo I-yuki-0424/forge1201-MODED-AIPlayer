@@ -857,6 +857,10 @@ impl Breath {
                     };
                 }
                 2 => {
+                    // unit DT13: jump held again at every pass. The command the reflex stopped ends `cancelled` at its next tick and the runner's
+                    // end releases the body (runner.rs finish: an empty frame), which let go of the jump set at the start: the bot sank at the
+                    // client's own -0.025 a tick and drowned (move_a on the simulated CI since DT11 made the server count the air, as vanilla does)
+                    cx.ctl(Key::Jump, true);
                     if cx.now - self.aim_at > 500.0 {
                         self.aim_at = cx.now;
                         let p = cx.pos();
@@ -1752,6 +1756,36 @@ mod tests {
                 assert_eq!(w.kind(), Some("suffocate"));
             }
         }
+    }
+
+    /// Unit DT13: the breath reflex holds the jump even after the stopped command's end released the body (the runner's empty frame), so a bot
+    /// deep in water swims up instead of sinking at the client's -0.025 a tick until it drowns.
+    #[test]
+    fn dt13_breath_holds_the_jump_after_the_stopped_command_lets_go() {
+        let k = kit();
+        let water = sid(&k, "water");
+        let v = world(move |_, y, _| Some(if y <= 30 { water } else { 0 }));
+        let r = Rules::default();
+        let mut b = bot(&k, &[]);
+        b.act.body.entity.in_water = true;
+        b.act.body.entity.vel = [0.0, -0.025, 0.0];
+        let mut w = Watcher::new();
+        let mut ev = Vec::new();
+        let mut t = 1000.0;
+        for _ in 0..160 {
+            t += 50.0;
+            step(&mut w, &mut b, &r, &v, t, true, &mut ev);
+        }
+        assert_eq!(w.kind(), Some("breath"));
+        assert!(b.act.body.controls.get(Key::Jump));
+        // the stopped command's end: runner.rs finish -> release (every key up)
+        b.set_control(Key::Jump, false);
+        for _ in 0..4 {
+            t += 50.0;
+            step(&mut w, &mut b, &r, &v, t, false, &mut ev);
+        }
+        assert!(b.act.body.controls.get(Key::Jump), "the jump is held again");
+        assert!(r.preempted() && w.active());
     }
 
     #[test]
