@@ -115,3 +115,23 @@ fn dt9_saved_keys() {
     assert_eq!((l.get("event_delay").i(), l.get("event").get("distance").f()), (3, 4.0));
     assert_eq!(be(&st[5], "5,0,3").get("last_vibration_frequency").i(), 10);
 }
+/// HopperBlockEntity.loadAdditional: a block tag without TransferCooldown loads cooldownTime 0 (not the new block entity's -1).
+#[test]
+fn dt9_hopper_tag_loads_cooldown_zero() {
+    let st = scen("n1_composter_hopper");
+    assert_eq!(be(&st[0], "3,1,3").get("TransferCooldown").i(), 0);
+    assert_eq!(be(&st[0], "3,-1,3").get("TransferCooldown").i(), -1);
+}
+/// WaterFluid.beforeDestroyingBlock -> Block.dropResources: ripe wheat washed away drops wheat through its loot table.
+#[test]
+fn dt9_water_drops_through_the_loot_table() {
+    let st = scen("n1_water_breaks_plants");
+    assert!(items(&st[4]).iter().any(|i| i == "minecraft:wheat"), "{:?}", items(&st[4]));
+}
+/// GrowingPlantHeadBlock.updateShape: a kelp head under new kelp turns into the body without scheduling its water (real: no fluid tick).
+#[test]
+fn dt9_kelp_conversion_schedules_no_water() {
+    let st = scen("n1_rt_kelp");
+    let at = |t: &J| (t.get("x").i(), t.get("y").i(), t.get("z").i());
+    assert!(!st[2].get("fluid_ticks").arr().iter().any(|t| at(t) == (3, 1, 3)));
+}

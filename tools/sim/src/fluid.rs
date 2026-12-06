@@ -18,7 +18,7 @@
 //!
 //! Simplified (documented, not fitted): fire, basalt from blue ice is kept (lava's random fire spread is fire.rs's, rising lava's 1/4 wait draws
 //! Level.random); drops
-//! broken by water are the block's first table drop (no loot-table chances); a bucket ray hits a fluid source as a box of the fluid's height;
+//! broken by water go through the server (its loot table, unit DT9); a bucket ray hits a fluid source as a box of the fluid's height;
 //! kelp / seagrass do not take the bucket's target as a container; every waterlogged state, kelp, seagrass and bubble column schedules its
 //! water on any shape update (vanilla: each block's updateShape, a few only when they survive).
 use crate::data::{Data, Kind, NO_SHAPE};
@@ -347,10 +347,11 @@ pub fn explosion_hit(s: &mut Sim, i: usize, dmg: Option<f32>, kb: [f64; 3]) {
     if let Some(f) = dmg { if e.item != "nether_star" { e.hp = ((e.hp as f32 - f) as i32) as f64; if e.hp <= 0.0 { e.n = 0; } } }
     e.vel = [e.vel[0] + kb[0], e.vel[1] + kb[1], e.vel[2] + kb[2]];
 }
-/// Block.dropResources of a block a fluid washes away: its table drop as an item entity (Block.popResource).
+/// Block.dropResources of a block a fluid washes away (WaterFluid.beforeDestroyingBlock, Level.destroyBlock): the server pops its loot
+/// table (Effect::Drop, right after this fluid tick: nothing between draws from Level.random) (unit DT9).
 fn drop_block(s: &mut Sim, p: [i32; 3]) {
     let Some(id) = s.blk(p[0], p[1], p[2]) else { return };
-    if let Some(item) = s.d.block(id).drops.first().cloned() { pop_resource(s, p, &item, 1); }
+    s.rs.out.push(crate::redstone::Effect::Drop(p, id));
 }
 /// The fluid in a cell (None = empty), for the server and tests.
 #[allow(dead_code)]

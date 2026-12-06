@@ -1050,7 +1050,9 @@ fn head_survives(s: &Sim, p: P, st: u16) -> bool {
 fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, _np: P) -> u16 {
     let d = s.d.clone();
     let n = nm(&d, st);
-    if s.fluids { crate::fluid::fluid_update_shape(s, p, st, nst); }
+    // GrowingPlantHeadBlock / BodyBlock.updateShape: kelp schedules its water unless it converts (head under kelp, body under no kelp) (unit DT9)
+    let kelp_converts = dir == UP && match n { "kelp" => matches!(nm(&d, nst), "kelp" | "kelp_plant"), "kelp_plant" => !matches!(nm(&d, nst), "kelp" | "kelp_plant"), _ => false };
+    if s.fluids && !kelp_converts { crate::fluid::fluid_update_shape(s, p, st, nst); }
     if s.rt.on { if let Some(n) = crate::ticking::update_shape(s, p, st, dir, nst) { return n; } }     // fire, falling blocks, plants
     if !s.redstone { return st; }
     match n {
