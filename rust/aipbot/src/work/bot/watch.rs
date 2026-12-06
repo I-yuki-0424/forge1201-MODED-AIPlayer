@@ -982,7 +982,7 @@ impl Fight {
                     // with its food unused (move_b, unit SIMDET). At most three meals a fight.
                     let hp = cx.bot.session.state.health.map_or(20.0, f64::from);
                     let food = cx.bot.session.state.food.map_or(20, i64::from);
-                    if self.meals < 3 && f.d > 3.0 && hp <= 10.0 && food < 20 {
+                    if self.meals < 3 && f.d > 3.0 && hp <= 14.0 && food < 20 {
                         if let Some((s, _)) = cx.item(|n, _| crate::work::values::is_food(n)) {
                             for k in [Key::Forward, Key::Sprint, Key::Jump] {
                                 cx.ctl(k, false);
