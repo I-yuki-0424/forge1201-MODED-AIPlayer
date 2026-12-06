@@ -319,39 +319,42 @@ dispenser's random slot (real server), bubble columns, dispensed TNT and fire. h
 117 block-behaviour scenarios, ids `n1_*`, written by `scripts/dt/catalogue_n1.py` (called from catalogue.py): one behaviour each, every
 one with dumps that change between steps on the real server. First run: 54 of 117 the same (report-20261206-064015); after unit DT7's
 fixes 100 of 117 (report-20261206-074203, a fresh real run). What was fixed, the tests and the causes in detail: unit-DT7.md.
+Unit DT9 (unit-DT9.md) made 23 of the 25 left identical in strict mode (block entities: brewing stands, campfires, jukeboxes, lecterns,
+composter containers and the saved keys of beehives, signs and sculk sensors; pistons pushing items; falling and growing dripstone; water
+drops through the loot tables; kelp's water ticks; a dropper's setItem limit): 115 of 117, n1_disp_boat and n1_disp_fire_charge left.
 
 | scenario | result (first differing step: cause) |
 |---|---|
 | n1_basalt | identical |
 | n1_bell_signal | identical |
 | n1_blast_furnace | identical |
-| n1_brewing | step 1: not implemented: BrewingStandBlockEntity (serverTick, brewing, has_bottle_* from Items); the stand is no container on the Rust server |
-| n1_campfire_cook | step 1: not implemented: CampfireBlockEntity.cookTick (Items, CookingTimes, the result popped out) |
+| n1_brewing | identical (unit DT9) |
+| n1_campfire_cook | identical (unit DT9) |
 | n1_comp_anchor | identical |
 | n1_comp_barrel | identical |
 | n1_comp_beehive | identical |
-| n1_comp_brewing | step 2: not implemented: the brewing stand as a container (its Items tag and comparator reading) |
+| n1_comp_brewing | identical (unit DT9) |
 | n1_comp_cake | identical |
 | n1_comp_cauldron | identical |
 | n1_comp_composter | identical |
 | n1_comp_dispenser | identical |
 | n1_comp_end_frame | identical |
 | n1_comp_furnace | identical |
-| n1_comp_jukebox | step 2: not implemented: JukeboxBlockEntity (RecordItem tag, JukeboxSongPlayer, the comparator output) |
-| n1_comp_lectern | step 2: not implemented: LecternBlockEntity's tag (Book, Page) and data merge on it; the comparator reads no page |
+| n1_comp_jukebox | identical (unit DT9) |
+| n1_comp_lectern | identical (unit DT9) |
 | n1_comp_shulker | identical |
 | n1_comp_through_block | identical |
-| n1_composter_hopper | step 1: not implemented: ComposterBlock.getContainer (WorldlyContainerHolder: InputContainer / OutputContainer) for hoppers (hopper.rs) |
+| n1_composter_hopper | identical (unit DT9) |
 | n1_copper_bulb | identical |
 | n1_daylight | identical |
 | n1_daylight_inverted | identical |
 | n1_disp_bm_berry | identical |
 | n1_disp_bm_carrot | identical |
 | n1_disp_bm_stem | identical |
-| n1_disp_boat | step 8: entities (unit DT8): the dispensed boat's floating on water (Boat.floatBoat / getWaterLevelAbove) moves it differently |
+| n1_disp_boat | step 8 (left by unit DT9: entity-side, out of its budget): entities (unit DT8): the dispensed boat's floating on water (Boat.floatBoat / getWaterLevelAbove) moves it differently |
 | n1_disp_bottle_hive | identical |
 | n1_disp_bottle_water | identical |
-| n1_disp_fire_charge | step 3: entities (unit DT8): the dispenser's SmallFireball (the fire charge behaviour) is not modelled; the item is thrown |
+| n1_disp_fire_charge | step 3 (left by unit DT9: entity-side, out of its budget): entities (unit DT8): the dispenser's SmallFireball (the fire charge behaviour) is not modelled; the item is thrown |
 | n1_disp_flint_campfire | identical |
 | n1_disp_flint_candle | identical |
 | n1_disp_golem | identical |
@@ -360,13 +363,13 @@ fixes 100 of 117 (report-20261206-074203, a fresh real run). What was fixed, the
 | n1_disp_powder_snow | identical |
 | n1_disp_shears_hive | identical |
 | n1_door_signal | identical |
-| n1_dripstone_fall | step 2: not implemented: PointedDripstoneBlock.updateShape's 2-tick tick and spawnFallingStalactite (falling stalactites, onBrokenAfterFall) |
-| n1_dropper_brewing | step 2: not implemented: the brewing stand as a container (the dropper throws the blaze powder) |
-| n1_dropper_composter | step 2: not implemented: ComposterBlock.InputContainer for droppers (the dropper throws the seeds) |
+| n1_dripstone_fall | identical (unit DT9) |
+| n1_dropper_brewing | identical (unit DT9) |
+| n1_dropper_composter | identical (unit DT9) |
 | n1_dropper_furnace | identical |
 | n1_dropper_hopper | identical |
-| n1_dropper_jukebox | step 2: not implemented: JukeboxBlockEntity as a ContainerSingleItem (the dropper throws the disc) |
-| n1_dropper_shulker | step 10: cause not found: the real server removes the refused shulker box item from the dropper (count 2 -> 1, no entity, the shulker box unchanged) while DropperBlock.dispenseFrom and ShulkerBoxBlockEntity.canPlaceItemThroughFace keep it; suspect Fabric API's transfer mixins on the dropper |
+| n1_dropper_jukebox | identical (unit DT9) |
+| n1_dropper_shulker | identical (unit DT9) |
 | n1_dust_glowstone | identical |
 | n1_dust_hopper | identical |
 | n1_dust_slab_stairs | identical |
@@ -382,7 +385,7 @@ fixes 100 of 117 (report-20261206-074203, a fresh real run). What was fixed, the
 | n1_observer_down | identical |
 | n1_observer_up | identical |
 | n1_piston_chest | identical |
-| n1_piston_destroy | step 2: not implemented: PistonMovingBlockEntity.moveCollidedEntities (moving blocks push entities: the torch's item is pushed to x = 3.635); the draws are identical (DT_TRACE) |
+| n1_piston_destroy | identical (unit DT9) |
 | n1_piston_glazed | identical |
 | n1_piston_head_break | identical |
 | n1_piston_into_water | identical |
@@ -412,10 +415,10 @@ fixes 100 of 117 (report-20261206-074203, a fresh real run). What was fixed, the
 | n1_rt_chorus_flower | identical |
 | n1_rt_cocoa | identical |
 | n1_rt_copper | identical |
-| n1_rt_dripstone | step 3: not implemented: PointedDripstoneBlock.randomTick growth (growStalactiteOrStalagmiteIfPossible, maybeTransferFluid; 2 nextFloat + nextBoolean a tick) |
+| n1_rt_dripstone | identical (unit DT9) |
 | n1_rt_farmland_dry | identical |
 | n1_rt_grass_death | identical |
-| n1_rt_kelp | step 2: a fluid tick at the grown kelp head the real server does not have at that step (GrowingPlantHeadBlock growth into water with KelpBlock's scheduled water tick); not traced |
+| n1_rt_kelp | identical (unit DT9) |
 | n1_rt_melon_stem | identical |
 | n1_rt_mushroom | identical |
 | n1_rt_mycelium | identical |
@@ -436,6 +439,6 @@ fixes 100 of 117 (report-20261206-074203, a fresh real run). What was fixed, the
 | n1_target_arrow | identical |
 | n1_trapdoor_signal | identical |
 | n1_tripwire_item | identical |
-| n1_water_breaks_plants | step 4: the fluid's WaterFluid.beforeDestroyingBlock pops the block's first table drop (fluid.rs drop_block), not its loot table: ripe wheat drops seeds only; the loot table needs the server (Effect::Drop would pop after the random ticks) |
+| n1_water_breaks_plants | identical (unit DT9) |
 | n1_water_breaks_redstone | identical |
 | n1_waterlog_stairs | identical |
