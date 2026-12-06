@@ -162,12 +162,22 @@ impl Capture {
 
 // ---- JSON between serve (tools/sim's J) and the codec (proto::json::Json) ------------------------------------------------------------
 
+/// Unit E5: the last packet `deliver_one` shaped and encoded: serve's name and params, the packet, its body.
+type Last<'a> = Option<(&'a str, &'a J, Packet, Vec<u8>)>;
+
 /// Unit E5: two serve values equal to the bit (numbers by their bits: 0.0 and -0.0, or two NaNs, are told apart as the encoding does).
 fn same_bits(a: &J, b: &J) -> bool {
     match (a, b) {
         (J::Num(x), J::Num(y)) => x.to_bits() == y.to_bits(),
-        (J::Arr(x), J::Arr(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same_bits(p, q)),
-        (J::Obj(x), J::Obj(y)) => x.len() == y.len() && x.iter().zip(y).all(|((k, p), (l, q))| k == l && same_bits(p, q)),
+        (J::Arr(x), J::Arr(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same_bits(p, q))
+        }
+        (J::Obj(x), J::Obj(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y)
+                    .all(|((k, p), (l, q))| k == l && same_bits(p, q))
+        }
         (J::Null, J::Null) => true,
         (J::Bool(x), J::Bool(y)) => x == y,
         (J::Str(x), J::Str(y)) => x == y,
@@ -1243,7 +1253,7 @@ impl Front {
             m
         });
         // unit E5: the last shaped and encoded packet; the copies serve makes for each watcher reuse it (equal to the bit)
-        let mut last: Option<(&str, &J, Packet, Vec<u8>)> = None;
+        let mut last: Last = None;
         for o in out {
             let (to, name, params) = (o.at(0).s(), o.at(1).s(), o.at(2));
             let scan = |cs: &[Client]| cs.iter().position(|c| c.joined && c.name == to);
@@ -1319,7 +1329,7 @@ impl Front {
     }
 
     /// One packet of serve to its client.
-    fn deliver_one<'a>(&mut self, ci: usize, name: &'a str, params: &'a J, last: &mut Option<(&'a str, &'a J, Packet, Vec<u8>)>) {
+    fn deliver_one<'a>(&mut self, ci: usize, name: &'a str, params: &'a J, last: &mut Last<'a>) {
         if name == "position" {
             self.clients[ci].pos = [
                 params.get("x").f(),
