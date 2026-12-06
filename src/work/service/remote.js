@@ -4,7 +4,7 @@
 // synchronously (svc.bots records, rec.bot.entity.position, rec.cmd, svc.sites, svc.temps, svc.settings, svc.log), refreshed from the host's pushed views.
 // Staleness of the mirror: a bot's snapshot is at most SNAP_MS (50) old when the host pushes it, pushes come every viewMs (100), plus one worker pass (10 ms)
 // and the socket: a value read here is at most ~160 ms behind the host (temps: refreshed once a second). Writes go to the host; nothing here runs a bot.
-// The work bot's scripts run in the host (envFactory -> runRemote, run_script). Not ported yet (jobs, routines, the world reads of the bot object): those members throw a Problem with status 501 that says so.
+// The work bot's scripts run in the host (envFactory -> runRemote, run_script). Stored scripts and routines are the host's (list_scripts, put_script, delete_script, start_routine). Not ported yet (jobs, the world reads of the bot object): those members throw a Problem with status 501 that says so.
 // The host: AIPBOT_SOCKET=<path> connects to a running one (a console deployment); else AIPBOT_BIN=<binary> starts one for this process (the harness),
 // socket <dataDir>/aipbot.sock, killed with the service. AIPBOT_SHARED=1 (option `shared`; the consoles: the host is a sibling container, docker/tw/*.yaml):
 // the host outlives this process: restore() attaches to a host that already runs its roster, a lost connection is retried every 2 s (a restarted host
@@ -508,6 +508,21 @@ class RemoteWorkService extends EventEmitter {
         });
     }
 
+    // ---- the stored scripts and routines (library.js; the store is files of the host's data dir: service::scripts, unit a3d) -------------
+
+    listScripts() { return this._call('list_scripts', {}); }
+    putScript(sc) { return this._call('put_script', { script: sc }); }
+    deleteScript(name) { return this._call('delete_script', { name: String(name) }); }
+    /** library.js startRoutine: the host runs the stored script over and over (until Stop, or five failures in a row); returns at once. */
+    startRoutine(botName, scriptName, { pauseMs = 2000 } = {}) { return this._call('start_routine', { name: String(botName), script: String(scriptName), pauseMs }); }
+    /** library.js runScript: the stored script once on the bot's work env in the host (run_script, as envFactory's runRemote): {ok, ended, steps, log}. */
+    async runScript(botName, scriptName) {
+        need(this.bots.has(botName), `no online bot ${botName}`, 404);
+        const sc = (await this.listScripts()).find((s) => s.name === scriptName);
+        need(sc, `no script ${String(scriptName).slice(0, 32)}`, 404);
+        return this._runScript(botName, { name: sc.name, steps: sc.steps }, this.sites, null, { cancelled: false });
+    }
+
     _endScripts(reason) {
         for (const [k, w] of [...this._scripts]) { this._scripts.delete(k); w({ ok: false, ended: 'cancelled', steps: 0, log: [], reason }); }
     }
@@ -534,10 +549,10 @@ const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep'
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
 for (const m of ['_envFor', '_command', '_actView', 'createBuild', 'createBuildFromPlacement',
-    'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
+    'deleteJob', 'repairJob', 'stageMaterials', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
     'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
-    'deleteStructure', 'generate', 'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {
+    'deleteStructure', 'generate', 'checkRange', 'dimensionsList', 'rcon']) {
     Object.defineProperty(RemoteWorkService.prototype, m, { value() { throw notPorted(m); }, writable: true, configurable: true });
 }
 

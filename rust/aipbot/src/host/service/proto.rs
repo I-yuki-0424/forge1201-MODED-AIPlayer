@@ -47,7 +47,7 @@ pub const COORD: i64 = 29_999_000;
 pub const MAX_Y: i64 = 4096;
 
 /// Every method the host knows (closed). `not_ported` ones are answered with that error and say where they will plug in.
-pub const METHODS: [&str; 37] = [
+pub const METHODS: [&str; 40] = [
     "hello",
     "restore",
     "status",
@@ -87,10 +87,14 @@ pub const METHODS: [&str; 37] = [
     "start_routine",
     "leave_pit",
     "kit_bot",
+    // the operator's stored scripts (scripts.rs; start_routine above)
+    "list_scripts",
+    "put_script",
+    "delete_script",
 ];
 
 /// The methods of the work layer that are not ported, each with the module of src/ the port replaces (and where it plugs in on the host).
-pub const NOT_PORTED: [(&str, &str); 6] = [
+pub const NOT_PORTED: [(&str, &str); 5] = [
     (
         "create_build",
         "src/work/jobs/build.js + builder/ (host: service::jobs)",
@@ -102,10 +106,6 @@ pub const NOT_PORTED: [(&str, &str); 6] = [
     (
         "stage_materials",
         "service/litematic.js (host: service::jobs)",
-    ),
-    (
-        "start_routine",
-        "src/work/bot/script.js runLoop (host: the work bot)",
     ),
     ("leave_pit", "src/work/bot/exit.js (host: the work bot)"),
     (
@@ -405,6 +405,8 @@ pub enum Method {
     StartJob {
         id: String,
     },
+    /// the stored scripts and routines (service::scripts, unit a3d)
+    Scripts(super::scripts::Req),
 }
 
 /// The checked arguments of `build_from`.
@@ -1201,6 +1203,9 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
                 site: get(o, "site").clone(),
             }
         }
+        "list_scripts" | "put_script" | "delete_script" | "start_routine" => {
+            Method::Scripts(super::scripts::parse(m, a)?)
+        }
         "run_script" => {
             let o = args_of(a, &["name", "script", "policy", "sites"])?;
             let name = name_arg(o)?;
@@ -1576,6 +1581,16 @@ mod tests {
             ("stop", "{}"),
             ("clock", r#"{"until":1250}"#),
             ("clock", r#"{"until":0}"#),
+            ("list_scripts", "{}"),
+            (
+                "put_script",
+                r#"{"script":{"name":"s","steps":[{"put_away":true},{"return":"ok"}]}}"#,
+            ),
+            ("delete_script", r#"{"name":"s"}"#),
+            (
+                "start_routine",
+                r#"{"name":"Bot_1","script":"s","pauseMs":1000}"#,
+            ),
         ];
         for (m, a) in ok {
             let r = parse(&req(m, a));
