@@ -871,15 +871,13 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 }
             }
             {
-                // (TASK-092, A1) the chest is known to be out of everything asked for, or a trip came back without it (and no peer gave it): no trip down and back up
+                // (TASK-092, A1) the chest is known to be out of everything asked for (and no peer gave it): no trip down and back up
                 // for nothing (run 4edc3480: 17 of 42 trips came back with one item kind or none)
                 let now = dx.now();
                 let all_out = !need.is_empty()
-                    && need.iter().all(|(it, _)| {
-                        let ds = dx.crew.ds();
-                        ds.out_of.get(it).copied().unwrap_or(0.0) > now
-                            || ds.short_of.get(it).copied().unwrap_or(0.0) > now
-                    });
+                    && need
+                        .iter()
+                        .all(|(it, _)| dx.crew.ds().out_of.get(it).copied().unwrap_or(0.0) > now);
                 if all_out {
                     let until = now + 60000.0;
                     let mut ds = dx.crew.ds();
