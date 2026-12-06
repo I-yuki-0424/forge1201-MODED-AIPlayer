@@ -454,6 +454,12 @@ async fn supply_trip_in(
         }
         for (k, _) in &res.got {
             ds.out_of.delete(k);
+            ds.short_of.delete(k);
+        }
+        for (k, _) in &res.short {
+            if !pure::counts_has(&res.got, k) {
+                ds.short_of.set(k.clone(), now + 90000.0);
+            }
         }
     }
     if !res.short.is_empty() && res.got.is_empty() {

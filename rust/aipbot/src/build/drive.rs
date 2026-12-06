@@ -182,6 +182,8 @@ pub struct DriveShared {
     pub sites: Vec<Site>,
     pub gate: Gate,
     pub out_of: OrdMap<String, f64>,
+    /// (TASK-092, A1) item -> until when: a trip came back without any of it (others hold it); no trip for it alone till then
+    pub short_of: OrdMap<String, f64>,
     pub pocket_back: OrdMap<String, f64>,
     /// `job.outOf` exists (set once by the first trip that marked an item out)
     pub out_of_ever: bool,
