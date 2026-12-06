@@ -1,9 +1,10 @@
 """PPO for the pit expert: a shared scoring network over K candidate stations (permutation-invariant: the same MLP scores every candidate from its features and the global context)."""
 import json, math, os, time
+from functools import partial
 import numpy as np
 import jax, jax.numpy as jnp
 import optax
-from . import pitsim as P
+from . import pitsim as P, env as E
 
 HID = 64
 
@@ -51,7 +52,7 @@ def make_rollout(n_env, T, gamma=0.99, lam=0.95):
             logp = jax.nn.log_softmax(logits)[jnp.arange(n_env), a]
             ns, out = jax.vmap(P.step)(st, a, idx)
             done = out.done | ~has
-            fresh = reset_b(k2, n_env)
+            fresh = E.draw_where(done, min(n_env, max(4, n_env // 8)), P.gen, jax.random.split(k2, n_env))      # reset_b where done
             merged = jax.tree_util.tree_map(lambda x, y: jnp.where(done.reshape((-1,) + (1,) * (x.ndim - 1)), y, x), ns, fresh)
             rew = jnp.where(has, out.reward, 0.0)
             rec = dict(feats=feats, glob=glob, mask=jnp.where(has[:, None], mask, jnp.arange(P.K)[None, :] == 0), a=a, logp=logp, v=v, r=rew, d=done, dug=out.dug * has, moved=out.moved * has, stuck=out.stuck * has, left=jnp.where(out.done, out.left, 0.0), fin=out.done & has)
@@ -106,40 +107,59 @@ def make_update(opt, clip=0.2, vf=0.5, epochs=4, mb=4096):
 
 
 # ------------------------------------------------------------------ evaluation and baselines
+def _episodes(policy, st, max_steps):
+    """Every chunk to its end (or max_steps): (seconds, stations, cells dug, cells left, times stuck) per chunk."""
+    n = st.t.shape[0]
+    def body(c, t):
+        st, fin, sec, stations, dug, left, stuck = c
+        feats, mask, idx, glob = obs_b(st)
+        has = jnp.any(mask, -1)
+        a = policy(st, feats, mask, idx, glob, t)
+        ns, out = jax.vmap(P.step)(st, a, idx)
+        act = ~fin & has
+        ns = jax.tree_util.tree_map(lambda x, y: jnp.where(act.reshape((-1,) + (1,) * (x.ndim - 1)), x, y), ns, st)
+        sec = sec - jnp.where(act, out.reward * 10.0, 0.0)
+        stations = stations + act; dug = dug + jnp.where(act, out.dug, 0.0); stuck = stuck + jnp.where(act, out.stuck, 0.0)
+        end = fin | (act & out.done) | ~has
+        left = jnp.where(end & ~fin, jax.vmap(P.band_left)(ns.m).astype(jnp.float32), left)
+        return (ns, end, sec, stations, dug, left, stuck), None
+    z = jnp.zeros(n)
+    (st, fin, sec, stations, dug, left, stuck), _ = jax.lax.scan(body, (st, jnp.zeros(n, bool), z, z, z, z, z), jnp.arange(max_steps))
+    left = jnp.where(fin, left, jax.vmap(P.band_left)(st.m).astype(jnp.float32))
+    return sec, stations, dug, left, stuck
+
+
+@partial(jax.jit, static_argnums=2)
+def _run_net(params, st, max_steps):
+    return _episodes(NetPolicy(params), st, max_steps)
+
+
 def episode_stats(policy, key, n, max_steps=P.MAX_STATIONS):
     """Run n fresh chunks to the end with `policy(state, feats, mask, idx, glob, t) -> a` and report seconds, stations, cells per station, leftover, stuck."""
     st = reset_b(key, n)
-    @jax.jit
-    def run(st):
-        def body(c, t):
-            st, fin, sec, stations, dug, left, stuck = c
-            feats, mask, idx, glob = obs_b(st)
-            has = jnp.any(mask, -1)
-            a = policy(st, feats, mask, idx, glob, t)
-            ns, out = jax.vmap(P.step)(st, a, idx)
-            act = ~fin & has
-            ns = jax.tree_util.tree_map(lambda x, y: jnp.where(act.reshape((-1,) + (1,) * (x.ndim - 1)), x, y), ns, st)
-            sec = sec - jnp.where(act, out.reward * 10.0, 0.0)
-            stations = stations + act; dug = dug + jnp.where(act, out.dug, 0.0); stuck = stuck + jnp.where(act, out.stuck, 0.0)
-            end = fin | (act & out.done) | ~has
-            left = jnp.where(end & ~fin, P.band_left(ns.m) if False else jax.vmap(P.band_left)(ns.m).astype(jnp.float32), left)
-            return (ns, end, sec, stations, dug, left, stuck), None
-        z = jnp.zeros(n)
-        (st, fin, sec, stations, dug, left, stuck), _ = jax.lax.scan(body, (st, jnp.zeros(n, bool), z, z, z, z, z), jnp.arange(max_steps))
-        left = jnp.where(fin, left, jax.vmap(P.band_left)(st.m).astype(jnp.float32))
-        return sec, stations, dug, left, stuck
-    sec, stations, dug, left, stuck = [np.asarray(x) for x in run(st)]
+    if isinstance(policy, NetPolicy):
+        res = _run_net(policy.params, st, max_steps)
+    else:
+        res = jax.jit(lambda st: _episodes(policy, st, max_steps))(st)
+    sec, stations, dug, left, stuck = [np.asarray(x) for x in res]
     # the leftover penalty is already in `sec` through the reward of the last step; report time without it
     sec_clean = sec - P.T_LEFT * left
     return dict(seconds=float(sec_clean.mean()), seconds_all=float(sec.mean()), stations=float(stations.mean()), cells_per_station=float(dug.sum() / max(1.0, stations.sum())),
                 left=float(left.mean()), stuck=float(stuck.mean()), n=int(n))
 
 
-def net_policy(params):
-    def pol(st, feats, mask, idx, glob, t):
-        logits, _ = forward(params, feats, glob, jnp.where(jnp.any(mask, -1)[:, None], mask, jnp.arange(P.K)[None, :] == 0))
+class NetPolicy:
+    """The network's best candidate; `episode_stats` knows it and passes the parameters to one compiled program."""
+    def __init__(self, params):
+        self.params = params
+
+    def __call__(self, st, feats, mask, idx, glob, t):
+        logits, _ = forward(self.params, feats, glob, jnp.where(jnp.any(mask, -1)[:, None], mask, jnp.arange(P.K)[None, :] == 0))
         return jnp.argmax(logits, -1)
-    return pol
+
+
+def net_policy(params):
+    return NetPolicy(params)
 
 
 def greedy_policy(st, feats, mask, idx, glob, t):
