@@ -616,8 +616,8 @@ impl Fluid { fn at(&self, y: i32) -> u8 { if y < self.level { self.block } else 
 struct Aq {
     pos: Pos, cache: Vec<Option<Fluid>>, loc: Vec<Option<(i32, i32, i32)>>, min_gx: i32, min_gy: i32, min_gz: i32, size_x: i32, size_z: i32,
     pub schedule: bool,
-    /// Unit E7: the grid cell (l, m, n) of the last location scan and its 12 centres with their cache index, in vanilla's scan order.
-    key: (i32, i32, i32), near: [(i32, i32, i32, usize); 12],
+    /// Unit E7: per slot, the grid cell (l, m, n) of a location scan and its 12 centres with their cache index, in vanilla's scan order.
+    key: [(i32, i32, i32); 4], near: [[(i32, i32, i32, usize); 12]; 4],
 }
 
 /// The NOISE stage of one chunk: blocks (index (y - min_y) * 256 + z * 16 + x over the level's height) and their palette.
@@ -724,7 +724,7 @@ impl<'a> NoiseChunk<'a> {
             let min_gz = (cz * 16).div_euclid(16) - 1;
             let size_z = ((cz * 16 + 15).div_euclid(16) + 1) - min_gz + 1;
             let o = (size_x * m * size_z) as usize;
-            Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false, key: (i32::MIN, i32::MIN, i32::MIN), near: [(0, 0, 0, 0); 12] })
+            Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false, key: [(i32::MIN, i32::MIN, i32::MIN); 4], near: [[(0, 0, 0, 0); 12]; 4] })
         } else { None };
         let fluid = palette.iter().map(|n| if n.starts_with("minecraft:lava") { 1 } else if n.starts_with("minecraft:water") { 2 } else { 0 }).collect();
         NoiseChunk { rs, g, st, beard, router, final_fill, prelim: Default::default(), aq, palette, sea_level: s.sea_level, fluid, pt: None, post: vec![],
@@ -919,7 +919,10 @@ impl<'a> NoiseChunk<'a> {
         // Unit E7: the 12 aquifer cells around the block (vanilla's aquiferLocationCache reads, same cells in the same order) are looked up
         // once per (l, m, n), not per block; each entry keeps the location cache's index, which is also the aquiferCache index of its centre
         // (a centre lies in its own grid cell: rand(10) < 16, rand(9) < 12).
-        if a.key != (l, m, n) {
+        // Four slots by the parity of l and n: a 4-block cell column crossing a grid boundary at x or z = 5 (mod 16) alternates between
+        // two keys per row.
+        let slot = ((l & 1) * 2 + (n & 1)) as usize;
+        if a.key[slot] != (l, m, n) {
             let mut c = 0;
             for u in 0..=1 {
                 for v in -1..=1 {
@@ -935,23 +938,24 @@ impl<'a> NoiseChunk<'a> {
                                 c
                             }
                         };
-                        a.near[c] = (ac.0, ac.1, ac.2, aa);
+                        a.near[slot][c] = (ac.0, ac.1, ac.2, aa);
                         c += 1;
                     }
                 }
             }
-            a.key = (l, m, n);
+            a.key[slot] = (l, m, n);
         }
+        let near = &a.near[slot];
         let (mut o, mut p, mut q) = (i32::MAX, i32::MAX, i32::MAX);
         let (mut r, mut s, mut t) = (0usize, 0usize, 0usize);
-        for (c, &(x, y, z, _)) in a.near.iter().enumerate() {
+        for (c, &(x, y, z, _)) in near.iter().enumerate() {
             let (ad, ae, af) = (x - i, y - j, z - k);
             let ag = ad * ad + ae * ae + af * af;
             if o >= ag { t = s; s = r; r = c; q = p; p = o; o = ag; }
             else if p >= ag { t = s; s = c; q = p; p = ag; }
             else if q >= ag { t = c; q = ag; }
         }
-        let (r, s, t) = (a.near[r], a.near[s], a.near[t]);
+        let (r, s, t) = (near[r], near[s], near[t]);
         let fs2 = self.status_at(r);
         let e = similarity(o, p);
         let bs = fs2.at(j);
