@@ -312,7 +312,7 @@ impl View for SnapView<'_> {
 
 impl super::Service {
     /// The order of one worker (a resumed one too): its record's work env, the job's spec.
-    fn order_worker(&self, g: &mut Inner, jb: &mut BJob, bi: usize) -> bool {
+    pub(super) fn order_worker(&self, g: &mut Inner, jb: &mut BJob, bi: usize) -> bool {
         let scripts = g.settings.get("scripts").bool() != Some(false);
         let name = jb.bots[bi].name.clone();
         let seq = g.cmd_seq + 1;

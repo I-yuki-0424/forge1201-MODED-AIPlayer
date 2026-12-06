@@ -47,7 +47,7 @@ pub const COORD: i64 = 29_999_000;
 pub const MAX_Y: i64 = 4096;
 
 /// Every method the host knows (closed). `not_ported` ones are answered with that error and say where they will plug in.
-pub const METHODS: [&str; 40] = [
+pub const METHODS: [&str; 42] = [
     "hello",
     "restore",
     "status",
@@ -82,6 +82,9 @@ pub const METHODS: [&str; 40] = [
     "cancel_job",
     "wrap_job",
     "job_detail",
+    // jobs.js deleteJob / repairJob of a build job (unit a3b; host: service::build_admin)
+    "delete_job",
+    "repair_job",
     "stage_materials",
     "run_script",
     "start_routine",
@@ -411,6 +414,14 @@ pub enum Method {
     },
     /// the Litematica page: the shared placements, a placement's file, its preview (litematica.rs)
     Litematica(super::litematica::Req),
+    /// jobs.js `deleteJob(id)` (a build job; service::build_admin)
+    DeleteJob {
+        id: String,
+    },
+    /// jobs.js `repairJob(id)` (a build job; service::build_admin)
+    RepairJob {
+        id: String,
+    },
 }
 
 /// The checked arguments of `build_from`.
@@ -1129,6 +1140,8 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
         "job_detail" => detail_args(a)?,
         "cancel_job" => Method::CancelJob { id: job_id_arg(a)? },
         "wrap_job" => Method::WrapJob { id: job_id_arg(a)? },
+        "delete_job" => Method::DeleteJob { id: job_id_arg(a)? },
+        "repair_job" => Method::RepairJob { id: job_id_arg(a)? },
         "create_pit" => Method::CreatePit(pit_args(a)?),
         "start_job" => Method::StartJob { id: job_id_arg(a)? },
         "pause_job" => Method::PauseJob { id: job_id_arg(a)? },
@@ -1536,6 +1549,8 @@ mod tests {
             ),
             ("cancel_job", r#"{"id":"j3"}"#),
             ("wrap_job", r#"{"id":"j3"}"#),
+            ("delete_job", r#"{"id":"j3"}"#),
+            ("repair_job", r#"{"id":"j3"}"#),
             (
                 "create_pit",
                 r#"{"box":{"x0":0,"z0":0,"x1":15,"z1":15,"top":70,"bottom":63},"bots":["Pit1"],"start":true,"plants":true,"method":"sweep"}"#,
