@@ -5,6 +5,7 @@
 // (power, connections, lit, extended, occupied, flowing fluid levels are the world's and are reported apart); a trial passes when the job ends by itself and no cell is wrong. The untouched site
 // must fail the same judge (the negative control). (Before 2026-11-21 20:00 a reference copy made by commands was compared: its own lava ran over the sky and made thousands of false differences.)
 //   scripts/t26/run.sh N build_t.js LITEMATIC=/app/tests/fixtures/iron-farm-34.litematic [DIM=nether] [BOTS=8] [LIMIT_MIN=120] [SEED_SITE=n] [CONTROL=noop] [WAIT_FOR=Seia_Y]
+//   SCAFFOLDS=n: n scaffolding more in the kit (the crew's own access columns, TASK-092); BUILD_ORDER=/out/<order.jsonl>: the builder follows a planned partial order
 //   FLAT=1 [SITE_DY=0]: a superflat world (up.sh N --new --flat): no site draws; the box starts on a chunk corner two chunks from the spawn, its lowest layer SITE_DY above the first air cell
 const fs = require('fs');
 const T = require('./lib');
@@ -175,6 +176,9 @@ async function main() {
     // temporary blocks (pillars, bridges, supports, fluid fills): the first scaffold block the blueprint does not use (a blueprint with dirt in it left the crew without any)
     // (the test worlds: pumpkins, owner list 5 Small 4)
     { const tmp = process.env.TEMP_BLOCK ? T.TEMP_BLOCK : SUP.TEMPS.find((n) => !items.has(n)); items.set(tmp, Number(process.env.TEMPS || 64 * 96)); }          // (48 stacks ran out after 16 min, ha19: bridge blocks broken behind fall to the ground and are lost)          // (24 stacks ran out: the crew stood at the chest with 1-4 blocks each, ha11 w3)
+    // SCAFFOLDS=<n>: scaffolding for the crew's own access columns (TASK-092: climbed instead of pillared, dropped by breaking the foot), on top
+    // of what the blueprint uses; both arms of an A/B run with the same kit
+    if (Number(process.env.SCAFFOLDS || 0) > 0) items.set('scaffolding', (items.get('scaffolding') || 0) + Number(process.env.SCAFFOLDS));
     // tools by the work, not only by the crew: a diamond pickaxe lasts 1 561 blocks; a two-bot Nether crew had 6 for about 25 000 cells of netherrack and dug with bare hands
     // (owner 2026-11-23 V5). The box's volume bounds what is dug.
     const vol = sx * sy * sz;
