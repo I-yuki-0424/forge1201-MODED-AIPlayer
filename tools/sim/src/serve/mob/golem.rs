@@ -124,6 +124,8 @@ impl Server {
     /// sound's pitch 1 + (nextFloat - nextFloat) x 0.2, ItemStack.consume(1) (not in creative). Leads, name tags and spawn eggs
     /// (checkAndHandleImportantInteractions) and the item's own interactLivingEntity are not modelled.
     pub fn interact_entity(&mut self, pi: usize, target: i32, hand: usize) {
+        // ItemFrame.interact (serve/hanging.rs, unit DT14)
+        if self.hang_interact(pi, target, if hand == 1 { 45 } else { 36 + self.players[pi].held.min(8) }) { return; }
         let p = &self.players[pi];
         if p.dead || p.gm == 3 { return; }
         if self.vehicle(target).is_some() { return self.interact_vehicle(pi, target, hand); }

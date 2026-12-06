@@ -65,6 +65,8 @@ impl Server {
         if self.dt8_use_on(pi, slot, c, face, it) { return true; }
         // EndCrystalItem.useOn (mob/boss/crystal.rs)
         if self.crystal_use_on(pi, slot, c, it) { return true; }
+        // HangingEntityItem / ArmorStandItem.useOn (hanging.rs, mob/armor_stand.rs; unit DT14)
+        if self.hang_use_on(pi, slot, c, face, it) || self.stand_use_on(pi, slot, c, face, it) { return true; }
         // EnderEyeItem.useOn (portal.rs)
         if self.ender_eye_use_on(pi, slot, c, it) { return true; }
         // TntBlock.useItemOn: flint and steel or a fire charge primes it (mob/mech.rs)

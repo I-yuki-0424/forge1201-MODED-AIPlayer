@@ -333,7 +333,12 @@ public class DtMod implements ModInitializer {
                 }
                 // unit DT10: an attack as a player that has held the item for a while (mixin.LivingAccess): its modifiers applied, full strength
                 if (kind.equals("attack")) { ((ai.forgeaip.dt.mixin.LivingAccess) fp).dt$detectEquipmentUpdates(); ((ai.forgeaip.dt.mixin.LivingAccess) fp).dt$setAttackStrengthTicker(100); }
-                if (best != null) { if (kind.equals("attack")) fp.attack(best); else fp.interactOn(best, InteractionHand.MAIN_HAND); }
+                if (best != null) {
+                    if (kind.equals("attack")) fp.attack(best);
+                    // unit DT14: `at` (relative to the entity) = the client's INTERACT_AT first (ArmorStand.interactAt), then INTERACT when it passed
+                    else if (a.has("at")) { double[] at = arr(a, "at", new double[]{0, 0, 0}); if (!best.interactAt(fp, new Vec3(at[0], at[1], at[2]), InteractionHand.MAIN_HAND).consumesAction()) fp.interactOn(best, InteractionHand.MAIN_HAND); }
+                    else fp.interactOn(best, InteractionHand.MAIN_HAND);
+                }
             }
             default -> fp.gameMode.destroyBlock(bp);
         }

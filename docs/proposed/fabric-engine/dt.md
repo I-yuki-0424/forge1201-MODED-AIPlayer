@@ -214,7 +214,7 @@ in KNOWN_DIFF.txt with the causes in the last column.
 | n2_piglin | 6 | 15 from step 1 | same, strict too (unit DT10) |
 | n2_pillager | 6 | 18 from step 1 | same, strict too (unit DT10) |
 | n2_place_door_bed | 5 | same | same |
-| n2_place_hanging | 6 | 12 from step 1 | item frames, paintings and armor stands are not modelled entities: missing subsystem (unit DT12: left, see unit-DT12.md) |
+| n2_place_hanging | 6 | 12 from step 1 | identical in strict mode (unit DT14: item frames, paintings, armor stands; unit-DT14.md) |
 | n2_place_sign_banner_head | 7 | 3 from step 4 | same, strict too (unit DT10) |
 | n2_place_vehicles | 7 | same | same |
 | n2_portal_ignite | 4 | 3 from step 1 | same |
@@ -352,7 +352,6 @@ AbsorptionAmount, active_effects, Inventory, SelectedItemSlot, XpP, XpLevel, XpT
 
 | scenario | cause |
 |---|---|
-| n2_place_hanging | item frames, paintings and armor stands are not modelled entities (HangingEntityItem / ArmorStandItem placement, their ticks and saved keys): unit-DT12.md |
 | n3_dt13_mvs0, n3_dt13_swim | unit DT13: the real server counts the food exhaustion (WALK_UNDER_WATER / SWIM) of the first move packet after the join when the eyes start under water; the Rust server has no base-tick flags before the player's first tick; not traced further (air, health, motion identical); unit-DT13.md |
 | (none) | every scenario of the catalogue is identical once unit DT6 is merged (the seeding table above); with unit SV2 also in strict mode (64 of 64, report-20261206-070002) |
 
@@ -530,3 +529,40 @@ drops through the loot tables; kelp's water ticks; a dropper's setItem limit): 1
 | n1_water_breaks_plants | identical (unit DT9) |
 | n1_water_breaks_redstone | identical |
 | n1_waterlog_stairs | identical |
+
+## Catalogue n4: item frames, paintings, armor stands (unit DT14)
+
+scripts/dt/catalogue_n4.py, 28 scenarios; the `interact` step takes `at` (relative to the entity) for ArmorStand.interactAt (the real side calls
+interactAt, then interactOn when it did not consume; the Rust runner sends INTERACT with `at`). All 28 and n2_place_hanging identical in strict mode
+(report-20261206-172313 and -172533; the whole catalogue, 353 scenarios, identical in strict mode: report-20261206-172920 and -173217). Details: unit-DT14.md.
+
+| scenario | result |
+|---|---|
+| n4_frame_break | identical |
+| n4_frame_comparator | identical |
+| n4_frame_drop_chance | identical |
+| n4_frame_faces | identical |
+| n4_frame_fixed | identical |
+| n4_frame_invisible | identical |
+| n4_frame_put_item | identical |
+| n4_frame_rotate | identical |
+| n4_frame_space_filled | identical |
+| n4_frame_support_gone | identical |
+| n4_frame_take_out | identical |
+| n4_frame_two_hits | identical |
+| n4_glow_frame_place | identical |
+| n4_painting_break | identical |
+| n4_painting_floor | identical |
+| n4_painting_large | identical |
+| n4_painting_small | identical |
+| n4_painting_summon | identical |
+| n4_painting_support_gone | identical |
+| n4_stand_blocked | identical |
+| n4_stand_disabled | identical |
+| n4_stand_dispense | identical |
+| n4_stand_equip | identical |
+| n4_stand_fall | identical |
+| n4_stand_flags | identical |
+| n4_stand_hits | identical |
+| n4_stand_rotation | identical |
+| n4_stand_take | identical |

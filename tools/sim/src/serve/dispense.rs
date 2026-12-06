@@ -46,6 +46,8 @@ impl Server {
     /// caller then only marks the dispenser changed); false: the caller's own behaviours go on.
     pub fn dispense_more(&mut self, c: [i32; 3], f: [i32; 3], k: usize, one: &Item) -> bool {
         if super::containers::is_shulker(&one.id) { self.dispense_shulker(c, f, k, one); return true; }
+        // ArmorItem.dispenseArmor (mob/armor_stand.rs, unit DT14)
+        if self.dispense_armor(c, f, k, one) { return true; }
         if one.id == "firework_rocket" { self.dt10_dispense_rocket(c, f, one); self.dispenser_take(c, k); return true; }   // dt10.rs
         if one.id == "fire_charge" { self.dt10_dispense_fire_charge(c, f); self.dispenser_take(c, k); return true; }   // dt10.rs
         let Some((power, unc)) = config(&one.id) else { return false };

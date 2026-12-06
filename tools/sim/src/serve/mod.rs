@@ -58,6 +58,7 @@ pub mod save; pub mod save_ents; pub mod save_more;
 pub mod save_keys; pub mod save_brain; pub mod mth_tab;
 pub mod wgen;
 pub mod dt;
+pub mod hanging;
 mod dt11;
 mod dt13;
 mod pmove;
@@ -469,7 +470,8 @@ impl Server {
                     // ServerboundInteractPacket ATTACK -> Player.attack (mob/combat in mob/mod.rs); ServerboundSwingPacket
                     "attack" => self.player_attack(p, i("target")),
                     // ServerboundInteractPacket INTERACT -> Player.interactOn -> Mob.interact -> mobInteract (mob/golem.rs)
-                    "interact" => self.interact_entity(p, i("target"), q.get("hand").i() as usize),
+                    // INTERACT_AT first when the packet carries the hit vector (ArmorStand.interactAt: mob/armor_stand.rs, unit DT14)
+                    "interact" => { let at = q.get("at").arr(); let used = at.len() == 3 && self.stand_interact_at(p, i("target"), q.get("hand").i() as usize, [at[0].f(), at[1].f(), at[2].f()]); if !used { self.interact_entity(p, i("target"), q.get("hand").i() as usize) } }
                     "swing" => {}
                     // ServerboundPlayerCommandPacket: 0 press shift, 1 release, 3 start sprinting, 4 stop
                     "action" => match i("a") { 0 => { self.players[p].sneak = true; self.sneak_meta(p); } 1 => { self.players[p].sneak = false; self.sneak_meta(p); } 3 => self.players[p].sprint = true, 4 => self.players[p].sprint = false, a => self.ride_command(p, a, i("data")) },
