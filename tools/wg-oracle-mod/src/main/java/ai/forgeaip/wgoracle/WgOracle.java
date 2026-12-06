@@ -143,6 +143,22 @@ public final class WgOracle implements ModInitializer {
         for (ChunkPos p : order) cache.getChunk(p.x, p.z, ChunkStatus.FEATURES, true);
         for (ChunkPos p : chunks) writeChunk(level, cache.getChunk(p.x, p.z, ChunkStatus.FEATURES, true), "features", out);
         LOG.info("stage features done ({} chunks decorated)", order.size());
+        // the entities the structure pieces put into each requested chunk at FEATURES (before SPAWN adds spawnOriginalMobs; unit W9)
+        JsonObject sents = new JsonObject();
+        for (ChunkPos p : chunks) {
+            ChunkAccess c = cache.getChunk(p.x, p.z, ChunkStatus.FEATURES, true);
+            JsonArray list = new JsonArray();
+            if (c instanceof ProtoChunk pc) for (CompoundTag t : pc.getEntities()) {
+                JsonObject e = new JsonObject();
+                e.addProperty("id", t.getString("id"));
+                ListTag pos = t.getList("Pos", Tag.TAG_DOUBLE);
+                JsonArray pa = new JsonArray(); for (int i = 0; i < pos.size(); i++) pa.add(pos.getDouble(i));
+                e.add("pos", pa);
+                list.add(e);
+            }
+            sents.add(p.x + "_" + p.z, list);
+        }
+        Files.writeString(out.resolve("structure_entities.json"), sents.toString() + "\n");
         // the entities generation put into each requested chunk (structure pieces at FEATURES, spawnOriginalMobs at SPAWN), as the
         // ProtoChunk holds them before FULL hands them to the level (unit W8)
         JsonObject ents = new JsonObject();

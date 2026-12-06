@@ -107,7 +107,7 @@ impl Server {
         m.yaw = yaw; m.yaw_o = yaw; m.head = yaw; m.head_o = yaw; m.body = yaw; m.body_o = yaw; m.body_ctl.1 = yaw;
         m.pitch = (pitch.clamp(-90.0, 90.0)) % 360.0; m.pitch_o = m.pitch;
         m.fall = f(t.get("FallDistance")).unwrap_or(0.0) as f32;
-        m.fire = t.get("Fire").map_or(-1, |v| v.int() as i32);
+        m.fire = t.get("Fire").map_or(0, |v| v.int() as i32);   // CompoundTag.getShort: 0 when absent (a structure template's entity; unit W9)
         if let Some(a) = t.get("Air") { m.air = a.int() as i32; }
         m.ground = t.get("OnGround").map_or(false, |v| v.int() != 0);
         if let Some(u) = uuid(t.get("UUID")) { m.uuid = u; }

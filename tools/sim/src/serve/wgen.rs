@@ -25,6 +25,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 #[path = "wgen_w8.rs"]
 mod w8;
+#[path = "wgen_w9.rs"]
+mod w9;
 #[path = "wgen_pool.rs"]
 mod pool;
 pub use w8::be_type;
@@ -54,7 +56,7 @@ pub struct Gen {
     dec: Option<Decorator<'static>>,
     /// Unit W8: what structure pieces and features left beside the blocks (block entities, entities) for chunks not FULL yet, by chunk,
     /// and the block entities of the chunks made FULL (ChunkSerializer writes them with the chunk; `be_tags`).
-    pending_bes: HashMap<(i32, i32), Vec<([i32; 3], N)>>, pending_ents: HashMap<(i32, i32), Vec<(String, [f64; 3])>>,
+    pending_bes: HashMap<(i32, i32), Vec<([i32; 3], N)>>, pending_ents: HashMap<(i32, i32), Vec<(String, [f64; 3], crate::wg::structure::tmpl::How)>>,
     pub bes: HashMap<(i32, i32), Vec<N>>,
     /// Unit W8: the CARVERS workers (wgen_pool.rs), made with the generator.
     pool: Option<pool::Pool>,
@@ -335,7 +337,7 @@ impl Server {
             if let Some(pl) = dec.structures.as_ref() {
                 let mut sink = pl.sink.borrow_mut();
                 for (p, n) in sink.block_entities.drain(..) { g.pending_bes.entry((p[0] >> 4, p[2] >> 4)).or_default().push((p, n)); }
-                for (id, v) in sink.entities.drain(..) { g.pending_ents.entry(((v[0].floor() as i32) >> 4, (v[2].floor() as i32) >> 4)).or_default().push((id, v)); }
+                for (id, v, h) in sink.entities.drain(..) { g.pending_ents.entry(((v[0].floor() as i32) >> 4, (v[2].floor() as i32) >> 4)).or_default().push((id, v, h)); }
             }
             for &c in todo {
                 let Some(mut f) = dec.w.chunks.remove(&c) else { continue };

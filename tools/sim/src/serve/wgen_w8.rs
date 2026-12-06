@@ -29,16 +29,7 @@ impl Server {
     /// as the pieces call it, added to the level), and its POI.
     pub(super) fn w8_full(&mut self, g: &mut Gen, c: (i32, i32)) {
         self.w8_take_bes(g, c);
-        if let Some(list) = g.pending_ents.remove(&c) {
-            for (id, v) in list {
-                let Some(kind) = super::super::mob::Kind::of(&id) else { continue };   // a type the server does not model (chest minecart, allay)
-                let mut m = self.new_mob(kind, v, 0.0);
-                m.persistent = true;
-                let mut group = None;
-                self.finalize_spawn(&mut m, "structure", &mut group);
-                self.add_mob(m);
-            }
-        }
+        if let Some(list) = g.pending_ents.remove(&c) { self.w9_spawn(g, c, list); }   // unit W9: as the pieces make them (wgen_w9.rs)
         self.w8_poi(c);
     }
     /// The block entities the decoration left in chunk `c` as saved tags (with id and position; the cell must still hold a block entity
@@ -226,8 +217,8 @@ mod tests {
     fn wg8_structure_entities_join_the_level() {
         let (mut s, dir) = flat("ents", &[("minecraft:bedrock", 1), ("minecraft:stone", 3)]);
         if let Some(g) = s.wgen.as_mut() {
-            g.pending_ents.insert((0, 0), vec![("minecraft:witch".into(), [4.5, -60.0, 4.5]), ("minecraft:chest_minecart".into(), [6.5, -59.5, 6.5])]);
-            g.pending_ents.insert((1, 0), vec![("minecraft:witch".into(), [20.5, -60.0, 4.5])]);
+            g.pending_ents.insert((0, 0), vec![("minecraft:witch".into(), [4.5, -60.0, 4.5], Default::default()), ("minecraft:chest_minecart".into(), [6.5, -59.5, 6.5], Default::default())]);
+            g.pending_ents.insert((1, 0), vec![("minecraft:witch".into(), [20.5, -60.0, 4.5], Default::default())]);
         }
         let before = s.ents.live().count();
         gen_spawn(&mut s);
@@ -303,7 +294,7 @@ mod tests {
         let w = s.w8_diff(&f, (0, 0));
         assert_eq!(w.len(), 2);
         g.pending_bes.insert((0, 0), vec![([3, -60, 3], comp(vec![("LootTable", N::Str("minecraft:chests/simple_dungeon".into())), ("LootTableSeed", N::Long(5))]))]);
-        g.pending_ents.insert((0, 0), vec![("minecraft:witch".into(), [1.5, -60.0, 1.5])]);
+        g.pending_ents.insert((0, 0), vec![("minecraft:witch".into(), [1.5, -60.0, 1.5], Default::default())]);
         let before = s.ents.live().count();
         s.w8_write_saved(&mut g, &w, &[(0, 0)]);
         assert_eq!(s.name_at([3, -60, 3]), "chest");

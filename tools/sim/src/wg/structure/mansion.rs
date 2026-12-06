@@ -444,8 +444,8 @@ pub fn pieces(r: &mut Rng, pos: [i32; 3], rot: u8) -> Vec<Piece> {
 }
 
 /// WoodlandMansionPiece.handleDataMarker: the chests (facing turned by the rotation only, createChest with the woodland_mansion table);
-/// "Mage", "Warrior" and "Group of Allays" spawn their mobs (not modelled: entities are not dumped, and the allays' count and every
-/// finalizeSpawn draw on the WorldGenRegion's random) and clear the marker's cell.
+/// "Mage", "Warrior" and "Group of Allays" spawn their mobs (the sink's Marker: the allays' count and every finalizeSpawn draw on the
+/// WorldGenRegion's random, which the server holds) and clear the marker's cell.
 pub fn marker(w: &mut World, m: &str, q: [i32; 3], r: &mut Rng, bb: &BB, rot: u8, sink: &mut super::tmpl::Sink) {
     let b = bs();
     if let Some(side) = m.strip_prefix("Chest") {
@@ -459,6 +459,10 @@ pub fn marker(w: &mut World, m: &str, q: [i32; 3], r: &mut Rng, bb: &BB, rot: u8
         sink.block_entities.push((q, crate::nbt::comp(vec![("LootTable", crate::nbt::N::Str("minecraft:chests/woodland_mansion".into())),
             ("LootTableSeed", crate::nbt::N::Long(seed))])));
     } else if matches!(m, "Mage" | "Warrior" | "Group of Allays") {
+        // the mobs (unit W9: made by the server with the region's random), then the marker's cell cleared
+        // (once: the marker inside the chunk being decorated; StructureTemplate.filterBlocks keeps the settings' box only)
+        let id = match m { "Mage" => "minecraft:evoker", "Warrior" => "minecraft:vindicator", _ => "minecraft:allay" };
+        if super::pieces::inside(bb, (q[0], q[1], q[2])) { sink.entities.push((id.into(), [q[0] as f64 + 0.5, q[1] as f64, q[2] as f64 + 0.5], super::tmpl::How::Marker(m.to_string()))); }
         w.set((q[0], q[1], q[2]), b.air);
     }
 }

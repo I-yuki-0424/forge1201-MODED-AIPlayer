@@ -177,7 +177,9 @@ fn swamp_hut(w: &mut World, p: &mut Piece, c: &mut Ctx) {
     for i in [2, 7] { for j in [1, 5] { sp.fill_column_down(w, log, j, -1, i, &b); } }
     if let K::Scattered { flags, .. } = &mut p.k {
         let q = sp.pos(2, 2, 5);
-        if *flags & 1 == 0 && inside(&b, q) { *flags |= 1; c.sink.entities.push(("minecraft:witch".into(), [q.0 as f64 + 0.5, q.1 as f64, q.2 as f64 + 0.5])); }
+        if *flags & 1 == 0 && inside(&b, q) { *flags |= 1; c.sink.entities.push(("minecraft:witch".into(), [q.0 as f64 + 0.5, q.1 as f64, q.2 as f64 + 0.5], super::tmpl::How::Plain { finalize: true, persist: true, hut: false })); }
+        // SwampHutPiece.spawnCat (unit W9): the same cell, setPersistenceRequired, finalizeSpawn (all black in the hut)
+        if *flags & 2 == 0 && inside(&b, q) { *flags |= 2; c.sink.entities.push(("minecraft:cat".into(), [q.0 as f64 + 0.5, q.1 as f64, q.2 as f64 + 0.5], super::tmpl::How::Plain { finalize: true, persist: true, hut: true })); }
     }
 }
 

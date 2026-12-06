@@ -386,9 +386,11 @@ fn blackstone(s: S) -> S {
 pub struct Settings {
     pub mirror: u8, pub rot: u8, pub pivot: [i32; 3], pub bb: Option<BB>, pub ignore_entities: bool, pub waterlog: bool,
     pub random: Option<Rng>, pub procs: Vec<Proc>, pub known_shape: bool,
+    /// setFinalizeEntities (unit W9: the template entities' finalizeSpawn; SinglePoolElement sets it).
+    pub finalize: bool,
 }
 impl Default for Settings {
-    fn default() -> Settings { Settings { mirror: 0, rot: 0, pivot: [0; 3], bb: None, ignore_entities: false, waterlog: true, random: None, procs: vec![], known_shape: false } }
+    fn default() -> Settings { Settings { mirror: 0, rot: 0, pivot: [0; 3], bb: None, ignore_entities: false, waterlog: true, random: None, procs: vec![], known_shape: false, finalize: false } }
 }
 impl Settings {
     /// getRandom(pos): the settings' random, else RandomSource.create(Mth.getSeed(pos)).
@@ -399,9 +401,33 @@ impl Settings {
 fn inside(b: &BB, p: [i32; 3]) -> bool { p[0] >= b[0] && p[0] <= b[3] && p[1] >= b[1] && p[1] <= b[4] && p[2] >= b[2] && p[2] <= b[5] }
 fn tp(p: [i32; 3]) -> (i32, i32, i32) { (p[0], p[1], p[2]) }
 
-/// What placement leaves beside the blocks: entities (id and position) and block entities (position and data).
+/// What placement leaves beside the blocks: entities (id, position, how the level makes it) and block entities (position and data).
 #[derive(Default, Debug)]
-pub struct Sink { pub entities: Vec<(String, [f64; 3])>, pub block_entities: Vec<([i32; 3], N)> }
+pub struct Sink { pub entities: Vec<(String, [f64; 3], How)>, pub block_entities: Vec<([i32; 3], N)> }
+/// How a piece's entity is made when its chunk joins the level (unit W9; the draws of finalizeSpawn and of a marker's count are the
+/// WorldGenRegion's random of the chunk being decorated, which the server holds: serve/wgen_w9.rs).
+#[derive(Clone, Debug)]
+pub enum How {
+    /// EntityType.create, moveTo(pos, 0, 0), setPersistenceRequired when `persist`, finalizeSpawn(STRUCTURE) when `finalize`; `hut`: the
+    /// swamp hut's cat (Cat.finalizeSpawn: inside a structure of CATS_SPAWN_AS_BLACK).
+    Plain { finalize: bool, persist: bool, hut: bool },
+    /// StructureTemplate.placeEntities: the template's tag with Pos set, UUID removed and Rotation the rotated / mirrored yaw;
+    /// finalizeSpawn(STRUCTURE) when the settings finalize entities (SinglePoolElement: the jigsaw pieces).
+    Template { nbt: N, finalize: bool },
+    /// WoodlandMansionPiece.handleDataMarker's mobs ("Mage", "Warrior", "Group of Allays": nextInt(3) + 1 allays from the region's random).
+    Marker(String),
+    /// EntityType.create and setPos only (EndCityPiece's "Sentry" shulker: no finalizeSpawn; its yaw is LivingEntity's Math.random).
+    Bare,
+}
+impl Default for How { fn default() -> How { How::Plain { finalize: true, persist: true, hut: false } } }
+/// Entity.rotate(rotation) + Entity.mirror(mirror) - getYRot, as StructureTemplate.placeEntities turns a template entity's yaw.
+pub fn turn_yaw(y: f32, rot: u8, mirror: u8) -> f32 {
+    let wrap = |f: f32| { let mut g = f % 360.0; if g >= 180.0 { g -= 360.0; } if g < -180.0 { g += 360.0; } g };
+    let f = wrap(y);
+    let r = match rot { 2 => f + 180.0, 3 => f + 270.0, 1 => f + 90.0, _ => f };
+    let m = match mirror { 2 => -f, 1 => 180.0 - f, _ => f };
+    r + m - y
+}
 
 /// StructureTemplate.processBlockInfos.
 pub fn process_infos(w: &mut World, pos: [i32; 3], pivot: [i32; 3], st: &mut Settings, list: &[Info]) -> Vec<Info> {
@@ -518,7 +544,16 @@ pub fn place_in_world(t: &Template, w: &mut World, pos: [i32; 3], pivot: [i32; 3
             let q = [q[0] + pos[0], q[1] + pos[1], q[2] + pos[2]];
             if st.bb.as_ref().map_or(true, |bb| inside(bb, q)) {
                 let v = transform_vec(*ep, st.mirror, st.rot, st.pivot);
-                sink.entities.push((nbt.get("id").map_or("", |x| x.str()).to_string(), [v[0] + pos[0] as f64, v[1] + pos[1] as f64, v[2] + pos[2] as f64]));
+                let at = [v[0] + pos[0] as f64, v[1] + pos[1] as f64, v[2] + pos[2] as f64];
+                // the tag as createEntityIgnoreException loads it: Pos set, UUID removed; the yaw moveTo gives it after rotate / mirror
+                let mut n = nbt.clone();
+                n.put("Pos", N::List(at.iter().map(|&x| N::Double(x)).collect()));
+                n.remove("UUID");
+                let fl = |x: Option<&N>| match x { Some(N::Float(f)) => *f, Some(N::Double(f)) => *f as f32, Some(o) => o.int() as f32, None => 0.0 };
+                let rot = nbt.get("Rotation").map_or(&[][..], |l| l.list());
+                let (y0, pitch) = (fl(rot.first()), fl(rot.get(1)));
+                n.put("Rotation", N::List(vec![N::Float(turn_yaw(y0, st.rot, st.mirror)), N::Float(pitch)]));
+                sink.entities.push((nbt.get("id").map_or("", |x| x.str()).to_string(), at, How::Template { nbt: n, finalize: st.finalize }));
             }
         }
     }
