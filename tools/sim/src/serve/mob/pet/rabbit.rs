@@ -54,7 +54,9 @@ pub fn register(_srv: &mut Server, m: &mut Mob) {
     g.add(5, G::Pet(GP::RaidGarden { mtb: Mtb::new(0.7, 16, 1), wants: false, can: false }));
     g.add(6, stroll(0.6, 0.001));
     g.add(11, look(10.0));
-    set_wanted(m, m.pos, 0.0);
+    // setSpeedModifier(0) in the constructor: the MoveControl's wanted position is still (0, 0, 0), MOVE_TO (unit DT12: the summoned rabbit
+    // turns towards the origin)
+    set_wanted(m, [0.0; 3], 0.0);
     m.mv.op = 1;
 }
 /// Rabbit.aiStep after super.aiStep: the jump clock.
@@ -182,7 +184,10 @@ impl Server {
     }
 }
 /// RabbitMoveControl.setWantedPosition: 1.5 in water; a positive speed is the next jump's.
-fn rabbit_wanted(m: &mut Mob, w: [f64; 3], mut d: f64) { if m.in_water { d = 1.5; } set_wanted(m, w, d); if d > 0.0 { st(m).next_jump_speed = d; } }
+/// Every caller of MoveControl.setWantedPosition (the navigation too) goes through it (goals::set_wanted, unit DT12).
+fn rabbit_wanted(m: &mut Mob, w: [f64; 3], d: f64) { set_wanted(m, w, d); }
+/// RabbitMoveControl.setWantedPosition's speed: 1.5 in water; a positive one is the next jump's.
+pub fn wanted_speed(m: &mut Mob, mut d: f64) -> f64 { if m.in_water { d = 1.5; } if d > 0.0 { st(m).next_jump_speed = d; } d }
 /// Rabbit.facePoint.
 fn face_point(m: &mut Mob, x: f64, z: f64) { m.yaw = crate::deg::to_deg(super::super::atan2(z - m.pos[2], x - m.pos[0])) - 90.0; }
 /// RabbitJumpControl.jump (the base MoveControl's jump request).

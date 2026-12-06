@@ -923,7 +923,9 @@ pub fn move_control(srv: &mut Server, m: &mut Mob) {
 /// MoveControl.rotlerp (kept within 0..360).
 fn rotlerp(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f).clamp(-h, h); let mut j = f + i; if j < 0.0 { j += 360.0; } else if j > 360.0 { j -= 360.0; } j }
 /// MoveControl.setWantedPosition.
-pub fn set_wanted(m: &mut Mob, w: [f64; 3], speed: f64) { m.mv.wanted = w; m.mv.speed = speed; if m.mv.op != 3 { m.mv.op = 1; } }
+pub fn set_wanted(m: &mut Mob, w: [f64; 3], mut speed: f64) {
+    if m.kind == Kind::Rabbit { speed = super::pet::rabbit::wanted_speed(m, speed); }   // RabbitMoveControl.setWantedPosition (unit DT12)
+    m.mv.wanted = w; m.mv.speed = speed; if m.mv.op != 3 { m.mv.op = 1; } }
 
 // ---- navigation ----
 impl Server {

@@ -95,3 +95,15 @@ fn dt12_last_damage_source_forgotten_after_40_ticks() {
     assert_eq!(goals::last_damage_source(&s, &mut m), None);
     assert_eq!(m.last_damage, None);
 }
+
+/// Rabbit's constructor calls setSpeedModifier(0) while the MoveControl's wanted position is (0, 0, 0): a new rabbit turns towards the origin
+/// (n2_rabbit, yaw 90 after the first tick); RabbitMoveControl.setWantedPosition also serves the navigation, whose speed becomes the next jump's.
+#[test]
+fn dt12_rabbit_wanted_position_and_jump_speed() {
+    let mut s = world();
+    let id = spawn::summon(&mut s, Kind::Rabbit, [20.5, 64.0, 20.5]);
+    let m = s.ents.get_mut(id).expect("rabbit");
+    assert_eq!(m.mv.wanted, [0.0; 3]);
+    goals::set_wanted(m, [18.5, 64.0, 18.5], 0.6);
+    assert_eq!(m.pet.as_ref().map(|p| p.next_jump_speed), Some(0.6));
+}
