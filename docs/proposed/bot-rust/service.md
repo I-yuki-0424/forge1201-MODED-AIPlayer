@@ -170,6 +170,9 @@ the T26 tests: of the nine CI tests only those that use nothing but `addBot` / `
 `blockUpdate` and scans blocks through the bot; tags runs a work script through `envFactory`; the others create jobs). `scripts/bot/service_e2e.js` is
 the test that does.
 
+Ported since (unit a3a, unit-a3a.md): the Litematica page: `syncPlacements`, `litematicPreview`, `createBuildFromPlacement` (construct builder;
+`builder: 'legacy'` stays 501), `materialStock`, `materialCheck`, `stageMaterials`, `supply` (the last four over the console's RCON).
+
 ## 7. Harness
 
 > **Superseded 2026-12-03 (the switch, docs/implemented/BOT-RUST-v1.md section 9):** BOT_RUNTIME defaults to rust on Fabric 1.21.1 (src/work/service/runtime.js);
