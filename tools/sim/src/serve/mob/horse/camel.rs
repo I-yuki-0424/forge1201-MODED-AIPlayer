@@ -88,6 +88,8 @@ impl Trigger for If {
 struct CountDown { mem: Mem }
 impl Task for CountDown {
     fn name(&self) -> &'static str { "CountDownCooldownTicks" }
+    // unit DT12: CountDownCooldownTicks.timedOut is false (the behaviour runs until the memory reaches 0, not 60 ticks)
+    fn timed_out(&mut self, _: i64, _: i64) -> bool { false }
     fn still(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) -> bool { matches!(br.get(self.mem), Some(MemVal::Int(i)) if *i > 0) }
     fn tick(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { if let Some(MemVal::Int(i)) = br.get(self.mem).cloned() { br.put(self.mem, MemVal::Int(i - 1)); } }
     fn stop(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { br.erase(self.mem); }

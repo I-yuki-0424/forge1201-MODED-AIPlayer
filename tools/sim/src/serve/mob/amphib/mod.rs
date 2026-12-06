@@ -463,15 +463,14 @@ impl Server {
                 set_flag(m, |a| &mut a.has_egg, true);
                 self.set_age(m, 6000); self.set_age(o, 6000);
                 m.own.in_love = 0; o.own.in_love = 0;
-                let n = m.rng.next_int_b(7) + 1;
-                if self.rule("doMobLoot") { self.award_xp(m.pos, n); }
+                if self.rule("doMobLoot") { let n = m.rng.next_int_b(7) + 1; self.add_orb(m.pos, n); }   // new ExperienceOrb, no merge (unit DT12)
                 true
             }
             Kind::Frog => {
                 self.set_age(m, 6000); self.set_age(o, 6000);
                 m.own.in_love = 0; o.own.in_love = 0;
                 self.ents.ev.push(super::track::Ev::Status(m.id, 18));
-                if self.rule("doMobLoot") { let n = m.rng.next_int_b(7) + 1; self.award_xp(m.pos, n); }
+                if self.rule("doMobLoot") { let n = m.rng.next_int_b(7) + 1; self.add_orb(m.pos, n); }   // Animal.finalizeSpawnChildFromBreeding: new ExperienceOrb (unit DT12)
                 if let Some(br) = m.brain.as_mut() { br.put(super::brain::Mem::IsPregnant, super::brain::MemVal::Unit); }
                 true
             }

@@ -24,6 +24,12 @@ public abstract class NavTrace {
         for (int i = 0; i < p.getNodeCount(); i++) b.append(' ').append(p.getNode(i).asBlockPos().toShortString().replace(" ", ""));
         DtMod.LOG.info("dt-nav {} mob {} at {} {} {} ok {} path{}", DtMod.traceTime(), mob.getId(), mob.getX(), mob.getY(), mob.getZ(), cir.getReturnValue(), b);
     }
+    // unit DT12: the target of every createPath(BlockPos, int) (MoveToTargetSink, goals)
+    @Inject(method = "createPath(Lnet/minecraft/core/BlockPos;I)Lnet/minecraft/world/level/pathfinder/Path;", at = @At("HEAD"))
+    private void dt$createPath(net.minecraft.core.BlockPos t, int r, CallbackInfoReturnable<Path> cir) {
+        if (!DtMod.TRACE || !DtMod.active) return;
+        DtMod.LOG.info("dt-nav {} mob {} createPath {} {}", DtMod.traceTime(), mob.getId(), t.toShortString().replace(" ", ""), r);
+    }
     @Inject(method = "tick", at = @At("RETURN"))
     private void dt$tick(CallbackInfo ci) {
         if (!DtMod.TRACE || !DtMod.active || path == null) return;

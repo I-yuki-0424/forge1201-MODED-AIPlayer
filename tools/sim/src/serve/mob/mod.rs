@@ -33,6 +33,7 @@ pub mod breed;
 pub mod horse;
 pub mod cave;
 pub mod slime;
+pub mod navtrace;
 pub mod phantom;
 pub mod water;
 pub mod nether;
@@ -61,6 +62,8 @@ mod tests;
 mod u1_tests;
 #[cfg(test)]
 mod cave_tests;
+#[cfg(test)]
+mod dt12_tests;
 #[cfg(test)]
 mod nether_tests;
 #[cfg(test)]
@@ -474,8 +477,8 @@ impl Kind {
     }
     /// LivingEntity.decreaseAirSupply overridden to keep the air (IronGolem).
     pub fn keeps_air(self) -> bool { self == Kind::IronGolem }
-    /// Mob.getAmbientSound is not null (Creeper and AbstractGolem have none: Mob.playAmbientSound then draws no pitch).
-    pub fn has_ambient_sound(self) -> bool { !matches!(self, Kind::Creeper | Kind::IronGolem | Kind::Slime | Kind::MagmaCube) }
+    /// Mob.getAmbientSound is not null (Creeper and AbstractGolem have none, Bee and Tadpole return null (unit DT12): Mob.playAmbientSound then draws no pitch).
+    pub fn has_ambient_sound(self) -> bool { !matches!(self, Kind::Creeper | Kind::IronGolem | Kind::Slime | Kind::MagmaCube | Kind::Bee | Kind::Tadpole) }
     /// EntityType.Builder.fireImmune.
     pub fn fire_immune(self) -> bool { self.info().fire }
 }
@@ -1514,7 +1517,7 @@ impl Server {
     fn animal_step(&mut self, m: &mut Mob) {
         if m.alive() { if m.own.age < 0 { m.own.age += 1; if m.own.age == 0 { self.set_baby(m, false); } } else if m.own.age > 0 { m.own.age -= 1; } }
         if m.own.age != 0 { m.own.in_love = 0; }
-        if m.own.in_love > 0 { m.own.in_love -= 1; if m.own.in_love % 10 == 0 { for _ in 0..3 { m.rng.next_gaussian(); } } }
+        if m.own.in_love > 0 { m.own.in_love -= 1; if m.own.in_love % 10 == 0 { for _ in 0..3 { m.rng.next_gaussian(); } for _ in 0..3 { m.rng.next_double(); } } }   // the heart's speeds, then getRandomX(1) / getRandomY / getRandomZ(1) (unit DT12)
     }
     /// Mob.jumpInLiquid: floating mobs +0.04, others +0.3.
     fn jump_in_liquid(&mut self, m: &mut Mob) { m.vel[1] += if m.kind == Kind::Bee { 0.01 } else if m.nav_float() { 0.04f32 as f64 } else { 0.3 }; }
@@ -1522,6 +1525,8 @@ impl Server {
     pub(crate) fn jump_from_ground(&mut self, m: &mut Mob) {
         if m.kind == Kind::Rabbit { return self.rabbit_jump(m); }
         let f = m.a.jump.value() as f32 * self.jump_factor(m) + m.fx.jump_boost();
+        // unit DT12: Slime / MagmaCube.jumpFromGround (no threshold; MagmaCube + size x 0.1)
+        if let Some(p) = slime::jump_power(m, f) { m.vel[1] = p as f64; m.impulse = true; return; }
         if f <= 1.0E-5 { return; }
         m.vel[1] = f as f64;
         m.impulse = true;
@@ -1575,6 +1580,7 @@ impl Server {
         if i % 2 != 0 && m.tick_count > 1 { goals::tick_running(self, m, true, false); goals::tick_running(self, m, false, false); }
         else { goals::select(self, m, true); goals::select(self, m, false); }
         self.nav_tick(m);
+        navtrace::tick(self, m);
         // customServerAiStep: the brain mobs' Brain.tick (brain/mod.rs)
         if m.brain.is_some() { brain::custom_server_ai_step(self, m); }
         if m.kind == Kind::ZombifiedPiglin { self.u1_custom_step(m); }
@@ -1587,7 +1593,9 @@ impl Server {
         if pet::mine(m.kind) { self.pet_custom_step(m); }
         if boss::mine(m.kind) { self.boss_custom_step(m); }
         // Vex.VexMoveControl (mob/illager/spell.rs)
+        navtrace::mv(self, m, "head");
         if m.kind == Kind::Vex { self.vex_move_control(m); } else { goals::move_control(self, m); }
+        navtrace::mv(self, m, "ret");
         if !(m.kind == Kind::Camel && self.controller_of(m).is_some()) { goals::look_control(self, m); }
         // RabbitJumpControl.tick replaces JumpControl.tick (pet/rabbit.rs)
         if m.kind == Kind::Rabbit { if m.jump_ctl { pet::rabbit::want_jump(m); } self.rabbit_jump_control(m); } else { m.jumping = m.jump_ctl; }
