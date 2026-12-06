@@ -104,6 +104,16 @@ impl Dry {
         ] {
             srv.command(&format!("gamerule {g}"));
         }
+        // seeded as serve/dt.rs seeds a scenario (Level.random, randValue, the entity counters): the same order gives the same faults
+        srv.set_world_seed(1);
+        srv.s.rt.random = forgeaip_sim::jrand::JRandom::new(1);
+        srv.s.rt.rand_value = 1;
+        srv.ents.seed = 1001;
+        srv.s.rt.entity_seed = 2001;
+        srv.s.rt.item_seed = 3001;
+        srv.ents.shuffle_seed = 4001;
+        srv.ents.sensor_rng = forgeaip_sim::jrand::JRandom::new(5001);
+        srv.s.next_id = 1000;
         let mut want = HashMap::new();
         for b in &bp.blocks {
             let p = &bp.palette[b.s as usize];

@@ -7,6 +7,7 @@
 //! The result: the order, and per step the stance (a bot's tour follows it), its pillar height, and the dry build's faults.
 
 use super::dry::{Dry, Fault};
+use super::graph::{Cell, Preds};
 use crate::work::jobs::blueprint::Blueprint;
 use forgeaip_sim::data::Data;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -184,6 +185,11 @@ pub struct Score {
     pub final_wrong: usize,
     pub pillar: i64,
     pub travel: f64,
+    /// stuck cells by cause: a predecessor that never stood, or no stance
+    pub stuck_pred: usize,
+    pub stuck_stance: usize,
+    /// placements the order did not allow, made to break a cycle of hard edges
+    pub cycle_breaks: usize,
 }
 
 impl Score {
@@ -205,8 +211,22 @@ pub struct Step {
     pub pillar: i32,
 }
 
-/// Plan an order for the blueprint with the policy `w`; the dry build judges it as it goes.
-pub fn rollout(d: Rc<Data>, bp: &Blueprint, w: &[f64; N_FEAT]) -> (Vec<Step>, Score, Faults) {
+/// The tie-break among the cells the order allows: lowest layer first, nearest next, few temporaries, and never close in a cell that is
+/// still to be built (its last open side).
+pub fn tie_weights() -> [f64; N_FEAT] {
+    let mut w = layer_weights();
+    w[5] = -8.0;
+    w
+}
+
+/// An order for the blueprint: a topological order of `preds` (a cell goes only when every predecessor stands in the dry world; fluids
+/// after every other cell), the tie-break `w` among the cells it allows; the dry build judges it as it goes.
+pub fn rollout(
+    d: Rc<Data>,
+    bp: &Blueprint,
+    w: &[f64; N_FEAT],
+    preds: &Preds,
+) -> (Vec<Step>, Score, Faults) {
     let mut dry = Dry::new(d, bp);
     let cells: Vec<[i32; 3]> = {
         let mut v: Vec<[i32; 3]> = dry.want.keys().copied().collect();
@@ -237,11 +257,24 @@ pub fn rollout(d: Rc<Data>, bp: &Blueprint, w: &[f64; N_FEAT]) -> (Vec<Step>, Sc
         }
         let low = open.iter().map(|c| c[1]).min().unwrap_or(0);
         // candidates: cells touching something that stands (or the ground) first; the floating ones only when none of those can go
-        let (touching, floating): (Vec<[i32; 3]>, Vec<[i32; 3]>) = open
+        // a predecessor counts once it stands or was placed (a placed cell the world then disturbed is the solver's fault to repair,
+        // not a reason to hold everything after it)
+        let allowed = |c: &[i32; 3]| {
+            preds.get(c).is_none_or(|v| {
+                v.iter().all(|(p, _)| {
+                    dry.standing.get(p).copied().unwrap_or(true) || tries.contains_key(p)
+                })
+            })
+        };
+        let (fluids, solids): (Vec<[i32; 3]>, Vec<[i32; 3]>) = open
+            .iter()
+            .filter(|c| allowed(c))
+            .partition(|c| fluid(&dry.want[*c].name));
+        let (touching, floating): (Vec<[i32; 3]>, Vec<[i32; 3]>) = solids
             .iter()
             .partition(|&&c| DIRS.iter().any(|&dd| dry.occupied(add(c, dd))));
         let mut best: Option<(f64, [i32; 3], [i32; 3], i32)> = None;
-        for set in [&touching, &floating] {
+        for set in [&touching, &floating, &fluids] {
             for &c in set {
                 let support = DIRS.iter().any(|&dd| {
                     let n = add(c, dd);
@@ -270,6 +303,28 @@ pub fn rollout(d: Rc<Data>, bp: &Blueprint, w: &[f64; N_FEAT]) -> (Vec<Step>, Sc
             }
             if best.is_some() {
                 break;
+            }
+        }
+        // nothing the order allows can go: a cycle of hard edges (observers watching each other) or a chain behind one; break it at
+        // the open cell with the fewest unmet predecessors (where a temporary measure belongs: counted)
+        if best.is_none() {
+            let unmet = |c: &[i32; 3]| {
+                preds.get(c).map_or(0, |v| {
+                    v.iter()
+                        .filter(|(p, _)| {
+                            !dry.standing.get(p).copied().unwrap_or(true) && !tries.contains_key(p)
+                        })
+                        .count()
+                })
+            };
+            let mut ranked: Vec<[i32; 3]> = open.iter().copied().filter(|c| !allowed(c)).collect();
+            ranked.sort_by_key(|c| (unmet(c), c[1]));
+            for c in ranked {
+                if let Some((sp, h)) = *cache.entry(c).or_insert_with(|| stance(&dry, c)) {
+                    best = Some((0.0, c, sp, h));
+                    score.cycle_breaks += 1;
+                    break;
+                }
             }
         }
         let Some((_, c, sp, h)) = best else {
@@ -313,6 +368,31 @@ pub fn rollout(d: Rc<Data>, bp: &Blueprint, w: &[f64; N_FEAT]) -> (Vec<Step>, Sc
         nfaults = dry.faults.len();
     }
     score.stuck = cells.iter().filter(|c| !dry.standing[*c]).count();
+    let mut why: HashMap<String, usize> = HashMap::new();
+    for c in cells.iter().filter(|c| !dry.standing[*c]) {
+        let blocked: Vec<&(Cell, &str)> = preds
+            .get(c)
+            .map(|v| {
+                v.iter()
+                    .filter(|(p, _)| !dry.standing.get(p).copied().unwrap_or(true))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if blocked.is_empty() {
+            score.stuck_stance += 1;
+        } else {
+            score.stuck_pred += 1;
+            for (_, r) in blocked {
+                *why.entry(r.to_string()).or_default() += 1;
+            }
+        }
+    }
+    if std::env::var("SEQ_DEBUG").is_ok() {
+        eprintln!(
+            "  stuck: {} by predecessors {why:?}, {} without a stance",
+            score.stuck_pred, score.stuck_stance
+        );
+    }
     score.final_wrong = dry.finish();
     for (_, _, f) in &dry.faults {
         match f {

@@ -699,7 +699,7 @@ pub struct BuildJob {
     pub win_boost: f64,
     pub relaxed: bool,
     pub stall_since: f64,
-    /// The planned order (`BUILD_ORDER`, job/order.rs): place tasks are claimed in it instead of by height.
+    /// The planned partial order (`BUILD_ORDER`, job/order.rs): a place task waits for its predecessors.
     pub plan: Option<order::Plan>,
     pub settle_at: f64,
     few: Option<(f64, usize, f64)>,
@@ -768,9 +768,8 @@ impl BuildJob {
             Ok(p) => {
                 if let Some(p) = &p {
                     log(&format!(
-                        "[build] planned order: {} cells, window {}",
-                        p.rank.len(),
-                        p.window
+                        "[build] planned order: {} cells with predecessors",
+                        p.after.len()
                     ));
                 }
                 p

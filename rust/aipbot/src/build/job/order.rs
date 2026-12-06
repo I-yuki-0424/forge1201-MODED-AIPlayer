@@ -1,16 +1,15 @@
-//! The planned order as the job runs it (docs/proposed/BUILD-ORDER-v1.md, TASK-20261206-092): `aipbot sequence plan` writes the order of
-//! the blueprint's cells (one JSON line per step, blueprint coordinates); with `BUILD_ORDER=<order.jsonl>` the job claims place tasks in that
-//! order instead of by height. The plan's frontier is the lowest rank among the place tasks still open; a place task is claimable only
-//! within `BUILD_ORDER_WINDOW` ranks (default 64) after it, and nearer ranks score better. The height window (`frontier`, `top_at`) is off
-//! then: the plan already orders by support and click access. Clears, temporaries and their removal keep their own rules.
+//! The planned order as the job runs it (docs/proposed/BUILD-ORDER-v1.md, TASK-20261206-092): `aipbot sequence plan` writes, per cell, the
+//! cells that must stand before it (a partial order: support, attachment, what an observer watches, and the edges the dry build's faults
+//! added). With `BUILD_ORDER=<order.jsonl>` a place task is claimable exactly when no open task is left at any of its predecessors (the job's
+//! view of the world, not the plan's belief), or the predecessor goes earlier in the same batch. Everything else (sectors, the height
+//! window, distance) stays the claim loop's own: the partial order serialises nothing it does not have to.
 
 use super::*;
 
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
-    /// world cell -> rank in the order
-    pub rank: HashMap<Cell, u32>,
-    pub window: u32,
+    /// world cell -> the world cells that must stand before it
+    pub after: HashMap<Cell, Vec<Cell>>,
 }
 
 impl Plan {
@@ -22,64 +21,58 @@ impl Plan {
         };
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("BUILD_ORDER {path}: {e}"))?;
-        let window = std::env::var("BUILD_ORDER_WINDOW")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(64);
-        Ok(Some(Plan::parse(&text, bx, window)?))
+        Ok(Some(Plan::parse(&text, bx)?))
     }
 
-    pub fn parse(text: &str, bx: [i32; 3], window: u32) -> Result<Plan, String> {
-        let mut rank = HashMap::new();
+    pub fn parse(text: &str, bx: [i32; 3]) -> Result<Plan, String> {
+        let mut after: HashMap<Cell, Vec<Cell>> = HashMap::new();
+        let w = |c: &crate::proto::json::Json| -> Option<Cell> {
+            Some((
+                bx[0] + c.at(0).num()? as i32,
+                bx[1] + c.at(1).num()? as i32,
+                bx[2] + c.at(2).num()? as i32,
+            ))
+        };
         for (i, l) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
             let j = crate::proto::json::Json::parse(l)
                 .map_err(|e| format!("order line {}: {e:?}", i + 1))?;
-            let c = j.get("cell");
-            let n = |k: usize| {
-                c.at(k)
-                    .num()
-                    .map(|v| v as i32)
-                    .ok_or(format!("order line {}: cell", i + 1))
+            let Some(cell) = w(j.get("cell")) else {
+                continue;
             };
-            let cell = (bx[0] + n(0)?, bx[1] + n(1)?, bx[2] + n(2)?);
-            // a cell the plan placed twice (it popped and was placed again) keeps its first rank
-            rank.entry(cell).or_insert(i as u32);
+            let pre: Vec<Cell> = j.get("after").items().iter().filter_map(w).collect();
+            if !pre.is_empty() {
+                let e = after.entry(cell).or_default();
+                for p in pre {
+                    if !e.contains(&p) {
+                        e.push(p);
+                    }
+                }
+            }
         }
-        Ok(Plan { rank, window })
+        Ok(Plan { after })
     }
 }
 
 impl BuildJob {
-    /// The rank of a place task's cell in the plan, if a plan is loaded and the cell is in it.
-    pub(crate) fn plan_rank(&self, tk: &Task) -> Option<u32> {
-        let p = self.plan.as_ref()?;
-        p.rank.get(&(tk.x, tk.y, tk.z)).copied()
-    }
-
-    /// The plan's frontier: the lowest rank among the open place tasks (None without a plan or when none is open).
-    pub(crate) fn plan_front(&self) -> Option<u32> {
-        let p = self.plan.as_ref()?;
-        self.tasks
-            .values()
-            .filter(|t| self.live(t))
-            .filter_map(|t| {
-                let tk = t.get();
-                if tk.kind != Kind::Place {
-                    return None;
-                }
-                p.rank.get(&(tk.x, tk.y, tk.z)).copied()
-            })
-            .min()
-    }
-
-    /// May this task be claimed now under the plan? Tasks without a rank (not place tasks, or cells the plan has not) always may.
-    pub(crate) fn plan_allows(&self, tk: &Task, front: Option<u32>) -> bool {
-        match (self.plan.as_ref(), front, self.plan_rank(tk)) {
-            (Some(p), Some(f), Some(r)) if tk.kind == Kind::Place => {
-                r <= f.saturating_add(p.window)
-            }
-            _ => true,
+    /// May this task be claimed now under the plan? A place task whose predecessors all stand (no open task at them) or go earlier in
+    /// the same batch (`earlier`). Without a plan, and for other tasks, always.
+    pub(crate) fn plan_allows(&self, tk: &Task, earlier: &HashSet<Cell>) -> bool {
+        let Some(p) = self.plan.as_ref() else {
+            return true;
+        };
+        if tk.kind != Kind::Place {
+            return true;
         }
+        let Some(pre) = p.after.get(&(tk.x, tk.y, tk.z)) else {
+            return true;
+        };
+        pre.iter().all(|c| {
+            earlier.contains(c)
+                || self
+                    .tasks
+                    .get(&key(c.0, c.1, c.2))
+                    .is_none_or(|t| !self.live(t))
+        })
     }
 }
 
@@ -88,12 +81,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_order_file_maps_to_world_cells_and_keeps_the_first_rank() {
-        let text = "{\"i\":0,\"cell\":[0,0,0],\"stance\":[1,0,0],\"pillar\":0}\n{\"i\":1,\"cell\":[1,0,0]}\n{\"i\":2,\"cell\":[0,0,0]}\n";
-        let p = Plan::parse(text, [10, 64, -5], 8).unwrap();
-        assert_eq!(p.rank.get(&(10, 64, -5)), Some(&0));
-        assert_eq!(p.rank.get(&(11, 64, -5)), Some(&1));
-        assert_eq!(p.rank.len(), 2);
-        assert_eq!(p.window, 8);
+    fn the_order_file_gives_each_cell_its_predecessors_in_world_cells() {
+        let text = "{\"i\":0,\"cell\":[0,0,0],\"after\":[]}\n{\"i\":1,\"cell\":[0,1,0],\"after\":[[0,0,0]]}\n";
+        let p = Plan::parse(text, [10, 64, -5]).unwrap();
+        assert_eq!(p.after.get(&(10, 65, -5)), Some(&vec![(10, 64, -5)]));
+        assert!(!p.after.contains_key(&(10, 64, -5)));
     }
 }

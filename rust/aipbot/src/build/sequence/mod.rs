@@ -1,14 +1,15 @@
-//! The build order planned before anyone moves (docs/proposed/BUILD-ORDER-v1.md, TASK-20261206-092): `plan` rolls an order out with a
-//! learned policy, `dry` is the Rust server in memory that judges it (no block may change but the one placed; the end state must be the
-//! blueprint), `train` fits the policy's weights to that judgement over a corpus of blueprints. No labels: the simulator decides.
+//! The build order planned before anyone moves (docs/proposed/BUILD-ORDER-v1.md, TASK-20261206-092): `graph` gives the hard edges from
+//! block semantics, `plan` orders topologically with a tie-break (stances, temporaries, travel), `dry` is the Rust server in memory that
+//! judges an order (no block may change but the one placed; the end state must be the blueprint), `solve` repairs the order from the dry
+//! build's faults until none is left. No labels and no training set: the simulator decides, per blueprint.
 //!
-//! aipbot sequence plan <blueprint.litematic> [--weights w.json] [--data data.json] [--out order.jsonl]
-//! aipbot sequence eval <file|dir>... [--weights w.json] [--max-cells N] [--threads N]
-//! aipbot sequence train <file|dir>... --out DIR [--gens N] [--pop N] [--batch N] [--sigma S] [--lr L] [--threads N]
-//!                       [--every N] [--hold name,name] [--max-cells N] [--seed N] [--init w.json]
+//! aipbot sequence plan <blueprint.litematic> [--data data.json] [--out order.jsonl] [--rounds N] [--show N]
+//! aipbot sequence eval <file|dir>... [--max-cells N] [--threads N] [--rounds N]
 
 pub mod dry;
+pub mod graph;
 pub mod plan;
+pub mod solve;
 pub mod train;
 
 use std::rc::Rc;
@@ -58,10 +59,8 @@ pub fn main(args: &[String]) -> i32 {
     let r = match args.first().map(String::as_str) {
         Some("plan") => run_plan(&args[1..]),
         Some("eval") => run_eval(&args[1..]),
-        Some("train") => run_train(&args[1..]),
         _ => Err(
-            "usage: aipbot sequence plan|eval|train ... (rust/aipbot/src/build/sequence/mod.rs)"
-                .into(),
+            "usage: aipbot sequence plan|eval ... (rust/aipbot/src/build/sequence/mod.rs)".into(),
         ),
     };
     match r {
@@ -76,7 +75,7 @@ pub fn main(args: &[String]) -> i32 {
 fn weights(args: &[String]) -> Result<[f64; plan::N_FEAT], String> {
     match opt(args, "--weights") {
         Some(p) => train::read_weights(p),
-        None => Ok(plan::layer_weights()),
+        None => Ok(plan::tie_weights()),
     }
 }
 
@@ -88,89 +87,80 @@ fn run_plan(args: &[String]) -> Result<(), String> {
     let d = Rc::new(forgeaip_sim::data::Data::from_file(&data_path(args))?);
     let w = weights(args)?;
     let t = std::time::Instant::now();
-    let (steps, score, faults) = plan::rollout(d, &bp, &w);
+    let r = solve::solve(d, &bp, &w, num(args, "--rounds", 12));
     if let Some(out) = opt(args, "--out") {
+        // per step: the cell, the stance, the pillar, and the cells that must stand before it (the partial order the builder follows)
+        let mut after: std::collections::HashMap<graph::Cell, Vec<graph::Cell>> =
+            std::collections::HashMap::new();
+        for (a, b, _) in &r.edges {
+            after.entry(*b).or_default().push(*a);
+        }
         let mut s = String::new();
-        for (i, st) in steps.iter().enumerate() {
+        for (i, st) in r.steps.iter().enumerate() {
+            let pre: Vec<String> = after
+                .get(&st.cell)
+                .map(|v| {
+                    v.iter()
+                        .map(|c| format!("[{},{},{}]", c[0], c[1], c[2]))
+                        .collect()
+                })
+                .unwrap_or_default();
             s.push_str(&format!(
-                "{{\"i\":{i},\"cell\":[{},{},{}],\"stance\":[{},{},{}],\"pillar\":{}}}\n",
-                st.cell[0],
-                st.cell[1],
-                st.cell[2],
-                st.stance[0],
-                st.stance[1],
-                st.stance[2],
-                st.pillar
+                "{{\"i\":{i},\"cell\":[{},{},{}],\"stance\":[{},{},{}],\"pillar\":{},\"after\":[{}]}}\n",
+                st.cell[0], st.cell[1], st.cell[2], st.stance[0], st.stance[1], st.stance[2], st.pillar, pre.join(",")
             ));
         }
         std::fs::write(out, s).map_err(|e| format!("{out}: {e}"))?;
     }
     let mut kinds = std::collections::BTreeMap::new();
-    for (_, _, fk) in &faults {
+    for (_, _, fk) in &r.faults {
         *kinds.entry(format!("{fk:?}")).or_insert(0) += 1;
     }
+    let learned = r.edges.iter().filter(|e| e.2.starts_with("fault")).count();
     println!(
-        "{}",
-        train::score_line(
-            f,
-            if opt(args, "--weights").is_some() {
-                "weights"
-            } else {
-                "layer"
-            },
-            &score
-        )
+        "{{\"blueprint\":\"{f}\",\"score\":{},\"rounds\":{},\"edges\":{},\"learned_edges\":{learned},\"unresolved\":{},\"history\":{:?}}}",
+        train::score_json(&r.score),
+        r.rounds,
+        r.edges.len(),
+        r.unresolved.len(),
+        r.history
     );
     eprintln!(
         "sequence plan: {:.1} s, faults {kinds:?}",
         t.elapsed().as_secs_f64()
     );
-    for (step, c, fk) in faults.iter().take(num(args, "--show", 0)) {
-        eprintln!("  step {step} {c:?} {fk:?}");
+    for (step, c, fk) in r.faults.iter().take(num(args, "--show", 0)) {
+        let by = step
+            .checked_sub(1)
+            .and_then(|i| r.steps.get(i))
+            .map(|s| s.cell);
+        eprintln!("  step {step} {c:?} {fk:?} (placed then: {by:?})");
+    }
+    for (a, b, k) in r.unresolved.iter().take(num(args, "--show", 0)) {
+        eprintln!("  unresolved: {k} of {b:?} by {a:?}");
     }
     Ok(())
 }
 
 fn run_eval(args: &[String]) -> Result<(), String> {
     let c = train::corpus(&positional(args), num(args, "--max-cells", 20000));
-    let mut pols = vec![("layer", plan::layer_weights())];
-    if opt(args, "--weights").is_some() {
-        pols.push(("weights", weights(args)?));
-    }
-    let jobs: Vec<([f64; plan::N_FEAT], usize)> = pols
-        .iter()
-        .flat_map(|(_, w)| (0..c.bps.len()).map(move |b| (*w, b)))
-        .collect();
-    let sc = train::run_all(&data_path(args), &c.bps, &jobs, threads(args));
-    for (i, s) in sc.iter().enumerate() {
-        let (p, b) = (i / c.bps.len(), i % c.bps.len());
-        println!("{}", train::score_line(&c.names[b], pols[p].0, s));
+    let w = weights(args)?;
+    let jobs: Vec<([f64; plan::N_FEAT], usize)> = (0..c.bps.len()).map(|b| (w, b)).collect();
+    let sc = train::run_all(
+        &data_path(args),
+        &c.bps,
+        &jobs,
+        threads(args),
+        num(args, "--rounds", 12),
+    );
+    for (b, (s, rounds, unres)) in sc.iter().enumerate() {
+        println!(
+            "{{\"blueprint\":\"{}\",\"score\":{},\"rounds\":{rounds},\"unresolved\":{unres}}}",
+            c.names[b],
+            train::score_json(s)
+        );
     }
     Ok(())
-}
-
-fn run_train(args: &[String]) -> Result<(), String> {
-    let c = train::corpus(&positional(args), num(args, "--max-cells", 12000));
-    let cfg = train::Cfg {
-        data: data_path(args),
-        out: opt(args, "--out").ok_or("train: --out DIR")?.to_string(),
-        gens: num(args, "--gens", 200),
-        pop: num(args, "--pop", 16),
-        batch: num(args, "--batch", 6),
-        sigma: num(args, "--sigma", 0.5),
-        lr: num(args, "--lr", 0.1),
-        threads: threads(args),
-        every: num(args, "--every", 10),
-        hold: opt(args, "--hold")
-            .map(|h| h.split(',').map(str::to_string).collect())
-            .unwrap_or_default(),
-        seed: num(args, "--seed", 1),
-        init: match opt(args, "--init") {
-            Some(p) => Some(train::read_weights(p)?),
-            None => None,
-        },
-    };
-    train::train(&c, &cfg)
 }
 
 #[cfg(test)]
@@ -227,12 +217,31 @@ mod tests {
         let cells: Vec<Cell> = (0..4)
             .flat_map(|x| (0..3).map(move |y| ([x, y, 2], "stone", &[][..])))
             .collect();
-        let (steps, s, f) = plan::rollout(data(), &bp(&cells), &plan::layer_weights());
+        let b = bp(&cells);
+        let (steps, s, f) = plan::rollout(data(), &b, &plan::tie_weights(), &graph::Preds::new());
         assert_eq!(steps.len(), 12, "{s:?} {f:?}");
         assert_eq!(
             (s.stuck, s.disturbed, s.final_wrong),
             (0, 0, 0),
             "{s:?} {f:?}"
+        );
+    }
+
+    #[test]
+    fn a_torch_waits_for_its_wall_and_the_solver_needs_one_round() {
+        let b = bp(&[
+            ([2, 0, 2], "stone", &[]),
+            ([2, 1, 2], "stone", &[]),
+            ([3, 1, 2], "wall_torch", &[("facing", "east")]),
+        ]);
+        let r = solve::solve(data(), &b, &plan::tie_weights(), 5);
+        let at = |c: [i32; 3]| r.steps.iter().position(|s| s.cell == c).unwrap();
+        assert!(at([2, 1, 2]) < at([3, 1, 2]), "the wall first");
+        assert_eq!(
+            (r.rounds, r.score.stuck, r.score.final_wrong),
+            (1, 0, 0),
+            "{:?}",
+            r.faults
         );
     }
 
