@@ -112,13 +112,3 @@ impl Server {
     }
 }
 
-/// The saved form of an experience orb (ExperienceOrb.addAdditionalSaveData with Entity's fields) for the dump: Fire 0 until its first tick, then
-/// -1 (Entity.move outside fire: -getFireImmuneTicks()).
-pub fn orb_tag(o: &super::mob::xp::Orb) -> crate::nbt::N {
-    use crate::nbt::N;
-    let c = |v: Vec<(&str, N)>| N::Comp(v.into_iter().map(|(k, x)| (k.to_string(), x)).collect());
-    let dl = |v: &[f64; 3]| N::List(v.iter().map(|x| N::Double(*x)).collect());
-    c(vec![("id", N::Str("minecraft:experience_orb".into())), ("Pos", dl(&o.pos)), ("Motion", dl(&o.vel)), ("Rotation", N::List(vec![N::Float(o.yaw), N::Float(0.0)])),
-        ("FallDistance", N::Float(0.0)), ("Fire", N::Short(if o.tick_count == 0 { 0 } else { -1 })), ("Air", N::Short(300)), ("OnGround", N::Byte(o.ground as i8)),
-        ("Invulnerable", N::Byte(0)), ("PortalCooldown", N::Int(0)), ("Health", N::Short(o.health as i16)), ("Age", N::Short(o.age as i16)), ("Value", N::Short(o.value as i16)), ("Count", N::Int(o.count))])
-}
