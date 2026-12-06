@@ -107,3 +107,22 @@ fn dt12_rabbit_wanted_position_and_jump_speed() {
     goals::set_wanted(m, [18.5, 64.0, 18.5], 0.6);
     assert_eq!(m.pet.as_ref().map(|p| p.next_jump_speed), Some(0.6));
 }
+
+/// FishMoveControl and GuardianMoveControl set the speed with Mob.setSpeed, which sets zza too: AbstractFish.travel's moveRelative(0.01,
+/// (xxa, yya, zza)) then pushes the fish along its yaw (n2_cod: 0.0006 sideways on the first tick of its path); no path: speed and zza 0.
+#[test]
+fn dt12_fish_move_control_sets_zza() {
+    let mut s = world();
+    let w = s.d.bid("water");
+    for x in -6..=6 { for z in -6..=6 { for y in 58..=63 { s.s.set(x, y, z, w); } } }
+    let mut f = s.new_mob(Kind::Cod, [0.5, 60.0, 0.5], 0.0);
+    f.eye_water = true; f.in_water = true;
+    f.nav.path = water::swim::find_swim_path(&s, &f, [4, 59, 4], 0);
+    assert!(f.nav.path.is_some());
+    goals::set_wanted(&mut f, [4.5, 60.0, 4.5], 1.0);
+    water::swim::fish_move_control(&mut f);
+    assert!(f.speed > 0.0 && f.zza == f.speed);
+    f.nav.path = None;
+    water::swim::fish_move_control(&mut f);
+    assert_eq!((f.speed, f.zza), (0.0, 0.0));
+}
