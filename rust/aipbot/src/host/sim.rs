@@ -149,6 +149,50 @@ pub struct Counts {
     pub bot_steps: u64,
 }
 
+/// Wall time per phase of a lockstep run (ns), kept only when [`Lockstep::prof`] is set (`aipbot sim run --prof`; the BENCH of
+/// tests/host_bench.rs): the normal path reads no clock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Prof {
+    /// bots: drain the delivered packets and the timers
+    pub poll: u64,
+    /// bots: the physics step
+    pub step: u64,
+    /// bots: the brain (router, stack, skills)
+    pub brain: u64,
+    /// bots: the position update, the brain's `after`, the flush
+    pub rest: u64,
+    /// the server handling what the clients sent, and the delivery of its answers
+    pub exchange: u64,
+    /// the server's tick (serve alone)
+    pub srv_tick: u64,
+    /// the front end: serve's tick answer -> packets encoded and written to the clients
+    pub deliver: u64,
+    /// bots' connections: decode what the server sent, housekeeping answers (`Front::pump`)
+    pub pump: u64,
+}
+
+impl Prof {
+    fn add(slot: &mut u64, t: &mut Instant) {
+        let n = Instant::now();
+        *slot += n.duration_since(*t).as_nanos() as u64;
+        *t = n;
+    }
+    /// The phases as JSON (ms).
+    pub fn json(&self) -> Json {
+        let ms = |v: u64| j::n(v as f64 / 1e6);
+        j::o(vec![
+            ("pollMs", ms(self.poll)),
+            ("stepMs", ms(self.step)),
+            ("brainMs", ms(self.brain)),
+            ("restMs", ms(self.rest)),
+            ("exchangeMs", ms(self.exchange)),
+            ("srvTickMs", ms(self.srv_tick)),
+            ("pumpMs", ms(self.pump)),
+            ("deliverMs", ms(self.deliver)),
+        ])
+    }
+}
+
 /// Bots and the simulated server, stepped together (module doc).
 pub struct Lockstep {
     pub front: Front,
@@ -157,6 +201,8 @@ pub struct Lockstep {
     slots: Vec<Slot>,
     inbox: Option<Receiver<super::sched::Handoff>>,
     pub counts: Counts,
+    /// phase timers (None: off, no clock read)
+    pub prof: Option<Prof>,
 }
 
 impl Lockstep {
@@ -171,6 +217,7 @@ impl Lockstep {
             slots: Vec::new(),
             inbox: None,
             counts: Counts::default(),
+            prof: None,
         }
     }
     /// A scheduler for the service whose bots this loop drives (`Host::add` hands them over; they join at the next tick).
@@ -199,7 +246,10 @@ impl Lockstep {
     }
 
     /// One bot's pass (host::sched's per-bot body); true when the bot leaves.
-    fn pass(s: &mut Slot, clocks: &Clocks, c: &mut Counts) -> bool {
+    fn pass(s: &mut Slot, clocks: &Clocks, c: &mut Counts, prof: Option<&mut Prof>) -> bool {
+        if let Some(p) = prof {
+            return Lockstep::pass_timed(s, clocks, c, p);
+        }
         c.passes += 1;
         let at = clocks.at(&s.bot);
         s.bot.poll(at);
@@ -222,10 +272,44 @@ impl Lockstep {
         done || s.bot.is_closed()
     }
 
+    /// [`Lockstep::pass`] with its phases timed (the same calls in the same order).
+    fn pass_timed(s: &mut Slot, clocks: &Clocks, c: &mut Counts, p: &mut Prof) -> bool {
+        let mut t = Instant::now();
+        c.passes += 1;
+        let at = clocks.at(&s.bot);
+        s.bot.poll(at);
+        Prof::add(&mut p.poll, &mut t);
+        let dt = s.last_now.map_or(0.0, |l| at.now - l);
+        s.last_now = Some(at.now);
+        s.acc += dt;
+        let (mut ticked, mut update) = (false, false);
+        if s.acc >= 50.0 {
+            update = s.bot.step(at).update;
+            s.acc -= 50.0;
+            ticked = true;
+            c.bot_steps += 1;
+        }
+        Prof::add(&mut p.step, &mut t);
+        let done = s.brain.tick(&mut s.bot, at, ticked);
+        Prof::add(&mut p.brain, &mut t);
+        if update {
+            s.bot.update(at);
+        }
+        s.brain.after(&mut s.bot, at, ticked);
+        s.bot.flush();
+        Prof::add(&mut p.rest, &mut t);
+        done || s.bot.is_closed()
+    }
+
     fn passes(&mut self) {
         let mut i = 0;
         while i < self.slots.len() {
-            if Lockstep::pass(&mut self.slots[i], &self.clocks, &mut self.counts) {
+            if Lockstep::pass(
+                &mut self.slots[i],
+                &self.clocks,
+                &mut self.counts,
+                self.prof.as_mut(),
+            ) {
                 let mut s = self.slots.remove(i);
                 s.bot.close();
                 continue;
@@ -250,8 +334,15 @@ impl Lockstep {
         self.passes();
         let mut round = 0;
         loop {
+            let mut t = self.prof.map(|_| Instant::now());
             let n = self.front.exchange();
+            if let (Some(p), Some(t)) = (self.prof.as_mut(), t.as_mut()) {
+                Prof::add(&mut p.exchange, t);
+            }
             self.front.pump();
+            if let (Some(p), Some(t)) = (self.prof.as_mut(), t.as_mut()) {
+                Prof::add(&mut p.pump, t);
+            }
             if n == 0 {
                 break;
             }
@@ -263,8 +354,19 @@ impl Lockstep {
             self.counts.rounds += 1;
             self.passes();
         }
-        self.front.tick();
+        let mut t = self.prof.map(|_| Instant::now());
+        if let (Some(p), Some(t)) = (self.prof.as_mut(), t.as_mut()) {
+            let a = self.front.tick_answer();
+            Prof::add(&mut p.srv_tick, t);
+            self.front.deliver(&a);
+            Prof::add(&mut p.deliver, t);
+        } else {
+            self.front.tick();
+        }
         self.front.pump();
+        if let (Some(p), Some(t)) = (self.prof.as_mut(), t.as_mut()) {
+            Prof::add(&mut p.pump, t);
+        }
         self.counts.ticks += 1;
         let t = self.now() + 50.0;
         self.cell.store(t.to_bits(), Ordering::SeqCst);
@@ -373,7 +475,7 @@ pub fn run(a: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("aipbot sim run: {e}\nusage: aipbot sim run --regions DIR [--spawn x,y,z] [--seed S] [--r R] [--capture F] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash] [--cmd LINE]...");
+            eprintln!("aipbot sim run: {e}\nusage: aipbot sim run --regions DIR [--spawn x,y,z] [--seed S] [--r R] [--capture F] --bots N --ticks T --mode idle|walk|cmds [--speed K] [--hash] [--prof] [--cmd LINE]...");
             2
         }
     }
@@ -385,6 +487,7 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
     let (mut n, mut ticks, mut mode, mut pace, mut hash) =
         (1usize, 1200u64, Mode::Idle, Pace::Max, false);
     let mut lines: Vec<String> = Vec::new();
+    let mut prof = false;
     let mut i = 0;
     while i < rest.len() {
         let v = rest.get(i + 1).map(String::as_str).unwrap_or("");
@@ -419,6 +522,11 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
                 i += 1;
                 continue;
             }
+            "--prof" => {
+                prof = true;
+                i += 1;
+                continue;
+            }
             o => return Err(format!("unknown option {o}")),
         }
         i += 2;
@@ -431,6 +539,7 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
     let front = wo.open(reg)?;
     let mut ls = Lockstep::new(front);
     ls.front.hash = hash;
+    ls.prof = prof.then(Prof::default);
     let load_s = t_load.elapsed().as_secs_f64();
     let (rss_loaded, cpu_loaded) = usage();
     let t0 = Instant::now();
@@ -549,6 +658,7 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
         ),
         ("trials", j::a(trials)),
         ("hashAll", j::s(&format!("{all:016x}"))),
+        ("prof", ls.prof.map_or(Json::Null, |p| p.json())),
         ("hashes", j::a(hashes)),
     ]))
 }

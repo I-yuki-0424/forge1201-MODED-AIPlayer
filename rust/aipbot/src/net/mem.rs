@@ -10,7 +10,6 @@
 
 use super::{Channels, Config, Conn, LoginPluginHook, Session, Shared, State, Stats};
 use super::{Stream, WriterState};
-use crate::proto::codec::Wr;
 use crate::proto::Protocol;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read};
@@ -53,9 +52,12 @@ impl Read for MemRead {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let mut q = lock(&self.0.to_client);
         let n = buf.len().min(q.len());
-        for (d, s) in buf.iter_mut().zip(q.drain(..n)) {
-            *d = s;
-        }
+        // the ring's two halves copied whole (not byte by byte)
+        let (a, b) = q.as_slices();
+        let k = n.min(a.len());
+        buf[..k].copy_from_slice(&a[..k]);
+        buf[k..n].copy_from_slice(&b[..n - k]);
+        q.drain(..n);
         Ok(n)
     }
 }
@@ -124,10 +126,21 @@ impl Peer {
         if self.link.server_closed.load(Ordering::SeqCst) {
             return;
         }
-        let mut f = Vec::with_capacity(body.len() + 3);
-        f.w_varint(body.len() as i32);
-        f.extend_from_slice(body);
-        lock(&self.link.to_client).extend(f);
+        // the frame's length (varint) and the body straight into the pipe, no frame copy in between
+        let (mut h, mut k, mut v) = ([0u8; 5], 0, body.len() as u32);
+        loop {
+            h[k] = (v & 0x7f) as u8;
+            v >>= 7;
+            if v == 0 {
+                k += 1;
+                break;
+            }
+            h[k] |= 0x80;
+            k += 1;
+        }
+        let mut q = lock(&self.link.to_client);
+        q.extend(&h[..k]);
+        q.extend(body);
     }
     /// Runs the client's side over everything sent since the last pump: decoded, answered, delivered to the bot in order.
     pub fn pump(&mut self) {
@@ -281,7 +294,7 @@ pub fn external(addr: &str, name: &str) -> io::Result<External> {
 mod tests {
     use super::*;
     use crate::net::{Incoming, NotUnderstood};
-    use crate::proto::codec::Reader;
+    use crate::proto::codec::{Reader, Wr};
     use crate::proto::v767::V767;
     use crate::proto::{Dir, Out};
 

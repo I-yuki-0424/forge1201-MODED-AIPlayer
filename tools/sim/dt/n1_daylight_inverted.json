@@ -1,0 +1,1 @@
+{"id": "n1_daylight_inverted", "doc": "An inverted daylight detector at several times of day.", "box": [0, -1, 0, 7, 4, 7], "setup": ["setblock 2 0 2 minecraft:daylight_detector[inverted=true]"], "steps": [{"ticks": 20}, {"run": ["time set 12500"]}, {"ticks": 20}, {"run": ["time set 14000"]}, {"ticks": 20}, {"run": ["time set 18000"]}, {"ticks": 20}]}

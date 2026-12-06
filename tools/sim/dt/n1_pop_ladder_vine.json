@@ -1,0 +1,1 @@
+{"id": "n1_pop_ladder_vine", "doc": "A ladder and a vine on a wall that is removed.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 2 0 3 2 1 3 minecraft:stone", "setblock 3 0 3 minecraft:ladder[facing=east]", "setblock 3 1 3 minecraft:vine[west=true]"], "steps": [{"run": ["fill 2 0 3 2 1 3 minecraft:air"]}, {"ticks": 1}, {"ticks": 10}, {"ticks": 20}]}

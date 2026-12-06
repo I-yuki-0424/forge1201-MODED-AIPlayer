@@ -8,11 +8,13 @@ Every difference goes to REPORT.json: {"scenario", "step", "what" (the step kind
 entity_missing|nbt|nbt_only_real|nbt_only_rust|error), "at" (x,y,z or type#rank), "key" (an NBT path), "real", "rust"}. A summary per scenario
 goes to stdout. Entities are matched by type and rank in spawn order (no UUIDs); block states compare with properties sorted; numbers
 compare exactly but for 1e-9 relative (JSON's float printing). NBT keys only one side writes are listed apart (nbt_only_*), since the Rust
-server does not write every key vanilla saves; IGNORE holds the keys that are identity, not behaviour.
+server did not write every key vanilla saves; IGNORE holds the keys that are identity, not behaviour. With STRICT=1 in the environment
+(unit SV2) the nbt_only_* entries count as differences of their scenario like any other: the saved key sets must be the same too.
 """
 import json, os, sys, time
 
 IGNORE = {"UUID", "id", "x", "y", "z", "keepPacked"}
+STRICT = os.environ.get("STRICT", "") not in ("", "0")
 ITEM_UNSEEDED = set()   # was {"Rotation"}: the items' Entity.random is seeded on both sides since unit DT6
 
 
@@ -122,21 +124,23 @@ def main():
             if len(rs) != len(ss): diffs.append({"scenario": sid, "step": None, "kind": "error", "real": f"{len(rs)} steps", "rust": f"{len(ss)} steps"})
             for i, (a, b) in enumerate(zip(rs, ss)): compare_step(sid, i, a, b, diffs)
         mine_d = diffs[n0:]
-        behav = [d for d in mine_d if not d["kind"].startswith("nbt_only")]
+        behav = [d for d in mine_d if STRICT or not d["kind"].startswith("nbt_only")]
         first = min((d["step"] for d in behav if d["step"] is not None), default=None)
         kinds = {}
         for d in mine_d: kinds[d["kind"]] = kinds.get(d["kind"], 0) + 1
-        summary.append({"scenario": sid, "steps": len(real.get("steps", [])) if real else 0, "differences": len(behav), "nbt_only": len(mine_d) - len(behav), "first_step": first, "kinds": kinds})
-    rep = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "real": os.path.abspath(real_dir), "rust": os.path.abspath(rust_file), "summary": summary, "differences": diffs}
+        n_only = sum(1 for d in mine_d if d["kind"].startswith("nbt_only"))
+        summary.append({"scenario": sid, "steps": len(real.get("steps", [])) if real else 0, "differences": len(behav), "nbt_only": n_only, "first_step": first, "kinds": kinds})
+    rep = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "strict": STRICT, "real": os.path.abspath(real_dir), "rust": os.path.abspath(rust_file), "summary": summary, "differences": diffs}
     with open(report, "w") as f: json.dump(rep, f, indent=1)
     w = max([len(s["scenario"]) for s in summary] + [8])
     print(f"{'scenario':<{w}}  steps  diffs  nbt-only  first  kinds")
     for s in summary:
         status = "SAME" if s["differences"] == 0 else "DIFF"
-        k = " ".join(f"{a}={b}" for a, b in sorted(s["kinds"].items()) if not a.startswith("nbt_only"))
+        k = " ".join(f"{a}={b}" for a, b in sorted(s["kinds"].items()) if STRICT or not a.startswith("nbt_only"))
         print(f"{s['scenario']:<{w}}  {s['steps']:>5}  {s['differences']:>5}  {s['nbt_only']:>8}  {str(s['first_step']):>5}  {status} {k}")
     same = sum(1 for s in summary if s["differences"] == 0)
-    print(f"{same}/{len(summary)} scenarios behave the same (NBT keys written by one side only are not counted); report: {report}")
+    how = "strict: NBT keys written by one side only count" if STRICT else "NBT keys written by one side only are not counted"
+    print(f"{same}/{len(summary)} scenarios behave the same ({how}); report: {report}")
 
 
 if __name__ == "__main__":

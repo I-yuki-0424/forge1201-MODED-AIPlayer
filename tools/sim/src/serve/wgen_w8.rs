@@ -210,9 +210,13 @@ mod tests {
         assert_eq!((t.get("x").map(|x| x.int()), t.get("y").map(|x| x.int()), t.get("z").map(|x| x.int())), (Some(3), Some(-63), Some(4)));
         assert_eq!(t.get("LootTableSeed").map(|x| x.int()), Some(7));
         let tag = s.chunk_tag(0, 0, 0, None);
+        // every chest of the layer is saved (unit SV2: a container nobody filled, with its defaults); the generated one keeps its tag
         let be = tag.get("block_entities").map(|l| l.list().to_vec()).unwrap_or_default();
-        assert_eq!(be.len(), 1);
-        assert_eq!(be[0].get("LootTable").map(|x| x.str().to_string()).as_deref(), Some("minecraft:chests/simple_dungeon"));
+        let at = |e: &N, k: &str| e.get(k).map(|x| x.int());
+        let made: Vec<&N> = be.iter().filter(|e| (at(e, "x"), at(e, "y"), at(e, "z")) == (Some(3), Some(-63), Some(4))).collect();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].get("LootTable").map(|x| x.str().to_string()).as_deref(), Some("minecraft:chests/simple_dungeon"));
+        assert_eq!(be.iter().filter(|e| e.get("LootTable").is_some()).count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

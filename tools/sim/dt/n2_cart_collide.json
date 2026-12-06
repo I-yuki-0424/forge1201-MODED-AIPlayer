@@ -1,0 +1,1 @@
+{"id": "n2_cart_collide", "doc": "Two minecarts summoned on the same rail cell push each other apart.", "box": [0, -1, 0, 12, 4, 3], "setup": ["fill 0 0 1 12 0 1 minecraft:rail[shape=east_west]"], "steps": [{"run": ["summon minecraft:minecart 6.5 0 1.5", "summon minecraft:minecart 6.6 0 1.5"]}, {"ticks": 1}, {"ticks": 5}, {"ticks": 10}, {"ticks": 20}]}

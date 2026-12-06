@@ -78,6 +78,7 @@ impl Server {
     pub fn arrow_tick(&mut self, id: i32) {
         let Some(i) = self.ents.arrows.iter().position(|a| a.id == id) else { return };
         if self.ents.arrows[i].removed { return; }
+        if !self.keys.owners.is_empty() { self.arrow_owner_resolve(i); }          // Projectile.getOwner by UUID (save_keys.rs)
         let mut a = self.ents.arrows[i].clone();
         // Projectile.tick: PROJECTILE_SHOOT once (u15.rs), checkLeftOwner, then Entity.baseTick (the fluids)
         self.projectile_shot(a.id, a.pos, a.owner);
@@ -108,6 +109,7 @@ impl Server {
                 a.vel = [a.vel[0] * x as f64, a.vel[1] * y as f64, a.vel[2] * z as f64]; a.life = 0;
             } else { a.life += 1; if a.life >= 1200 { a.removed = true; } }
             self.ents.arrows[i] = a;
+            self.arrow_in_ground(i);                                            // Arrow.tick (save_keys.rs)
             return;
         }
         let from = a.pos;
@@ -135,6 +137,8 @@ impl Server {
             self.arrow_hit_entity(&mut a, &l);
         } else if let Some((hp, c)) = block_hit {
             a.last_state = self.s.blk(c[0], c[1], c[2]);
+            // Projectile.onHitBlock: BlockState.onProjectileHit (TargetBlock: unit DT7, the face from the hit point)
+            if self.name_at(c) == "target" { crate::redstone::target_hit(&mut self.s, c, hp, super::super::dt7::hit_face(hp, c), true); }
             let d = [hp[0] - a.pos[0], hp[1] - a.pos[1], hp[2] - a.pos[2]];
             a.vel = d;
             let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();

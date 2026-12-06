@@ -1,0 +1,1 @@
+{"id": "n2_camel", "doc": "A camel in a closed room (brain, sitting).", "box": [-1, -1, -1, 10, 4, 10], "setup": ["fill -1 -1 -1 10 4 10 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:camel 5 0 5"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 60}, {"ticks": 120}]}

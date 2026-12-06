@@ -54,7 +54,8 @@ pub fn state_str(d: &Data, id: u16) -> String {
 }
 
 /// One dump of the box: blocks (not air), block entities, scheduled block and fluid ticks (the chunk's saved form), entities with their NBT.
-pub fn dump(srv: &Server, b: &[i32; 6], what: &str) -> J {
+pub fn dump(srv: &mut Server, b: &[i32; 6], what: &str) -> J {
+    srv.presave();                                                              // the save's own effects (save_keys.rs, unit SV2)
     let mut blocks = vec![];
     for y in b[1]..=b[4] { for z in b[2]..=b[5] { for x in b[0]..=b[3] {
         let Some(id) = srv.s.blk(x, y, z) else { continue };
@@ -79,6 +80,8 @@ pub fn dump(srv: &Server, b: &[i32; 6], what: &str) -> J {
     } } }
     let mut tags: Vec<N> = srv.more_entity_tags().into_iter().map(|(_, t)| t).collect();
     for e in srv.s.fl.items.iter().filter(|e| e.n > 0) { tags.push(srv.item_ent_tag(e)); }
+    // the end crystals (written by save.rs beside the other entities; unit DT8)
+    for c in srv.ents.boss.dragon.crystals.iter().filter(|c| !c.removed) { if let Some(t) = srv.save_crystal(c.id) { tags.push(t); } }
     let mut ents = vec![];
     for (k, t) in tags.iter().enumerate() {
         let p: Vec<f64> = t.get("Pos").map_or(vec![], |l| l.list().iter().map(|v| if let N::Double(x) = v { *x } else { 0.0 }).collect());
@@ -131,8 +134,22 @@ fn act_as(srv: &mut Server, kind: &str, a: &J) {
             q(srv, format!(r#"{{"op":"use_on","p":"dt","hand":0,"x":{},"y":{},"z":{},"face":{},"cx":{},"cy":{},"cz":{},"seq":1}}"#, c[0], c[1], c[2], fi, h[0], h[1], h[2]));
         }
         "use" => { q(srv, r#"{"op":"use","p":"dt","hand":0,"seq":1}"#.into()); }
+        // unit DT8: Player.interactOn / Player.attack on the entity of type `target` nearest to the player (the first in spawn order on a tie)
+        "interact" | "attack" => if let Some(t) = nearest(srv, a.get("target").s(), p) {
+            q(srv, format!(r#"{{"op":"{}","p":"dt","target":{},"hand":0}}"#, kind, t));
+        },
         _ => { srv.destroy(pi, c); }
     }
+}
+
+/// unit DT8: the network id of the mob or vehicle of this type nearest to `p` (the lowest id on a tie: spawn order).
+fn nearest(srv: &Server, ty: &str, p: [f64; 3]) -> Option<i32> {
+    let ty = ty.trim_start_matches("minecraft:");
+    let d2 = |q: [f64; 3]| (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>();
+    let mobs = srv.ents.live().filter(|m| m.kind.name() == ty).map(|m| (d2(m.pos), m.id));
+    let carts = srv.ents.ride.vehicles.iter().flatten().filter(|v| !v.removed && v.kind.name() == ty).map(|v| (d2(v.pos), v.id));
+    let crystals = srv.ents.boss.dragon.crystals.iter().filter(|c| !c.removed && ty == "end_crystal").map(|c| (d2(c.pos), c.id));
+    mobs.chain(carts).chain(crystals).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|x| x.1)
 }
 
 /// One scenario: the dumps after the setup and after every step.
@@ -154,17 +171,17 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     srv.s.rt.phantom = Some([(b[0] + b[3]) as f64 / 2.0 + 0.5, b[1] as f64, (b[2] + b[5]) as f64 / 2.0 + 0.5]);
     for (k, v) in sc.get("rules").obj() { let v = match v { J::Str(s) => s.clone(), J::Bool(x) => x.to_string(), x => x.i().to_string() }; cmd(&mut srv, &format!("gamerule {} {}", k, v)); }
     for c in sc.get("setup").arr() { cmd(&mut srv, c.s()); }
-    let mut dumps = vec![dump(&srv, &b, "setup")];
+    let mut dumps = vec![dump(&mut srv, &b, "setup")];
     for st in sc.get("steps").arr() {
         if !st.get("ticks").is_null() {
             for _ in 0..st.get("ticks").i() { crate::jrand::trace_line(format!("T {}", srv.s.tick)); q(&mut srv, r#"{"op":"tick"}"#.into()); }
-            dumps.push(dump(&srv, &b, "ticks"));
+            dumps.push(dump(&mut srv, &b, "ticks"));
         } else if !st.get("run").is_null() {
             for c in st.get("run").arr() { cmd(&mut srv, c.s()); }
-            dumps.push(dump(&srv, &b, "run"));
-        } else if let Some(kind) = ["use_on", "use", "break"].into_iter().find(|k| !st.get(k).is_null()) {
+            dumps.push(dump(&mut srv, &b, "run"));
+        } else if let Some(kind) = ["use_on", "use", "break", "interact", "attack"].into_iter().find(|k| !st.get(k).is_null()) {
             act(&mut srv, kind, st.get(kind));
-            dumps.push(dump(&srv, &b, kind));
+            dumps.push(dump(&mut srv, &b, kind));
         } else { dumps.push(J::o(vec![("error", J::st("unknown step"))])); break; }
     }
     if traced { for l in crate::jrand::trace_take(false) { eprintln!("{}", l); } }

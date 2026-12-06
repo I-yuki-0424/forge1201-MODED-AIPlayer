@@ -1,0 +1,1 @@
+{"id": "n1_rt_farmland_dry", "doc": "Farmland with no water drying out and turning to dirt, the one under a crop staying.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 1 -1 1 5 -1 2 minecraft:farmland[moisture=7]", "setblock 3 0 2 minecraft:wheat"], "steps": [{"ticks": 20}, {"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 100}}

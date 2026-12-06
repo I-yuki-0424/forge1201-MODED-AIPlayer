@@ -235,6 +235,174 @@ sc("pl_tripwire", "Two tripwire hooks with string placed between them (the CI bu
     P("use_on", item="minecraft:string", pos=[2, -1, 1], face="up", player=[2.5, 0, 3.5], yaw=180), T(1),
     P("use_on", item="minecraft:string", pos=[5, -1, 1], face="up", player=[5.5, 0, 3.5], yaw=180), T(2),
     P("break", item="minecraft:shears", pos=[3, 0, 1], player=[3.5, 0, 3.5]), T(2), T(10), P("break", pos=[6, 0, 1], player=[3.5, 0, 3.5]), T(2)])
+# ---------------- saved state (unit SV2) ----------------
+sc("sv_villager_poi", "A villager summoned next to a bed and a fletching table: it claims them (home, potential job site, job site) and saves its Brain memories.", [-12, -1, -12, 20, 6, 20],
+   ["setblock 7 0 4 minecraft:white_bed[facing=south,part=foot]", "setblock 7 0 5 minecraft:white_bed[facing=south,part=head]", "setblock 2 0 5 minecraft:fletching_table"],
+   [R("summon minecraft:villager 4.5 0 2.5"), T(1), T(20), T(60), T(100), T(200), T(400)])
+sc("sv_tipped_arrow", "A dispenser shooting tipped arrows (slowness) into a wall: the arrow keeps its potion item until 600 ticks in the ground.", [0, -1, 0, 8, 5, 4],
+   ["setblock 1 1 2 minecraft:dispenser[facing=east]", "fill 5 0 0 5 3 4 minecraft:stone",
+    "item replace block 1 1 2 container.0 with minecraft:tipped_arrow[potion_contents={potion:\"minecraft:slowness\"}] 2"],
+   [R("setblock 0 1 2 minecraft:redstone_block"), T(4), T(20), R("setblock 0 1 2 minecraft:air"), T(2), R("setblock 0 1 2 minecraft:redstone_block"), T(100), T(400), T(100), T(30)])
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import catalogue_n1; catalogue_n1.add(sc, T, R)  # unit DT7: block behaviour
+# ---------------- catalogue 2: entities and player actions (unit DT8) ----------------
+def room(n=8, h=4, floor="minecraft:glass", fluid=None):
+    """A closed glass room, inside 0..n-1 x 0..h-2 x 0..n-1 (box -1..n, -1..h-1), the floor at y -1."""
+    c = [f"fill -1 -1 -1 {n} {h - 1} {n} minecraft:glass hollow"]
+    if floor != "minecraft:glass": c.append(f"fill 0 -1 0 {n - 1} -1 {n - 1} {floor}")
+    if fluid: c.append(f"fill 0 0 0 {n - 1} {h - 2} {n - 1} {fluid}")
+    return [-1, -1, -1, n, h - 1, n], c
+MOBT = [T(1), T(20), T(60), T(120)]
+def mob(id, doc, kinds, n=8, h=4, floor="minecraft:glass", fluid=None, extra=(), steps=None, at=None):
+    b, c = room(n, h, floor, fluid)
+    xs = at or [f"{n / 2:g} 0 {n / 2:g}"] * len(kinds)
+    sc(id, doc, b, c + list(extra), [R(*[f"summon minecraft:{k} {p}" for k, p in zip(kinds, xs)])] + (steps or MOBT))
+mob("n2_cow", "A cow in a closed room: its idle goals (random stroll, look around) from the seeded random.", ["cow"])
+mob("n2_sheep_grass", "A sheep on grass: strolling and EatBlockGoal (grass to dirt).", ["sheep"], floor="minecraft:grass_block", steps=[T(1), T(40), T(100), T(200)])
+mob("n2_pig", "A pig in a closed room.", ["pig"])
+mob("n2_chicken", "A chicken in a closed room: flapping fall, egg timer counting down.", ["chicken"])
+mob("n2_rabbit", "A rabbit in a closed room: jump control.", ["rabbit"])
+mob("n2_horse", "A horse in a closed room: random variant, attributes, idle.", ["horse"], n=10)
+mob("n2_wolf", "A wolf in a closed room.", ["wolf"])
+mob("n2_cat", "A cat in a closed room.", ["cat"])
+mob("n2_fox", "A fox in a closed room (daytime: sleeping goals).", ["fox"])
+mob("n2_bee_hive", "A bee with a hive and a flower: wandering, pollinating, entering the hive.", ["bee"], extra=["setblock 1 0 1 minecraft:beehive[facing=south]", "setblock 6 0 6 minecraft:poppy"],
+    steps=[T(1), T(40), T(100), T(200)])
+mob("n2_axolotl", "An axolotl in a water room (brain, swimming).", ["axolotl"], fluid="minecraft:water")
+mob("n2_squid", "A squid in a water room (random swim directions).", ["squid"], fluid="minecraft:water")
+mob("n2_cod", "A cod in a water room (fish swim goal).", ["cod"], fluid="minecraft:water")
+mob("n2_dolphin", "A dolphin in a water room (air supply, swimming).", ["dolphin"], h=5, fluid="minecraft:water")
+mob("n2_turtle", "A turtle on sand in a closed room.", ["turtle"], floor="minecraft:sand")
+mob("n2_frog", "A frog in a closed room (brain, jumps).", ["frog"])
+mob("n2_armadillo", "An armadillo in a closed room (brain, scute timer).", ["armadillo"])
+mob("n2_camel", "A camel in a closed room (brain, sitting).", ["camel"], n=10, h=5)
+mob("n2_sniffer", "A sniffer on moss in a closed room (brain).", ["sniffer"], n=10, floor="minecraft:moss_block")
+mob("n2_goat", "A goat in a closed room (brain, ram cooldown).", ["goat"])
+mob("n2_panda", "A panda in a closed room (genes, idle).", ["panda"])
+mob("n2_llama", "A llama in a closed room (variant, strength).", ["llama"], n=10)
+mob("n2_parrot", "A parrot in a closed room (flying wander).", ["parrot"])
+mob("n2_bat", "A bat in a closed room (resting or flying).", ["bat"], h=5)
+mob("n2_allay", "An allay in a closed room (brain, flying).", ["allay"])
+mob("n2_snow_golem", "A snow golem on grass (snow trail).", ["snow_golem"], floor="minecraft:grass_block")
+mob("n2_husk", "A husk in a closed room.", ["husk"])
+mob("n2_drowned", "A drowned in a water room.", ["drowned"], fluid="minecraft:water")
+mob("n2_skeleton_golem", "A skeleton and an iron golem: the golem attacks the skeleton, the skeleton shoots back.", ["skeleton", "iron_golem"], n=10, at=["2.5 0 2.5", "7.5 0 7.5"])
+mob("n2_spider", "A spider in a closed room.", ["spider"])
+mob("n2_cave_spider", "A cave spider in a closed room.", ["cave_spider"])
+mob("n2_enderman", "An enderman in a closed room (random teleports in daylight).", ["enderman"], h=5)
+mob("n2_slime", "A slime (random size) killed: it splits into smaller slimes.", ["slime"], steps=[T(20), R("kill @e[type=minecraft:slime,limit=1]"), T(1), T(20), T(60)])
+mob("n2_magma_cube", "A magma cube in a closed room (jumping).", ["magma_cube"])
+mob("n2_witch", "A witch in a closed room.", ["witch"])
+mob("n2_phantom", "A phantom in a large room (circling).", ["phantom"], n=12, h=8)
+mob("n2_blaze", "A blaze in a closed room (hovering).", ["blaze"], h=5)
+mob("n2_ghast", "A ghast in a large room (random float).", ["ghast"], n=12, h=10, at=["6 3 6"])
+mob("n2_piglin", "A piglin in a closed room (brain, zombification timer outside the Nether).", ["piglin"])
+mob("n2_hoglin", "A hoglin in a closed room (brain).", ["hoglin"])
+mob("n2_zoglin", "A zoglin in a closed room (brain).", ["zoglin"])
+mob("n2_wither_skeleton", "A wither skeleton in a closed room.", ["wither_skeleton"])
+mob("n2_endermite", "An endermite in a closed room (lifetime).", ["endermite"])
+mob("n2_guardian", "A guardian in a water room.", ["guardian"], fluid="minecraft:water")
+mob("n2_shulker", "A shulker in a closed room (peeking).", ["shulker"], at=["4 0 4"])
+mob("n2_vex", "A vex in a closed room (flying through blocks, life ticks).", ["vex"])
+mob("n2_pillager", "A pillager in a closed room.", ["pillager"])
+mob("n2_vindicator", "A vindicator in a closed room.", ["vindicator"])
+mob("n2_ravager", "A ravager in a closed room.", ["ravager"], n=10)
+mob("n2_creeper_ignite", "A creeper lit with flint and steel by a player: swelling and exploding.", ["creeper"],
+    steps=[T(1), P("interact", item="minecraft:flint_and_steel", target="minecraft:creeper", player=[4, 0, 2], yaw=0), T(1), T(10), T(30), T(10)])
+mob("n2_cow_breed", "Two cows fed wheat by a player: love mode, a calf.", ["cow", "cow"], at=["3 0 4", "5 0 4"],
+    steps=[P("interact", item="minecraft:wheat", target="minecraft:cow", player=[3, 0, 2]), P("interact", item="minecraft:wheat", target="minecraft:cow", player=[5, 0, 2]), T(1), T(40), T(100)])
+mob("n2_sheep_shear", "A sheep sheared by a player (wool drops from the entity's random).", ["sheep"],
+    steps=[T(1), P("interact", item="minecraft:shears", target="minecraft:sheep", player=[4, 0, 2]), T(1), T(20)])
+mob("n2_sheep_dye", "A sheep dyed red by a player.", ["sheep"], steps=[T(1), P("interact", item="minecraft:red_dye", target="minecraft:sheep", player=[4, 0, 2]), T(1), T(20)])
+mob("n2_pig_saddle", "A pig saddled by a player.", ["pig"], steps=[T(1), P("interact", item="minecraft:saddle", target="minecraft:pig", player=[4, 0, 2]), T(1), T(20)])
+mob("n2_cow_attack", "A cow hit by a player's fist: knockback, panic.", ["cow"], steps=[T(1), P("attack", target="minecraft:cow", player=[4, 0, 2.5]), T(1), T(10), T(40)])
+mob("n2_zombie_sword", "A zombie hit with an iron sword by a player: damage, knockback, retaliation target.", ["zombie"],
+    steps=[T(1), P("attack", item="minecraft:iron_sword", target="minecraft:zombie", player=[4, 0, 2.5]), T(1), T(10), T(40)])
+# damage and death
+mob("n2_fall_damage", "A cow summoned 12 blocks up: falling, fall damage on landing.", ["cow"], h=16, at=["4 12 4"], steps=[T(1), T(10), T(20), T(10), T(40)])
+mob("n2_kill_drops", "A cow killed by /kill: death animation, loot table drops.", ["cow"], steps=[T(5), R("kill @e[type=minecraft:cow]"), T(1), T(10), T(20), T(20)])
+mob("n2_drown", "A zombie in a closed water column: air supply and drowning damage.", ["zombie"], n=1, h=4, fluid="minecraft:water", at=["0.5 0 0.5"], steps=[T(1), T(100), T(200), T(40)])
+mob("n2_suffocate", "A pig with a block set into its head: suffocation damage.", ["pig"], n=3, at=["1.5 0 1.5"], steps=[T(2), R("setblock 1 0 1 minecraft:sand"), T(1), T(10), T(20)])
+mob("n2_cactus", "A pig in a pit next to a cactus: contact damage.", ["pig"], n=2, floor="minecraft:sand", extra=["setblock 1 0 1 minecraft:cactus"], at=["0.5 0 0.5"], steps=[T(1), T(20), T(40), T(40)])
+mob("n2_berry_bush", "A pig inside a sweet berry bush: slowed, damaged when moving.", ["pig"], n=3, floor="minecraft:grass_block", extra=["setblock 1 0 1 minecraft:sweet_berry_bush[age=3]"],
+    at=["1.5 0 1.5"], steps=[T(1), T(20), T(40), T(40)])
+mob("n2_magma_floor", "A zombie on a magma floor: hot floor damage.", ["zombie"], n=3, floor="minecraft:magma_block", at=["1.5 0 1.5"], steps=[T(1), T(20), T(40), T(40)])
+mob("n2_lava", "A zombie in lava: fire, burning damage.", ["zombie"], n=3, floor="minecraft:stone", extra=["setblock 1 0 1 minecraft:lava"], at=["1.5 0 1.5"], steps=[T(1), T(10), T(20), T(40)])
+mob("n2_fire_block", "A pig standing in fire: set on fire, burning damage.", ["pig"], n=3, floor="minecraft:netherrack", extra=["setblock 1 0 1 minecraft:fire"], at=["1.5 0 1.5"], steps=[T(1), T(10), T(20), T(40)])
+# projectiles and items thrown by a player
+b2 = [0, -1, 0, 12, 6, 12]
+sc("n2_throw_snowball", "A player throws a snowball at a wall.", b2, ["fill 0 0 10 12 5 10 minecraft:stone"],
+   [P("use", item="minecraft:snowball", player=[6.5, 0, 2.5], yaw=0, pitch=-10), T(1), T(3), T(10)])
+sc("n2_throw_egg", "A player throws eggs (1 in 8 a chick from the egg's random).", b2, ["fill 0 0 10 12 5 10 minecraft:stone"],
+   [P("use", item="minecraft:egg", player=[6.5, 0, 2.5], yaw=0, pitch=-5), P("use", item="minecraft:egg", player=[4.5, 0, 2.5], yaw=0, pitch=-5), T(1), T(5), T(10), T(40)])
+sc("n2_throw_xp_bottle", "A player throws a bottle o' enchanting: experience orbs that merge.", b2, [],
+   [P("use", item="minecraft:experience_bottle", player=[6.5, 0, 2.5], yaw=0, pitch=0), T(1), T(10), T(20), T(40)])
+sc("n2_arrow_zombie", "A dispenser shoots arrows at a zombie in a pen: hit, knockback, the arrow dropping.", [0, -1, 0, 12, 4, 6],
+   ["setblock 1 0 2 minecraft:dispenser[facing=east]", "item replace block 1 0 2 container.0 with minecraft:arrow 2", "fill 7 0 1 9 2 3 minecraft:glass hollow", "setblock 7 0 2 minecraft:air",
+    "setblock 7 1 2 minecraft:air", "summon minecraft:zombie 8.5 0 2.5"],
+   [T(1), R("setblock 0 0 2 minecraft:redstone_block"), T(4), T(10), T(20), T(40)])
+sc("n2_fire_charge", "A dispenser shoots a fire charge (a small fireball) at netherrack.", [0, -1, 0, 12, 4, 4],
+   ["setblock 1 0 2 minecraft:dispenser[facing=east]", "item replace block 1 0 2 container.0 with minecraft:fire_charge 1", "fill 9 -1 1 9 2 3 minecraft:netherrack"],
+   [R("setblock 0 0 2 minecraft:redstone_block"), T(3), T(3), T(10), T(20)])
+sc("n2_firework", "A dispenser launches a firework rocket.", [0, -1, 0, 6, 20, 6],
+   ["setblock 2 0 2 minecraft:dispenser[facing=up]", "item replace block 2 0 2 container.0 with minecraft:firework_rocket 1"],
+   [R("setblock 1 0 2 minecraft:redstone_block"), T(3), T(5), T(10), T(30)])
+# vehicles and other entities
+sc("n2_boat_water", "A boat summoned above water: falling in, floating and bobbing.", [0, -1, 0, 6, 4, 6],
+   ["fill 0 -1 0 6 0 6 minecraft:water"], [R("summon minecraft:boat 3 2 3"), T(1), T(10), T(20), T(40)])
+sc("n2_boat_ice", "A boat summoned above packed ice: landing and sliding (ice friction).", [0, -1, 0, 6, 4, 6],
+   ["fill 0 -1 0 6 -1 6 minecraft:packed_ice"], [R("summon minecraft:boat 3 1.5 3"), T(1), T(10), T(20)])
+sc("n2_cart_slope", "A minecart summoned on an ascending rail: rolling down and along a flat rail.", [0, -1, 0, 12, 4, 3],
+   ["fill 0 0 1 2 0 1 minecraft:stone", "setblock 3 0 1 minecraft:rail[shape=ascending_west]", "setblock 2 1 1 minecraft:rail[shape=east_west]", "fill 4 0 1 11 0 1 minecraft:rail[shape=east_west]",
+    "fill 0 1 1 1 1 1 minecraft:stone"], [R("summon minecraft:minecart 3.5 0.6 1.5"), T(1), T(5), T(10), T(20), T(40)])
+sc("n2_cart_powered", "A minecart at rest on a powered rail next to a wall: pushed off and along a curve.", [0, -1, 0, 12, 4, 8],
+   ["setblock 0 0 1 minecraft:stone", "setblock 1 0 1 minecraft:powered_rail[shape=east_west,powered=true]", "setblock 1 -1 1 minecraft:redstone_block",
+    "fill 2 0 1 5 0 1 minecraft:rail[shape=east_west]", "setblock 6 0 1 minecraft:rail[shape=south_west]", "fill 6 0 2 6 0 7 minecraft:rail[shape=north_south]"],
+   [R("summon minecraft:minecart 1.5 0 1.5"), T(1), T(5), T(10), T(20), T(40)])
+sc("n2_cart_collide", "Two minecarts summoned on the same rail cell push each other apart.", [0, -1, 0, 12, 4, 3],
+   ["fill 0 0 1 12 0 1 minecraft:rail[shape=east_west]"], [R("summon minecraft:minecart 6.5 0 1.5", "summon minecraft:minecart 6.6 0 1.5"), T(1), T(5), T(10), T(20)])
+sc("n2_hopper_cart_chest", "A hopper minecart under a chest on a rail pulls its items.", [0, -1, 0, 6, 3, 3],
+   ["setblock 2 0 1 minecraft:rail[shape=east_west]", "setblock 2 1 1 minecraft:chest", "item replace block 2 1 1 container.0 with minecraft:cobblestone 5"],
+   [R("summon minecraft:hopper_minecart 2.5 0 1.5"), T(1), T(4), T(10), T(20)])
+sc("n2_tnt_cart", "A TNT minecart on a powered activator rail: primed, exploding.", [-4, -4, -4, 10, 4, 6],
+   ["setblock 3 0 1 minecraft:activator_rail[shape=east_west]", "setblock 3 -1 1 minecraft:redstone_block"],
+   [R("summon minecraft:tnt_minecart 3.5 0 1.5"), T(1), T(20), T(60), T(10)])
+sc("n2_falling_torch", "Sand falling onto a torch and onto a slab: one breaks into an item, one lands.", [0, -1, 0, 6, 8, 3],
+   ["setblock 1 0 1 minecraft:torch", "setblock 4 0 1 minecraft:stone_slab"], [R("setblock 1 6 1 minecraft:sand", "setblock 4 6 1 minecraft:gravel"), T(1), T(5), T(10), T(20)])
+# player actions on blocks
+def act(id, doc, setup, items, box=B, tail=(T(1), T(20))):
+    sc(id, doc, box, setup, [P(k, **a) for k, a in items] + list(tail))
+U = lambda item, pos, face="up", player=None, yaw=180, **k: ("use_on", dict(item=item, pos=pos, face=face, player=player or [pos[0] + 0.5, 0, pos[2] + 2.5], yaw=yaw, **k))
+act("n2_strip_log", "An axe stripping logs (oak, birch) and a wood block.", ["setblock 1 0 1 minecraft:oak_log", "setblock 3 0 1 minecraft:birch_log[axis=x]", "setblock 5 0 1 minecraft:oak_wood"],
+    [U("minecraft:iron_axe", [1, 0, 1], "south", yaw=180), U("minecraft:iron_axe", [3, 0, 1], "south"), U("minecraft:iron_axe", [5, 0, 1], "south")])
+act("n2_shovel_path", "A shovel making dirt paths from grass, a campfire put out.", ["fill 1 -1 1 5 -1 1 minecraft:grass_block", "setblock 3 0 4 minecraft:campfire"],
+    [U("minecraft:iron_shovel", [1, -1, 1]), U("minecraft:iron_shovel", [3, -1, 1]), U("minecraft:iron_shovel", [3, 0, 4])])
+act("n2_hoe_till", "A hoe on grass, coarse dirt and rooted dirt.", ["setblock 1 -1 1 minecraft:grass_block", "setblock 3 -1 1 minecraft:coarse_dirt", "setblock 5 -1 1 minecraft:rooted_dirt"],
+    [U("minecraft:iron_hoe", [1, -1, 1]), U("minecraft:iron_hoe", [3, -1, 1]), U("minecraft:iron_hoe", [5, -1, 1])], tail=(T(1), T(40)))
+act("n2_copper_wax_scrape", "Honeycomb waxing copper, an axe scraping oxidised copper and removing wax.",
+    ["setblock 1 0 1 minecraft:copper_block", "setblock 3 0 1 minecraft:oxidized_copper", "setblock 5 0 1 minecraft:waxed_cut_copper"],
+    [U("minecraft:honeycomb", [1, 0, 1], "south"), U("minecraft:iron_axe", [3, 0, 1], "south"), U("minecraft:iron_axe", [5, 0, 1], "south")])
+act("n2_cauldron", "Water into a cauldron from a bucket, a bottle taken out, a cauldron of lava.", ["setblock 1 0 1 minecraft:cauldron", "setblock 4 0 1 minecraft:cauldron"],
+    [U("minecraft:water_bucket", [1, 0, 1]), U("minecraft:glass_bottle", [1, 0, 1]), U("minecraft:lava_bucket", [4, 0, 1])])
+act("n2_place_door_bed", "A door and a bed placed by a player (two halves each, the bed's block entity).", [],
+    [U("minecraft:oak_door", [1, -1, 1]), U("minecraft:red_bed", [4, -1, 2])], tail=(T(1), T(2)))
+act("n2_place_sign_banner_head", "A sign, a wall sign, a banner and a skull placed by a player.", ["setblock 3 0 0 minecraft:stone"],
+    [U("minecraft:oak_sign", [1, -1, 2], yaw=160), U("minecraft:oak_sign", [3, 0, 0], "south"), U("minecraft:white_banner", [5, -1, 2], yaw=200), U("minecraft:skeleton_skull", [6, -1, 5], yaw=135)],
+    tail=(T(1), T(2)))
+act("n2_portal_ignite", "An obsidian frame lit with flint and steel: a nether portal.", ["fill 1 0 2 4 4 2 minecraft:obsidian", "fill 2 1 2 3 3 2 minecraft:air"],
+    [U("minecraft:flint_and_steel", [2, 0, 2], "up", player=[2.5, 0, 5.5])], tail=(T(1), T(20)))
+act("n2_place_vehicles", "A boat on water, a minecart on a rail and a chest minecart placed by a player.", ["fill 0 -1 0 2 -1 2 minecraft:water", "setblock 5 0 1 minecraft:rail", "setblock 5 0 4 minecraft:rail"],
+    [U("minecraft:oak_boat", [1, -1, 1], player=[1.5, 0, 4.5]), U("minecraft:minecart", [5, 0, 1], player=[5.5, 0, 6.5]), U("minecraft:chest_minecart", [5, 0, 4], player=[5.5, 0, 6.5])],
+    tail=(T(1), T(10), T(20)))
+act("n2_place_hanging", "An item frame, a painting and an armor stand placed by a player.", ["fill 0 0 0 7 3 0 minecraft:stone"],
+    [U("minecraft:item_frame", [1, 1, 0], "south"), U("minecraft:painting", [4, 1, 0], "south"), U("minecraft:armor_stand", [6, -1, 4])], tail=(T(1), T(20)))
+act("n2_end_crystal", "An end crystal placed on obsidian, then hit by a player: its explosion.", ["setblock 3 -1 3 minecraft:obsidian"],
+    [U("minecraft:end_crystal", [3, -1, 3]), ("attack", dict(target="minecraft:end_crystal", player=[3.5, 0, 5.5]))], box=[-3, -4, -3, 9, 5, 9], tail=(T(1), T(5)))
+act("n2_silverfish_block", "A player breaking infested stone: a silverfish comes out.", ["setblock 3 0 3 minecraft:infested_stone"],
+    [("break", dict(pos=[3, 0, 3], player=[3.5, 0, 5.5]))], tail=(T(1), T(20), T(40)))
+act("n2_bonemeal_sapling", "Bone meal on a birch sapling until it grows.", ["setblock 3 -1 3 minecraft:dirt", "setblock 3 0 3 minecraft:birch_sapling"],
+    [U("minecraft:bone_meal", [3, 0, 3])] * 4, box=[0, -1, 0, 7, 10, 7], tail=(T(1),))
+act("n2_pumpkin_carve", "Shears carving a pumpkin (seeds pop), a flower pot filled.", ["setblock 2 0 1 minecraft:pumpkin", "setblock 5 0 1 minecraft:flower_pot"],
+    [U("minecraft:shears", [2, 0, 1], "south"), U("minecraft:poppy", [5, 0, 1], "up")], tail=(T(1), T(20)))
 for s in S:
     with open(os.path.join(OUT, s["id"] + ".json"), "w") as f: json.dump(s, f); f.write("\n")
 print(len(S))

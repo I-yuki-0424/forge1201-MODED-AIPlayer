@@ -1,0 +1,1 @@
+{"id": "n1_sponge", "doc": "A sponge set into a walled pool of water sources: it soaks up the water and turns wet.", "box": [0, -1, 0, 7, 2, 7], "setup": ["fill 0 0 0 6 0 6 minecraft:glass", "fill 1 0 1 5 0 5 minecraft:water"], "steps": [{"ticks": 1}, {"run": ["setblock 3 0 3 minecraft:sponge"]}, {"ticks": 1}, {"ticks": 5}]}

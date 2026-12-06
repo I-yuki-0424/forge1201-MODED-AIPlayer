@@ -1,0 +1,1 @@
+{"id": "n1_pop_door", "doc": "A door whose floor block is removed: both halves break, one item.", "box": [0, -1, 0, 7, 4, 7], "setup": ["setblock 2 0 3 minecraft:stone", "setblock 2 1 3 minecraft:oak_door[half=lower]", "setblock 2 2 3 minecraft:oak_door[half=upper]"], "steps": [{"run": ["setblock 2 0 3 minecraft:air"]}, {"ticks": 1}, {"ticks": 10}, {"ticks": 20}]}

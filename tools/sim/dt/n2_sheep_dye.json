@@ -1,0 +1,1 @@
+{"id": "n2_sheep_dye", "doc": "A sheep dyed red by a player.", "box": [-1, -1, -1, 8, 3, 8], "setup": ["fill -1 -1 -1 8 3 8 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:sheep 4 0 4"]}, {"ticks": 1}, {"interact": {"item": "minecraft:red_dye", "target": "minecraft:sheep", "player": [4, 0, 2]}}, {"ticks": 1}, {"ticks": 20}]}

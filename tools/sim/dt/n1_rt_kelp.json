@@ -1,0 +1,1 @@
+{"id": "n1_rt_kelp", "doc": "Kelp growing up a glass tank of water.", "box": [0, -1, 0, 6, 6, 6], "setup": ["fill 1 0 1 5 5 5 minecraft:glass", "fill 2 0 2 4 5 4 minecraft:water", "setblock 3 0 3 minecraft:kelp", "setblock 2 0 2 minecraft:kelp"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}, {"ticks": 320}], "rules": {"randomTickSpeed": 200}}

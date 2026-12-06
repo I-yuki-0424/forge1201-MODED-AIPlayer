@@ -1,0 +1,1 @@
+{"id": "n1_rt_cave_vines", "doc": "Cave vines under a ceiling growing down and bearing berries.", "box": [0, -1, 0, 7, 4, 7], "setup": ["fill 1 4 1 5 4 5 minecraft:stone", "setblock 3 3 3 minecraft:cave_vines", "setblock 2 3 2 minecraft:cave_vines"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 200}}

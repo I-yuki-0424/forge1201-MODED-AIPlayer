@@ -102,7 +102,7 @@ impl Server {
     // ---- the entities ----
     /// Entity.saveAsPassenger of any entity the server saves by id (a mob or a vehicle), with its Passengers (players left out).
     pub fn ent_tree_tag(&self, id: i32, depth: u32) -> Option<N> {
-        let mut t = if let Some(m) = self.ents.get(id) { if m.dead || m.hp <= 0.0 { return None; } self.mob_tag(m) } else if let Some(v) = self.vehicle(id) { self.vehicle_tag(v) } else { return None };
+        let mut t = if let Some(m) = self.ents.get(id) { self.mob_tag(m) } else if let Some(v) = self.vehicle(id) { self.vehicle_tag(v) } else { return None };
         if depth < 16 {
             let ps: Vec<N> = self.passengers_of(id).into_iter().filter_map(|p| self.ent_tree_tag(p, depth + 1)).collect();
             if !ps.is_empty() { t.put("Passengers", N::List(ps)); }
@@ -133,7 +133,7 @@ impl Server {
     /// AbstractArrow / ThrownTrident with Projectile's Owner, LeftOwner, HasBeenShot.
     pub fn arrow_tag(&self, a: &super::mob::arrow::Arrow) -> N {
         let mut t = base(if a.trident { "minecraft:trident" } else { "minecraft:arrow" }, a.pos, a.vel, [a.yaw, a.pitch], 0.0, a.fire, false, uuid_of_id(a.id as i64, 0xA));
-        if let Some(u) = a.owner.and_then(|o| self.uuid_of(o)) { t.put("Owner", nuuid(u)); }
+        if let Some(u) = a.owner.and_then(|o| self.uuid_of(o)).or_else(|| self.keys.owners.get(&a.id).copied()) { t.put("Owner", nuuid(u)); }
         if a.left_owner { t.put("LeftOwner", b(true)); }
         t.put("HasBeenShot", b(self.ents.u15.shot.contains(&a.id)));
         t.put("life", N::Short(a.life as i16));
@@ -143,7 +143,7 @@ impl Server {
         t.put("pickup", N::Byte(0)); t.put("damage", N::Double(a.damage)); t.put("crit", b(false)); t.put("PierceLevel", N::Byte(0));
         self.arrow_pickup_tag(a.id, &mut t);
         t.put("SoundEvent", s(if a.trident { "minecraft:item.trident.hit_ground" } else { "minecraft:entity.arrow.hit" }));
-        t.put("item", item_tag(&Item::new(if a.trident { "trident" } else { "arrow" }, 1)));
+        t.put("item", item_tag(&self.arrow_item(a)));                            // getPickupItemStackOrigin (save_keys.rs)
         if a.trident { t.put("DealtDamage", b(a.dealt)); }
         t
     }
@@ -221,6 +221,7 @@ impl Server {
                 self.ents.arrows.push(a);
                 self.ents.order.push(super::mob::Ent::Arrow(id));
                 self.ents.ev.push(super::mob::track::Ev::SpawnArrow(id));
+                self.arrow_loaded(id, t);                                      // pickup, item, effects, a later owner (save_keys.rs)
                 id
             }
             "tnt" => {

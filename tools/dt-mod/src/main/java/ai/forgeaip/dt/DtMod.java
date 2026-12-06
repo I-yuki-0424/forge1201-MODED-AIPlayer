@@ -240,7 +240,7 @@ public class DtMod implements ModInitializer {
             step++;
             if (st.has("ticks")) { int n = st.get("ticks").getAsInt(); if (n <= 0) { dumps.add(dump(sc, "ticks")); continue; } wait = n; pendingTicks = true; return; }
             if (st.has("run")) { for (JsonElement c : st.getAsJsonArray("run")) cmd(s, c.getAsString()); dumps.add(dump(sc, "run")); continue; }
-            String kind = st.has("use_on") ? "use_on" : st.has("use") ? "use" : st.has("break") ? "break" : null;
+            String kind = st.has("use_on") ? "use_on" : st.has("use") ? "use" : st.has("break") ? "break" : st.has("interact") ? "interact" : st.has("attack") ? "attack" : null;
             if (kind == null) throw new IllegalArgumentException("unknown step " + st);
             act(kind, st.getAsJsonObject(kind));
             dumps.add(dump(sc, kind));
@@ -302,6 +302,17 @@ public class DtMod implements ModInitializer {
                 fp.gameMode.useItemOn(fp, lvl, st, InteractionHand.MAIN_HAND, hit);
             }
             case "use" -> fp.gameMode.useItem(fp, lvl, st, InteractionHand.MAIN_HAND);
+            // unit DT8: Player.interactOn / Player.attack on the entity of type `target` nearest to the player (the first in spawn order on a tie)
+            case "interact", "attack" -> {
+                net.minecraft.world.entity.Entity best = null; double bd = Double.MAX_VALUE;
+                EntityType<?> ty = BuiltInRegistries.ENTITY_TYPE.get(ResourceLocation.parse(a.get("target").getAsString()));
+                for (net.minecraft.world.entity.Entity e : lvl.getAllEntities()) {
+                    if (e.getType() != ty || e.isRemoved()) continue;
+                    double d = e.position().distanceToSqr(p[0], p[1], p[2]);
+                    if (d < bd || (d == bd && best != null && e.getId() < best.getId())) { bd = d; best = e; }
+                }
+                if (best != null) { if (kind.equals("attack")) fp.attack(best); else fp.interactOn(best, InteractionHand.MAIN_HAND); }
+            }
             default -> fp.gameMode.destroyBlock(bp);
         }
         fp.getInventory().clearContent();

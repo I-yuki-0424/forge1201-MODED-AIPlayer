@@ -1,0 +1,1 @@
+{"id": "n1_pop_bed", "doc": "A bed whose foot is removed: the head goes too (BedBlock.updateShape).", "box": [0, -1, 0, 7, 4, 7], "setup": ["setblock 2 0 3 minecraft:red_bed[part=foot,facing=east]", "setblock 3 0 3 minecraft:red_bed[part=head,facing=east]"], "steps": [{"ticks": 1}, {"run": ["setblock 2 0 3 minecraft:air"]}, {"ticks": 1}, {"ticks": 10}]}
