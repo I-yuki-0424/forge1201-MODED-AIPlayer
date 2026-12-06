@@ -55,6 +55,11 @@ impl Clocks {
             ..Clocks::new()
         }
     }
+    /// The same clocks with `wall` counted from `ms` (the simulated host's fixed epoch, SIM_EPOCH_MS: dates and the env's random seed
+    /// are then the same in every run; unit SIMDET).
+    pub fn with_epoch(self, ms: f64) -> Clocks {
+        Clocks { wall0: ms, ..self }
+    }
     pub fn real(&self) -> f64 {
         match self.virt {
             Some(c) => f64::from_bits(c.load(Ordering::SeqCst)),

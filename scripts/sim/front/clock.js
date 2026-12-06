@@ -22,11 +22,13 @@ const { performance } = require('perf_hooks');
 function install(SPEED, onTick, opts = {}) {
     const real = { now: performance.now.bind(performance), setTimeout: global.setTimeout, clearTimeout: global.clearTimeout, setInterval: global.setInterval, clearInterval: global.clearInterval, Date: global.Date };
     let game = opts.external ? 0 : real.now(), stepAt = real.now(), last = 0;
-    const epoch = real.Date.now() - game;
+    // `opts.epoch` (follow.js, SIM_EPOCH_MS): the host's fixed epoch, so the harness's dates are the host's and the same in every run (unit SIMDET)
+    const epoch = Number.isFinite(opts.epoch) ? opts.epoch : real.Date.now() - game;
     let timerHook = null;
     // what the harness's T.clock (scripts/t26/clock.js) asks: this process's Date.now and timers are a game clock already
     global.__aipGameClock = { kind: opts.external ? 'host' : 'front', speed: SPEED, real };
-    const sub =() => Math.min(49.999, Math.max(0, real.now() - stepAt));
+    // external: no wall time inside a tick either (the harness's Date.now is the host's game time exactly; unit SIMDET)
+    const sub = opts.external ? () => 0 : () => Math.min(49.999, Math.max(0, real.now() - stepAt));
     const vnow = () => game + sub();
     const dateNow = () => { const t = Math.floor(epoch + vnow()); if (t > last) last = t; return last; };
     performance.now = () => game;
