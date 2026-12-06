@@ -189,6 +189,18 @@ fn run(
     let mut slots: Vec<Slot> = Vec::new();
     let mut open = true;
     while !stop.load(Ordering::SeqCst) {
+        // no bot to run: wait for one (or the host's end: `stop` drops the sender) instead of a pass every PASS_MS
+        if open && slots.is_empty() {
+            match rx.recv() {
+                Ok((bot, brain)) => slots.push(Slot {
+                    bot,
+                    brain,
+                    acc: 0.0,
+                    last_now: None,
+                }),
+                Err(_) => open = false,
+            }
+        }
         while open {
             match rx.try_recv() {
                 Ok((bot, brain)) => slots.push(Slot {
