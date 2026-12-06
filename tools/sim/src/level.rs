@@ -39,6 +39,11 @@ impl<K: Copy + Eq + Hash + Ord> LevelTicks<K> {
     }
     /// The waiting ticks of a chunk as LevelChunkTicks.save lists them (unit SV): (triggerTick, priority, pos, type) in drain order.
     pub fn of_chunk(&self, cx: i32, cz: i32) -> Vec<(i64, i8, P, K)> { self.chunks.get(&(cx, cz)).map_or(vec![], |c| c.iter().map(|t| (t.0, t.1, t.3, t.4)).collect()) }
+    /// Unit W10: the waiting ticks of a chunk that left the level (saved with it).
+    pub fn drop_chunk(&mut self, cx: i32, cz: i32) {
+        let Some(q) = self.chunks.remove(&(cx, cz)) else { return };
+        for t in q { self.pending.remove(&(t.3, t.4)); }
+    }
     /// LevelTicks.hasScheduledTick: waiting (not the ones collected for this tick).
     pub fn has_scheduled(&self, p: P, k: K) -> bool { self.pending.contains(&(p, k)) }
     /// LevelTicks.willTickThisTick: collected and not yet run.

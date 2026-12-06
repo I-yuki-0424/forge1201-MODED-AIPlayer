@@ -219,7 +219,7 @@ impl Server {
         self.set_age(m, 6000); self.set_age(o, 6000);
         m.own.in_love = 0; o.own.in_love = 0;
         self.ents.ev.push(super::super::track::Ev::Status(m.id, 18));
-        if self.rule("doMobLoot") { let _xp = m.rng.next_int_b(7) + 1; }
+        if self.rule("doMobLoot") { let xp = m.rng.next_int_b(7) + 1; self.add_orb(m.pos, xp); }   // unit DT12
         let id = crate::fluid::spawn(&mut self.s, "sniffer_egg", 1, m.pos, vel, 10);
         self.ent_items.insert(id, super::super::super::items::Item::new("sniffer_egg", 1));
     }

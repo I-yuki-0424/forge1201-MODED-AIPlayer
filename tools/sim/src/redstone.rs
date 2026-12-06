@@ -143,12 +143,14 @@ pub struct Rs {
     pub chunks_started: Option<()>, pub mobs_done: bool,
     /// The custom spawners' step of this tick's chunk phase ran (serve/mob/phantom.rs).
     pub custom_done: bool,
+    /// The item frames per (cell, facing): how many, the reading of one (serve/hanging.rs keeps it; ComparatorBlock.getItemFrame).
+    pub frames: HashMap<(P, usize), (u32, i32)>,
 }
 impl Default for Rs {
     fn default() -> Rs {
         Rs { time: 0, ticks: LevelTicks::default(), sub: 0, events: VecDeque::new(), count_events: 0, movers: HashMap::new(), tickers: Tickers::default(), output: HashMap::new(), toggles: VecDeque::new(),
             stack: vec![], added: vec![], count: 0, no_wire: false, inner: false, handling: false, phase: Phase::Idle, container_signal: None, out: vec![], skipped: 0, sculk_freq: HashMap::new(), playing: HashMap::new(), noclip: None, piston_deltas: HashMap::new(),
-            bodies: vec![], carts: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false, custom_done: false }
+            bodies: vec![], carts: vec![], openers: HashMap::new(), viewers: HashMap::new(), day: 6000, sky_darken: 0, chunks_started: None, mobs_done: false, custom_done: false, frames: HashMap::new() }
     }
 }
 impl Rs {
@@ -669,7 +671,13 @@ fn diode_input(s: &Sim, p: P, st: u16) -> i32 {
         let qs = get(s, q);
         // getAnalogOutputSignal: the state-based blocks here, the containers through the server (a blocked chest reads 0)
         let read = |c: P| if nm(d, get(s, c)) == "detector_rail" { components::detector_analog(s, c) } else if matches!(nm(d, get(s, c)), "sculk_sensor" | "calibrated_sculk_sensor") { if pr(d, get(s, c), "sculk_sensor_phase") == "active" { s.rs.sculk_freq.get(&c).copied().unwrap_or(0) } else { 0 } } else { match components::analog_of(d, get(s, c)) { Some(v) => v, None => if chest_blocked(s, c) { 0 } else { s.rs.container_signal.as_ref().map_or(0, |f| f(c).clamp(0, 15)) } } };
-        if analog(d, qs) { i = read(q); } else if i < 15 && conductor(d, qs) { let q2 = off(q, f); if analog(d, get(s, q2)) { i = read(q2); } }
+        if analog(d, qs) { i = read(q); } else if i < 15 && conductor(d, qs) {
+            // the frame behind (exactly one facing this way) and the block there, the larger (unit DT14)
+            let q2 = off(q, f);
+            let fr = s.rs.frames.get(&(q2, f)).and_then(|&(n, v)| if n == 1 { Some(v) } else { None });
+            let b = if analog(d, get(s, q2)) { Some(read(q2)) } else { None };
+            if let Some(j) = fr.into_iter().chain(b).max() { i = j; }
+        }
     }
     i
 }
@@ -1254,7 +1262,7 @@ mod tests {
         let (stone, air) = (d.bid("stone"), d.air);
         let n = 2 * w;
         let chunks = (0..n * n).map(|_| Some(Chunk { secs: (0..SECS).map(|i| Section::Uniform(if i < 4 { stone } else { air })).collect() })).collect();
-        let tile = Rc::new(Tile { name: "flat".into(), site: [0; 3], cx0: -w, cz0: -w, w: n, h: n, chunks });
+        let tile = Rc::new(Tile { extra: Default::default(), name: "flat".into(), site: [0; 3], cx0: -w, cz0: -w, w: n, h: n, chunks });
         let mut s = Sim::new(d, tile, 1);
         s.redstone = true; s.tick = 1000;
         s
@@ -1702,3 +1710,14 @@ mod tests {
 }
 /// DetectorRailBlock.getAnalogOutputSignal at `p` (the comparator's reading of a container minecart on it).
 pub fn detector_reading(s: &Sim, p: P) -> i32 { components::detector_analog(s, p) }
+
+/// BigDripleafBlock.entityInside (unit DT11, serve/pmove.rs): an entity on the ground above y + 0.6875 tilts an unpowered level leaf to UNSTABLE
+/// (setBlock flag 2) and its tick comes 10 ticks later.
+pub(crate) fn dripleaf_tilt(s: &mut Sim, p: P, on_ground: bool, y: f64) {
+    let Some(st) = s.blk(p[0], p[1], p[2]) else { return };
+    let d = s.d.clone();
+    if d.block(st).name != "big_dripleaf" || pr(&d, st, "tilt") != "none" || !(on_ground && y > p[1] as f64 + 0.6875f32 as f64) || has_neighbor_signal(s, p) { return; }
+    let st2 = with(&d, st, "tilt", "unstable");
+    set_block(s, p, st2, 2, REC);
+    schedule_block(s, p, st2, 10);
+}

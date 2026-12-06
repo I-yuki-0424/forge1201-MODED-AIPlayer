@@ -199,7 +199,7 @@ pub fn run(argv: &[String]) -> Result<(), String> {
     let mut cache: HashMap<usize, Rc<Tile>> = HashMap::new();
     let mut bs: Vec<Bot> = vec![];
     for k in 0..cfg.bots {
-        let dummy = Sim::new(d.clone(), Rc::new(Tile { name: String::new(), site: [0; 3], cx0: 0, cz0: 0, w: 0, h: 0, chunks: vec![] }), 1);
+        let dummy = Sim::new(d.clone(), Rc::new(Tile { extra: Default::default(), name: String::new(), site: [0; 3], cx0: 0, cz0: 0, w: 0, h: 0, chunks: vec![] }), 1);
         let mut b = Bot { env_id: off + k, sim: dummy, rew: Reward::new(&cfg.preset), episode: 0, step: 0, cands: vec![], last: (0, 0), msg: ([0.0; 4], 0.0, false), ring: vec![], pending: vec![], tile: 0, ep_steps: 0, deaths: 0, info: None, outcome: "" };
         let avoid = bs.first().map(|x: &Bot| x.tile);
         new_episode(&cfg, &mut b, &mut cache, avoid, &mut rng)?;

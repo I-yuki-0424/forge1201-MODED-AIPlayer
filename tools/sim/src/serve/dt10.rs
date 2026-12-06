@@ -191,11 +191,11 @@ impl Server {
 
 impl Server {
     /// ExperienceOrb as EntityStorage saves it: Entity.saveWithoutId (its fall distance from `keys.orb_fall`), Health, Age, Value (shorts),
-    /// Count.
+    /// Count. A summoned orb (the command's tag loaded: Health 0, Fire 0) keeps Fire 0 until its first tick (Entity.move), unit DT11.
     pub fn orb_tag(&self, o: &super::mob::xp::Orb) -> N {
         use super::save_ents::{dl, fl};
         comp(vec![("id", N::Str("minecraft:experience_orb".into())), ("Pos", dl(&o.pos)), ("Motion", dl(&o.vel)), ("Rotation", fl(&[o.yaw, 0.0])),
-            ("FallDistance", N::Float(self.keys.orb_fall.get(&o.id).copied().unwrap_or(0.0))), ("Fire", N::Short(-1)), ("Air", N::Short(300)), ("OnGround", b(o.ground)),
+            ("FallDistance", N::Float(self.keys.orb_fall.get(&o.id).copied().unwrap_or(0.0))), ("Fire", N::Short(if o.tick_count == 0 { 0 } else { -1 })), ("Air", N::Short(300)), ("OnGround", b(o.ground)),
             ("Invulnerable", b(false)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(((o.id as u128) << 64) | 0x4000_8000_0000_0000_0007u128)),
             ("Health", N::Short(o.health as i16)), ("Age", N::Short(o.age as i16)), ("Value", N::Short(o.value as i16)), ("Count", N::Int(o.count))])
     }

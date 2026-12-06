@@ -84,7 +84,8 @@ impl Beard {
 /// The cache state of a wrapper node.
 #[derive(Clone, Debug)]
 enum Slot {
-    Interp { slice0: Vec<Vec<f64>>, slice1: Vec<Vec<f64>>, n: [f64; 8], xz: [f64; 4], z: [f64; 2], value: f64 },
+    /// `np`: unit E6, the corners of the cell before the last select_cell_yz (see `St::ver_v`).
+    Interp { slice0: Vec<Vec<f64>>, slice1: Vec<Vec<f64>>, n: [f64; 8], np: [f64; 8], xz: [f64; 4], z: [f64; 2], value: f64 },
     Flat(Vec<Vec<f64>>),
     C2D { last: Option<(i32, i32)>, value: f64 },
     Once { last_counter: i64, last_array_counter: i64, last_value: f64, last_array: Option<Vec<f64>> },
@@ -107,6 +108,57 @@ struct St {
     slots: Vec<Slot>, interpolators: Vec<(u32, Id)>, cell_caches: Vec<(u32, Id)>,
     /// Unit E2: spare arrays for fillArray's second operand (taken and given back, no allocation per cell).
     spare: Vec<Vec<f64>>,
+    /// Unit E6: `i as f64 / cellWidth` and `i as f64 / cellHeight` (the interpolator's in-cell fractions, the same divisions done once).
+    fw: Vec<f64>, fh: Vec<f64>,
+    /// Unit E6: per node of the wrapped graph, whether it is `Ev::pure_cell` (evaluated array-wise inside a cell, see `fill_pure`).
+    pure: Vec<bool>,
+    /// Unit E6: the tests run the evaluator without its fast paths (the old evaluator) to compare bit patterns (wg/e6_tests.rs).
+    #[cfg(test)]
+    old: bool,
+    /// Unit E6: the interpolators' updateForY/X/Z are recorded, not applied to every interpolator per block: `nver` counts
+    /// select_cell_yz calls, `ver_y` = (nver, d) of the last updateForY, `ver_x` = ver_y then d of the last updateForX, `ver_v` = ver_x then
+    /// d of the last updateForZ. An interpolator's value (`interp_value`) is computed when read, from its corners of that version (`n`
+    /// for the current one, `np` for the one before) with the same lerps updateForY/X/Z do. A select_cell_yz that would drop corners a
+    /// record still needs makes the values real (`materialize`) and turns `eager` on: from then on the updates run as vanilla's.
+    nver: u32, ver_y: (u32, f64), ver_x: (u32, f64, f64), ver_v: (u32, f64, f64, f64), eager: bool,
+    /// Unit E6: per node, `Ev::pure_pos`; `pm` = (node, position, value) of the RangeChoice input being chosen on (see `Ev::range_memo`).
+    pure_pos: Vec<bool>, pm: (Id, (i32, i32, i32), f64),
+}
+/// Unit E6: valueXZ (updateForY), valueZ (updateForX) and value (updateForZ) of one interpolator from its corners and the fractions.
+fn xz_of(n: &[f64; 8], dy: f64) -> [f64; 4] { [lerp(dy, n[0], n[2]), lerp(dy, n[4], n[6]), lerp(dy, n[1], n[3]), lerp(dy, n[5], n[7])] }
+fn z_of(xz: &[f64; 4], dx: f64) -> [f64; 2] { [lerp(dx, xz[0], xz[1]), lerp(dx, xz[2], xz[3])] }
+impl St {
+    /// Unit E6: the corners of version `v` (the current cell's or the one before).
+    fn corners<'a>(&self, n: &'a [f64; 8], np: &'a [f64; 8], v: u32) -> &'a [f64; 8] { if v == self.nver { n } else { np } }
+    /// Unit E6: the value updateForZ would have left in this interpolator (see `ver_v`).
+    fn interp_value(&self, slot: usize) -> f64 {
+        let Slot::Interp { n, np, value, .. } = &self.slots[slot] else { return 0.0 };
+        if self.eager { return *value; }
+        let (v, dy, dx, dz) = self.ver_v;
+        let z = z_of(&xz_of(self.corners(n, np, v), dy), dx);
+        lerp(dz, z[0], z[1])
+    }
+    /// Unit E6: the recorded updates applied to every interpolator, then vanilla's eager updates from here on.
+    fn materialize(&mut self) {
+        let (vy, vx, vv) = (self.ver_y, self.ver_x, self.ver_v);
+        for k in 0..self.interpolators.len() {
+            let slot = self.interpolators[k].0 as usize;
+            let (nn, pp) = match &self.slots[slot] { Slot::Interp { n, np, .. } => (*n, *np), _ => continue };
+            let new_xz = xz_of(self.corners(&nn, &pp, vy.0), vy.1);
+            let new_z = z_of(&xz_of(self.corners(&nn, &pp, vx.0), vx.1), vx.2);
+            let zv = z_of(&xz_of(self.corners(&nn, &pp, vv.0), vv.1), vv.2);
+            if let Slot::Interp { xz, z, value, .. } = &mut self.slots[slot] { *xz = new_xz; *z = new_z; *value = lerp(vv.3, zv[0], zv[1]); }
+        }
+        self.eager = true;
+    }
+    /// Unit E6: the fast paths are on (always outside the tests).
+    #[inline(always)]
+    fn fast(&self) -> bool {
+        #[cfg(test)]
+        { !self.old }
+        #[cfg(not(test))]
+        { true }
+    }
 }
 
 struct Ev<'a> { g: &'a Graph, beard: &'a Beard }
@@ -114,8 +166,28 @@ impl Ev<'_> {
     fn pos(st: &St, ctx: Ctx) -> (i32, i32, i32) {
         ctx.unwrap_or((st.cell_start_x + st.in_x, st.cell_start_y + st.in_y, st.cell_start_z + st.in_z))
     }
+    /// Unit E6: compute(id) at the NoiseChunk's position for the reads doFill makes per block: a cell cache or an interpolator is read
+    /// directly (what chunk_compute does for them), anything else is computed.
+    #[inline]
+    fn read(&self, st: &mut St, id: Id) -> f64 {
+        if st.fast() && st.interpolating && id != st.pm.0 {
+            match self.g.nodes[id as usize] {
+                Node::Chunk(Mark::CacheAllInCell, slot, _) => {
+                    let (i, j, k) = (st.in_x, st.in_y, st.in_z);
+                    if i >= 0 && j >= 0 && k >= 0 && i < st.cell_width && j < st.cell_height && k < st.cell_width {
+                        let idx = (((st.cell_height - 1 - j) * st.cell_width + i) * st.cell_width + k) as usize;
+                        if let Slot::Cell(v) = &st.slots[slot as usize] { return v[idx]; }
+                    }
+                }
+                Node::Chunk(Mark::Interpolated, slot, _) if !st.filling_cell && !st.eager => return st.interp_value(slot as usize),
+                _ => {}
+            }
+        }
+        self.compute(st, id, None)
+    }
     fn compute(&self, st: &mut St, id: Id, ctx: Ctx) -> f64 {
         let g = self.g;
+        if id == st.pm.0 && Ev::pos(st, ctx) == st.pm.1 { return st.pm.2; }
         match g.nodes[id as usize] {
             Node::Const(v) => f64::from_bits(v),
             Node::Noise { n, xz, y } => {
@@ -144,7 +216,10 @@ impl Ev<'_> {
             Node::Mapped(t, i) => map_t(t, self.compute(st, i, ctx)),
             Node::Range { input, lo, hi, a, b } => {
                 let v = self.compute(st, input, ctx);
-                if v >= f64::from_bits(lo) && v < f64::from_bits(hi) { self.compute(st, a, ctx) } else { self.compute(st, b, ctx) }
+                let old = Ev::range_memo(st, input, ctx, v);
+                let r = if v >= f64::from_bits(lo) && v < f64::from_bits(hi) { self.compute(st, a, ctx) } else { self.compute(st, b, ctx) };
+                st.pm = old;
+                r
             }
             Node::YGrad { from_y, to_y, from_v, to_v } => {
                 let (_, y, _) = Ev::pos(st, ctx);
@@ -166,9 +241,14 @@ impl Ev<'_> {
             Mark::Interpolated => {
                 if ctx.is_some() || !st.interpolating { return self.compute(st, w, ctx); }
                 if let Slot::Interp { n, value, .. } = &st.slots[slot] {
+                    if !st.filling_cell && !st.eager { return st.interp_value(slot); }
                     if st.filling_cell {
-                        lerp3(st.in_x as f64 / st.cell_width as f64, st.in_y as f64 / st.cell_height as f64, st.in_z as f64 / st.cell_width as f64,
-                            n[0], n[4], n[2], n[6], n[1], n[5], n[3], n[7])
+                        // unit E6: the fractions from the tables (the same divisions) when the position is inside the cell
+                        let (fx, fy, fz) = match (st.fw.get(st.in_x as usize), st.fh.get(st.in_y as usize), st.fw.get(st.in_z as usize)) {
+                            (Some(&a), Some(&b), Some(&c)) if st.fast() && st.in_x >= 0 && st.in_y >= 0 && st.in_z >= 0 => (a, b, c),
+                            _ => (st.in_x as f64 / st.cell_width as f64, st.in_y as f64 / st.cell_height as f64, st.in_z as f64 / st.cell_width as f64),
+                        };
+                        lerp3(fx, fy, fz, n[0], n[4], n[2], n[6], n[1], n[5], n[3], n[7])
                     } else { *value }
                 } else { 0.0 }
             }
@@ -263,8 +343,186 @@ impl Ev<'_> {
             }
         }
     }
+    /// Unit E6: a node is pure inside a cell when computing it at a cell position reads no cache state that computing changes and costs
+    /// no noise: constants, y gradients, the interpolators (lerp3 of the cell's corners), the chunk's beardifier and arithmetic over them. Computing such a node
+    /// at positions vanilla skips (Mul by 0, Min/Max past the bound, the other branch of a RangeChoice) changes nothing, so it may be
+    /// filled array-wise for the whole cell and picked from per position, with the same operations per value.
+    fn pure_cell(g: &Graph, id: Id, memo: &mut [u8]) -> bool {
+        match memo[id as usize] { 1 => return true, 2 => return false, _ => {} }
+        let r = match g.nodes[id as usize] {
+            Node::Const(_) | Node::BlendAlpha | Node::BlendOffset | Node::Beardifier | Node::YGrad { .. } | Node::Chunk(Mark::Interpolated, _, _)
+            | Node::ChunkBeard => true,
+            Node::Ap2(_, a, c) => Ev::pure_cell(g, a, memo) && Ev::pure_cell(g, c, memo),
+            Node::Range { input, a, b, .. } => Ev::pure_cell(g, input, memo) && Ev::pure_cell(g, a, memo) && Ev::pure_cell(g, b, memo),
+            Node::MulOrAdd { input: i, .. } | Node::Clamp(i, _, _) | Node::Mapped(_, i) | Node::BlendDensity(i) | Node::Marker(_, i) | Node::Holder(i) => Ev::pure_cell(g, i, memo),
+            _ => false,
+        };
+        memo[id as usize] = if r { 1 } else { 2 };
+        r
+    }
+    /// Unit E6: a node whose value is a function of the position's x and z alone, whatever cache state it is computed in: noises with y
+    /// scale 0 (y * 0.0 is 0.0 or -0.0, either gives the same sample: ImprovedNoise adds the offset, wrap keeps a zero), shift_a / shift_b,
+    /// end islands, arithmetic and splines over such nodes, FlatCache / Cache2D over such a node.
+    fn y_free(g: &Graph, id: Id, memo: &mut [u8]) -> bool {
+        match memo[id as usize] { 1 => return true, 2 => return false, _ => {} }
+        let r = match g.nodes[id as usize] {
+            Node::Const(_) | Node::BlendAlpha | Node::BlendOffset | Node::Beardifier | Node::EndIslands(_) => true,
+            Node::Noise { y, .. } => f64::from_bits(y) == 0.0,
+            Node::Shifted { sx, sy, sz, y, .. } => f64::from_bits(y) == 0.0 && Ev::y_free(g, sx, memo) && Ev::y_free(g, sy, memo) && Ev::y_free(g, sz, memo),
+            Node::Shift(t, _) => !matches!(t, super::density::ShiftT::Xyz),
+            Node::Ap2(_, a, c) => Ev::y_free(g, a, memo) && Ev::y_free(g, c, memo),
+            Node::Range { input, a, b, .. } => Ev::y_free(g, input, memo) && Ev::y_free(g, a, memo) && Ev::y_free(g, b, memo),
+            // a FlatCache at a position inside its array: the value stored for the position's quart x and z
+            Node::Chunk(Mark::FlatCache, _, _) => true,
+            Node::MulOrAdd { input: i, .. } | Node::Clamp(i, _, _) | Node::Mapped(_, i) | Node::BlendDensity(i) | Node::Marker(_, i) | Node::Holder(i)
+            | Node::Chunk(Mark::Cache2D, _, i) => Ev::y_free(g, i, memo),
+            Node::Spline(k) => Ev::coords(&g.splines[k as usize]).into_iter().all(|i| Ev::y_free(g, i, memo)),
+            _ => false,
+        };
+        memo[id as usize] = if r { 1 } else { 2 };
+        r
+    }
+    fn coords(s: &super::density::Spline) -> Vec<Id> {
+        fn go(s: &super::density::Spline, out: &mut Vec<Id>) { if let super::density::Spline::M { coord, vals, .. } = s { out.push(*coord); for v in vals { go(v, out); } } }
+        let mut c = vec![];
+        go(s, &mut c);
+        c
+    }
+    /// Unit E6: a node whose value is a function of the position alone, whatever cache state and context it is computed in, so that
+    /// skipping a computation of it (and of everything below it) changes no later value: no CacheOnce (keyed by counters, and its first
+    /// value is 0), interpolator or cell cache below it, and a Cache2D only over a y-free node (a Cache2D over a y-dependent node returns
+    /// the value of the last y). Both analyses hold at positions inside the FlatCaches' arrays (`in_flat`), where a FlatCache returns its
+    /// stored value and never computes what it wraps (vanilla's overworld wraps a CacheOnce of blend_alpha there).
+    fn pure_at(g: &Graph, id: Id, memo: &mut [u8], yf: &mut [u8]) -> bool {
+        match memo[id as usize] { 1 => return true, 2 => return false, _ => {} }
+        let r = match g.nodes[id as usize] {
+            Node::Const(_) | Node::BlendAlpha | Node::BlendOffset | Node::Beardifier | Node::EndIslands(_) | Node::Noise { .. } | Node::Shift(..)
+            | Node::YGrad { .. } | Node::OldBlended(_) | Node::ChunkBeard => true,
+            Node::Shifted { sx, sy, sz, .. } => Ev::pure_at(g, sx, memo, yf) && Ev::pure_at(g, sy, memo, yf) && Ev::pure_at(g, sz, memo, yf),
+            Node::Ap2(_, a, c) => Ev::pure_at(g, a, memo, yf) && Ev::pure_at(g, c, memo, yf),
+            Node::Range { input, a, b, .. } => Ev::pure_at(g, input, memo, yf) && Ev::pure_at(g, a, memo, yf) && Ev::pure_at(g, b, memo, yf),
+            Node::MulOrAdd { input: i, .. } | Node::Clamp(i, _, _) | Node::Mapped(_, i) | Node::BlendDensity(i) | Node::Marker(_, i) | Node::Holder(i)
+            | Node::Weird { input: i, .. } => Ev::pure_at(g, i, memo, yf),
+            Node::Chunk(Mark::FlatCache, _, _) => true,
+            Node::Chunk(Mark::Cache2D, _, i) => Ev::y_free(g, i, yf),
+            Node::Spline(k) => Ev::coords(&g.splines[k as usize]).into_iter().all(|i| Ev::pure_at(g, i, memo, yf)),
+            _ => false,
+        };
+        memo[id as usize] = if r { 1 } else { 2 };
+        r
+    }
+    /// Unit E6: RangeChoice computes its input, then a branch that may compute the same input again at the same position (vanilla's
+    /// overworld final density does so with sloped_cheese at every cell corner). When the input is `pure_at`, the branch takes the value
+    /// already computed. Returns the previous memo, to put back after the branch.
+    #[inline(always)]
+    fn range_memo(st: &mut St, input: Id, ctx: Ctx, v: f64) -> (Id, (i32, i32, i32), f64) {
+        let old = st.pm;
+        if st.fast() && st.pure_pos.get(input as usize).copied().unwrap_or(false) {
+            let p = Ev::pos(st, ctx);
+            if Ev::in_flat(st, p.0, p.2) { st.pm = (input, p, v); }
+        }
+        old
+    }
+    /// Unit E6: the position's quart x and z index every FlatCache's array (filled at construction, noise_size_xz + 1 per side).
+    fn in_flat(st: &St, x: i32, z: i32) -> bool {
+        let (k, l) = ((x >> 2) - st.first_noise_x, (z >> 2) - st.first_noise_z);
+        k >= 0 && l >= 0 && k <= st.noise_size_xz && l <= st.noise_size_xz
+    }
+    /// Unit E6: `fill_pure` into a spare array.
+    fn pure_array(&self, st: &mut St, n: usize, id: Id) -> Vec<f64> {
+        let mut es = st.spare.pop().unwrap_or_default();
+        es.clear();
+        es.resize(n, 0.0);
+        self.fill_pure(st, &mut es, id);
+        es
+    }
+    /// Unit E6: a pure node (`pure_cell`) at every position of the cell being filled, index i as NoiseChunk.forIndex maps it; each value is
+    /// what `compute` gives there (the same operations in the same order). It leaves the position fields alone: inside a cell fill every
+    /// compute sets them first, and after select_cell_yz updateForY, X and Z set them again before anything reads them (doFill,
+    /// iterateNoiseColumn).
+    fn fill_pure(&self, st: &mut St, ds: &mut [f64], id: Id) {
+        let g = self.g;
+        let (w, h) = (st.cell_width as usize, st.cell_height as usize);
+        match g.nodes[id as usize] {
+            Node::Const(v) => ds.fill(f64::from_bits(v)),
+            Node::BlendAlpha => ds.fill(1.0),
+            Node::BlendOffset | Node::Beardifier => ds.fill(0.0),
+            Node::Chunk(Mark::Interpolated, slot, _) => {
+                let n = if let Slot::Interp { n, .. } = &st.slots[slot as usize] { *n } else { [0.0; 8] };
+                // lerp3(fx, fy, fz, n000, n100, n010, n110, n001, n101, n011, n111) = lerp(fz, lerp(fy, lerp(fx, n000, n100), lerp(fx, n010,
+                // n110)), lerp(fy, lerp(fx, n001, n101), lerp(fx, n011, n111))): the lerps that depend on x only, then on (x, y) only, are
+                // done once each (the same operands give the same values); index i = ((h - 1 - y) * w + x) * w + z as forIndex maps it
+                let mut ax = [[0.0f64; 4]; 16];
+                if w > ax.len() {
+                    for (i, d) in ds.iter_mut().enumerate() {
+                        let (z, k) = (i % w, i / w);
+                        let (x, y) = (k % w, h - 1 - k / w);
+                        *d = lerp3(st.fw[x], st.fh[y], st.fw[z], n[0], n[4], n[2], n[6], n[1], n[5], n[3], n[7]);
+                    }
+                    return;
+                }
+                for (x, a) in ax.iter_mut().enumerate().take(w) {
+                    let fx = st.fw[x];
+                    *a = [lerp(fx, n[0], n[4]), lerp(fx, n[2], n[6]), lerp(fx, n[1], n[5]), lerp(fx, n[3], n[7])];
+                }
+                let mut rows = ds.chunks_exact_mut(w);
+                for y in (0..h).rev() {
+                    let fy = st.fh[y];
+                    for a in ax.iter().take(w) {
+                        let (b1, b2) = (lerp(fy, a[0], a[1]), lerp(fy, a[2], a[3]));
+                        let Some(row) = rows.next() else { return };
+                        for (d, &fz) in row.iter_mut().zip(st.fw.iter()) { *d = lerp(fz, b1, b2); }
+                    }
+                }
+            }
+            Node::ChunkBeard => {
+                let mut cells = ds.iter_mut();
+                for y in (0..h as i32).rev() { for x in 0..w as i32 { for z in 0..w as i32 {
+                    let Some(d) = cells.next() else { return };
+                    *d = self.beard.compute(st.cell_start_x + x, st.cell_start_y + y, st.cell_start_z + z);
+                } } }
+            }
+            Node::YGrad { from_y, to_y, from_v, to_v } => {
+                // the value depends on y only: once per y, for the w * w positions of that y
+                for (k, plane) in ds.chunks_exact_mut(w * w).enumerate() {
+                    let y = st.cell_start_y + (h - 1 - k) as i32;
+                    plane.fill(clamped_map(y as f64, from_y as f64, to_y as f64, f64::from_bits(from_v), f64::from_bits(to_v)));
+                }
+            }
+            Node::Ap2(op, a, c) => {
+                self.fill_pure(st, ds, a);
+                let mut es = self.pure_array(st, ds.len(), c);
+                match op {
+                    Op::Add => for (d, e) in ds.iter_mut().zip(es.iter()) { *d += *e; },
+                    Op::Mul => for (d, e) in ds.iter_mut().zip(es.iter()) { *d = if *d == 0.0 { 0.0 } else { *d * *e }; },
+                    Op::Min => { let m = g.min[c as usize]; for (d, e) in ds.iter_mut().zip(es.iter()) { *d = if *d < m { *d } else { jmin(*d, *e) }; } }
+                    Op::Max => { let m = g.max[c as usize]; for (d, e) in ds.iter_mut().zip(es.iter()) { *d = if *d > m { *d } else { jmax(*d, *e) }; } }
+                }
+                es.clear();
+                st.spare.push(es);
+            }
+            Node::MulOrAdd { mul, input, arg } => { self.fill_pure(st, ds, input); let a = f64::from_bits(arg); for d in ds.iter_mut() { *d = if mul { *d * a } else { *d + a }; } }
+            Node::Clamp(i, lo, hi) => { self.fill_pure(st, ds, i); for d in ds.iter_mut() { *d = clamp(*d, f64::from_bits(lo), f64::from_bits(hi)); } }
+            Node::Mapped(t, i) => { self.fill_pure(st, ds, i); for d in ds.iter_mut() { *d = map_t(t, *d); } }
+            Node::Range { input, lo, hi, a, b } => {
+                self.fill_pure(st, ds, input);
+                let ea = self.pure_array(st, ds.len(), a);
+                let eb = self.pure_array(st, ds.len(), b);
+                let (lo, hi) = (f64::from_bits(lo), f64::from_bits(hi));
+                for ((d, x), y) in ds.iter_mut().zip(ea.iter()).zip(eb.iter()) { *d = if *d >= lo && *d < hi { *x } else { *y }; }
+                st.spare.push(ea);
+                st.spare.push(eb);
+            }
+            Node::BlendDensity(i) | Node::Marker(_, i) | Node::Holder(i) => self.fill_pure(st, ds, i),
+            // not pure_cell: never reached (fill only calls this for pure nodes)
+            _ => self.fill_directly(st, Prov::Chunk, ds, id),
+        }
+    }
     fn fill(&self, st: &mut St, p: Prov, ds: &mut [f64], id: Id) {
         let g = self.g;
+        // unit E6: a pure subtree inside a cell is evaluated array-wise (fill_pure)
+        let cell = p == Prov::Chunk && st.filling_cell && st.interpolating && st.fast() && ds.len() == (st.cell_width * st.cell_width * st.cell_height) as usize;
+        if cell && st.pure[id as usize] { return self.fill_pure(st, ds, id); }
         match g.nodes[id as usize] {
             Node::Const(v) => ds.fill(f64::from_bits(v)),
             Node::BlendAlpha => ds.fill(1.0),
@@ -280,6 +538,16 @@ impl Ev<'_> {
                         for (d, e) in ds.iter_mut().zip(es.iter()) { *d += *e; }
                         st.spare.push(es);
                     }
+                    Op::Mul | Op::Min | Op::Max if cell && st.pure[c as usize] => {
+                        let mut es = self.pure_array(st, ds.len(), c);
+                        match op {
+                            Op::Mul => for (d, e) in ds.iter_mut().zip(es.iter()) { *d = if *d == 0.0 { 0.0 } else { *d * *e }; },
+                            Op::Min => { let m = g.min[c as usize]; for (d, e) in ds.iter_mut().zip(es.iter()) { *d = if *d < m { *d } else { jmin(*d, *e) }; } }
+                            _ => { let m = g.max[c as usize]; for (d, e) in ds.iter_mut().zip(es.iter()) { *d = if *d > m { *d } else { jmax(*d, *e) }; } }
+                        }
+                        es.clear();
+                        st.spare.push(es);
+                    }
                     Op::Mul => for j in 0..ds.len() { let d = ds[j]; ds[j] = if d == 0.0 { 0.0 } else { Ev::for_index(st, p, j); d * self.compute(st, c, None) }; },
                     Op::Min => { let e = g.min[c as usize]; for k in 0..ds.len() { let f = ds[k]; ds[k] = if f < e { f } else { Ev::for_index(st, p, k); jmin(f, self.compute(st, c, None)) }; } }
                     Op::Max => { let e = g.max[c as usize]; for k in 0..ds.len() { let f = ds[k]; ds[k] = if f > e { f } else { Ev::for_index(st, p, k); jmax(f, self.compute(st, c, None)) }; } }
@@ -293,12 +561,23 @@ impl Ev<'_> {
                 self.fill(st, p, ds, input);
                 for j in 0..ds.len() { Ev::for_index(st, p, j); let (x, y, z) = Ev::pos(st, None); ds[j] = weird(&g.noises[n as usize], t2, ds[j], x, y, z); }
             }
+            Node::Range { input, lo, hi, a, b } if cell && st.pure[a as usize] && st.pure[b as usize] => {
+                self.fill(st, p, ds, input);
+                let ea = self.pure_array(st, ds.len(), a);
+                let eb = self.pure_array(st, ds.len(), b);
+                let (lo, hi) = (f64::from_bits(lo), f64::from_bits(hi));
+                for ((d, x), y) in ds.iter_mut().zip(ea.iter()).zip(eb.iter()) { *d = if *d >= lo && *d < hi { *x } else { *y }; }
+                st.spare.push(ea);
+                st.spare.push(eb);
+            }
             Node::Range { input, lo, hi, a, b } => {
                 self.fill(st, p, ds, input);
                 for i in 0..ds.len() {
                     let d = ds[i];
                     Ev::for_index(st, p, i);
+                    let old = Ev::range_memo(st, input, None, d);
                     ds[i] = if d >= f64::from_bits(lo) && d < f64::from_bits(hi) { self.compute(st, a, None) } else { self.compute(st, b, None) };
+                    st.pm = old;
                 }
             }
             Node::Marker(_, w) | Node::Holder(w) => self.fill(st, p, ds, w),
@@ -337,6 +616,8 @@ impl Fluid { fn at(&self, y: i32) -> u8 { if y < self.level { self.block } else 
 struct Aq {
     pos: Pos, cache: Vec<Option<Fluid>>, loc: Vec<Option<(i32, i32, i32)>>, min_gx: i32, min_gy: i32, min_gz: i32, size_x: i32, size_z: i32,
     pub schedule: bool,
+    /// Unit E7: the last location scans (four slots).
+    scans: [Scan; 4],
 }
 
 /// The NOISE stage of one chunk: blocks (index (y - min_y) * 256 + z * 16 + x over the level's height) and their palette.
@@ -356,6 +637,11 @@ pub struct NoiseChunk<'a> {
     pt: Ctx,
     /// Unit W6: ChunkAccess.markPosForPostprocessing of NOISE (doFill) and CARVERS (WorldCarver.carveBlock), in call order (block positions).
     pub post: Vec<(i32, i32, i32)>,
+    /// Unit E7 tests: computeSubstance without the scan cache; the substance and schedule flag of every block doFill computes.
+    #[cfg(test)]
+    aq_old: bool,
+    #[cfg(test)]
+    aq_log: Option<Vec<u16>>,
 }
 
 impl<'a> NoiseChunk<'a> {
@@ -370,7 +656,10 @@ impl<'a> NoiseChunk<'a> {
             first_cell_x: block_x.div_euclid(w), first_cell_z: block_z.div_euclid(w), first_noise_x: block_x >> 2, first_noise_z: block_z >> 2,
             noise_size_xz: (cell_count_xz * w) >> 2, interpolating: false, filling_cell: false, cell_start_x: 0, cell_start_y: 0, cell_start_z: 0,
             in_x: 0, in_y: 0, in_z: 0, interp_counter: 0, array_counter: 0, array_index: 0, slots: vec![], interpolators: vec![], cell_caches: vec![],
-            spare: vec![],
+            spare: vec![], fw: (0..w).map(|i| i as f64 / w as f64).collect(), fh: (0..h).map(|i| i as f64 / h as f64).collect(), pure: vec![],
+            #[cfg(test)]
+            old: false,
+            nver: 0, ver_y: (0, 0.0), ver_x: (0, 0.0, 0.0), ver_v: (0, 0.0, 0.0, 0.0), eager: false, pure_pos: vec![], pm: (Id::MAX, (0, 0, 0), 0.0),
         };
         let mut g = Graph { noises: rs.g.noises.clone(), blended: rs.g.blended.clone(), islands: rs.g.islands.clone(), ..Default::default() };
         let mut memo = HashMap::new();
@@ -386,7 +675,7 @@ impl<'a> NoiseChunk<'a> {
                         Mark::Interpolated => {
                             let a = vec![vec![0.0; st.cell_count_y as usize + 1]; cell_count_xz as usize + 1];
                             st.interpolators.push((slot, w0));
-                            Slot::Interp { slice0: a.clone(), slice1: a, n: [0.0; 8], xz: [0.0; 4], z: [0.0; 2], value: 0.0 }
+                            Slot::Interp { slice0: a.clone(), slice1: a, n: [0.0; 8], np: [0.0; 8], xz: [0.0; 4], z: [0.0; 2], value: 0.0 }
                         }
                         Mark::FlatCache => {
                             let k = st.noise_size_xz as usize + 1;
@@ -419,6 +708,10 @@ impl<'a> NoiseChunk<'a> {
         let beard_id = g.add(Node::ChunkBeard);
         let sum = g.two(Op::Add, router.final_density, beard_id);
         let final_fill = visit(&mut g, Node::Marker(Mark::CacheAllInCell, sum));
+        let mut memo = vec![0u8; g.nodes.len()];
+        st.pure = (0..g.nodes.len() as Id).map(|i| Ev::pure_cell(&g, i, &mut memo)).collect();
+        let (mut m1, mut m2) = (vec![0u8; g.nodes.len()], vec![0u8; g.nodes.len()]);
+        st.pure_pos = (0..g.nodes.len() as Id).map(|i| Ev::pure_at(&g, i, &mut m1, &mut m2)).collect();
         let mut palette: Vec<String> = vec!["minecraft:air".into(), s.default_block.clone(), "minecraft:lava[level=0]".into(), s.default_fluid.clone()];
         palette.extend(PALETTE_FIXED.iter().map(|x| x.to_string()));
         let aq = if s.aquifers {
@@ -431,12 +724,43 @@ impl<'a> NoiseChunk<'a> {
             let min_gz = (cz * 16).div_euclid(16) - 1;
             let size_z = ((cz * 16 + 15).div_euclid(16) + 1) - min_gz + 1;
             let o = (size_x * m * size_z) as usize;
-            Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false })
+            Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false, scans: [Scan::EMPTY; 4] })
         } else { None };
         let fluid = palette.iter().map(|n| if n.starts_with("minecraft:lava") { 1 } else if n.starts_with("minecraft:water") { 2 } else { 0 }).collect();
-        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: Default::default(), aq, palette, sea_level: s.sea_level, fluid, pt: None, post: vec![] }
+        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: Default::default(), aq, palette, sea_level: s.sea_level, fluid, pt: None, post: vec![],
+            #[cfg(test)]
+            aq_old: false,
+            #[cfg(test)]
+            aq_log: None,
+        }
     }
 
+    /// Unit E5: every Cache2D wrapper of this chunk's graph wraps a function that ignores y (no node below it reads the position's y). Then a
+    /// Cache2D's state left by a BIOMES fill (the value at the fill's last (x, z), whatever its y) equals what the NOISE stage would compute
+    /// there, so a recorded fill may stand in for the chunk's own (WorldGen::fill_biomes).
+    pub fn cache2d_y_free(&self) -> bool {
+        fn free(g: &Graph, id: Id, memo: &mut Vec<u8>) -> bool {
+            match memo[id as usize] { 1 => return true, 2 => return false, _ => {} }
+            let r = match g.nodes[id as usize] {
+                Node::Const(_) | Node::BlendAlpha | Node::BlendOffset | Node::Beardifier | Node::EndIslands(_) => true,
+                Node::Noise { y, .. } => f64::from_bits(y) == 0.0,
+                Node::Shifted { sx, sy, sz, y, .. } => f64::from_bits(y) == 0.0 && free(g, sx, memo) && free(g, sy, memo) && free(g, sz, memo),
+                Node::Shift(t, _) => !matches!(t, super::density::ShiftT::Xyz),
+                Node::Ap2(_, a, c) => free(g, a, memo) && free(g, c, memo),
+                Node::Range { input, a, b, .. } => free(g, input, memo) && free(g, a, memo) && free(g, b, memo),
+                Node::MulOrAdd { input: i, .. } | Node::Clamp(i, _, _) | Node::Mapped(_, i) | Node::BlendDensity(i) | Node::Marker(_, i) | Node::Holder(i) | Node::Chunk(_, _, i) => free(g, i, memo),
+                Node::Spline(k) => { let mut c = vec![]; coords(&g.splines[k as usize], &mut c); c.into_iter().all(|i| free(g, i, memo)) }
+                Node::YGrad { .. } | Node::OldBlended(_) | Node::Weird { .. } | Node::ChunkBeard => false,
+            };
+            memo[id as usize] = if r { 1 } else { 2 };
+            r
+        }
+        fn coords(s: &super::density::Spline, out: &mut Vec<Id>) {
+            if let super::density::Spline::M { coord, vals, .. } = s { out.push(*coord); for v in vals { coords(v, out); } }
+        }
+        let mut memo = vec![0u8; self.g.nodes.len()];
+        (0..self.g.nodes.len()).all(|i| match self.g.nodes[i] { Node::Chunk(Mark::Cache2D, _, w) => free(&self.g, w, &mut memo), _ => true })
+    }
     /// Evaluates a node of this chunk's graph at a single point (Climate.Sampler on cachedClimateSampler, the aquifer's point samples).
     pub fn point(&mut self, id: Id, x: i32, y: i32, z: i32) -> f64 { let ev = Ev { g: &self.g, beard: &self.beard }; ev.compute(&mut self.st, id, Some((x, y, z))) }
 
@@ -477,9 +801,13 @@ impl<'a> NoiseChunk<'a> {
     }
     pub fn select_cell_yz(&mut self, i: i32, j: i32) {
         let st = &mut self.st;
+        // unit E6: a record that refers to the corners before the current ones would lose them
+        if !st.eager && (st.ver_y.0 != st.nver || st.ver_x.0 != st.nver || st.ver_v.0 != st.nver) { st.materialize(); }
+        st.nver = st.nver.wrapping_add(1);
         for &(slot, _) in &st.interpolators {
-            if let Slot::Interp { slice0, slice1, n, .. } = &mut st.slots[slot as usize] {
+            if let Slot::Interp { slice0, slice1, n, np, .. } = &mut st.slots[slot as usize] {
                 let (i, j) = (i as usize, j as usize);
+                *np = *n;
                 *n = [slice0[j][i], slice0[j + 1][i], slice0[j][i + 1], slice0[j + 1][i + 1], slice1[j][i], slice1[j + 1][i], slice1[j][i + 1], slice1[j + 1][i + 1]];
             }
         }
@@ -503,6 +831,7 @@ impl<'a> NoiseChunk<'a> {
     pub fn update_for_y(&mut self, i: i32, d: f64) {
         let st = &mut self.st;
         st.in_y = i - st.cell_start_y;
+        if !st.eager { st.ver_y = (st.nver, d); return; }
         for &(slot, _) in &st.interpolators {
             if let Slot::Interp { n, xz, .. } = &mut st.slots[slot as usize] {
                 // valueXZ00 = lerp(d, noise000, noise010) ...
@@ -513,6 +842,7 @@ impl<'a> NoiseChunk<'a> {
     pub fn update_for_x(&mut self, i: i32, d: f64) {
         let st = &mut self.st;
         st.in_x = i - st.cell_start_x;
+        if !st.eager { st.ver_x = (st.ver_y.0, st.ver_y.1, d); return; }
         for &(slot, _) in &st.interpolators {
             if let Slot::Interp { xz, z, .. } = &mut st.slots[slot as usize] { *z = [lerp(d, xz[0], xz[1]), lerp(d, xz[2], xz[3])]; }
         }
@@ -521,6 +851,7 @@ impl<'a> NoiseChunk<'a> {
         let st = &mut self.st;
         st.in_z = i - st.cell_start_z;
         st.interp_counter += 1;
+        if !st.eager { st.ver_v = (st.ver_x.0, st.ver_x.1, st.ver_x.2, d); return; }
         for &(slot, _) in &st.interpolators {
             if let Slot::Interp { z, value, .. } = &mut st.slots[slot as usize] { *value = lerp(d, z[0], z[1]); }
         }
@@ -561,15 +892,111 @@ impl<'a> NoiseChunk<'a> {
     /// The block rule list: the aquifer over the final density, then the ore veins. None = the default block.
     fn interpolated_state(&mut self) -> Option<u8> {
         let ev = Ev { g: &self.g, beard: &self.beard };
-        let d = ev.compute(&mut self.st, self.final_fill, None);
+        let d = ev.read(&mut self.st, self.final_fill);
         let (x, y, z) = Ev::pos(&self.st, None);
         let r = self.compute_substance(x, y, z, d);
+        #[cfg(test)]
+        if let Some(l) = self.aq_log.as_mut() { l.push(r.map_or(0x100, |b| b as u16) | if self.aq.as_ref().map_or(false, |a| a.schedule) { 0x200 } else { 0 }); }
         if r.is_some() { return r; }
         if self.rs.settings.ore_veins { return self.ore(x, y, z); }
         None
     }
 
     fn compute_substance(&mut self, i: i32, j: i32, k: i32, d: f64) -> Option<u8> {
+        #[cfg(test)]
+        if self.aq_old { return self.compute_substance_old(i, j, k, d); }
+        if self.aq.is_none() {
+            // Aquifer.createDisabled
+            return if d > 0.0 { None } else { Some(self.global_fluid(i, j, k).at(j)) };
+        }
+        if d > 0.0 { self.set_schedule(false); return None; }
+        let fs = self.global_fluid(i, j, k);
+        if self.is_lava(fs.at(j)) { self.set_schedule(false); return Some(LAVA); }
+        let l = (i - 5).div_euclid(16);
+        let m = (j + 1).div_euclid(12);
+        let n = (k - 5).div_euclid(16);
+        let a = self.aq.as_mut()?;
+        // Unit E7: the 12 aquifer cells around the block (vanilla's aquiferLocationCache reads, same cells in the same order) are looked up
+        // once per (l, m, n), not per block; each entry keeps the location cache's index, which is also the aquiferCache index of its centre
+        // (a centre lies in its own grid cell: rand(10) < 16, rand(9) < 12).
+        // Four slots by the parity of l and n: a 4-block cell column crossing a grid boundary at x or z = 5 (mod 16) alternates between
+        // two keys per row.
+        let (mgx, mgy, mgz, szx, szz) = (a.min_gx, a.min_gy, a.min_gz, a.size_x, a.size_z);
+        let Aq { scans, loc, pos, .. } = a;
+        let sc = &mut scans[((l & 1) * 2 + (n & 1)) as usize];
+        if sc.key != (l, m, n) {
+            let mut c = 0;
+            for u in 0..=1 {
+                for v in -1..=1 {
+                    for w in 0..=1 {
+                        let (x, y, z) = (l + u, m + v, n + w);
+                        let aa = (((y - mgy) * szz + (z - mgz)) * szx + (x - mgx)).max(0) as usize; // Aq::idx
+                        let ac = match loc[aa] {
+                            Some(c) => c,
+                            None => {
+                                let mut rs = pos.at(x, y, z);
+                                let c = (x * 16 + rs.next_int_b(10), y * 12 + rs.next_int_b(9), z * 16 + rs.next_int_b(10));
+                                loc[aa] = Some(c);
+                                c
+                            }
+                        };
+                        (sc.x[c], sc.y[c], sc.z[c], sc.idx[c]) = (ac.0, ac.1, ac.2, aa);
+                        c += 1;
+                    }
+                }
+            }
+            sc.key = (l, m, n);
+            sc.row = None;
+        }
+        // ad * ad + ae * ae (the same sum vanilla adds af * af to) per centre, once per (x, y) row
+        if sc.row != Some((i, j)) {
+            for c in 0..12 { let (ad, ae) = (sc.x[c] - i, sc.y[c] - j); sc.dxy[c] = ad * ad + ae * ae; }
+            sc.row = Some((i, j));
+        }
+        let (mut o, mut p, mut q) = (i32::MAX, i32::MAX, i32::MAX);
+        let (mut r, mut s, mut t) = (0usize, 0usize, 0usize);
+        for c in 0..12 {
+            let af = sc.z[c] - k;
+            let ag = sc.dxy[c] + af * af;
+            if o >= ag { t = s; s = r; r = c; q = p; p = o; o = ag; }
+            else if p >= ag { t = s; s = c; q = p; p = ag; }
+            else if q >= ag { t = c; q = ag; }
+        }
+        let (r, s, t) = (r & 15, s & 15, t & 15); // < 12: lets the reads below go without bounds checks
+        let (r, s, t) = ((sc.x[r], sc.y[r], sc.z[r], sc.idx[r]), (sc.x[s], sc.y[s], sc.z[s], sc.idx[s]), (sc.x[t], sc.y[t], sc.z[t], sc.idx[t]));
+        let fs2 = self.status_at(r);
+        let e = similarity(o, p);
+        let bs = fs2.at(j);
+        if e <= 0.0 { self.set_schedule(e >= similarity(100, 144)); return Some(bs); }
+        if self.is_water(bs) && self.is_lava(self.global_fluid(i, j - 1, k).at(j - 1)) { self.set_schedule(true); return Some(bs); }
+        let mut barrier = f64::NAN;
+        let fs3 = self.status_at(s);
+        let f = e * self.pressure(i, j, k, &mut barrier, fs2, fs3);
+        if d + f > 0.0 { self.set_schedule(false); return None; }
+        let fs4 = self.status_at(t);
+        let g = similarity(o, q);
+        if g > 0.0 {
+            let h = e * g * self.pressure(i, j, k, &mut barrier, fs2, fs4);
+            if d + h > 0.0 { self.set_schedule(false); return None; }
+        }
+        let h = similarity(p, q);
+        if h > 0.0 {
+            let ah = e * h * self.pressure(i, j, k, &mut barrier, fs3, fs4);
+            if d + ah > 0.0 { self.set_schedule(false); return None; }
+        }
+        self.set_schedule(true);
+        Some(bs)
+    }
+    /// getAquiferStatus of a centre from the scan (unit E7: its aquiferCache index known).
+    fn status_at(&mut self, c: (i32, i32, i32, usize)) -> Fluid {
+        if let Some(f) = self.aq.as_ref().and_then(|a| a.cache[c.3]) { return f; }
+        let f = self.compute_fluid(c.0, c.1, c.2);
+        if let Some(a) = self.aq.as_mut() { a.cache[c.3] = Some(f); }
+        f
+    }
+    /// Unit E7: computeSubstance before E7 (a location scan per block), kept for wg/e7_tests.rs.
+    #[cfg(test)]
+    fn compute_substance_old(&mut self, i: i32, j: i32, k: i32, d: f64) -> Option<u8> {
         if self.aq.is_none() {
             // Aquifer.createDisabled
             return if d > 0.0 { None } else { Some(self.global_fluid(i, j, k).at(j)) };
@@ -659,6 +1086,7 @@ impl<'a> NoiseChunk<'a> {
         } else { 0.0 };
         2.0 * (r + q)
     }
+    #[cfg(test)]
     fn aquifer_status(&mut self, c: (i32, i32, i32)) -> Fluid {
         let (i, j, k) = c;
         let Some(p) = self.aq.as_ref().map(|a| a.idx(i.div_euclid(16), j.div_euclid(12), k.div_euclid(16))) else { return self.global_fluid(i, j, k) };
@@ -732,7 +1160,7 @@ impl<'a> NoiseChunk<'a> {
     /// OreVeinifier's filler.
     fn ore(&mut self, x: i32, i: i32, z: i32) -> Option<u8> {
         let ev = Ev { g: &self.g, beard: &self.beard };
-        let d = ev.compute(&mut self.st, self.router.vein_toggle, None);
+        let d = ev.read(&mut self.st, self.router.vein_toggle);
         let copper = d > 0.0;
         let (min_y, max_y) = if copper { (0, 50) } else { (-60, -8) };
         let e = d.abs();
@@ -744,7 +1172,7 @@ impl<'a> NoiseChunk<'a> {
         if e + f < 0.4f32 as f64 { return None; }
         let mut r = self.rs.ore_random.at(x, i, z);
         if r.next_float() > 0.7f32 { return None; }
-        if ev.compute(&mut self.st, self.router.vein_ridged, None) >= 0.0 { return None; }
+        if ev.read(&mut self.st, self.router.vein_ridged) >= 0.0 { return None; }
         let g = clamped_map(e, 0.4f32 as f64, 0.6f32 as f64, 0.1f32 as f64, 0.3f32 as f64);
         let base = if copper { COPPER_ORE } else { COPPER_ORE + 3 };
         if (r.next_float() as f64) < g && ev.compute(&mut self.st, self.router.vein_gap, None) > -0.3f32 as f64 {
@@ -828,10 +1256,118 @@ impl<'a> NoiseChunk<'a> {
     }
 }
 
+/// Unit E7: a location scan of NoiseBasedAquifer.computeSubstance: the grid cell (l, m, n), its 12 centres in vanilla's scan order with their
+/// cache index, and the row (x, y) the partial squared distances `dxy` were computed for.
+/// (Arrays of 16 for unchecked reads by an index & 15; entries 12..16 unused.)
+struct Scan { key: (i32, i32, i32), x: [i32; 16], y: [i32; 16], z: [i32; 16], idx: [usize; 16], row: Option<(i32, i32)>, dxy: [i32; 16] }
+impl Scan {
+    const EMPTY: Scan = Scan { key: (i32::MIN, i32::MIN, i32::MIN), x: [0; 16], y: [0; 16], z: [0; 16], idx: [0; 16], row: None, dxy: [0; 16] };
+}
+
 impl Aq {
+    #[cfg(test)]
     fn idx(&self, i: i32, j: i32, k: i32) -> usize {
         let (l, m, n) = (i - self.min_gx, j - self.min_gy, k - self.min_gz);
         ((m * self.size_z + n) * self.size_x + l).max(0) as usize
     }
 }
 fn similarity(i: i32, j: i32) -> f64 { 1.0 - (j - i).abs() as f64 / 25.0 }
+
+/// Unit E6: hooks for wg/e6_tests.rs (the evaluator with and without its fast paths).
+#[cfg(test)]
+impl NoiseChunk<'_> {
+    pub fn set_old_evaluator(&mut self, old: bool) { self.st.old = old; self.st.eager = old; }
+    /// Unit E7: computeSubstance without the location scan cache (`old`), and the log of every block's substance and schedule flag.
+    pub fn set_old_aquifer(&mut self, old: bool) { self.aq_old = old; self.aq_log = Some(vec![]); }
+    pub fn aquifer_log(&mut self) -> Vec<u16> { self.aq_log.take().unwrap_or_default() }
+    /// Unit E7: computeSubstance at a single point (as the carvers call it, with any density) and the schedule flag after it.
+    pub fn substance_at(&mut self, x: i32, y: i32, z: i32, d: f64) -> (Option<u8>, bool) {
+        self.pt = Some((x, y, z));
+        let r = self.compute_substance(x, y, z, d);
+        self.pt = None;
+        (r, self.should_schedule())
+    }
+    /// Unit E7: the aquifer's caches (centres and fluid statuses per grid cell).
+    pub fn aquifer_caches(&self) -> String { self.aq.as_ref().map_or(String::new(), |a| format!("{:?} {:?}", a.loc, a.cache)) }
+    /// doFill's loops without the block rules: the bits of every cell cache after each select_cell_yz, of compute(final_fill) at every
+    /// block and, at every 61st block, of every router function computed in this NoiseChunk's context.
+    pub fn fill_trace(&mut self) -> Vec<u64> {
+        let s = self.rs.settings.clone();
+        let mut out = vec![];
+        let jn = s.height.div_euclid(s.cell_height);
+        if jn <= 0 { return out; }
+        let (m, n) = (s.cell_width, s.cell_height);
+        let i = s.min_y.div_euclid(n);
+        let (k, l) = (self.st.first_cell_x * m, self.st.first_cell_z * m);
+        let ids = self.router.ids();
+        let mut count = 0u32;
+        self.initialize_for_first_cell_x();
+        for q in 0..16 / m {
+            self.advance_cell_x(q);
+            for r in 0..16 / m {
+                for t in (0..jn).rev() {
+                    self.select_cell_yz(t, r);
+                    for c in 0..self.st.cell_caches.len() {
+                        if let Slot::Cell(v) = &self.st.slots[self.st.cell_caches[c].0 as usize] { out.extend(v.iter().map(|d| d.to_bits())); }
+                    }
+                    for u in (0..n).rev() {
+                        self.update_for_y((i + t) * n + u, u as f64 / n as f64);
+                        for y in 0..m {
+                            self.update_for_x(k + q * m + y, y as f64 / m as f64);
+                            for ab in 0..m {
+                                self.update_for_z(l + r * m + ab, ab as f64 / m as f64);
+                                let ev = Ev { g: &self.g, beard: &self.beard };
+                                out.push(ev.read(&mut self.st, self.final_fill).to_bits());
+                                count += 1;
+                                if count % 61 == 0 { for &id in &ids { out.push(ev.compute(&mut self.st, id, None).to_bits()); } }
+                            }
+                        }
+                    }
+                }
+            }
+            self.swap_slices();
+        }
+        self.stop_interpolation();
+        out
+    }
+    /// Calls out of doFill's order: an updateForY or X with no updateForZ before a read, cells selected without updates (a record that
+    /// must be made real), the bits of every router function after each step. Reads come after updateForY, X and Z have set the position
+    /// once since the last select_cell_yz: the position fields a cell fill leaves are not read by any caller (doFill, iterateNoiseColumn
+    /// and the aquifer read after the updates), and unit E6's array-wise cell fill leaves them alone.
+    pub fn odd_trace(&mut self) -> Vec<u64> {
+        let ids = self.router.ids();
+        let mut out = vec![];
+        let read = |nc: &mut Self, out: &mut Vec<u64>| { let ev = Ev { g: &nc.g, beard: &nc.beard }; for &id in &ids { out.push(ev.compute(&mut nc.st, id, None).to_bits()); } };
+        let (x0, z0) = (self.st.first_cell_x * self.st.cell_width, self.st.first_cell_z * self.st.cell_width);
+        let (c, h, ny) = (self.st.cell_count_y / 2, self.st.cell_height, self.st.cell_noise_min_y * self.st.cell_height);
+        self.initialize_for_first_cell_x();
+        self.advance_cell_x(0);
+        read(self, &mut out);
+        self.select_cell_yz(c, 0);
+        self.update_for_y(c * h + ny + 3, 0.375);
+        self.update_for_x(x0 + 1, 0.25);
+        self.update_for_z(z0 + 2, 0.5);
+        read(self, &mut out);
+        self.update_for_y(c * h + ny + 1, 0.125);
+        read(self, &mut out);
+        self.update_for_x(x0 + 2, 0.5);
+        read(self, &mut out);
+        self.update_for_z(z0 + 3, 0.75);
+        read(self, &mut out);
+        self.select_cell_yz(c + 1, 1);
+        self.update_for_y((c + 1) * h + ny + 2, 0.25);
+        self.select_cell_yz(c - 1, 0);
+        self.update_for_y((c - 1) * h + ny + 5, 0.625);
+        self.update_for_x(x0 + 3, 0.75);
+        self.update_for_z(z0 + 1, 0.25);
+        read(self, &mut out);
+        self.update_for_y((c - 1) * h + ny, 0.0);
+        self.update_for_x(x0, 0.0);
+        self.update_for_z(z0, 0.0);
+        read(self, &mut out);
+        self.advance_cell_x(1);
+        read(self, &mut out);
+        self.stop_interpolation();
+        out
+    }
+}

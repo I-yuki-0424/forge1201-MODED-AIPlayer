@@ -157,6 +157,25 @@ impl Recorded {
     }
 }
 
+impl Recorded {
+    /// Unit E5: `replay` with the biome names in the fill's layout (what fill_biomes_rec returns); None for a source without records.
+    pub fn replay_names(&self, src: &Source, grid_index: &[usize]) -> Option<Vec<String>> {
+        let Source::Multi(p) = src else { return None };
+        if self.recs.len() != grid_index.len() { return None; }
+        let mut out = vec![String::new(); self.grid.len()];
+        for (rec, &gi) in self.recs.iter().zip(grid_index) {
+            let Rec::Multi { ls, d, canon } = rec else { return None };
+            let ls7 = [ls[0], ls[1], ls[2], ls[3], ls[4], ls[5], 0];
+            let prev = p.last.get();
+            let keep = prev.and_then(|i| p.leaves.get(i as usize)).is_some_and(|n| n.distance(&ls7) == *d);
+            let leaf = if keep { prev.unwrap_or(0) } else { match canon { Some(c) => *c, None => p.search_from(&ls7, None).0 } };
+            p.last.set(Some(leaf));
+            if let Some(o) = out.get_mut(gi) { *o = p.value(leaf).to_string(); }
+        }
+        Some(out)
+    }
+}
+
 /// Climate.quantizeCoord: (long)(f * 10000.0F).
 pub fn quantize(f: f32) -> i64 { (f * 10000.0f32) as i64 }
 

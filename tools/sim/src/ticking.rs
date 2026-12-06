@@ -68,11 +68,13 @@ pub struct Rt {
     /// Unit E3: the players' chunk box (min x, min z, max x, max z) of this chunk loop, set by `chunks_begin`: a chunk more than 8 chunks
     /// outside it has no player close enough, without the per-player test.
     near_box: Option<[i32; 4]>,
+    /// The chunk of each of `players` as `chunks_begin` saw them (unit E5: close_enough without two floors per player and chunk).
+    near_cs: Vec<(i32, i32)>,
 }
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: Default::default(), fluid: vec![], built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, item_seed: 0x1D3A_17E5, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false, near_box: None }
+            players: vec![], sections: Default::default(), fluid: vec![], built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, item_seed: 0x1D3A_17E5, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false, near_box: None, near_cs: vec![] }
     }
 }
 impl Rt {
@@ -94,19 +96,7 @@ fn build(s: &mut Sim) {
     s.rt.fluid = fl;
     let mut m: crate::wg::fx::FxMap<(i32, i32, i32), (u32, u32, i32)> = Default::default();
     let t = s.tile.clone();
-    for cz in 0..t.h { for cx in 0..t.w {
-        let Some(c) = t.chunks[(cz * t.w + cx) as usize].as_ref() else { continue };
-        for (i, sec) in c.secs.iter().enumerate() {
-            let mut cnt = (0u32, 0u32, 0i32);
-            let mut add = |id: u16, n: u32| { if ticks_randomly(s, id) { cnt.0 += n; } if s.d.fact(id).light > 0 { cnt.1 += n; } if s.d.block(id).name == "lava" { cnt.2 += n as i32; } };
-            match sec {
-                crate::tile::Section::Uniform(b) => add(*b, 4096),
-                crate::tile::Section::Pal(pal, idx) => { let mut n = vec![0u32; pal.len()]; for &k in idx { n[k as usize] += 1; } for (k, &b) in pal.iter().enumerate() { if n[k] > 0 { add(b, n[k]); } } }
-                crate::tile::Section::Raw(v) => for &b in v { add(b, 1) },
-            }
-            if cnt != (0, 0, 0) { m.insert((cx + t.cx0, i as i32, cz + t.cz0), cnt); }
-        }
-    } }
+    for (cx, cz) in t.loaded() { if let Some(c) = t.chunk(cx, cz) { chunk_counts(s, c, cx, cz, &mut m); } }
     let edits: Vec<((i32, i32, i32), u16)> = s.edits.iter().map(|(k, v)| (*k, *v)).collect();
     for ((x, y, z), new) in edits {
         let Some(old) = t.get(x, y, z) else { continue };
@@ -116,6 +106,32 @@ fn build(s: &mut Sim) {
     }
     s.rt.sections = m; s.rt.built = true;
 }
+/// LevelChunkSection.recalcBlockCounts of one chunk's sections into the index.
+fn chunk_counts(s: &Sim, c: &crate::tile::Chunk, cx: i32, cz: i32, m: &mut crate::wg::fx::FxMap<(i32, i32, i32), (u32, u32, i32)>) {
+    for (i, sec) in c.secs.iter().enumerate() {
+        let mut cnt = (0u32, 0u32, 0i32);
+        let mut add = |id: u16, n: u32| { if ticks_randomly(s, id) { cnt.0 += n; } if s.d.fact(id).light > 0 { cnt.1 += n; } if s.d.block(id).name == "lava" { cnt.2 += n as i32; } };
+        match sec {
+            crate::tile::Section::Uniform(b) => add(*b, 4096),
+            crate::tile::Section::Pal(pal, idx) => { let mut n = vec![0u32; pal.len()]; for &k in idx { n[k as usize] += 1; } for (k, &b) in pal.iter().enumerate() { if n[k] > 0 { add(b, n[k]); } } }
+            crate::tile::Section::Raw(v) => for &b in v { add(b, 1) },
+        }
+        if cnt != (0, 0, 0) { m.insert((cx, i as i32, cz), cnt); }
+    }
+}
+/// Unit W10: a chunk that came into the level after the index was built (read or generated): its sections' counts (LevelChunk's
+/// sections recalcBlockCounts on load); the cells set in it since count through `changed` as before.
+pub fn add_chunk(s: &mut Sim, cx: i32, cz: i32) {
+    if !s.rt.built { return; }
+    let t = s.tile.clone();
+    let Some(c) = t.chunk(cx, cz) else { return };
+    let mut m = std::mem::take(&mut s.rt.sections);
+    for i in 0..SECS as i32 { m.remove(&(cx, i, cz)); }
+    chunk_counts(s, c, cx, cz, &mut m);
+    s.rt.sections = m;
+}
+/// Unit W10: a chunk that left the level: its sections leave the index.
+pub fn remove_chunk(s: &mut Sim, cx: i32, cz: i32) { for i in 0..SECS as i32 { s.rt.sections.remove(&(cx, i, cz)); } }
 /// LevelChunkSection.setBlockState's counters. Vanilla counts every non-empty fluid into tickingFluidCount here (recalcBlockCounts only the
 /// randomly ticking ones), so a section a fluid was set in ticks randomly (and one whose water was replaced can go negative, as Java's short).
 fn adjust(s: &Sim, e: &mut (u32, u32, i32), old: u16, new: u16) {
@@ -177,11 +193,12 @@ pub fn block_random_pos(rt: &mut Rt, x: i32, y: i32, z: i32, mask: i32) -> P {
 /// (squared 16384) from the chunk's centre.
 fn close_enough(rt: &Rt, cx: i32, cz: i32) -> bool {
     if let Some(b) = rt.near_box { if cx < b[0] - 8 || cz < b[1] - 8 || cx > b[2] + 8 || cz > b[3] + 8 { return false; } }
-    rt.players.iter().any(|q| {
-        let (px, pz) = ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4);
+    let near = |q: &[f64; 3], (px, pz): (i32, i32)| {
         let (dx, dz) = ((cx * 16 + 8) as f64 - q[0], (cz * 16 + 8) as f64 - q[2]);
         (cx - px).abs().max((cz - pz).abs()) <= 8 && dx * dx + dz * dz < 16384.0
-    })
+    };
+    if rt.near_cs.len() == rt.players.len() { return rt.players.iter().zip(&rt.near_cs).any(|(q, &c)| near(q, c)); }
+    rt.players.iter().any(|q| near(q, ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4)))
 }
 /// ServerChunkCache.tickChunks' chunk loop: the loaded chunks shuffled with Level.random, ServerLevel.tickChunk for each one near a player.
 pub fn tick_chunks(s: &mut Sim) {
@@ -193,9 +210,10 @@ pub fn tick_chunks(s: &mut Sim) {
 pub fn chunks_begin(s: &mut Sim) {
     if !s.rt.built { build(s); }
     let t = s.tile.clone();
-    let mut list: Vec<(i32, i32)> = (0..t.h).flat_map(|z| (0..t.w).map(move |x| (x, z))).filter(|&(x, z)| t.chunks[(z * t.w + x) as usize].is_some()).map(|(x, z)| (x + t.cx0, z + t.cz0)).collect();
+    let mut list: Vec<(i32, i32)> = t.loaded();                              // unit W10: the window's chunks, then the extra ones by load
     jrand::shuffle(&mut list, &mut s.rt.random);
-    s.rt.near_box = s.rt.players.iter().map(|q| ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4))
+    s.rt.near_cs = s.rt.players.iter().map(|q| ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4)).collect();
+    s.rt.near_box = s.rt.near_cs.iter().copied()
         .fold(None, |b: Option<[i32; 4]>, (x, z)| Some(b.map_or([x, z, x, z], |b| [b[0].min(x), b[1].min(z), b[2].max(x), b[3].max(z)])));
     s.rt.queue = list.into(); s.rt.spawned = false; s.rt.wx.thunder_rolled = false;
 }
@@ -305,7 +323,7 @@ pub(crate) mod tests {
         let d = Rc::new(Data::from_file(concat!(env!("CARGO_MANIFEST_DIR"), "/data/data-1.21.1.json")).expect("tables"));
         let (stone, air) = (d.bid("stone"), d.air);
         let chunks = (0..9).map(|_| Some(Chunk { secs: (0..SECS).map(|i| Section::Uniform(if i < 8 { stone } else { air })).collect() })).collect();
-        let tile = Rc::new(Tile { name: "flat".into(), site: [24, 64, 24], cx0: 0, cz0: 0, w: 3, h: 3, chunks });
+        let tile = Rc::new(Tile { extra: Default::default(), name: "flat".into(), site: [24, 64, 24], cx0: 0, cz0: 0, w: 3, h: 3, chunks });
         let mut s = Sim::new(d, tile, 7);
         s.fluids = true; s.redstone = true; s.rt.on = true; s.hostile_scale = 0.0;
         s.rt.players = vec![[24.5, 64.0, 24.5]];

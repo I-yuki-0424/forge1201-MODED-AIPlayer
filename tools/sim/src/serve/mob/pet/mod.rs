@@ -651,7 +651,7 @@ pub fn can_use(srv: &mut Server, m: &mut Mob, g: &mut GP) -> bool {
             *ow = Some(o.id); true
         }
         GP::Panic { env, g, .. } => {
-            if *env && !(m.kind == Kind::PolarBear && m.baby) && !m.last_damage.map_or(false, env_panic) { return false; }
+            if *env && !(m.kind == Kind::PolarBear && m.baby) && !goals::last_damage_source(srv, m).map_or(false, env_panic) { return false; }
             goals::goal_can_use(srv, m, g)
         }
         GP::Owner { by, t, ts, who } => {

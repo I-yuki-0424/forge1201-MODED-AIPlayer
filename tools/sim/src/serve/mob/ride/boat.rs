@@ -14,7 +14,8 @@ impl Server {
     pub fn vmove(&mut self, v: &mut Vehicle, d: [f64; 3], player: bool) {
         let b = v.bb();
         let q = [b[0] + d[0].min(0.0), b[1] + d[1].min(0.0), b[2] + d[2].min(0.0), b[3] + d[0].max(0.0), b[4] + d[1].max(0.0), b[5] + d[2].max(0.0)];
-        let shapes: Vec<[f64; 6]> = super::super::colliders(&self.s, &q).into_iter().flatten().collect();
+        let mut shapes: Vec<[f64; 6]> = super::super::colliders(&self.s, &q).into_iter().flatten().collect();
+        self.vehicle_entity_collisions(v, q, &mut shapes);
         let m = crate::physics::collide_with_shapes(d, b, &shapes);
         if m[0] * m[0] + m[1] * m[1] + m[2] * m[2] > 1.0E-7 { v.pos = [v.pos[0] + m[0], v.pos[1] + m[1], v.pos[2] + m[2]]; }
         let eq = |a: f64, b: f64| (b - a).abs() < 1.0E-5f32 as f64;
@@ -46,6 +47,20 @@ impl Server {
         let f = if v.kind.cart() && matches!(n.as_str(), "rail" | "powered_rail" | "detector_rail" | "activator_rail") { 1.0 }
             else { let here = self.bf(c).speed; if n == "water" || n == "bubble_column" || here != 1.0 { here } else { self.bf([c[0], (v.pos[1] - 0.500001).floor() as i32, c[2]]).speed } };
         v.vel = [v.vel[0] * f as f64, v.vel[1], v.vel[2] * f as f64];
+    }
+    /// Level.getEntityCollisions(vehicle, box) (unit DT12): the boxes of the entities Boat.canVehicleCollide lets through (canBeCollidedWith:
+    /// boats and shulkers; isPushable: minecarts, boats, living entities alive, not spectators, not on a ladder), not of the same root vehicle;
+    /// nothing for a box of size under 1.0E-7.
+    fn vehicle_entity_collisions(&mut self, v: &Vehicle, q: [f64; 6], out: &mut Vec<[f64; 6]>) {
+        if ((q[3] - q[0]) + (q[4] - q[1]) + (q[5] - q[2])) / 3.0 < 1.0E-7 { return; }
+        let e = 1.0E-7;
+        let near = self.vehicle_neighbours(v.id, [q[0] - e, q[1] - e, q[2] - e, q[3] + e, q[4] + e, q[5] + e], false);
+        let root = self.root_vehicle(v.id);
+        for id in near {
+            let shulker = self.ents.get(id).map_or(false, |m| m.kind == super::super::Kind::Shulker && m.alive());
+            if !(shulker || self.ent_pushable(id)) || self.root_vehicle(id) == root { continue; }
+            if let Some(b) = self.ent_box(id) { out.push(b); }
+        }
     }
     /// Boat.checkFallDamage.
     fn boat_fall(&mut self, v: &mut Vehicle, dy: f64) {

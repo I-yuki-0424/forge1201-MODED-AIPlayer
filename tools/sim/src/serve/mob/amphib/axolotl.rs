@@ -105,6 +105,8 @@ pub(crate) fn countdown(mem: Mem) -> Ctl { Ctl::beh(vec![(mem, Present)], 60, 60
 pub(crate) struct CountDown { pub mem: Mem }
 impl Task for CountDown {
     fn name(&self) -> &'static str { "CountDownCooldownTicks" }
+    // unit DT12: CountDownCooldownTicks.timedOut is false (the behaviour runs until the memory reaches 0, not 60 ticks)
+    fn timed_out(&mut self, _: i64, _: i64) -> bool { false }
     fn still(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) -> bool { matches!(br.get(self.mem), Some(MemVal::Int(i)) if *i > 0) }
     fn tick(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { if let Some(MemVal::Int(i)) = br.get(self.mem).cloned() { br.put(self.mem, MemVal::Int(i - 1)); } }
     fn stop(&mut self, _: &mut Server, _: &mut Mob, br: &mut Brain, _: i64) { br.erase(self.mem); }
@@ -130,10 +132,32 @@ impl Trigger for Swim {
     fn name(&self) -> &'static str { "RandomStroll" }
     fn trigger(&mut self, srv: &mut Server, m: &mut Mob, br: &mut Brain, _: i64) -> bool {
         if !br.cond(&[(Mem::WalkTarget, Absent)]) || !wet(srv, m) { return false; }
-        let p = swimmable_pos(srv, m, 10, 7);
+        let p = target_swim_pos(srv, m);
         br.set(Mem::WalkTarget, p.map(|v| MemVal::Walk(WalkTarget::vec(v, self.speed, 0))));
         true
     }
+}
+/// RandomStroll.getTargetSwimPos (unit DT12): getRandomSwimmablePos(1, 1) first, then the same direction stretched along the tiers
+/// (3, 3), (5, 5), (6, 5), (7, 7), (10, 7) (no draws) while the point stays in a fluid; the last point in a fluid.
+fn target_swim_pos(srv: &mut Server, m: &mut Mob) -> Option<[f64; 3]> {
+    const TIERS: [[i32; 2]; 6] = [[1, 1], [3, 3], [5, 5], [6, 5], [7, 7], [10, 7]];
+    let (mut v, mut v2): (Option<[f64; 3]>, Option<[f64; 3]>) = (None, None);
+    for t in TIERS {
+        v2 = match v {
+            None => swimmable_pos(srv, m, t[0], t[1]),
+            Some(p) => {
+                // position().add(position().vectorTo(p).normalize().multiply(t0, t1, t0))
+                let d = [p[0] - m.pos[0], p[1] - m.pos[1], p[2] - m.pos[2]];
+                let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let n = if l < 1.0E-5f32 as f64 { [0.0; 3] } else { [d[0] / l, d[1] / l, d[2] / l] };
+                Some([m.pos[0] + n[0] * t[0] as f64, m.pos[1] + n[1] * t[1] as f64, m.pos[2] + n[2] * t[0] as f64])
+            }
+        };
+        let Some(q) = v2 else { return v };
+        if srv.bf([q[0].floor() as i32, q[1].floor() as i32, q[2].floor() as i32]).fluid == 0 { return v; }
+        v = v2;
+    }
+    v2
 }
 /// BehaviorUtils.getRandomSwimmablePos: DefaultRandomPos.getPos again (up to 10 more times) while the cell is not pathfindable in water.
 fn swimmable_pos(srv: &mut Server, m: &mut Mob, i: i32, j: i32) -> Option<[f64; 3]> {

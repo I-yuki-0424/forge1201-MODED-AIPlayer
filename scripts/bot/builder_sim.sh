@@ -7,6 +7,10 @@
 # node_modules (a worktree has none of its own).
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# node_modules: NODE_MODULES, else this checkout's, else the main checkout's (a worktree has none of its own, or an empty one)
+NM=${NODE_MODULES:-$HERE/node_modules}
+[ -n "${NODE_MODULES:-}" ] || [ -d "$NM/mineflayer" ] || NM=$(git -C "$HERE" worktree list --porcelain | awk 'NR==1{print $2}')/node_modules
+[ -d "$NM/mineflayer" ] || { echo "no usable node_modules at $NM (npm ci in the main checkout, or NODE_MODULES=)" >&2; exit 2; }
 RT=${1:?js|rust}; LABEL=${2:?label}; shift 2
 TEST=place_c; [[ ${1:-} == TEST=* ]] && { TEST=${1#TEST=}; shift; }
 [[ $RT =~ ^(js|rust)$ && $LABEL =~ ^[a-z0-9-]{1,40}$ && $TEST =~ ^[a-z_]{1,20}$ ]] || { echo "bad RUNTIME, LABEL or TEST" >&2; exit 2; }
@@ -35,7 +39,7 @@ for a in $args "$@"; do env+=(-e "$a"); done
 name=builder-sim-$LABEL
 t0=$(date +%s)
 timeout --kill-after=30 "$(( cap * 60 + 300 ))" docker run --rm --name "$name" --network none --cpus 1 --memory 2g "${extra[@]}" \
-  -v "$HERE":/app:ro -v "${NODE_MODULES:-$HERE/node_modules}":/app/node_modules:ro -v "$W":/world:ro -v /mnt/data/forgeaip-play/t26/out:/out -w /app "${env[@]}" \
+  -v "$HERE":/app:ro -v "$NM":/app/node_modules:ro -v "$W":/world:ro -v /mnt/data/forgeaip-play/t26/out:/out -w /app "${env[@]}" \
   "$NODE_IMG" "${cmd[@]}" > "$OUT/$LABEL.log" 2>&1; rc=$?
 docker kill "$name" >/dev/null 2>&1
 echo "$LABEL $RT $TEST seed $seed: exit $rc, $(( $(date +%s) - t0 )) s: $(grep -h "trials passed" "$OUT/$LABEL.log" | tail -1 | cut -c1-160)"

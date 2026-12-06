@@ -264,9 +264,10 @@ impl Server {
         if v.removed { return; }
         let e = d.sqrt().min(5.0);
         let r = (4.0 + v.rng.next_double() * 1.5 * e) as f32;
-        let p = v.pos;
+        let (p, primed) = (v.pos, v.fuse > -1);
         v.removed = true;
-        self.explode(Some(id), p, r, super::super::boom::Interaction::Destroy, None);
+        let calc = super::super::boss::Calc { primed_cart: primed, ..super::super::boss::Calc::default() };   // EntityBasedExplosionDamageCalculator (unit DT12)
+        self.explode_with(Some(id), p, r, super::super::boom::Interaction::Destroy, None, &calc);
     }
     /// MinecartHopper.suckInItems: HopperBlockEntity.suckInItems at (x, y + 0.5 + 1, z) (the container above through its down face, else
     /// the item entities over it unless a full block is there: isGridAligned is false, so never), then the items within the cart's box

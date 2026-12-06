@@ -9,7 +9,7 @@ pub(super) fn flat(n: i32) -> Server {
     let d = super::super::tests::d();
     let stone = d.bid("stone");
     let chunks = (0..n * n).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|s| Section::Uniform(if (s as i32) * 16 + MINY < 64 { stone } else { 0 })).collect() })).collect();
-    let tile = Rc::new(Tile { name: "t".into(), site: [0, 64, 0], cx0: -(n / 2), cz0: -(n / 2), w: n, h: n, chunks });
+    let tile = Rc::new(Tile { extra: Default::default(), name: "t".into(), site: [0, 64, 0], cx0: -(n / 2), cz0: -(n / 2), w: n, h: n, chunks });
     let mut s = Sim::new(d.clone(), tile, 1);
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);
@@ -289,11 +289,11 @@ fn perf_probe_cached_world() {
 /// `Kind::of`), the vanilla builder values of a few new kinds.
 #[test]
 fn kinds_registry_covers_every_mob() {
-    assert_eq!((Kind::ALL.len(), super::INFO.len()), (81, 81));
+    assert_eq!((Kind::ALL.len(), super::INFO.len()), (82, 82));   // unit DT14: the armour stand
     for (i, &k) in Kind::ALL.iter().enumerate() { assert_eq!(k as usize, i); assert_eq!(Kind::by_name(k.name()), Some(k)); }
     // every kind: the ten first, U1-U8 and U10-U13 (docs/proposed/FABRIC-ENGINE-v1.md section 9)
-    assert_eq!(Kind::ALL.iter().filter(|k| k.implemented()).count(), 81);
-    assert_eq!((Kind::of("minecraft:armor_stand"), Kind::by_name("minecraft:ender_dragon"), Kind::of("zombie")), (None, Some(Kind::EnderDragon), Some(Kind::Zombie)));
+    assert_eq!(Kind::ALL.iter().filter(|k| k.implemented()).count(), 82);
+    assert_eq!((Kind::of("minecraft:marker"), Kind::by_name("minecraft:ender_dragon"), Kind::of("zombie")), (None, Some(Kind::EnderDragon), Some(Kind::Zombie)));
     assert_eq!((Kind::WitherSkeleton.dims(), Kind::WitherSkeleton.fire_immune(), Kind::Warden.tracking(), Kind::Dolphin.tracking()), ((0.7, 2.4, 2.1), true, 16, 5));
     assert_eq!((Kind::Ravager.attrs().max_health.base, Kind::Camel.attrs().step.base, Kind::Donkey.attrs().jump.base), (100.0, 1.5, 0.5));
     assert!(Kind::Phantom.undead() && Kind::Phantom.fall_immune() && !Kind::Hoglin.undead() && Kind::Hoglin.animal() && Kind::Cod.breathes_water());

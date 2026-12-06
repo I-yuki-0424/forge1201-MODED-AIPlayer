@@ -7,6 +7,13 @@ An autonomous player for **modded Minecraft 1.20.1 (Forge 47.x)**: Mineflayer dr
 Forge: the FML3 login handshake, the remapped block registry, mod-aware inventory/pathing, and a
 supervising parent process. Design detail: [ARCHITECTURE.md](../ARCHITECTURE.md).
 
+## Platform today (2026-12-06)
+
+The purpose paragraph above is the origin. Since 2026-11-25 the working platform is **Fabric 1.21.1** (Forge 1.20.1 and MOD support are set
+aside), since 2026-12-03 the bots run in a **Rust host** (`rust/aipbot`; the JavaScript bot body is frozen), and tests run first on the
+project's own **Rust server** (`tools/sim`), which is checked against the real server by a differential test, a world generation oracle and
+the T26 test worlds ([../../CLAUDE.md](../../CLAUDE.md)). What is still to do, in order: [REMAINING-WORK-20261206.md](../proposed/REMAINING-WORK-20261206.md).
+
 ## Research role and direction (decided 2026-10-30)
 
 This repository is where the owner's research theme **Decision-Process-order-driven (DPOD)** started (DPOD is

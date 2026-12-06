@@ -91,7 +91,14 @@ impl P<'_> {
 
 /// MobEffectInstance's codec: id, amplifier, duration, ambient, show_particles, show_icon, the hidden instance.
 pub fn effect_tag(i: &super::effect::Inst) -> N {
-    let mut v = vec![("id", ns(i.eff.name())), ("amplifier", N::Byte(i.amp as i8)), ("duration", N::Int(i.dur)), ("ambient", b(i.ambient)), ("show_particles", b(i.visible)), ("show_icon", b(i.icon))];
+    // MobEffectInstance.Details' codec: optional fields with defaults are left out at their default (amplifier 0, duration 0, ambient false,
+    // show_particles true); show_icon is always written (the real server's saves, unit DT11)
+    let mut v = vec![("id", ns(i.eff.name()))];
+    if i.amp != 0 { v.push(("amplifier", N::Byte(i.amp as i8))); }
+    if i.dur != 0 { v.push(("duration", N::Int(i.dur))); }
+    if i.ambient { v.push(("ambient", b(true))); }
+    if !i.visible { v.push(("show_particles", b(false))); }
+    v.push(("show_icon", b(i.icon)));
     if let Some(h) = &i.hidden { v.push(("hidden_effect", effect_tag(h))); }
     comp(v)
 }
@@ -107,6 +114,7 @@ pub fn effect_read(t: &N) -> Option<super::effect::Inst> {
 impl Server {
     /// Entity.saveAsPassenger of a modelled mob (no passengers: UNIT 9k).
     pub fn mob_tag(&self, m: &Mob) -> N {
+        if m.kind == super::mob::Kind::ArmorStand { return self.stand_tag(m); }   // not a Mob (mob/armor_stand.rs, unit DT14)
         let mut v: Vec<(String, N)> = vec![];
         let mut put = |k: &str, x: N| v.push((k.to_string(), x));
         // Entity.saveWithoutId

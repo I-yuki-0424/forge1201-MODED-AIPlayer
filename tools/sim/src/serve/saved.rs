@@ -92,6 +92,7 @@ impl Server {
         let yaw = f(rot.get(0)).unwrap_or(0.0) as f32;
         let mut m = self.new_mob(kind, pos, yaw);
         self.read_entity(&mut m, t);
+        if kind == Kind::ArmorStand { m.persistent = true; self.stand_read(&mut m, t); }   // unit DT14 (mob/armor_stand.rs)
         let id = self.add_mob(m);
         // loadEntityRecursive's Passengers (save_more.rs)
         self.load_passengers(id, t);

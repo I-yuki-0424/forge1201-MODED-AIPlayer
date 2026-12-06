@@ -413,7 +413,7 @@ with what matches vanilla, the differences and the tests; "open" there lists wha
 | Loot exactness (RandomSequences, tables, conditions), BiomeManager zoom, structure spawn lists, entities from region files | 9j | done |
 | Riding: passengers, boats, minecarts, jockeys | 9k | done |
 | Zombie and skeleton variants, witch, thrown potions, experience orbs | U1 | done |
-| Breeding and feeding, horses, donkeys, mules, llamas, camel | U2 | done (no horse menu, no leads) |
+| Breeding and feeding, horses, donkeys, mules, llamas, camel | U2 | done (horse menu and leads: unit U14) |
 | Endermen, endermites, silverfish, cave spiders, slimes, magma cubes, phantoms, bats | U3 | done |
 | Illagers, ravager, vex, raids, patrols, ominous bottle, snow golem, MoveThroughVillageGoal | U4 | done (bell from players, villager raid activity open) |
 | Blaze, ghast, piglins, hoglin, zoglin, strider | U5 | done |
@@ -421,10 +421,10 @@ with what matches vanilla, the differences and the tests; "open" there lists wha
 | Taming, wolf, cat, ocelot, parrot, rabbit, fox, polar bear, mooshroom | U7 | done |
 | Amphibious navigation, axolotl, turtle, frog, tadpole, shulker | U8 | done |
 | Weather, lightning, enchantments, wandering trader, bells | U9 | done |
-| Bees and hives, flying navigation, goat, armadillo, panda, sniffer | U10 | done (allay and sniffer egg hatching open) |
+| Bees and hives, flying navigation, goat, armadillo, panda, sniffer | U10 | done (allay: U12; hatching: U14) |
 | Wither, breeze and wind charges, sculk sensors and vibrations | U11 | done |
-| Vibration events, calibrated sensor, sculk shrieker, warden, allay | U12 | done (sculk catalyst open) |
-| Ender dragon, end crystals, the dragon fight (in the one level the server runs; no End dimension) | U13 | done |
+| Vibration events, calibrated sensor, sculk shrieker, warden, allay | U12 | done (sculk catalyst: U15) |
+| Ender dragon, end crystals, the dragon fight (the End level itself: unit U16) | U13 | done |
 | Leads, horse menu, burning players, player UUIDs, thorns / respiration / depth strider / punch, egg hatching, vibration events | U14 | done |
 | Sim front encodes every serve packet (boss_bar ...), sculk catalyst, smaller leftovers | U15 | done |
 | The Nether and the End as levels, nether / end portals, gateways, dimension change | U16 | done (no world generation: a level without saved regions is air) |
@@ -436,9 +436,13 @@ World generation, saving, mechanics, differential test (2026-12-05, owner's inst
 | World generation: noise, biomes, surface, carvers, features, trees, structures, generation in the server | wg-oracle, W1-W7 | exact against the real server: 58 294 272 / 58 294 272 cells, 614 / 614 oracle chunks; W6 server-side gaps open |
 | Saving (regions, entities, POI, level.dat, playerdata, data, DIM folders) | SV, M | done, opt-in (SIM_SAVE); villager memories, arrow potions open |
 | Frost walker, soul speed, leashed boats, game events | M | done |
-| Differential behaviour test against the real server | DT1 (dt.md) | 41 / 62 scenarios identical; the 21 others listed with causes |
+| Differential behaviour test against the real server | DT1-DT14, SV2 (dt.md) | 361 scenarios (blocks, entities, player movement with a real ServerPlayer, hanging entities), 359 identical in strict mode (every saved NBT key counted); the 2 others in tools/sim/dt/KNOWN_DIFF.txt |
+| The server generates as the library (served chunks exact in three dimensions, chest loot 83/83, structure mobs 102/102, flat worlds with villages) | W8, W9 | done |
+| The level follows its players beyond the initial window (load, generate, unload; entities with their chunk; light across borders) | W10, W11 | done (one load radius, no ticket levels) |
+| Server-side player physics (drowning, contact damage, exhaustion, the parrot draws) | DT11, DT13 | done |
+| Item frames, paintings, armor stands | DT14 | done |
 
-Open across units (each unit page lists its own): world generation for levels without saved regions, frost walker, soul speed, leashed boats, item-drop / equip vibrations, saving.
+Open across units (2026-12-06): every unit page lists its own leftovers; the ordered list of all remaining work with scope, priority and dependencies is `docs/proposed/REMAINING-WORK-20261206.md`. Frost walker, soul speed, leashed boats, the game events and saving are done (units M, SV, SV2); world generation for levels without saved regions is done (W6-W11).
 
 Tests (`cargo test serve::mob`, 11): a path around a wall, path types and jumps, a zombie reaching and hitting a player (3 per hit, the
 20-tick cooldown, the goal restarting after its path ends, the player's 10-tick hurt cooldown), despawn distances, natural spawning at night on

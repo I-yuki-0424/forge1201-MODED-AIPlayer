@@ -115,6 +115,7 @@ impl Server {
         std::mem::swap(&mut self.obj_sent, &mut o.obj_sent);
         if self.dims.merged.is_none() { std::mem::swap(&mut self.players, &mut o.players); }
         std::mem::swap(&mut self.wgen, &mut o.wgen);
+        std::mem::swap(&mut self.w10, &mut o.w10);                              // unit W11: each level follows its players with its own state
         std::mem::swap(&mut self.dims.dim, &mut o.dims.dim);
         self.dims.parked.insert(i, o);
     }
@@ -465,11 +466,11 @@ fn has_regions(dir: &str) -> bool {
 /// A window of chunks none of which is loaded yet (unit W6: a level that generates them, wgen.rs).
 pub fn unloaded_tile(name: &str, cx: i32, cz: i32, r: i32) -> crate::tile::Tile {
     let (w, h) = (2 * r + 1, 2 * r + 1);
-    crate::tile::Tile { name: name.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks: (0..w * h).map(|_| None).collect() }
+    crate::tile::Tile { extra: Default::default(), name: name.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks: (0..w * h).map(|_| None).collect() }
 }
 /// A window of chunks of air (a level without saved regions and without world generation).
 pub fn empty_tile(d: &crate::data::Data, name: &str, cx: i32, cz: i32, r: i32) -> crate::tile::Tile {
     let (w, h) = (2 * r + 1, 2 * r + 1);
     let chunk = || Some(crate::tile::Chunk { secs: vec![crate::tile::Section::Uniform(d.air); crate::tile::SECS] });
-    crate::tile::Tile { name: name.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks: (0..w * h).map(|_| chunk()).collect() }
+    crate::tile::Tile { extra: Default::default(), name: name.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks: (0..w * h).map(|_| chunk()).collect() }
 }

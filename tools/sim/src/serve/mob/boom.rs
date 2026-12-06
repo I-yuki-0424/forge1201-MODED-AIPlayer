@@ -102,6 +102,8 @@ impl Server {
         i as f32 / j as f32
     }
     /// Level.explode -> ServerLevel.explode: Explosion.explode, finalizeExplosion, the packets.
+    /// BlockTags.RAILS at p.
+    fn is_rail_at(&self, p: [i32; 3]) -> bool { self.s.blk(p[0], p[1], p[2]).map_or(false, |id| matches!(self.d.block(id).name.as_str(), "rail" | "powered_rail" | "detector_rail" | "activator_rail")) }
     pub fn explode(&mut self, source: Option<i32>, c: [f64; 3], radius: f32, inter: Interaction, owner: Option<i32>) -> Vec<[i32; 3]> {
         self.explode_with(source, c, radius, inter, owner, &super::boss::Calc::default())
     }
@@ -125,14 +127,16 @@ impl Server {
                 if !(crate::tile::MINY..crate::tile::MINY + crate::tile::HEIGHT).contains(&p[1]) { break; }
                 let id = self.s.blk(p[0], p[1], p[2]).unwrap_or(self.d.air);
                 let bf = *self.ents.table.get(id);
+                // MinecartTNT (primed): a rail or a block under a rail resists 0 and does not explode (unit DT12)
+                let rail = calc.primed_cart && (self.is_rail_at(p) || self.is_rail_at([p[0], p[1] + 1, p[2]]));
                 if !(bf.air && bf.fluid == 0) {
                     let name = &self.d.block(id).name;
                     let r = self.ents.data.resist.get(name.as_str()).copied().unwrap_or(0.0);
                     let r = if bf.fluid != 0 { r.max(100.0) } else { r };
-                    let r = calc.resistance(name, r);
+                    let r = if rail { 0.0 } else { calc.resistance(name, r) };
                     h -= (r + 0.3) * 0.3;
                 }
-                if h > 0.0 && set.insert(p) { order.push(p); }
+                if h > 0.0 && !rail && set.insert(p) { order.push(p); }
                 m += d * 0.3f32 as f64; n += e * 0.3f32 as f64; o += f * 0.3f32 as f64;
                 h -= 0.22500001;
             }

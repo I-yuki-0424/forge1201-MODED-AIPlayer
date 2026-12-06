@@ -71,7 +71,7 @@ the server is not the RL bottleneck.
 **Description.**
 1. Reproducible build: image pinned by digest, Forge version pinned (47.4.10 in the current compose, to be
    re-checked), mod set pinned by hash, world generated from a fixed seed or a flat/test preset
-   (`TestWorldGenerator` in `aux_mod` and `docs/implemented/TASK-20260409-003-test-world-auto-generation.md`
+   (`TestWorldGenerator` in `aux_mod` and `docs/archive/2026-03-04-tasks/TASK-20260409-003-test-world-auto-generation.md`
    already generate a 9-zone world). `docker compose up --build` from a clean checkout gives an identical
    server; reset-to-snapshot in seconds.
 2. Weight reduction: headless; minimal view and simulation distance; only the mods the experiment needs

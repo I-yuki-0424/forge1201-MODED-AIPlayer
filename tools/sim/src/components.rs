@@ -263,6 +263,13 @@ pub(super) fn tick(s: &mut Sim, p: P, st: u16) {
         },
         // SculkShriekerBlock.tick: SHRIEKING off, then tryRespond (serve/mob/boss/shrieker.rs)
         "sculk_shrieker" => if on(&d, st, "shrieking") { set_block(s, p, with(&d, st, "shrieking", "false"), 3, REC); s.rs.out.push(Effect::Shriek(p)); },
+        // BigDripleafBlock.tick (unit DT11): powered back to NONE (resetTilt), else UNSTABLE -> PARTIAL (next in 10 ticks), PARTIAL -> FULL (100),
+        // FULL -> NONE; setTilt sets the block with flag 2
+        "big_dripleaf" => {
+            let t = pr(&d, st, "tilt");
+            let next = if has_neighbor_signal(s, p) { "none" } else { match t { "unstable" => "partial", "partial" => "full", "full" => "none", _ => t } };
+            if next != t { let st2 = with(&d, st, "tilt", next); set_block(s, p, st2, 2, REC); if next == "partial" { schedule_block(s, p, st2, 10); } else if next == "full" { schedule_block(s, p, st2, 100); } }
+        }
         // ScaffoldingBlock.tick: distance and bottom again; at 7 it falls (FallingBlockEntity.fall) when it was 7 already, else breaks with drops
         "scaffolding" => {
             let i = scaffold_distance(s, p);
@@ -855,7 +862,7 @@ mod tests {
         let d = Rc::new(Data::from_file(concat!(env!("CARGO_MANIFEST_DIR"), "/data/data-1.21.1.json")).unwrap());
         let (stone, air) = (d.bid("stone"), d.air);
         let chunks = (0..16).map(|_| Some(Chunk { secs: (0..SECS).map(|i| Section::Uniform(if i < 4 { stone } else { air })).collect() })).collect();
-        let tile = Rc::new(Tile { name: "flat".into(), site: [0; 3], cx0: -2, cz0: -2, w: 4, h: 4, chunks });
+        let tile = Rc::new(Tile { extra: Default::default(), name: "flat".into(), site: [0; 3], cx0: -2, cz0: -2, w: 4, h: 4, chunks });
         let mut s = Sim::new(d, tile, 1);
         s.redstone = true; s.tick = 1000;
         s

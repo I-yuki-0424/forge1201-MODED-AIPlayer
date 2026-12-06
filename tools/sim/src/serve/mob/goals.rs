@@ -381,7 +381,7 @@ pub(super) fn goal_can_use(srv: &mut Server, m: &mut Mob, g: &mut G) -> bool {
             m.ground && m.rng.next_int_b(reduced(5)) == 0
         }
         G::Panic { pos, .. } => {
-            if !m.last_damage.map_or(false, |t| super::Src::env(t).panic()) { return false; }
+            if !last_damage_source(srv, m).map_or(false, |t| super::Src::env(t).panic()) { return false; }
             // TurtlePanicGoal.canUse: water within 7 first (amphib/)
             if m.kind == Kind::Turtle {
                 if let Some(p) = super::amphib::turtle_water(srv, m) { *pos = [p[0] as f64, p[1] as f64, p[2] as f64]; return true; }
@@ -775,6 +775,11 @@ fn tempt_player(srv: &mut Server, m: &mut Mob, items: &[&str]) -> Option<i32> {
     }
     best.map(|b| b.1)
 }
+/// LivingEntity.getLastDamageSource: forgotten 40 ticks after the hit (unit DT12: PanicGoal.shouldPanic ends then).
+pub(super) fn last_damage_source(srv: &Server, m: &mut Mob) -> Option<&'static str> {
+    if srv.game_time() - m.last_damage_stamp > 40 { m.last_damage = None; }
+    m.last_damage
+}
 /// PanicGoal.lookForWater: the closest water cell within 5 sideways and 1 up or down (BlockPos.findClosestMatch), when not inside a block.
 fn look_for_water(srv: &Server, m: &Mob) -> Option<[i32; 3]> {
     let c = m.cell();
@@ -918,7 +923,9 @@ pub fn move_control(srv: &mut Server, m: &mut Mob) {
 /// MoveControl.rotlerp (kept within 0..360).
 fn rotlerp(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f).clamp(-h, h); let mut j = f + i; if j < 0.0 { j += 360.0; } else if j > 360.0 { j -= 360.0; } j }
 /// MoveControl.setWantedPosition.
-pub fn set_wanted(m: &mut Mob, w: [f64; 3], speed: f64) { m.mv.wanted = w; m.mv.speed = speed; if m.mv.op != 3 { m.mv.op = 1; } }
+pub fn set_wanted(m: &mut Mob, w: [f64; 3], mut speed: f64) {
+    if m.kind == Kind::Rabbit { speed = super::pet::rabbit::wanted_speed(m, speed); }   // RabbitMoveControl.setWantedPosition (unit DT12)
+    m.mv.wanted = w; m.mv.speed = speed; if m.mv.op != 3 { m.mv.op = 1; } }
 
 // ---- navigation ----
 impl Server {
@@ -926,6 +933,7 @@ impl Server {
     /// solid blocks goes up out of them; then PathNavigation.createPath (8 blocks of region margin).
     pub fn create_path(&mut self, m: &mut Mob, mut p: [i32; 3], reach: i32) -> Option<Path> {
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) { m.nav_spider = Some(p); }
+        if super::navtrace::on() && (super::amphib::amph_nav(m.kind) != 0 || super::water::mine(m.kind) || super::pet::fly::flies(m.kind)) { super::navtrace::create_path(self, m, p, reach); }
         if let Some(r) = self.amph_create_path(m, p, reach) { return r; }
         if let Some(r) = self.water_create_path(m, p, reach) { return r; }
         if let Some(r) = self.fly_create_path(m, p, reach) { return r; }
@@ -946,6 +954,7 @@ impl Server {
     }
     /// PathNavigation.createPath(Set, 8, false, reach, FOLLOW_RANGE).
     fn create_path_raw(&mut self, m: &mut Mob, p: [i32; 3], reach: i32) -> Option<Path> {
+        if super::navtrace::on() && !(super::amphib::amph_nav(m.kind) != 0 || super::water::mine(m.kind) || super::pet::fly::flies(m.kind)) { super::navtrace::create_path(self, m, p, reach); }
         if m.pos[1] < crate::tile::MINY as f64 { return None; }
         if !(m.ground || m.in_water || m.in_lava()) { return None; }
         if let Some(cur) = &m.nav.path { if !cur.is_done() && m.nav.target_pos == Some(p) { return Some(cur.clone()); } }
@@ -969,6 +978,12 @@ impl Server {
     pub fn create_path_entity(&mut self, m: &mut Mob, t: &Liv, reach: i32) -> Option<Path> { self.create_path(m, [t.pos[0].floor() as i32, t.pos[1].floor() as i32, t.pos[2].floor() as i32], reach) }
     /// PathNavigation.moveTo(path, speed).
     pub fn move_to_path(&mut self, m: &mut Mob, path: Option<Path>, speed: f64) -> bool {
+        let some = path.is_some();
+        let r = self.move_to_path_inner(m, path, speed);
+        if some { super::navtrace::move_to(self, m, r); }
+        r
+    }
+    fn move_to_path_inner(&mut self, m: &mut Mob, path: Option<Path>, speed: f64) -> bool {
         let Some(path) = path else { m.nav.path = None; return false };
         if !m.nav.path.as_ref().map_or(false, |c| path.same_as(c)) { m.nav.path = Some(path); }
         if m.nav.is_done() { return false; }

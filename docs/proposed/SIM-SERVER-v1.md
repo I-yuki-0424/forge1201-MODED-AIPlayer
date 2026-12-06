@@ -1,5 +1,7 @@
 # SIM-SERVER-v1: the Rust server as a production test backend (TASK-20261130-085)
 
+> **Status 2026-12-06:** this page is the 2026-11-30 design and its 2026-12-03 handover. Since then the server became the Fabric engine port (`FABRIC-ENGINE-v1.md`): hoppers, mobs, fire, items in water and everything else section 7 calls "not modelled" exist and are checked against the real server (`fabric-engine/dt.md`, 359 of 361 scenarios identical in strict mode); the simulated CI is repeatable (`efficiency/unit-SIMDET.md`: the same commit gives the same `[det]` fingerprint) and stands at 8 of 10. Still open from this page: a real Fabric client has never joined it, build parity is unmeasured, the harness is JavaScript. See `REMAINING-WORK-20261206.md`.
+
 The owner (2026-11-30): three-hour runs on real test worlds to chase the temporary-block residue make no progress; bring the Rust simulator to the
 level where its results are trusted without a real server, where it can replace the live CI layer (CI-v1 section 2), and where every
 deterministic part, apart from the established noise factors, matches the real server on at least 99 % of commands. Performance as measured

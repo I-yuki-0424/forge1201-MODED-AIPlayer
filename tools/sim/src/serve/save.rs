@@ -119,10 +119,11 @@ impl Server {
         let src = if src_root.is_empty() { None } else { Some(level_dir(src_root, d)) };
         let same = src.as_ref().map_or(false, |s| same_dir(s, &out));
         let t = self.s.tile.clone();
-        let loaded: Vec<(i32, i32)> = (0..t.h).flat_map(|z| (0..t.w).map(move |x| (x, z))).filter(|&(x, z)| t.chunks[(z * t.w + x) as usize].is_some()).map(|(x, z)| (t.cx0 + x, t.cz0 + z)).collect();
+        let loaded: Vec<(i32, i32)> = t.loaded();                              // unit W10: with the chunks beyond the window
         // the chunks changed since they were read (LevelChunk.isUnsaved): an edited cell, a container, a waiting tick, a gateway
         let mut dirty: HashSet<(i32, i32)> = self.s.edits.keys().map(|&(x, _, z)| (x >> 4, z >> 4)).collect();
         dirty.extend(self.bes.keys().map(|c| (c[0] >> 4, c[2] >> 4)));
+        dirty.extend(self.w10.dirty.iter().copied());                          // unit W10: parked chunks whose edits were folded in
         dirty.extend(self.dims.gateways.keys().filter(|k| k.0 == d).map(|k| (k.1[0] >> 4, k.1[2] >> 4)));
         for &(cx, cz) in &loaded { if !self.s.rs.ticks.of_chunk(cx, cz).is_empty() || !self.s.fl.ticks.of_chunk(cx, cz).is_empty() { dirty.insert((cx, cz)); } }
         let loaded_set: HashSet<(i32, i32)> = loaded.iter().copied().collect();
@@ -171,6 +172,9 @@ impl Server {
     }
     /// One storage kind (region, entities, poi) of a level: the source's region files the save does not touch copied as they are; each
     /// touched region file read, its chunks given to `f` (Some(Some(tag)): store the tag; Some(None): remove; None: keep as stored), written.
+    /// Unit P03: a save folder other than the world folder is the world's copy-on-write overlay (vanilla has one folder): a source file is
+    /// copied only while the save folder lacks it, a touched region starts from the save folder's file when there is one, and an emptied
+    /// one is kept as an empty file.
     #[allow(clippy::too_many_arguments)]
     fn store_kind(&self, src: Option<&str>, out: &str, kind: &str, same: bool, regs: &BTreeSet<(i32, i32)>, stamp: u32, mut f: impl FnMut(&Server, i32, i32, Option<Raw>) -> Option<Option<N>>) -> Result<(), String> {
         let (sdir, odir) = (src.map(|s| format!("{}/{}", s, kind)), format!("{}/{}", out, kind));
@@ -178,20 +182,27 @@ impl Server {
             for e in std::fs::read_dir(sd).into_iter().flatten().flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let touched = av::region_xz(&name).map_or(false, |r| regs.contains(&r));
-                if touched || !(name.ends_with(".mca") || name.ends_with(".mcc")) { continue; }
+                let to = format!("{}/{}", odir, name);
+                if touched || !(name.ends_with(".mca") || name.ends_with(".mcc")) || std::path::Path::new(&to).exists() { continue; }
                 std::fs::create_dir_all(&odir).map_err(|e| e.to_string())?;
-                std::fs::copy(e.path(), format!("{}/{}", odir, name)).map_err(|e| e.to_string())?;
+                std::fs::copy(e.path(), &to).map_err(|e| e.to_string())?;
             }
         }
         for &(rx, rz) in regs {
             let file = format!("r.{}.{}.mca", rx, rz);
-            let mut chunks = sdir.as_ref().and_then(|d| av::read_raw(&format!("{}/{}", d, file))).unwrap_or_else(|| vec![None; 1024]);
+            let mut chunks = av::read_raw(&format!("{}/{}", odir, file)).or_else(|| sdir.as_ref().and_then(|d| av::read_raw(&format!("{}/{}", d, file)))).unwrap_or_else(|| vec![None; 1024]);
             for lz in 0..32 { for lx in 0..32 {
                 let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
                 let i = chunk_ix(cx, cz);
                 match f(self, cx, cz, chunks[i].clone()) { Some(Some(t)) => chunks[i] = Some((av::compress(&t), stamp)), Some(None) => chunks[i] = None, None => {} }
             } }
-            av::write_region(&format!("{}/{}", odir, file), &chunks)?;
+            let to = format!("{}/{}", odir, file);
+            // unit P03: an emptied region the world folder still holds stays in the save folder as an empty file (its header): removing
+            // it would let the world's older copy through again
+            if !same && chunks.iter().all(|c| c.is_none()) && sdir.as_ref().map_or(false, |d| std::path::Path::new(&format!("{}/{}", d, file)).exists()) {
+                std::fs::create_dir_all(&odir).map_err(|e| e.to_string())?;
+                std::fs::write(&to, vec![0u8; 8192]).map_err(|e| e.to_string())?;
+            } else { av::write_region(&to, &chunks)?; }
         }
         Ok(())
     }
@@ -326,6 +337,12 @@ impl Server {
             if stored.iter().any(|e| pos_of(e) == Some(p)) || self.name_at(p) != "comparator" { continue; }
             stored.push(comp(vec![("id", N::Str("minecraft:comparator".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("OutputSignal", N::Int(o))]));
         }
+        // CampfireBlockEntity.saveAdditional of a campfire the server cooks nothing on (unit DT11; the cooking itself is not modelled, unit DT7)
+        for &p in cells_be {
+            if stored.iter().any(|e| pos_of(e) == Some(p)) || made.contains(&p) || !matches!(self.name_at(p).as_str(), "campfire" | "soul_campfire") { continue; }
+            stored.push(comp(vec![("id", N::Str("minecraft:campfire".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("Items", N::List(vec![])),
+                ("CookingTimes", N::Ints(vec![0; 4])), ("CookingTotalTimes", N::Ints(vec![0; 4]))]));
+        }
         let mut gw: Vec<(&[i32; 3], &super::portal::Gateway)> = self.dims.gateways.iter().filter(|(k, _)| k.0 == d && mine(k.1)).map(|(k, g)| (&k.1, g)).collect();
         gw.sort_by_key(|x| *x.0);
         for (&p, g) in gw {
@@ -443,13 +460,20 @@ impl Server {
             self.with_level(d, |s| { s.load_chunk_extra(&format!("{}/region", level_dir(&root, d))); s.load_poi_tickets(&format!("{}/poi", level_dir(&root, d))); });
         }
     }
-    fn load_chunk_extra(&mut self, dir: &str) {
-        let t = self.s.tile.clone();
+    /// Unit W10: ChunkMap.save of the active level before chunks beyond the window unload (wgen_w10.rs).
+    pub(super) fn w10_save_level(&mut self) -> Result<(), String> {
+        let out = self.save.dir.clone().ok_or("no save directory")?;
+        let (src, d) = (self.dims.root.clone(), self.dims.dim);
+        let stamp = self.save.stamp.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32));
+        self.save_level(&src, &out, d, stamp)
+    }
+    fn load_chunk_extra(&mut self, dir: &str) { let l = self.s.tile.loaded(); self.load_chunk_extra_of(dir, &l); }
+    /// The block entities' contents and the scheduled ticks of the chunks `list` from the region files in `dir` (unit W10: also one chunk
+    /// that came into the level later).
+    pub(super) fn load_chunk_extra_of(&mut self, dir: &str, list: &[(i32, i32)]) {
         let mut regs: HashMap<(i32, i32), Option<crate::anvil::Region>> = HashMap::new();
         let d = self.d.clone();
-        for z in 0..t.h { for x in 0..t.w {
-            if t.chunks[(z * t.w + x) as usize].is_none() { continue; }
-            let (cx, cz) = (t.cx0 + x, t.cz0 + z);
+        for &(cx, cz) in list {
             let reg = regs.entry(reg_of(cx, cz)).or_insert_with(|| crate::anvil::Region::open(&format!("{}/r.{}.{}.mca", dir, cx.div_euclid(32), cz.div_euclid(32))).ok());
             let Some(reg) = reg.as_mut() else { continue };
             let Ok(Some(root)) = reg.chunk_nbt(cx.rem_euclid(32) as usize, cz.rem_euclid(32) as usize) else { continue };
@@ -476,7 +500,7 @@ impl Server {
                 let sub = self.s.rs.next_sub();
                 self.s.fl.ticks.schedule(p, k as u8, now + e.get("t").map_or(0, |v| v.int()), e.get("p").map_or(0, |v| v.int() as i8), sub);
             }
-        } }
+        }
     }
 
     // ---- players ----
@@ -492,9 +516,9 @@ impl Server {
         let gm = p.gm as i32;
         let abil = comp(vec![("walkSpeed", N::Float(0.1)), ("flySpeed", N::Float(0.05)), ("mayfly", N::Byte((gm == 1 || gm == 3) as i8)), ("flying", N::Byte((gm == 3) as i8)), ("invulnerable", N::Byte((gm == 1 || gm == 3) as i8)),
             ("mayBuild", N::Byte((gm == 0 || gm == 1) as i8)), ("instabuild", N::Byte((gm == 1) as i8))]);
-        let mut v = vec![("Pos", dl(&p.pos)), ("Motion", dl(&[0.0; 3])), ("Rotation", fl(&[p.yaw as f32, p.pitch as f32])), ("FallDistance", N::Float(p.fall as f32)), ("Fire", N::Short(p.fire.clamp(-32768, 32767) as i16)),
-            ("Air", N::Short(300)), ("OnGround", N::Byte(p.ground as i8)), ("Invulnerable", N::Byte(0)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(super::players::offline_uuid(&p.name))),
-            ("Health", N::Float(p.hp as f32)), ("HurtTime", N::Short(0)), ("HurtByTimestamp", N::Int(0)), ("DeathTime", N::Short(0)), ("AbsorptionAmount", N::Float(p.fx.absorption)),
+        let mut v = vec![("Pos", dl(&p.pos)), ("Motion", dl(&p.vel)), ("Rotation", fl(&[p.yaw as f32, p.pitch as f32])), ("FallDistance", N::Float(p.fall as f32)), ("Fire", N::Short(p.fire.clamp(-32768, 32767) as i16)),
+            ("Air", N::Short(p.air as i16)), ("OnGround", N::Byte(p.ground as i8)), ("Invulnerable", N::Byte(0)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(super::players::offline_uuid(&p.name))),
+            ("Health", N::Float(p.hp as f32)), ("HurtTime", N::Short(p.hurt_time as i16)), ("HurtByTimestamp", N::Int(0)), ("DeathTime", N::Short(0)), ("AbsorptionAmount", N::Float(p.fx.absorption)),
             ("attributes", N::List(vec![comp(vec![("id", N::Str("minecraft:generic.max_health".into())), ("base", N::Double(p.attrs.max_health.base))])])),
             ("FallFlying", N::Byte(0)), ("Brain", comp(vec![("memories", N::Comp(vec![]))])), ("DataVersion", N::Int(DATA_VERSION)),
             ("Inventory", N::List(inv)), ("SelectedItemSlot", N::Int(p.held as i32)), ("SleepTimer", N::Short(0)), ("XpP", N::Float(0.0)), ("XpLevel", N::Int(0)), ("XpTotal", N::Int(0)), ("XpSeed", N::Int(0)), ("Score", N::Int(0)),

@@ -1,5 +1,7 @@
 # BOT-RUST-v1: the whole bot in Rust (protocol client, world, client state, action layer, planners, jobs), one process for many bots
 
+> **Status 2026-12-06:** section 9's simulated-CI figures are of 2026-12-03. Today the simulated CI is repeatable and gives 8 of 10 with only `build_ci` and `place_c` failing; `move_b` passes since unit B1 and the swim deaths found by the server's new player physics are fixed (`docs/proposed/efficiency/unit-B1.md`, `docs/proposed/fabric-engine/unit-DT13.md`). None of the bot changes of 2026-12-06 has been measured on a real test world. The 501 list, the restart gap and the JS defects of sections 7 and 9.6 are unchanged: `docs/proposed/REMAINING-WORK-20261206.md` items B and C.
+
 **Status (2026-12-03): switched.** The Rust host is the default bot runtime on Fabric 1.21.1 for the T26 harness, both CIs and the consoles
 (`BOT_RUNTIME=js` is the way back); section 9 is the result: what runs in Rust, the parity evidence by level, the targets as measured, the known
 differences the owner accepted, the JS defects the port found, how to switch back. The part docs of the port are `docs/proposed/bot-rust/*.md`.

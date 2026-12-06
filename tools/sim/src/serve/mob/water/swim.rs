@@ -340,11 +340,11 @@ pub fn fish_move_control(m: &mut Mob) {
     if m.eye_water { m.vel[1] += 0.005; }
     if m.mv.op == 1 && !m.nav.is_done() {
         let f = (m.mv.speed * m.a.speed.value()) as f32;
-        m.speed = lerp(0.125, m.speed, f);
+        m.speed = lerp(0.125, m.speed, f); m.zza = m.speed;                  // Mob.setSpeed sets zza too (unit DT12)
         let (d, e, g) = (m.mv.wanted[0] - m.pos[0], m.mv.wanted[1] - m.pos[1], m.mv.wanted[2] - m.pos[2]);
         if e != 0.0 { let h = (d * d + e * e + g * g).sqrt(); m.vel[1] += m.speed as f64 * (e / h) * 0.1; }
         if d != 0.0 || g != 0.0 { let i = yaw_to(d, g); m.yaw = rotlerp(m.yaw, i, 90.0); m.body = m.yaw; }
-    } else { m.speed = 0.0; }
+    } else { m.speed = 0.0; m.zza = 0.0; }
 }
 /// Guardian.GuardianMoveControl.tick (the moving flag DATA_ID_MOVING).
 pub fn guardian_move_control(m: &mut Mob) {
@@ -356,7 +356,7 @@ pub fn guardian_move_control(m: &mut Mob) {
         m.yaw = rotlerp(m.yaw, h, 90.0); m.body = m.yaw;
         let i = (m.mv.speed * m.a.speed.value()) as f32;
         let j = lerp(0.125, m.speed, i);
-        m.speed = j;
+        m.speed = j; m.zza = j;                                              // Mob.setSpeed (unit DT12)
         let t = (m.tick_count + m.id) as f64;
         let k = (t * 0.5).sin() * 0.05;
         let l = ((m.yaw * (std::f32::consts::PI / 180.0)) as f64).cos();
@@ -369,7 +369,7 @@ pub fn guardian_move_control(m: &mut Mob) {
         let ld = |a: f64, b: f64| a + 0.125 * (b - a);
         super::super::goals::set_look_at(m, [ld(r, o), ld(s, p), ld(tt, q)], 10.0, 40.0);
         super::set_moving(m, true);
-    } else { m.speed = 0.0; super::set_moving(m, false); }
+    } else { m.speed = 0.0; m.zza = 0.0; super::set_moving(m, false); }
 }
 /// SmoothSwimmingMoveControl.tick.
 pub fn smooth_swimming_move_control(m: &mut Mob, max_x: i32, max_y: i32, in_water: f32, outside: f32, gravity: bool) {

@@ -54,7 +54,8 @@ import org.slf4j.LoggerFactory;
  * Differential test runner, the real side (docs/proposed/fabric-engine/dt.md). With -Ddt.request=FILE ({"out": DIR, "scenarios": [...]})
  * the server, once started, prepares the area (game rules, forceload of chunks -2..2, time), then runs every scenario in turn at the end of
  * server ticks (ServerTickEvents.END_SERVER_TICK = between two ticks, where the Rust runner's requests land too):
- *   reset (every non-player entity discarded, the area x/z -16..31 refilled: stone y -8..-1, air y 0..31, the area's scheduled ticks
+ *   reset (every non-player entity discarded, the area x/z -16..31 refilled: stone y -16..-1 (a whole section: water a scenario set
+ *   below the floor would keep it randomly ticking, LevelChunkSection.setBlockState's tickingFluidCount), air y 0..31, the area's scheduled ticks
  *   cleared, 10 ticks to settle) -> start (game time 6000, day time 6000, Level.random.setSeed(seed), Level.randValue = seed, the two entity
  *   counters, see mixin.EntitySeed) -> setup commands -> dump 0 -> each step, then a dump.
  * Steps: {"run": [commands]}, {"ticks": N}, {"use_on": {...}}, {"use": {...}}, {"break": {...}} (a Fabric FakePlayer: not in the level's
@@ -197,6 +198,9 @@ public class DtMod implements ModInitializer {
         List<Entity> gone = new ArrayList<>();
         for (Entity e : lvl.getAllEntities()) if (!(e instanceof Player)) gone.add(e);
         for (Entity e : gone) e.discard();
+        // stone y -16..-1 in two fills (the fill limit 32768): every scenario box lies above y -16 (the Rust test nextfix_scenarios_inside_the_reset);
+        // the n3_dt13 pools reach y -11, and water left under the floor keeps section -16..-1 randomly ticking for the next scenario
+        cmd(s, "fill -16 -16 -16 31 -9 31 minecraft:stone");
         cmd(s, "fill -16 -8 -16 31 -1 31 minecraft:stone");
         for (int z = -16; z < 32; z += 16) cmd(s, "fill -16 0 " + z + " 31 31 " + (z + 15) + " minecraft:air");
         BoundingBox all = new BoundingBox(-32, -64, -32, 47, 319, 47);
@@ -240,11 +244,19 @@ public class DtMod implements ModInitializer {
         JsonArray steps = sc.has("steps") ? sc.getAsJsonArray("steps") : new JsonArray();
         // a "ticks" step whose wait just ran out ends here
         if (step > 0 && steps.get(step - 1).getAsJsonObject().has("ticks") && wait == 0 && pendingTicks) { pendingTicks = false; dumps.add(dump(sc, "ticks")); }
+        if (pendingMove && wait == 0) {
+            if (moveAt < moveLeft.size()) { DtPlayer.entry(moveLeft.get(moveAt++)); wait = 1; return; }
+            pendingMove = false; dumps.add(dump(sc, "move"));
+        }
         while (step < steps.size()) {
             JsonObject st = steps.get(step).getAsJsonObject();
             step++;
             if (st.has("ticks")) { int n = st.get("ticks").getAsInt(); if (n <= 0) { dumps.add(dump(sc, "ticks")); continue; } wait = n; pendingTicks = true; return; }
             if (st.has("run")) { for (JsonElement c : st.getAsJsonArray("run")) cmd(s, c.getAsString()); dumps.add(dump(sc, "run")); continue; }
+            // unit DT11: a real player that moves (DtPlayer): join, the per-tick packets of a `move` step (one tick after each entry), leave
+            if (st.has("join")) { long seed = sc.has("seed") ? sc.get("seed").getAsLong() : 1L; DtPlayer.join(s, lvl, st.getAsJsonObject("join"), seed); dumps.add(dump(sc, "join")); continue; }
+            if (st.has("leave")) { DtPlayer.leave(s); dumps.add(dump(sc, "leave")); continue; }
+            if (st.has("move")) { moveLeft = st.getAsJsonArray("move"); moveAt = 0; if (moveLeft.size() == 0) { dumps.add(dump(sc, "move")); continue; } DtPlayer.entry(moveLeft.get(moveAt++)); wait = 1; pendingMove = true; return; }
             String kind = st.has("use_on") ? "use_on" : st.has("use") ? "use" : st.has("break") ? "break" : st.has("interact") ? "interact" : st.has("attack") ? "attack" : null;
             if (kind == null) throw new IllegalArgumentException("unknown step " + st);
             act(kind, st.getAsJsonObject(kind));
@@ -252,7 +264,8 @@ public class DtMod implements ModInitializer {
         }
         finish();
     }
-    private boolean pendingTicks = false;
+    private boolean pendingTicks = false, pendingMove = false;
+    private JsonArray moveLeft; private int moveAt;
     private int warm = 0;
     /** Every chunk -2..2 block ticking (ServerChunkCache.tickChunks lists it) and entity ticking (isNaturalSpawningAllowed: tickChunk runs). */
     private boolean areaTicking() {
@@ -270,7 +283,8 @@ public class DtMod implements ModInitializer {
             try (Writer w = Files.newBufferedWriter(out.resolve(id(sc) + ".json"), StandardCharsets.UTF_8)) { w.write(o.toString()); }
             LOG.info("dt: {} done ({} dumps)", id(sc), dumps.size());
             if (traceOut != null) { traced = null; tracedMob = null; traceOut.close(); traceOut = null; }
-            active = false; pendingTicks = false;
+            DtPlayer.leave(lvl.getServer());
+            active = false; pendingTicks = false; pendingMove = false;
             next(lvl.getServer());
         } catch (Exception e) { LOG.error("dt: finish", e); phase = 3; lvl.getServer().halt(false); }
     }
@@ -319,7 +333,12 @@ public class DtMod implements ModInitializer {
                 }
                 // unit DT10: an attack as a player that has held the item for a while (mixin.LivingAccess): its modifiers applied, full strength
                 if (kind.equals("attack")) { ((ai.forgeaip.dt.mixin.LivingAccess) fp).dt$detectEquipmentUpdates(); ((ai.forgeaip.dt.mixin.LivingAccess) fp).dt$setAttackStrengthTicker(100); }
-                if (best != null) { if (kind.equals("attack")) fp.attack(best); else fp.interactOn(best, InteractionHand.MAIN_HAND); }
+                if (best != null) {
+                    if (kind.equals("attack")) fp.attack(best);
+                    // unit DT14: `at` (relative to the entity) = the client's INTERACT_AT first (ArmorStand.interactAt), then INTERACT when it passed
+                    else if (a.has("at")) { double[] at = arr(a, "at", new double[]{0, 0, 0}); if (!best.interactAt(fp, new Vec3(at[0], at[1], at[2]), InteractionHand.MAIN_HAND).consumesAction()) fp.interactOn(best, InteractionHand.MAIN_HAND); }
+                    else fp.interactOn(best, InteractionHand.MAIN_HAND);
+                }
             }
             default -> fp.gameMode.destroyBlock(bp);
         }
@@ -392,6 +411,8 @@ public class DtMod implements ModInitializer {
             j.add("nbt", js(t));
             ents.add(j);
         }
+        JsonObject pj = DtPlayer.dump();   // unit DT11: the moving player, if one joined
+        if (pj != null) ents.add(pj);
         o.add("entities", ents);
         return o;
     }

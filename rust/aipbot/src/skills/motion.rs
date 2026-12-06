@@ -115,6 +115,12 @@ pub fn step_off_cell(w: &mut Wv, c: [i32; 3]) -> Option<[i32; 3]> {
     None
 }
 
+/// The bot stands on the ground at the level of `last` but its feet cell is another one, within a step of `last`'s centre: it is on
+/// the edge of `last`'s floor (unit B1).
+pub fn onto_goal_node(pos: V3, cell: [i32; 3], last: [i32; 3], on_ground: bool) -> bool {
+    on_ground && cell != last && cell[1] == last[1] && hdist(pos, centre(last)) < 1.0
+}
+
 fn on_node(n: &Node, c: [i32; 3]) -> bool {
     n.cell() == c || (n.kind == NK::Swim && n.x == c[0] && n.z == c[2] && (n.y - c[1]).abs() <= 1)
 }
@@ -328,6 +334,7 @@ async fn walk(cx: &mut Ctx, goal: &mut Goal, sprint: bool) -> R<Option<[i32; 3]>
     let mut best = f64::NEG_INFINITY;
     let mut last_gain = cx.t as i64;
     let (mut airborne, mut sunk, mut step_offs, mut rest_y) = (0u32, 0u32, 0u32, 0u32);
+    let mut edge_steps = 0u32;
     let mut last_y = f64::NAN;
     let label = goal.label.clone();
     macro_rules! replan {
@@ -612,6 +619,24 @@ async fn walk(cx: &mut Ctx, goal: &mut Goal, sprint: bool) -> R<Option<[i32; 3]>
             }
         }
         if idx == p.len() - 1 && !goal.is_goal(cx, cell) {
+            // on the edge of the last node's floor with the feet cell over air (a fight walked the bot off a pillar's centre): the
+            // node is the goal, so sneak onto its centre. Before, the walk planned again from the support cell, got the same one-node
+            // path and gave up as stuck, and move_b's walker asked for the same step for 95 s (unit B1).
+            let last = p[idx].cell();
+            if edge_steps < 20
+                && goal.is_goal(cx, last)
+                && onto_goal_node(pos, cell, last, me.on_ground)
+            {
+                edge_steps += 1;
+                cx.tick(Frame {
+                    forward: true,
+                    sneak: true,
+                    yaw: Some(yaw_to(pos, centre(last))),
+                    ..Frame::default()
+                })
+                .await?;
+                continue;
+            }
             replan!("end of partial path");
             continue;
         }
@@ -1016,4 +1041,44 @@ pub const ENTITY_REACH_: f64 = ENTITY_REACH;
 /// `me` for the callers that only need the bot's state.
 pub fn me(cx: &Ctx) -> Me {
     cx.me()
+}
+
+#[cfg(test)]
+mod b1_tests {
+    use super::onto_goal_node;
+
+    #[test]
+    fn b1_the_edge_of_a_pillar_top_counts_as_the_node_to_step_onto() {
+        // move_b: the bot at -8.0, -5, -16.8 (feet cell -9,-5,-17... over air) on the pumpkin under -8,-5,-18
+        assert!(onto_goal_node(
+            [-8.0, -5.0, -16.8],
+            [-9, -5, -17],
+            [-8, -5, -18],
+            true
+        ));
+        assert!(!onto_goal_node(
+            [-8.0, -5.0, -16.8],
+            [-9, -5, -17],
+            [-8, -5, -18],
+            false
+        ));
+        assert!(!onto_goal_node(
+            [-7.5, -5.0, -17.5],
+            [-8, -5, -18],
+            [-8, -5, -18],
+            true
+        ));
+        assert!(!onto_goal_node(
+            [-9.6, -5.0, -16.0],
+            [-10, -5, -17],
+            [-8, -5, -18],
+            true
+        ));
+        assert!(!onto_goal_node(
+            [-8.0, -4.0, -16.8],
+            [-9, -4, -17],
+            [-8, -5, -18],
+            true
+        ));
+    }
 }
