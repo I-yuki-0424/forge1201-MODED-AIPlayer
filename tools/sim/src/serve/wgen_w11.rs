@@ -107,9 +107,11 @@ impl Server {
         self.w10.ent_unloads += n;
         n
     }
-    /// The entity folder (the save folder's first, then the world's own) whose storage holds chunk `c`.
+    /// The entity folder (the save folder's first, then the world's own) whose storage holds chunk `c`. Unit P03: the first folder with
+    /// the region file decides (the save folder's file is the newer copy of the world's: a chunk it removed has no entities left).
     pub(super) fn w11_entity_dir(&self, c: C) -> Option<String> {
-        self.w10_dirs("entities").into_iter().find(|d| crate::anvil::Region::open(&format!("{}/r.{}.{}.mca", d, c.0.div_euclid(32), c.1.div_euclid(32))).map_or(false, |r| r.has(c.0.rem_euclid(32) as usize, c.1.rem_euclid(32) as usize)))
+        let (d, r) = self.w10_dirs("entities").into_iter().find_map(|d| crate::anvil::Region::open(&format!("{}/r.{}.{}.mca", d, c.0.div_euclid(32), c.1.div_euclid(32))).ok().map(|r| (d, r)))?;
+        r.has(c.0.rem_euclid(32) as usize, c.1.rem_euclid(32) as usize).then_some(d)
     }
     /// The chunks whose moved-in entities were stored while they were not loaded and that are loaded now (generated, or read): their
     /// stored entities come in (PersistentEntitySectionManager.requestChunkLoad when the chunk's sections become visible).
