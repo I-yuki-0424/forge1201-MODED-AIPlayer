@@ -67,3 +67,5 @@ n2_vindicator
 n2_wither_skeleton
 n2_zoglin
 n2_zombie_sword
+# unit DT11 (player movement): 1 behaviour difference (docs/proposed/fabric-engine/unit-DT11.md)
+n3_fall_powder_snow

@@ -243,6 +243,73 @@ between steps (checked on real-20261206-070009). 70 of 93 identical (report-2026
 | n2_zoglin | 6 | 19 from step 1 | same |
 | n2_zombie_sword | 7 | 27 from step 1 | 15 from step 3: damage of the FakePlayer's hit: the FakePlayer never ticks, so its held sword's attribute and attack strength differ from the Rust player (harness artifact, step 3) |
 
+## Catalogue 3: player movement (unit DT11)
+
+51 scenarios with ids `n3_` (scripts/dt/catalogue_n3.py): a real player that moves. Three new step kinds: `{"join": {pos, yaw, pitch}}` (a
+player `dtp` logs in with entity id 999 and is teleported to `pos`), `{"move": [entry, ...]}` (one entry = the serverbound packets of one
+client tick, then one server tick: the pending teleport confirmed unless `noconfirm`, the player commands `cmd`, one
+ServerboundMovePlayerPacket.PosRot unless `still`; an entry is `[x, y, z, ground]` or `{pos, ground, yaw, pitch, cmd, noconfirm, still}`) and
+`{"leave": {}}`. Real side: tools/dt-mod DtPlayer.java, a ServerPlayer placed by PlayerList.placeNewPlayer on a Connection whose channel is a
+netty EmbeddedChannel, added to the server's connection list so vanilla ticks it; Rust side: serve/dt11.rs. The player is dumped as the entity
+`minecraft:player` with 24 saved keys (Pos, Motion, Rotation, FallDistance, Fire, Air, OnGround, Health, HurtTime, DeathTime,
+AbsorptionAmount, active_effects, Inventory, SelectedItemSlot, XpP, XpLevel, XpTotal, Score, food fields, abilities, playerGameType) and
+`dt:events`, the teleports and kicks the server sent it since the last dump. First run 1 of 50 identical (report-20261206-113508); now 50 of
+51 in strict mode (report-20261206-123533, real-20261206-123229). Causes fixed and the tests: unit-DT11.md.
+
+| scenario | steps | result |
+|---|---|---|
+| n3_berry_bush | 4 | identical |
+| n3_cactus | 4 | identical |
+| n3_campfire | 4 | identical |
+| n3_cobweb_walk | 3 | identical |
+| n3_creative_fall | 4 | identical |
+| n3_dripleaf | 3 | identical |
+| n3_drown | 6 | identical |
+| n3_fall_10 | 3 | identical |
+| n3_fall_4 | 3 | identical |
+| n3_fall_bed | 3 | identical |
+| n3_fall_cobweb | 3 | identical |
+| n3_fall_hay | 3 | identical |
+| n3_fall_honey | 3 | identical |
+| n3_fall_ladder | 3 | identical |
+| n3_fall_powder_snow | 3 | step 2: Rust refuses the landing in powder snow (teleport) where the real server accepts it; see unit-DT11.md |
+| n3_fall_scaffold | 3 | identical |
+| n3_fall_slime | 3 | identical |
+| n3_fall_twisting | 3 | identical |
+| n3_fall_vines | 3 | identical |
+| n3_fall_water | 3 | identical |
+| n3_farmland | 5 | identical |
+| n3_fire | 4 | identical |
+| n3_float_kick | 3 | identical |
+| n3_hunger | 5 | identical |
+| n3_jump | 4 | identical |
+| n3_lava | 5 | identical |
+| n3_magma | 4 | identical |
+| n3_magma_sneak | 4 | identical |
+| n3_noconfirm | 3 | identical |
+| n3_pickup_delay | 3 | identical |
+| n3_pickup | 3 | identical |
+| n3_plate | 4 | identical |
+| n3_redstone_ore | 4 | identical |
+| n3_regen | 4 | identical |
+| n3_slab_step | 3 | identical |
+| n3_sneak_edge | 3 | identical |
+| n3_sneak_walk | 4 | identical |
+| n3_soul_sand | 3 | identical |
+| n3_sprint_food | 3 | identical |
+| n3_sprint | 4 | identical |
+| n3_sprint_jump | 4 | identical |
+| n3_sprint_jump_ticks | 29 | identical |
+| n3_stand | 3 | identical |
+| n3_suffocate | 5 | identical |
+| n3_too_fast | 3 | identical |
+| n3_tripwire | 3 | identical |
+| n3_turtle_egg | 3 | identical |
+| n3_void | 3 | identical |
+| n3_walk | 4 | identical |
+| n3_wall | 3 | identical |
+| n3_xp_orb | 3 | identical |
+
 ## What the test found and this unit fixed (each with a `dt_*` test in serve/dt.rs, or a vanilla-derived test updated)
 
 - Pistons ignored slime and honey: PistonStructureResolver.addBlockLine / addBranchingBlocks / reorderListAtCollision ported (redstone.rs
@@ -272,6 +339,7 @@ between steps (checked on real-20261206-070009). 70 of 93 identical (report-2026
 
 | scenario | cause |
 |---|---|
+| n3_fall_powder_snow | unit DT11: the Rust server refuses the landing inside powder snow with a teleport (its fall distance / collision context differ from the real server's; PowderSnowBlock.entityInside's stuck multiplier is not modelled); unit-DT11.md |
 | (none) | every scenario of the catalogue is identical once unit DT6 is merged (the seeding table above); with unit SV2 also in strict mode (64 of 64, report-20261206-070002) |
 
 Fixed since the first run: units DT2 (crafter, bone meal, tree growth: unit-DT2.md), DT3 (dispenser projectiles and shulker boxes, lazy
