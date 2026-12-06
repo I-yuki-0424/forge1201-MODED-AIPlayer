@@ -599,6 +599,7 @@ pub mod load;
 pub mod order;
 pub mod rails;
 mod stage;
+pub mod tour;
 mod work;
 pub use claim::{bridge_from, Done, Prev};
 pub use stage::wet_around;
@@ -684,6 +685,8 @@ pub struct BuildJob {
     pub supply: Option<SupplyTotals>,
     pub out_of_stock: Option<OrdMap<String, ()>>,
     pub parts: Option<(Vec<Part>, bool)>,
+    /// (TASK-092, A1) the crew's tour areas (`job/tour.rs`), recomputed after a load
+    pub tour: tour::Tours,
     tile_sec: Option<(i32, i32, Vec<i32>)>,
     local: Option<(i32, i32, Vec<f64>)>,
     /// Height bands of the blueprint (absolute y ranges split at vertical gaps) and each band's tile window (`frontier_now`).
@@ -830,6 +833,7 @@ impl BuildJob {
             seal_item: "smooth_stone".into(),
             untemps: RefSet::default(),
             sector: OrdMap::new(),
+            tour: tour::Tours::default(),
             temp_item: None,
             time,
             stats: stats0(),

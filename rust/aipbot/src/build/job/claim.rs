@@ -442,14 +442,20 @@ impl BuildJob {
         let sec = self.sector_of(name);
         let in_sec = |x: i32, z: i32| x >= sec.x0 && x <= sec.x1 && z >= sec.z0 && z <= sec.z1;
         let busy = self.busy_sectors(name);
+        // (TASK-092, A1) the bot's tour area: claims there first, its supply for it, the rest only when it has nothing (job/tour.rs)
+        let tour = self.tour_area(name);
         let mut keys: Vec<(String, f64)> = self
             .buckets
             .keys()
             .map(|k| {
                 let c = cell_of_key(k).unwrap_or((0, 0, 0));
                 let (x, y, z) = c;
-                let mine =
-                    x * g + g > sec.x0 && x * g <= sec.x1 && z * g + g > sec.z0 && z * g <= sec.z1;
+                let mine = match &tour {
+                    Some(a) => a.meets(x * g, y * g, z * g, g),
+                    None => {
+                        x * g + g > sec.x0 && x * g <= sec.x1 && z * g + g > sec.z0 && z * g <= sec.z1
+                    }
+                };
                 let gf = g as f64;
                 let d = js::hypot3(
                     x as f64 * gf + gf / 2.0 - me.0 as f64,
@@ -635,6 +641,26 @@ impl BuildJob {
             }
         }
         let in_doable = |d: &[TaskRef], t: &TaskRef| d.iter().any(|q| q.ptr_eq(t));
+        let in_tour = |t: &TaskRef| {
+            let tk = t.get();
+            tour.as_ref().is_none_or(|a| a.has(tk.x, tk.y, tk.z))
+        };
+        if tour.is_some() && !doable.iter().any(in_tour) {
+            // (A1) nothing in its area can be done with what it carries: one supply trip for the area's ready work (the trip adds the
+            // area's whole bill, `sector_needs`) before it helps elsewhere
+            let mut need = Counts::new();
+            for t in ready
+                .iter()
+                .filter(|t| kind_ix(t) == Kind::Place && in_tour(t))
+                .take(200)
+            {
+                self.add_needs(&mut need, &t.snap(), skip);
+            }
+            if !need.is_empty() {
+                self.inc("tourNeed");
+                return Some(Claim::Need(need));
+            }
+        }
         {
             let dp = doable.iter().filter(|t| kind_ix(t) == Kind::Place).count();
             let wait: Vec<&TaskRef> = ready
@@ -756,7 +782,12 @@ impl BuildJob {
                     };
                     base + d * 0.6
                         + crowd(&tk) * 30.0
-                        + if in_sec(tk.x, tk.z) { 0.0 } else { 400.0 }
+                        + match &tour {
+                            Some(a) if a.has(tk.x, tk.y, tk.z) => 0.0,
+                            Some(_) => 3000.0,
+                            None if in_sec(tk.x, tk.z) => 0.0,
+                            None => 400.0,
+                        }
                         + if matches!(tk.kind, Kind::Seal | Kind::Fill) {
                             -1000.0
                         } else {
@@ -859,7 +890,14 @@ impl BuildJob {
             .get((me.0, me.1 - 1, me.2))
             .is_some_and(|e| &*e.by == name && &*e.how == "pillar");
         let mut bms: HashMap<i32, HashMap<(i32, i32), i32>> = HashMap::new();
-        let seeds: Vec<TaskRef> = doable.iter().take(12).cloned().collect();
+        let seeds: Vec<TaskRef> = if tour.is_some() {
+            // (A1) the area's first, and a few elsewhere in case no stance reaches the area's
+            let mut v: Vec<TaskRef> = doable.iter().filter(|t| in_tour(t)).take(10).cloned().collect();
+            v.extend(doable.iter().filter(|t| !in_tour(t)).take(12 - v.len().min(10)).cloned());
+            v
+        } else {
+            doable.iter().take(12).cloned().collect()
+        };
         for seed_r in seeds {
             if self.ms() - t0 > 250.0 {
                 break;
@@ -1477,6 +1515,13 @@ impl BuildJob {
                 .any(|c| c.temp && c.x == bf.0 && c.z == bf.2)
             {
                 self.inc("stationAccess");
+            }
+            if let Some(a) = &tour {
+                self.inc(if a.has(seed.x, seed.y, seed.z) {
+                    "tourIn"
+                } else {
+                    "tourOut"
+                });
             }
             return Some(Claim::Work {
                 station: bf,
