@@ -76,3 +76,35 @@ Pass rates on this seed: before 2/8 (move_b), 8/9 (build_t), each run a differen
 - The fight's meal from 14 health down instead of 10: died at tick 536 (06d7157d). Kept: 10 (e245db5c, death at 2146).
 Small changes move the whole run (one deterministic trajectory per commit); getting this cave's run to pass needs a fight policy against
 several archers (cover, walls, pillars) rather than a threshold.
+
+## SIMDET2: place_c and container_b repeatable too (2026-12-06)
+
+After section 2, 8 of the 10 tests gave one fingerprint per commit; container_b (5d658062 / 1e52ff4f, 4536 ticks) and place_c
+(2d23d69b / 23e77458, 19226 ticks) did not. New diagnostics: `SIM_TRACE=2` (`CI_ENV="SIM_TRACE=2"`) also prints every packet the server
+sends with its length and FNV hash (`[sim] t<tick> <client> <# <name> <len> <hash>`), `SIM_DET_EVERY=N` prints `[det] t=` every N ticks
+instead of 2400. Two traced runs diffed show the first tick and the first packet that differ.
+
+| # | Source | Effect | Fix |
+| :-- | :-- | :-- | :-- |
+| 8 | `stop` set `stopping` first, then saved and flagged every bot's quit (service `Method::Stop`); the simulated host runs its last 10 ticks as soon as it sees `stopping` | the quits (and the cancelled commands) fell into one of the last ticks at a wall-time moment: container_b, whose test ends without remote.js's stop (scripts/bot/sim_run.sh sends it), differed in its final ticks | the quits and cancels are flagged before `stopping` is set |
+| 9 | place_c's sharing bot (createBot over TCP to SIM_GAME_PORT, `host/sim_tcp.rs`) is no host request: its connect and packets reached the server at whatever tick the game had run to when the bytes crossed the socket | Sh0 joined at t665 in one run, t670 in the next | `net::mem::external_counts()` counts the outside connections' traffic (connections, closed, bytes in, bytes out); clock events carry it as `ext` once one has connected (`clock::event_ext`); a granted tick that sent an outside client anything ends the grant; scripts/sim/front/follow.js tracks the sockets to the game port (wraps `net.Socket.prototype.connect`) and grants only when every connect and end it made has reached the host, every byte it wrote is on the server's side and every byte the server queued is read |
+| 10 | the server's bytes for that client and the host's clock event come on two sockets in either order | Sh0 read its share's answer before or after the clock moved to that tick, so its `sleep(1500)` (and the `request_download` after it) came a tick apart (t692 / t693) | follow.js holds the client's TCP data until the clock event that counts it has been applied (the same order as the host's own bots: a packet is read at the tick it was sent in) |
+| 11 | `crypto.randomUUID()` in the harness: the Syncmatica placement id (src/transport/syncmatica.js `share`) travels in register_metadata, send_litematic, request_download | a new id, so new packet bytes, every run | scripts/bot/sim_clock.js: with SIM_EPOCH_MS set, `crypto.randomUUID` is a version-4-shaped hash of the epoch, SIM_SEED and a counter (harness only; the frozen JS bot body is untouched) |
+
+Not wall-clock by nature, and not excluded: no packet field was left out of the fingerprint. Checked and not a source: the server side's
+keep-alive and teleport ids (counters in tools/sim and the front end), the order of several clients in one tick (exchange runs clients in
+connection order, the outside client's connection now joins at a fixed tick).
+
+Three runs, commit b521604a (`REF=origin/simdet2-ci TESTS="container_b place_c tags build_t" JOBS=3 scripts/sim/ci.sh`, labels sd2r1-3):
+
+| Test | Fingerprint, run 1 / 2 / 3 | Ticks | Verdict |
+| :-- | :-- | :-- | :-- |
+| container_b | 1e52ff4fe532bc25 / 1e52ff4fe532bc25 / 1e52ff4fe532bc25 | 4536 | PASS x3 |
+| place_c | eb3e5ec57378a6da / eb3e5ec57378a6da / eb3e5ec57378a6da | 19211 | FAIL x3 (1156 wrong cells, builder) |
+| tags | 9996da3e6fd7b2d8 / 9996da3e6fd7b2d8 / 9996da3e6fd7b2d8 | 628 | PASS x3 |
+| build_t | d801fc62adf9b39d / d801fc62adf9b39d / d801fc62adf9b39d | 2466 | PASS x3 |
+
+Plus two traced runs each before (container_b 1e52ff4f twice with the stop race still open: it showed only in some runs) and after the
+fixes (place_c eb3e5ec5 twice). An outside client costs wall time: while Sh0 is connected every tick that sends it something is one
+round trip (about 10 ms). A client whose socket dies unread cannot hang a test: after 5 s of wall time follow.js grants anyway and logs
+`[det] outside client not settled`. Still open from section 5: the service's reconnect back-off and save debounce are wall time.
