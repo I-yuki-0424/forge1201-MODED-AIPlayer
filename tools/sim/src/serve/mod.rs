@@ -59,6 +59,7 @@ pub mod save_keys; pub mod save_brain; pub mod mth_tab;
 pub mod wgen;
 pub mod dt;
 mod dt11;
+mod dt13;
 mod pmove;
 mod dt7;
 mod dt8;
