@@ -12,7 +12,8 @@ Usage: python3 -I tools/sim/gen_loot.py SERVER_JAR BLOCKS_JAVA   (e.g. /mnt/data
        /mnt/data/forgeaip-play/vanilla/1.21.1/src/net/minecraft/world/level/block/Blocks.java)"""
 import json, sys, zipfile, os, re
 
-TAGS = {"item": ["cluster_max_harvestables", "creeper_drop_music_discs"], "entity_type": ["skeletons"], "enchantment": ["smelts_loot"]}
+TAGS = {"item": ["cluster_max_harvestables", "creeper_drop_music_discs"], "entity_type": ["skeletons"], "enchantment": ["smelts_loot"],
+        "worldgen/structure": ["on_treasure_maps"]}   # ExplorationMapFunction's default destination (unit W9)
 
 def bare(s):
     return s[len("minecraft:"):] if s.startswith("minecraft:") else s

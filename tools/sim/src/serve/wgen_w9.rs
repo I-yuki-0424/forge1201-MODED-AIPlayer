@@ -8,6 +8,7 @@
 //!   Every draw (finalizeSpawn's, the allays' count) is on the WorldGenRegion's random of the chunk being decorated:
 //!   RandomState.getOrCreateRandomFactory("minecraft:worldgen_region_random").at(the chunk's world position), fresh for each chunk's
 //!   FEATURES step, standing in for the level's random while the chunk's entities are made (as unit W8 does for spawnOriginalMobs).
+use super::super::mob::ride::{vcell, VKind};
 use super::super::mob::Kind;
 use super::super::Server;
 use super::Gen;
@@ -21,18 +22,26 @@ impl Server {
         let region = g.wg.map(|wg| wg.rs.random.from_hash_of("minecraft:worldgen_region_random").fork_positional().at(i, 0, j));
         let had = region.is_some();
         if let Some(rr) = region { self.s.rt.random.swap_alt(Some(rr)); }
-        for (id, v, how) in list { self.w9_make(&id, v, how); }
+        for (id, v, how) in list { self.w9_make(g, &id, v, how); }
         if had { self.s.rt.random.swap_alt(None); }
     }
-    fn w9_make(&mut self, id: &str, v: [f64; 3], how: How) {
+    fn w9_make(&mut self, g: &Gen, id: &str, v: [f64; 3], how: How) {
         let before = self.next_eid;
-        self.w9_make_one(id, v, how);
+        self.w9_make_one(g, id, v, how);
         #[cfg(test)]
         MADE.with(|m| m.borrow_mut().extend(before..self.next_eid));
         let _ = before;
     }
-    fn w9_make_one(&mut self, id: &str, v: [f64; 3], how: How) {
+    fn w9_make_one(&mut self, g: &Gen, id: &str, v: [f64; 3], how: How) {
         let kind = Kind::of(id);
+        // MineShaftCorridor.createChest's minecart (a vehicle with its loot table and seed; unpacked on first access)
+        if let (Some(VKind::ChestMinecart), How::Template { nbt, .. }) = (VKind::of(id.trim_start_matches("minecraft:")), &how) {
+            let Some(table) = nbt.get("LootTable").map(|t| t.str().to_string()) else { return };
+            let seed = nbt.get("LootTableSeed").map_or(0, |v| v.int());
+            let vid = self.add_vehicle(VKind::ChestMinecart, 0, v, 0.0);
+            if let Ok(mut c) = g.maps.carts.lock() { c.insert(vid, (table, seed)); }
+            return;
+        }
         match how {
             How::Template { nbt, finalize } => {
                 // a type the server does not model (a chest minecart, an item frame) is left out
@@ -70,6 +79,35 @@ impl Server {
                 self.add_mob(m);
             }
         }
+    }
+}
+
+impl Server {
+    /// ContainerEntity.unpackChestVehicleLootTable of a generated chest minecart (opened, broken, read by a hopper): LootTable.fill
+    /// with ORIGIN = the cart's position and the table's seed (loot_fill::fill), the exploration maps resolved after.
+    pub fn w9_unpack_cart(&mut self, id: i32) {
+        let Some((table, seed)) = self.wgen.as_ref().and_then(|g| g.maps.carts.lock().ok()?.remove(&id)) else { return };
+        let Some(pos) = self.ents.ride.vehicles.iter().flatten().find(|v| v.id == id).map(|v| v.pos) else { return };
+        let d = self.d.clone();
+        let mut x = super::super::loot::Ctx::new(&d);
+        x.origin = pos;
+        let mut slots = self.bes.remove(&vcell(id)).unwrap_or_default();
+        if slots.len() != 27 { slots = vec![None; 27]; }
+        let t = table.trim_start_matches("minecraft:").to_string();
+        if seed != 0 { super::super::loot_fill::fill(&t, &x, &mut slots, &mut crate::jrand::JRandom::new(seed)); } else {
+            let mut lv = std::mem::replace(&mut self.s.rt.random, crate::jrand::JRandom::new(0));
+            super::super::loot_fill::fill(&t, &x, &mut slots, &mut lv);
+            self.s.rt.random = lv;
+        }
+        if let Some(g) = self.wgen.as_mut() { g.w9_maps(&mut slots, pos); }
+        self.bes.insert(vcell(id), slots);
+    }
+    /// ContainerEntity.addChestVehicleSaveData while the loot is packed: LootTable and LootTableSeed (when not 0) instead of Items.
+    pub fn w9_cart_tag(&self, id: i32, t: &mut N) {
+        let Some((table, seed)) = self.wgen.as_ref().and_then(|g| g.maps.carts.lock().ok()?.get(&id).cloned()) else { return };
+        t.remove("Items");
+        t.put("LootTable", N::Str(table));
+        if seed != 0 { t.put("LootTableSeed", N::Long(seed)); }
     }
 }
 

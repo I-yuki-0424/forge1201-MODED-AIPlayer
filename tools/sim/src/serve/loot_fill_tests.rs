@@ -139,6 +139,44 @@ fn wg9_server_unpacks_on_first_access() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// ExplorationMapFunction: an empty map is marked and the mark is never saved; with no generator the map stays empty; a found buried
+/// treasure makes filled_map with map_id 0 then 1 and the red_x decoration at the chunk's corner + (9, 0, 9) (seed 42 around 0 0).
+#[test]
+fn wg9_exploration_map() {
+    let dd = d();
+    let f = json::parse(r#"{"function":"minecraft:exploration_map","decoration":"minecraft:red_x","skip_existing_chunks":false,"zoom":1}"#).unwrap_or(json::J::Null);
+    let x = Ctx::new(&dd);
+    let mut it = Item::new("map", 1);
+    super::func_more(&f, &mut it, &x, &mut JRandom::new(1));
+    assert!(item_tag(&it).get("components").is_none(), "the mark is not a component");
+    let mut v = vec![Some(it.clone())];
+    super::super::loot_map::resolve(None, &mut v, [0.5, 64.5, 0.5], &mut Default::default(), "");
+    assert_eq!(v[0].as_ref().map(|i| (i.id.as_str(), i.c.extra.len())), Some(("map", 0)));
+    let g = crate::wg::WorldGen::new(42, "minecraft:overworld", None).unwrap_or_else(|e| panic!("{e}"));
+    let st = crate::wg::structure::Structures::new(&g, 42);
+    let mut maps = super::super::loot_map::Maps::default();
+    let mut v = vec![Some(it.clone()), Some(it)];
+    super::super::loot_map::resolve(Some(&st), &mut v, [0.5, 64.5, 0.5], &mut maps, "");
+    let found = super::super::loot_map::nearest(&st, &["minecraft:buried_treasure".to_string()], [0, 64, 0], 50, false, &mut Default::default());
+    let Some(p) = found else { panic!("no buried treasure within 50 chunks of 0 0 for seed 42") };
+    assert_eq!((p[0] & 15, p[1], p[2] & 15), (9, 0, 9));
+    let t = v[0].as_ref().map(item_tag).unwrap_or(N::Comp(vec![]));
+    assert_eq!(t.get("id").map(|v| v.str().to_string()).as_deref(), Some("minecraft:filled_map"));
+    let c = t.get("components").cloned().unwrap_or(N::Comp(vec![]));
+    assert_eq!(c.get("minecraft:map_id").map(|v| v.int()), Some(0));
+    assert_eq!(v[1].as_ref().map(item_tag).and_then(|t| t.get("components").and_then(|c| c.get("minecraft:map_id")).map(|v| v.int())), Some(1));
+    let deco = c.get("minecraft:map_decorations").and_then(|m| m.get("+")).cloned().unwrap_or(N::Comp(vec![]));
+    assert_eq!(deco.get("type").map(|v| v.str().to_string()).as_deref(), Some("minecraft:red_x"));
+    let dbl = |v: &N| if let N::Double(d) = v { *d } else { f64::NAN };
+    assert_eq!((deco.get("x").map(dbl), deco.get("z").map(dbl)), (Some(p[0] as f64), Some(p[2] as f64)));
+    // skip_existing_chunks: the second search passes the referenced start
+    let mut refs = Default::default();
+    let a = super::super::loot_map::nearest(&st, &["minecraft:buried_treasure".to_string()], [0, 64, 0], 50, true, &mut refs);
+    let b = super::super::loot_map::nearest(&st, &["minecraft:buried_treasure".to_string()], [0, 64, 0], 50, true, &mut refs);
+    assert_eq!(a, found);
+    assert!(b != a);
+}
+
 /// The oracle's containers (unit W9 sets: SIM_WG_ORACLE/w9/<set>/<seed>[-dim]/containers.json): each one filled from its table and seed,
 /// every slot's tag compared with the real server's ItemStack.save.
 #[test]
@@ -158,6 +196,12 @@ fn wg9_oracle_loot() {
         let Ok(txt) = std::fs::read_to_string(dir.join("containers.json")) else { continue };
         let Ok(j) = json::parse(&txt) else { continue };
         let (mut n, mut eq) = (0, 0);
+        // the exploration maps: the set's own generator searched (loot_map.rs), map ids counted over the set from 0
+        let sname = dir.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let (sd, dim) = match sname.split_once('-') { Some((a, "end")) => (a.to_string(), "minecraft:the_end"), Some((a, "nether")) => (a.to_string(), "minecraft:the_nether"), _ => (sname.clone(), "minecraft:overworld") };
+        let wg = sd.parse::<i64>().ok().and_then(|sd| crate::wg::WorldGen::new(sd, dim, None).ok().map(|g| (sd, g)));
+        let st = wg.as_ref().map(|(sd, g)| crate::wg::structure::Structures::new(g, *sd));
+        let mut maps = super::super::loot_map::Maps::default();
         let mut keys: Vec<&String> = j.obj().iter().map(|(k, _)| k).collect();
         keys.sort();
         for k in keys {
@@ -171,6 +215,7 @@ fn wg9_oracle_loot() {
                 if pos.len() == 3 { x.origin = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5]; }
                 let mut v = vec![None; size];
                 fill(&table, &x, &mut v, &mut JRandom::new(seed));
+                super::super::loot_map::resolve(st.as_ref(), &mut v, x.origin, &mut maps, "");
                 let mut want: Vec<Option<N>> = vec![None; size];
                 for it in c.get("items").arr() { let k = it.at(0).i() as usize; if k < size { want[k] = snbt(it.at(1).s()); } }
                 let mut bad = None;

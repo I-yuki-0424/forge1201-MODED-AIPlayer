@@ -70,6 +70,8 @@ pub struct Gen {
     pub radius: Option<i32>, pub per_tick: Option<usize>,
     /// The world folder, and whether the level's saved proto chunks were read (once, before the first generation).
     pub root: String, protos_read: bool,
+    /// Unit W9: the exploration maps' search state (loot_map.rs).
+    pub maps: super::loot_map::Maps,
 }
 
 /// WorldGenSettings of `root`/level.dat (the seed, generate_features, the dimension's generator), else the server's seed and the default
@@ -99,7 +101,7 @@ pub fn settings(root: &str, dim: u8, server_seed: i64) -> (i64, Source, bool) {
 
 impl Gen {
     pub fn new(dim: u8, seed: i64, source: Source, features: bool) -> Gen {
-        Gen { dim, seed, source, features, wg: None, dec: None, pending_bes: HashMap::new(), pending_ents: HashMap::new(), bes: HashMap::new(), pool: None, threads: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None, root: String::new(), protos_read: false }
+        Gen { dim, seed, source, features, wg: None, dec: None, pending_bes: HashMap::new(), pending_ents: HashMap::new(), bes: HashMap::new(), pool: None, threads: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None, root: String::new(), protos_read: false, maps: Default::default() }
     }
     fn dim_key(&self) -> &'static str { super::dims::KEYS[self.dim as usize] }
     /// The noise generator, its decorator and its structure state, made once (the WorldGen lives as long as the process: the decorator
@@ -123,6 +125,11 @@ impl Gen {
     /// The level's structure state (the decorator's Placer).
     fn st(&self) -> Option<&Structures<'static>> { self.dec.as_ref().and_then(|d| d.structures.as_ref()).map(|p| &p.st) }
     /// The generated block entities of chunk (cx, cz) (None: the chunk was not generated here or has none).
+    /// Unit W9: the marked exploration maps of a filled container (loot_map::resolve on this level's structures).
+    pub fn w9_maps(&mut self, slots: &mut [super::items::Slot], origin: [f64; 3]) {
+        let st = self.dec.as_ref().and_then(|d| d.structures.as_ref()).map(|p| &p.st);
+        super::loot_map::resolve(st, slots, origin, &mut self.maps, &self.root);
+    }
     pub fn be_tags(&self, cx: i32, cz: i32) -> Option<&Vec<N>> { self.bes.get(&(cx, cz)) }
     /// Whether the noise generator was made (a chunk was missing).
     pub fn made_generator(&self) -> bool { self.wg.is_some() }

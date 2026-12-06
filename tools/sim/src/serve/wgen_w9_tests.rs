@@ -79,6 +79,32 @@ fn wg9_structure_entities_join() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A mineshaft's chest minecart joins as a vehicle that saves LootTable and LootTableSeed instead of Items; breaking it unpacks the table
+/// with its seed at the cart's position (the same stacks LootTable.fill gives) and drops them.
+#[test]
+fn wg9_chest_minecart_loot() {
+    let (mut s, dir) = flat("cart");
+    let tag = comp(vec![("LootTable", N::Str("minecraft:chests/abandoned_mineshaft".into())), ("LootTableSeed", N::Long(77))]);
+    if let Some(g) = s.wgen.as_mut() {
+        g.radius = Some(0);
+        g.pending_ents.insert((0, 0), vec![("minecraft:chest_minecart".into(), [6.5, -59.5, 6.5], How::Template { nbt: tag, finalize: false })]);
+    }
+    s.gen_around(0, 0, 0);
+    let v = s.ents.ride.vehicles.iter().flatten().find(|v| v.kind == super::super::super::mob::ride::VKind::ChestMinecart).cloned().unwrap_or_else(|| panic!("no chest minecart"));
+    let t = s.vehicle_tag(&v);
+    assert_eq!(t.get("LootTable").map(|x| x.str().to_string()).as_deref(), Some("minecraft:chests/abandoned_mineshaft"));
+    assert_eq!(t.get("LootTableSeed").map(|x| x.int()), Some(77));
+    assert!(t.get("Items").is_none());
+    let dd = d();
+    let mut x = super::super::super::loot::Ctx::new(&dd); x.origin = v.pos;
+    let mut want = vec![None; 27];
+    super::super::super::loot_fill::fill("chests/abandoned_mineshaft", &x, &mut want, &mut crate::jrand::JRandom::new(77));
+    s.w9_unpack_cart(v.id);
+    assert_eq!(s.bes.get(&super::super::super::mob::ride::vcell(v.id)), Some(&want));
+    assert!(s.vehicle_tag(&v).get("LootTable").is_none(), "unpacked once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Our tag against the oracle's: every key we save (the root's UUID left out: a new random one), compounds by key, lists of compounds
 /// with an id (attributes) by id, the rest exactly.
 fn cmp(a: &N, b: &N, at: &str) -> Option<String> {
@@ -131,6 +157,8 @@ fn served_group(seed: i64, ents: &J, made: &J, group: &[(i32, i32)], label: &str
     let regions = world.join("region").display().to_string();
     let Ok(mut s) = super::super::super::open(d(), &regions, "", cx, cz, radius + 4) else { return (0, 0, 0) };
     s.set_world_seed(seed);
+    // the oracle server generated its requested chunks at startup (game time <= 53: a camel's LastPoseTick is max(0, t - 53) = 0)
+    s.s.rs.time = 0; s.s.tick = 0;
     s.gen_enable(&world.display().to_string(), 0);
     if let Some(g) = s.wgen.as_mut() { g.radius = Some(radius); g.per_tick = Some(usize::MAX); }
     s.spawn = [cx as f64 * 16.0 + 8.5, f64::NAN, cz as f64 * 16.0 + 8.5];
@@ -149,9 +177,12 @@ fn served_group(seed: i64, ents: &J, made: &J, group: &[(i32, i32)], label: &str
     let ids: Vec<i32> = super::MADE.with(|m| m.borrow().clone());
     let mine = |m: &super::super::super::mob::Mob| ids.contains(&m.id) && group.contains(&(((m.pos[0].floor() as i32) >> 4), ((m.pos[2].floor() as i32) >> 4)));
     let mut got: Vec<(String, [f64; 3], f32, N)> = s.ents.live().filter(|m| mine(m) && s.vehicle_id(m.id).is_none()).map(|m| (format!("minecraft:{}", m.kind.name()), m.pos, m.yaw, s.mob_tag(m))).collect();
+    // the mineshafts' chest minecarts (vehicles with their packed loot)
+    let in_group = |p: [f64; 3]| group.contains(&(((p[0].floor() as i32) >> 4), ((p[2].floor() as i32) >> 4)));
+    got.extend(s.ents.ride.vehicles.iter().flatten().filter(|v| ids.contains(&v.id) && in_group(v.pos)).map(|v| (format!("minecraft:{}", v.kind.name()), v.pos, v.yaw, s.vehicle_tag(v))));
     let (mut eq, mut n, mut skip) = (0, 0, 0);
     for w in &want {
-        if super::super::super::mob::Kind::of(&w.0).is_none() { skip += 1; continue; }
+        if super::super::super::mob::Kind::of(&w.0).is_none() && w.0 != "minecraft:chest_minecart" { skip += 1; continue; }
         n += 1;
         // the Sentry shulkers' yaw is LivingEntity's unseeded Math.random
         let yaw_ok = |g: &(String, [f64; 3], f32, N)| w.0 == "minecraft:shulker" || g.2 == w.2;

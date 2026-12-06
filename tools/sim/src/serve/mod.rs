@@ -52,6 +52,7 @@ mod players;
 mod world;
 pub mod mob;
 pub mod loot; pub mod loot_fill; pub mod saved; pub mod structs;
+pub mod loot_map;
 pub mod dims; pub mod portal;
 pub mod save; pub mod save_ents; pub mod save_more;
 pub mod save_keys; pub mod save_brain; pub mod mth_tab;

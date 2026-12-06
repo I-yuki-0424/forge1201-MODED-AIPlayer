@@ -4,8 +4,7 @@
 //!     (loot.rs, with createStackSplitter), getAvailableSlots (the empty slots, Util.shuffle), shuffleAndSplitItems (split stacks of more
 //!     than one until the free slots are used, Mth.nextInt / nextBoolean, Util.shuffle), then each stack into the last free slot.
 //!   The functions only chest tables use (loot.rs calls `func_more`): set_stew_effect, set_instrument, set_ominous_bottle_amplifier,
-//!     set_name, set_enchantments; exploration_map finds no structure here (ServerLevel.findNearestMapStructure is not modelled) and
-//!     leaves the empty map as vanilla does when nothing is found.
+//!     set_name, set_enchantments; exploration_map marks the map and the server searches after the fill (loot_map.rs).
 //!   Where: Server::be (opening, dispensing, the crafter's reads: RandomizableContainerBlockEntity.getItem / setItem / removeItem),
 //!     drop_be (Containers.dropContents of a broken block), the hopper's container access, the comparator reading (a peek: the stacks the
 //!     fill would give, the table kept until the next access). Only the generator's tags (Gen.bes) are unpacked: containers of the region
@@ -102,8 +101,8 @@ pub fn func_more(f: &J, it: &mut Item, x: &Ctx, r: &mut dyn Rand) {
                 if l <= 0 { v.retain(|e| e.0 != k); } else if let Some(e) = v.iter_mut().find(|e| e.0 == k) { e.1 = l; } else { v.push((k, l)); }
             }
         }
-        // ExplorationMapFunction: findNearestMapStructure is not modelled here: "not found" keeps the stack as it is
-        "exploration_map" => { let _ = x; }
+        // ExplorationMapFunction: the empty map marked, the search made after the fill (loot_map.rs)
+        "exploration_map" => { let _ = x; super::loot_map::mark(f, it); }
         _ => {}
     }
 }
@@ -150,6 +149,7 @@ impl Server {
             if seq.is_empty() { let mut lv = std::mem::replace(&mut self.s.rt.random, JRandom::new(0)); fill(&table, &x, &mut slots, &mut lv); self.s.rt.random = lv; }
             else { let r = self.saved.seqs.get(&seq); fill(&table, &x, &mut slots, r); }
         }
+        if let Some(g) = self.wgen.as_mut() { g.w9_maps(&mut slots, x.origin); }
         self.bes.insert(p, slots);
         self.be_dirty = true;
     }
@@ -160,6 +160,7 @@ impl Server {
         let mut slots = vec![None; size_of(&self.name_at(p), &id)];
         let x = { let mut x = Ctx::new(&self.d); x.origin = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5]; x };
         fill(&table, &x, &mut slots, &mut JRandom::new(seed));
+        super::loot_map::strip(&mut slots);
         Some(slots)
     }
 }
