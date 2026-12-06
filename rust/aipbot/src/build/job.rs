@@ -780,7 +780,9 @@ impl BuildJob {
             }
         };
         let mut time = OrdMap::new();
-        for k in ["walk", "dig", "place", "trip", "idle", "claim", "peer"] {
+        for k in [
+            "walk", "dig", "place", "trip", "idle", "claim", "peer", "untemp",
+        ] {
             time.set(k.to_string(), 0.0);
         }
         BuildJob {

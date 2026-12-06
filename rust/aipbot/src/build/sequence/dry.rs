@@ -52,13 +52,38 @@ pub struct Dry {
     pub faults: Vec<(usize, [i32; 3], Fault)>,
     pub step: usize,
     pub size: [i32; 3],
+    /// blueprint cells only the machine fills (a piston head): whatever happens there is no fault
+    pub free: std::collections::HashSet<[i32; 3]>,
+}
+
+/// Properties the running machine sets, not the builder (Fable, 2026-12-06; build_t.js counts them as `dynamic`): compared nowhere here.
+fn machine_set(name: &str, k: &str) -> bool {
+    match k {
+        "extended" | "powered" | "power" | "triggered" | "locked" | "enabled" | "short" => true,
+        "lit" => !(name.contains("candle") || name.contains("campfire")),
+        _ => false,
+    }
+}
+
+/// The decided properties of a state without the machine-set ones, sorted (the blueprint and the server list them in different orders).
+pub fn decided_of(name: &str, props: &[(String, String)]) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = S::decided_props(name, props)
+        .into_iter()
+        .filter(|(k, _)| !machine_set(name, k))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Cells only a running machine makes: a piston's head, a moving piston (not placed; build_t.js judges them as `dynamic`).
+fn machine_made(name: &str) -> bool {
+    name == "piston_head" || name == "moving_piston"
 }
 
 fn decided(d: &Data, sid: u16) -> (String, Vec<(String, String)>) {
     let name = d.block(sid).name.clone();
     let props = d.props_of_state(sid);
-    let mut dec = S::decided_props(&name, &props);
-    dec.sort();
+    let dec = decided_of(&name, &props);
     (name, dec)
 }
 
@@ -115,9 +140,14 @@ impl Dry {
         srv.ents.sensor_rng = forgeaip_sim::jrand::JRandom::new(5001);
         srv.s.next_id = 1000;
         let mut want = HashMap::new();
+        let mut free = std::collections::HashSet::new();
         for b in &bp.blocks {
             let p = &bp.palette[b.s as usize];
             let name = S::bare(&p.name).to_string();
+            if machine_made(&name) {
+                free.insert([b.x, b.y, b.z]);
+                continue;
+            }
             if is_air(&name) {
                 continue;
             }
@@ -125,12 +155,7 @@ impl Dry {
                 [b.x, b.y, b.z],
                 Want {
                     spec: S::str_of(&p.name, &p.props),
-                    decided: {
-                        // sorted: the blueprint and the server list properties in different orders
-                        let mut v = S::decided_props(&name, &p.props);
-                        v.sort();
-                        v
-                    },
+                    decided: decided_of(&name, &p.props),
                     name,
                 },
             );
@@ -143,6 +168,7 @@ impl Dry {
             faults: Vec::new(),
             step: 0,
             size: bp.size,
+            free,
         }
     }
 
@@ -216,6 +242,9 @@ impl Dry {
         }
         for (wpos, sid) in ch {
             let c = Self::local(wpos);
+            if self.free.contains(&c) {
+                continue;
+            }
             let air = is_air(&self.srv.d.block(sid).name);
             if Some(c) == just {
                 let ok = self.holds(c, sid);

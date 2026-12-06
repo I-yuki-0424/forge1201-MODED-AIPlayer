@@ -303,7 +303,8 @@ pub async fn release(
         job.offer_temps(now, true);
     }
     job.f.ledger.begin(&name, label);
-    time_add(&mut job, "walk", t2 - tr);
+    // its own key: walking to remove temporary blocks, apart from walking to work (TASK-092: where bot time goes)
+    time_add(&mut job, "untemp", t2 - tr);
     n
 }
 
