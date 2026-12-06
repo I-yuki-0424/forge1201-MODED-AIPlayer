@@ -349,7 +349,12 @@ fn foe(cx: &Cx<'_>, hurt: bool) -> Option<Foe> {
 /// and head free over a floor less than three down, or a one-block step with the room above) and that leaves it farthest from the creeper; None
 /// when no free way gains at least 0.3 blocks. Running straight away put move_b's bot into a cave corner, where it jumped against the wall until
 /// two creepers blew it up. Returns the yaw (mineflayer's: forward is (-sin, -cos)).
-fn flee_yaw(kind: &mut dyn FnMut(i32, i32, i32) -> K, p: [f64; 3], from: [f64; 3]) -> Option<f64> {
+fn flee_yaw(
+    kind: &mut dyn FnMut(i32, i32, i32) -> K,
+    p: [f64; 3],
+    from: [f64; 3],
+    others: &[[f64; 3]],
+) -> Option<f64> {
     let free = |k: K| matches!(k, K::Air | K::Climb);
     let y = (p[1] + 0.01).floor() as i32;
     let here = ((p[0] - from[0]).powi(2) + (p[2] - from[2]).powi(2)).sqrt();
@@ -385,11 +390,29 @@ fn flee_yaw(kind: &mut dyn FnMut(i32, i32, i32) -> K, p: [f64; 3], from: [f64; 3
             continue;
         }
         let g = ((p[0] + ux * 1.6 - from[0]).powi(2) + (p[2] + uz * 1.6 - from[2]).powi(2)).sqrt();
-        if g >= here + 0.3 && best.is_none_or(|b| g > b.0) {
-            best = Some((g, atan2(-ux, -uz)));
+        // the other hostiles near count too: the way that keeps the farthest from the nearest of them all
+        let m = others.iter().fold(g, |m, o| {
+            m.min(((p[0] + ux * 1.6 - o[0]).powi(2) + (p[2] + uz * 1.6 - o[2]).powi(2)).sqrt())
+        });
+        if g >= here + 0.3 && best.is_none_or(|b| m > b.0) {
+            best = Some((m, atan2(-ux, -uz)));
         }
     }
     best.map(|b| b.1)
+}
+
+/// The positions of the hostiles within `r` (and 4 up or down) but `except` (unit DT13: the creeper's flee keeps away from them too).
+fn hostiles_near(cx: &Cx<'_>, except: i32, r: f64) -> Vec<[f64; 3]> {
+    let p = cx.pos();
+    let st = &cx.bot.session.state;
+    let reg = &cx.bot.kit.reg;
+    st.entities()
+        .into_iter()
+        .filter(|e| Some(e.id) != st.me && e.id != except)
+        .filter(|e| hostile(e.name(reg).unwrap_or("")))
+        .filter(|e| dist(e.position, p) <= r && (e.position[1] - p[1]).abs() <= 4.0)
+        .map(|e| e.position)
+        .collect()
 }
 
 /// A drop of three or more blocks 0.7 blocks ahead of `p` on the way to `to` (the cell there free down to the floor).
@@ -1062,7 +1085,8 @@ impl Fight {
                     // a creeper: away by a free way (unit DT13); with none and the creeper near, the sword (a cornered bot that only ran
                     // jumped against the wall until it blew up)
                     let way = if f.name == "creeper" {
-                        flee_yaw(&mut cx.kinds(), p, f.pos)
+                        let others = hostiles_near(cx, f.id, 10.0);
+                        flee_yaw(&mut cx.kinds(), p, f.pos, &others)
                     } else {
                         None
                     };
@@ -1847,7 +1871,7 @@ mod tests {
     #[test]
     fn dt13_flee_from_a_creeper_by_a_free_way() {
         let mut wall = |x: i32, y: i32, _z: i32| if y <= 0 || x <= -1 { K::Solid } else { K::Air };
-        let yaw = super::flee_yaw(&mut wall, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5])
+        let yaw = super::flee_yaw(&mut wall, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5], &[])
             .expect("a way along the wall");
         let (fx, fz) = (-yaw.sin(), -yaw.cos());
         assert!(
@@ -1862,12 +1886,25 @@ mod tests {
             }
         };
         assert_eq!(
-            super::flee_yaw(&mut corner, [0.5, 1.0, 0.5], [2.5, 1.0, -1.5]),
+            super::flee_yaw(&mut corner, [0.5, 1.0, 0.5], [2.5, 1.0, -1.5], &[]),
             None
+        );
+        // a zombie on the +z side: the way along the wall towards -z
+        let yaw = super::flee_yaw(
+            &mut wall,
+            [0.5, 1.0, 0.5],
+            [2.5, 1.0, 0.5],
+            &[[0.5, 1.0, 4.5]],
+        )
+        .expect("a way");
+        assert!(
+            (-yaw.cos() + 1.0).abs() < 1e-9,
+            "away from the zombie: {}",
+            -yaw.cos()
         );
         // open ground: straight away; a drop of three is no way
         let mut open = |_x: i32, y: i32, _z: i32| if y <= 0 { K::Solid } else { K::Air };
-        let yaw = super::flee_yaw(&mut open, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5]).expect("open");
+        let yaw = super::flee_yaw(&mut open, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5], &[]).expect("open");
         assert!((-yaw.sin() + 1.0).abs() < 1e-9);
         let mut pit = |x: i32, y: i32, _z: i32| {
             if (y <= 0 && x >= 0) || y <= -3 {
@@ -1876,8 +1913,8 @@ mod tests {
                 K::Air
             }
         };
-        let yaw =
-            super::flee_yaw(&mut pit, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5]).expect("not into the pit");
+        let yaw = super::flee_yaw(&mut pit, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5], &[])
+            .expect("not into the pit");
         assert!(-yaw.sin() > -1e-9, "no step towards -x: {}", -yaw.sin());
     }
 
