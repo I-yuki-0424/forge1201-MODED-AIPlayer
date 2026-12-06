@@ -225,4 +225,26 @@ mod tests {
         assert_eq!(be(2).get("front_text").and_then(|f| f.get("color")).map(|v| v.str().to_string()), Some("black".to_string()));
         assert!(be(3).get("bees").map_or(false, |l| l.list().is_empty()));
     }
+    /// LivingEntity.baseTick clears a fire-immune entity's fire every tick: a wither skeleton set alight keeps Fire <= 0 after a tick.
+    #[test]
+    fn dt10_fire_immune_fire_cleared() {
+        let mut s = dtw();
+        s.command("summon minecraft:wither_skeleton 4 0 4");
+        if let Some(m) = s.ents.mobs.iter_mut().flatten().find(|m| m.kind == Kind::WitherSkeleton) { m.fire = 160; }
+        s.tick();
+        let m = s.ents.live().find(|m| m.kind == Kind::WitherSkeleton).expect("mob");
+        assert!(m.fire <= 0, "{}", m.fire);
+    }
+    /// setLastHurtByMob(null) stamps the tick: a mob hit by a player that then leaves forgets it at its next tick with the new stamp.
+    #[test]
+    fn dt10_hurt_by_forgotten_with_stamp() {
+        let mut s = dtw();
+        s.command("summon minecraft:cow 4 0 4");
+        for _ in 0..3 { s.tick(); }
+        let (id, tc) = s.ents.live().find(|m| m.kind == Kind::Cow).map(|m| (m.id, m.tick_count)).expect("cow");
+        if let Some(m) = s.ents.mobs.iter_mut().flatten().find(|m| m.id == id) { m.hurt_by = Some(999_999); m.hurt_by_ts = 0; }
+        s.tick();
+        let m = s.ents.live().find(|m| m.id == id).expect("cow");
+        assert!(m.hurt_by.is_none() && m.hurt_by_ts > tc - 1, "{} {}", m.hurt_by_ts, tc);
+    }
 }

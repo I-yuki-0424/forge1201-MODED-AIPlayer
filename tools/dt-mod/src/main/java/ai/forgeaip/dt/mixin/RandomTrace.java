@@ -12,6 +12,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class RandomTrace {
     @Inject(method = "next", at = @At("RETURN"))
     private void dt$trace(int bits, CallbackInfoReturnable<Integer> cir) {
-        if (DtMod.traced == (Object) this) DtMod.traceDraw(bits, cir.getReturnValueI());
+        if (DtMod.traced == (Object) this || DtMod.tracedMob == (Object) this) DtMod.traceDraw(bits, cir.getReturnValueI());
     }
 }

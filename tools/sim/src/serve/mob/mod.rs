@@ -648,7 +648,7 @@ impl Ents {
     /// A new ShufflingList's random (brain/behavior.rs Shuffling::new): the next value of the shuffle counter.
     pub fn shuffle_rng(&mut self) -> JRandom { self.shuffle_seed = self.shuffle_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.shuffle_seed) }
     /// A fresh entity random (Entity.random = RandomSource.create(): vanilla seeds from the clock; here a fixed sequence).
-    pub fn rng(&mut self) -> JRandom { self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.seed) }
+    pub fn rng(&mut self) -> JRandom { self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); let mut r = JRandom::new(self.seed); if crate::jrand::trace_next_take() { r.set_trace(true); } r }
     fn file(&mut self, id: i32, sec: (i32, i32, i32)) -> u64 { self.stamp += 1; let st = self.stamp; self.sections.entry(sec).or_default().push((st, id)); st }
     fn unfile(&mut self, id: i32, sec: (i32, i32, i32)) { if let Some(v) = self.sections.get_mut(&sec) { v.retain(|e| e.1 != id); if v.is_empty() { self.sections.remove(&sec); } } }
 }
@@ -1345,6 +1345,8 @@ impl Server {
         m.first_tick = false;
         // Leashable.tickLeash (leash.rs)
         if m.leash.is_some() { self.tick_leash(m); }
+        // LivingEntity.baseTick: a fire-immune entity's fire is cleared after super.baseTick (unit DT10)
+        if m.kind.fire_immune() { m.fire = 0; }
         // LivingEntity.baseTick
         if m.alive() {
             // Entity.isInWall: never for noPhysics (the dragon)
@@ -1375,7 +1377,8 @@ impl Server {
         }
         if m.hurt_by_player_time > 0 { m.hurt_by_player_time -= 1; } else { m.hurt_by_player = None; }
         if let Some(t) = m.last_hurt_mob { if !self.liv(t).map_or(false, |l| l.alive) { m.last_hurt_mob = None; } }
-        if let Some(t) = m.hurt_by { if !self.liv(t).map_or(false, |l| l.alive) || m.tick_count - m.hurt_by_ts > 100 { m.hurt_by = None; } }
+        // setLastHurtByMob(null) also stamps the tick (unit DT10)
+        if let Some(t) = m.hurt_by { if !self.liv(t).map_or(false, |l| l.alive) || m.tick_count - m.hurt_by_ts > 100 { m.hurt_by = None; m.hurt_by_ts = m.tick_count; } }
         self.mob_tick_effects(m);
         m.body_o = m.body; m.head_o = m.head; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
         // Mob.baseTick: the ambient sound clock

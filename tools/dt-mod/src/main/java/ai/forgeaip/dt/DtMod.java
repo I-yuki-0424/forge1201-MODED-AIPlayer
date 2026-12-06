@@ -76,6 +76,8 @@ public class DtMod implements ModInitializer {
 
     // ---- the draw trace (-Ddt.trace=id,id|all; off by default): out/<id>.trace, the same lines as the Rust runner's DT_TRACE ----
     public static volatile Object traced;
+    /** Unit DT10 (-Ddt.tracemob=true): the trace follows the first entity random of the mob counter instead of Level.random. */
+    public static volatile Object tracedMob; static final boolean TRACE_MOB = Boolean.getBoolean("dt.tracemob");
     private static Writer traceOut;
     private static final java.util.Set<String> SKIP = java.util.Set.of("net.minecraft.class_5820", "net.minecraft.class_6566", "net.minecraft.class_5819",
         "net.minecraft.class_6672", "ai.forgeaip.dt.DtMod");
@@ -120,7 +122,7 @@ public class DtMod implements ModInitializer {
         INDEX.put(e, counter++);
         if (type == EntityType.ITEM || type == EntityType.EXPERIENCE_ORB) { itemSeed = lcg(itemSeed); random.setSeed(itemSeed); }
         else if (type == EntityType.FALLING_BLOCK) { fallSeed = lcg(fallSeed); random.setSeed(fallSeed); }
-        else { mobSeed = lcg(mobSeed); random.setSeed(mobSeed); }
+        else { mobSeed = lcg(mobSeed); random.setSeed(mobSeed); if (TRACE_MOB && traceOut != null && tracedMob == null) tracedMob = random; }
         // Seeding 8 (unit DT10): a mob's UUID is drawn from the unseeded random before the reseed above; it is set to the Rust server's
         // (mob/mod.rs Mob::new: most bits 0x4000 | id, least Long.MIN_VALUE) so the UUIDs a save holds (AngryAt, an arrow's Owner) compare
         if (e instanceof net.minecraft.world.entity.Mob) e.setUUID(new java.util.UUID(0x4000L | e.getId(), Long.MIN_VALUE));
@@ -223,7 +225,7 @@ public class DtMod implements ModInitializer {
         active = true;
         String tr = System.getProperty("dt.trace", "");
         if (java.util.Arrays.asList(tr.split(",")).stream().anyMatch(x -> x.equals("all") || x.equals(id(sc)))) {
-            traceOut = Files.newBufferedWriter(out.resolve(id(sc) + ".trace"), StandardCharsets.UTF_8); traced = lvl.random;
+            traceOut = Files.newBufferedWriter(out.resolve(id(sc) + ".trace"), StandardCharsets.UTF_8); traced = TRACE_MOB ? null : lvl.random; tracedMob = null;
         }
         dumps = new JsonArray();
         if (sc.has("rules")) for (Map.Entry<String, JsonElement> r : sc.getAsJsonObject("rules").entrySet()) cmd(s, "gamerule " + r.getKey() + " " + r.getValue().getAsString());
@@ -267,7 +269,7 @@ public class DtMod implements ModInitializer {
             JsonObject o = new JsonObject(); o.addProperty("id", id(sc)); o.add("steps", dumps);
             try (Writer w = Files.newBufferedWriter(out.resolve(id(sc) + ".json"), StandardCharsets.UTF_8)) { w.write(o.toString()); }
             LOG.info("dt: {} done ({} dumps)", id(sc), dumps.size());
-            if (traceOut != null) { traced = null; traceOut.close(); traceOut = null; }
+            if (traceOut != null) { traced = null; tracedMob = null; traceOut.close(); traceOut = null; }
             active = false; pendingTicks = false;
             next(lvl.getServer());
         } catch (Exception e) { LOG.error("dt: finish", e); phase = 3; lvl.getServer().halt(false); }
@@ -286,6 +288,7 @@ public class DtMod implements ModInitializer {
     }
     private void act(String kind, JsonObject a) {
         FakePlayer fp = FakePlayer.get(lvl);
+        if (fp.isRemoved()) ((ai.forgeaip.dt.mixin.EntityAccess) fp).dt$unsetRemoved();
         fp.getInventory().clearContent();
         ItemStack st = ItemStack.EMPTY;
         if (a.has("item")) st = new ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse(a.get("item").getAsString())), a.has("count") ? a.get("count").getAsInt() : 1);
@@ -322,6 +325,9 @@ public class DtMod implements ModInitializer {
         }
         fp.getInventory().clearContent();
         fp.setShiftKeyDown(false);
+        // unit DT10: the action player leaves after its action, as the Rust runner's player does (a disconnected player is removed:
+        // a mob that targets it or remembers its hit lets go, Entity.isAlive false); the next action brings it back
+        fp.setRemoved(net.minecraft.world.entity.Entity.RemovalReason.UNLOADED_WITH_PLAYER);
     }
 
     // ---- the dump ----
