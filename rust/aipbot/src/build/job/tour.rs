@@ -281,14 +281,19 @@ pub fn tour_pick(left: &[f64], bots_in: &[usize]) -> usize {
 
 impl BuildJob {
     /// The work cells of the job (place, fix, clear inside the box) with their weights.
-    fn tour_cells(&self) -> Vec<(Cell, f64)> {
-        self.tasks
+    /// (A scaffolding column of the target is raised from its foot in one go, `drive::column`: its cells are no area's work.)
+    fn tour_cells(&mut self) -> Vec<(Cell, f64)> {
+        let list: Vec<(Cell, f64)> = self
+            .tasks
             .values()
             .filter_map(|t| {
                 let tk = t.get();
                 let w = work_of(tk.kind);
                 (w > 0.0 && self.t.inside(tk.x, tk.y, tk.z)).then_some(((tk.x, tk.y, tk.z), w))
             })
+            .collect();
+        list.into_iter()
+            .filter(|(c, _)| !self.raised_column(c.0, c.1, c.2))
             .collect()
     }
 
