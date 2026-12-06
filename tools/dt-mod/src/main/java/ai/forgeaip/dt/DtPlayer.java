@@ -47,7 +47,7 @@ import net.minecraft.world.level.storage.LevelResource;
  */
 public final class DtPlayer {
     private DtPlayer() {}
-    public static final String NAME = "dt";
+    public static final String NAME = "dtp";
     /** The saved keys compared (ServerPlayer.saveWithoutId: the movement, health, food, air, fire, experience and inventory state). */
     public static final Set<String> KEEP = Set.of("Pos", "Motion", "Rotation", "FallDistance", "Fire", "Air", "OnGround", "Health", "HurtTime", "DeathTime",
         "AbsorptionAmount", "active_effects", "Inventory", "SelectedItemSlot", "XpP", "XpLevel", "XpTotal", "Score", "foodLevel", "foodTickTimer",
