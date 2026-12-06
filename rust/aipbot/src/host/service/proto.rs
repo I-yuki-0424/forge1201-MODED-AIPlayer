@@ -47,7 +47,7 @@ pub const COORD: i64 = 29_999_000;
 pub const MAX_Y: i64 = 4096;
 
 /// Every method the host knows (closed). `not_ported` ones are answered with that error and say where they will plug in.
-pub const METHODS: [&str; 37] = [
+pub const METHODS: [&str; 40] = [
     "hello",
     "restore",
     "status",
@@ -87,6 +87,10 @@ pub const METHODS: [&str; 37] = [
     "start_routine",
     "leave_pit",
     "kit_bot",
+    // the Litematica page (litematica.rs, unit a3a)
+    "sync_placements",
+    "sync_fetch",
+    "litematic_preview",
 ];
 
 /// The methods of the work layer that are not ported, each with the module of src/ the port replaces (and where it plugs in on the host).
@@ -405,6 +409,8 @@ pub enum Method {
     StartJob {
         id: String,
     },
+    /// the Litematica page: the shared placements, a placement's file, its preview (litematica.rs)
+    Litematica(super::litematica::Req),
 }
 
 /// The checked arguments of `build_from`.
@@ -1116,6 +1122,9 @@ fn method(m: &'static str, a: &Json) -> Result<Method, Error> {
             }
         }
         "create_construct" => Method::CreateConstruct(construct_args(a)?),
+        "sync_placements" | "sync_fetch" | "litematic_preview" => {
+            Method::Litematica(super::litematica::parse(m, a)?)
+        }
         "build_from" => Method::BuildFrom(build_args(a)?),
         "job_detail" => detail_args(a)?,
         "cancel_job" => Method::CancelJob { id: job_id_arg(a)? },
@@ -1559,6 +1568,15 @@ mod tests {
             ("temps_sample", r#"{"dt":1}"#),
             ("notes", r#"{"n":10}"#),
             ("problems", "{}"),
+            ("sync_placements", r#"{"bot":"Bot_1"}"#),
+            (
+                "sync_fetch",
+                r#"{"placement":"8452b188-941f-487a-a5db-c4c2a9cbf322"}"#,
+            ),
+            (
+                "litematic_preview",
+                r#"{"file":"sm-1.litematic","pos":{"x":1,"y":64,"z":-2},"mirror":"FRONT_BACK"}"#,
+            ),
             ("block_at", r#"{"x":1,"y":-64,"z":3}"#),
             ("block_at", r#"{"x":1,"y":-64,"z":3,"dim":"nether"}"#),
             ("block_at", r#"{"x":1,"y":-64,"z":3,"bot":"Bot_1"}"#),
