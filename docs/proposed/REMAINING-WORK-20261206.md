@@ -79,6 +79,8 @@ Server completeness (C1..C9) and efficiency leftovers (E1..E3) hang on nothing a
 
 ### P0-1 Full Rust suite on the final main
 
+**Done 2026-12-07:** `scripts/pc/rust.sh test` on `5db3d4e5` (on the VPS, 1 h 10 min at RUST_JOBS=5): fmt, clippy -D warnings, every `rust/aipbot` test including the corpus parity levels (body, bot, reflexes, crew claims on the corpus), `tools/sim` 937 passed / 12 ignored (benches), wg-all 986/986; exit 0. The one later code change (unit P03, `tools/sim` only) passed `scripts/pc/validate.sh p03save 5` on `ae79d04d`: `VERDICT: OK` (whole tools/sim suite, oracles 100 %, host_sim, DT 359/361 as before).
+
 - **Overview:** `scripts/pc/rust.sh test` (fmt, clippy, every `rust/aipbot` test including the corpus parity levels, then every
   `tools/sim` test) has not been run on `c5c007d6`. The last full run was on `ad10c78d` in the morning of 2026-12-06 (green, 1 h 04).
   Every later merge was validated by `scripts/pc/validate.sh` plus targeted bot tests, which skip the long corpus parity tests.
