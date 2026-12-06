@@ -114,6 +114,7 @@ impl Dry {
             w,
             h,
             chunks,
+            extra: Default::default(),
         });
         let mut s = Sim::new(d.clone(), tile, 1);
         s.hostile_scale = 0.0;
