@@ -266,6 +266,7 @@ impl Server {
                 let t = a(1).trim_start_matches("minecraft:");
                 let pos = if w.len() >= 5 { match (super::dt8::coord_centered(a(2), ctx.pos[0]), coord(a(3), ctx.pos[1]), super::dt8::coord_centered(a(4), ctx.pos[2])) { (Some(x), Some(y), Some(z)) => [x, y, z], _ => return "Expected integer".into() } } else { ctx.pos };
                 if t == "item" { return self.summon_item(pos, a(5)); }   // unit DT7
+                if t == "experience_orb" { return self.summon_orb(pos, a(5)); }   // unit DT11 (dt11.rs)
                 if let Some(r) = self.summon_vehicle(t, pos) { return r; }
                 if t == "tnt" { self.prime_tnt([pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32], None, None); return "Summoned new Primed TNT".into(); }
                 match super::mob::Kind::of(t) {
@@ -354,7 +355,7 @@ impl Server {
         if !is_coord(a(at)) {
             let Some(&d) = self.targets(a(at), ctx).first() else { return "No entity was found".into() };
             let p = self.players[d].pos;
-            for &t in &ts { self.teleport(t, p[0], p[1], p[2], None, None); }
+            for &t in &ts { self.teleport(t, p[0], p[1], p[2], None, None); self.tp_landed(t); }
             return format!("Teleported {} to {}", self.players[ts[0]].name, self.players[d].name);
         }
         let mut last = [0.0; 3];
@@ -363,6 +364,7 @@ impl Server {
             let (Some(x), Some(y), Some(z)) = (coord(a(at), p[0]), coord(a(at + 1), p[1]), coord(a(at + 2), p[2])) else { return "Expected double".into() };
             let (yaw, pitch) = (coord(a(at + 3), self.players[t].yaw), coord(a(at + 4), self.players[t].pitch));
             self.teleport(t, x, y, z, yaw, pitch);
+            self.tp_landed(t);
             last = [x, y, z];
         }
         format!("Teleported {} to {:.6}, {:.6}, {:.6}", self.players[ts[0]].name, last[0], last[1], last[2])

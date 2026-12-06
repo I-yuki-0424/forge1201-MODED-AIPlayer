@@ -326,6 +326,12 @@ impl Server {
             if stored.iter().any(|e| pos_of(e) == Some(p)) || self.name_at(p) != "comparator" { continue; }
             stored.push(comp(vec![("id", N::Str("minecraft:comparator".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("OutputSignal", N::Int(o))]));
         }
+        // CampfireBlockEntity.saveAdditional of a campfire the server cooks nothing on (unit DT11; the cooking itself is not modelled, unit DT7)
+        for &p in cells_be {
+            if stored.iter().any(|e| pos_of(e) == Some(p)) || made.contains(&p) || !matches!(self.name_at(p).as_str(), "campfire" | "soul_campfire") { continue; }
+            stored.push(comp(vec![("id", N::Str("minecraft:campfire".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("Items", N::List(vec![])),
+                ("CookingTimes", N::Ints(vec![0; 4])), ("CookingTotalTimes", N::Ints(vec![0; 4]))]));
+        }
         let mut gw: Vec<(&[i32; 3], &super::portal::Gateway)> = self.dims.gateways.iter().filter(|(k, _)| k.0 == d && mine(k.1)).map(|(k, g)| (&k.1, g)).collect();
         gw.sort_by_key(|x| *x.0);
         for (&p, g) in gw {
@@ -492,9 +498,9 @@ impl Server {
         let gm = p.gm as i32;
         let abil = comp(vec![("walkSpeed", N::Float(0.1)), ("flySpeed", N::Float(0.05)), ("mayfly", N::Byte((gm == 1 || gm == 3) as i8)), ("flying", N::Byte((gm == 3) as i8)), ("invulnerable", N::Byte((gm == 1 || gm == 3) as i8)),
             ("mayBuild", N::Byte((gm == 0 || gm == 1) as i8)), ("instabuild", N::Byte((gm == 1) as i8))]);
-        let mut v = vec![("Pos", dl(&p.pos)), ("Motion", dl(&[0.0; 3])), ("Rotation", fl(&[p.yaw as f32, p.pitch as f32])), ("FallDistance", N::Float(p.fall as f32)), ("Fire", N::Short(p.fire.clamp(-32768, 32767) as i16)),
-            ("Air", N::Short(300)), ("OnGround", N::Byte(p.ground as i8)), ("Invulnerable", N::Byte(0)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(super::players::offline_uuid(&p.name))),
-            ("Health", N::Float(p.hp as f32)), ("HurtTime", N::Short(0)), ("HurtByTimestamp", N::Int(0)), ("DeathTime", N::Short(0)), ("AbsorptionAmount", N::Float(p.fx.absorption)),
+        let mut v = vec![("Pos", dl(&p.pos)), ("Motion", dl(&p.vel)), ("Rotation", fl(&[p.yaw as f32, p.pitch as f32])), ("FallDistance", N::Float(p.fall as f32)), ("Fire", N::Short(p.fire.clamp(-32768, 32767) as i16)),
+            ("Air", N::Short(p.air as i16)), ("OnGround", N::Byte(p.ground as i8)), ("Invulnerable", N::Byte(0)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(super::players::offline_uuid(&p.name))),
+            ("Health", N::Float(p.hp as f32)), ("HurtTime", N::Short(p.hurt_time as i16)), ("HurtByTimestamp", N::Int(0)), ("DeathTime", N::Short(0)), ("AbsorptionAmount", N::Float(p.fx.absorption)),
             ("attributes", N::List(vec![comp(vec![("id", N::Str("minecraft:generic.max_health".into())), ("base", N::Double(p.attrs.max_health.base))])])),
             ("FallFlying", N::Byte(0)), ("Brain", comp(vec![("memories", N::Comp(vec![]))])), ("DataVersion", N::Int(DATA_VERSION)),
             ("Inventory", N::List(inv)), ("SelectedItemSlot", N::Int(p.held as i32)), ("SleepTimer", N::Short(0)), ("XpP", N::Float(0.0)), ("XpLevel", N::Int(0)), ("XpTotal", N::Int(0)), ("XpSeed", N::Int(0)), ("Score", N::Int(0)),

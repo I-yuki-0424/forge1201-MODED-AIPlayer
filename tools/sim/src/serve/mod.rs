@@ -58,6 +58,8 @@ pub mod save; pub mod save_ents; pub mod save_more;
 pub mod save_keys; pub mod save_brain; pub mod mth_tab;
 pub mod wgen;
 pub mod dt;
+mod dt11;
+mod pmove;
 mod dt7;
 mod dt8;
 pub mod dt9;
@@ -301,6 +303,7 @@ impl Server {
         for pi in 0..self.players.len() {
             // ServerPlayer.tick: gameMode.tick (delayed destroys), spawnInvulnerableTime and invulnerableTime count down, stillValid of the menu.
             // The rest of the player's tick (eating, regeneration, FoodData, the void, the health packet) is the connection's: `conn_tick`.
+            self.players[pi].old_pos = self.players[pi].pos;                      // ServerLevel.tickNonPassenger: setOldPosAndRot (unit DT11)
             self.players[pi].tick_damage_timers();
             self.players[pi].attack_ticker += 1;
             // Player.tick's takeXpDelay, the orbs touched, set_experience (mob/xp.rs)
@@ -813,7 +816,7 @@ pub(crate) mod tests {
         s.out.clear();
         s.players[0].exh = 0.0;
         s.hurt(0, 3.0, "cactus");
-        assert_eq!((s.players[0].hp, s.players[0].exh), (17.0, 0.1));
+        assert_eq!((s.players[0].hp, s.players[0].exh), (17.0, 0.1f32 as f64));   // FoodData keeps floats (unit DT11)
         assert!(s.out.iter().all(|p| p.at(1).s() != "update_health"));
         let t = q(&mut s, r#"{"op":"tick"}"#);
         assert_eq!(packets(&t, "update_health")[0].get("health").f(), 17.0);

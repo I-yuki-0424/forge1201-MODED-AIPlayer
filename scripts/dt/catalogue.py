@@ -403,6 +403,7 @@ act("n2_bonemeal_sapling", "Bone meal on a birch sapling until it grows.", ["set
     [U("minecraft:bone_meal", [3, 0, 3])] * 4, box=[0, -1, 0, 7, 10, 7], tail=(T(1),))
 act("n2_pumpkin_carve", "Shears carving a pumpkin (seeds pop), a flower pot filled.", ["setblock 2 0 1 minecraft:pumpkin", "setblock 5 0 1 minecraft:flower_pot"],
     [U("minecraft:shears", [2, 0, 1], "south"), U("minecraft:poppy", [5, 0, 1], "up")], tail=(T(1), T(20)))
+import catalogue_n3; catalogue_n3.add(sc, T, R)  # unit DT11: player movement
 for s in S:
     with open(os.path.join(OUT, s["id"] + ".json"), "w") as f: json.dump(s, f); f.write("\n")
 print(len(S))

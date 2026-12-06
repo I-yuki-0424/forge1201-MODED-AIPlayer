@@ -339,7 +339,7 @@ mod tests {
         cmd(&mut s, "give A minecraft:stone_pickaxe");
         q(&mut s, r#"{"op":"held","p":"A","slot":1}"#);
         assert!(s.destroy(0, [2, 64, 0]));
-        assert!((s.players[0].exh - 0.005).abs() < 1e-12);
+        assert!((s.players[0].exh - 0.005).abs() < 1e-9);   // FoodData keeps floats (unit DT11)
         cmd(&mut s, "setblock 2 64 0 minecraft:stone");
         cmd(&mut s, "gamemode creative A");
         cmd(&mut s, "give A minecraft:mace");

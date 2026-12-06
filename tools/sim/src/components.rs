@@ -263,6 +263,13 @@ pub(super) fn tick(s: &mut Sim, p: P, st: u16) {
         },
         // SculkShriekerBlock.tick: SHRIEKING off, then tryRespond (serve/mob/boss/shrieker.rs)
         "sculk_shrieker" => if on(&d, st, "shrieking") { set_block(s, p, with(&d, st, "shrieking", "false"), 3, REC); s.rs.out.push(Effect::Shriek(p)); },
+        // BigDripleafBlock.tick (unit DT11): powered back to NONE (resetTilt), else UNSTABLE -> PARTIAL (next in 10 ticks), PARTIAL -> FULL (100),
+        // FULL -> NONE; setTilt sets the block with flag 2
+        "big_dripleaf" => {
+            let t = pr(&d, st, "tilt");
+            let next = if has_neighbor_signal(s, p) { "none" } else { match t { "unstable" => "partial", "partial" => "full", "full" => "none", _ => t } };
+            if next != t { let st2 = with(&d, st, "tilt", next); set_block(s, p, st2, 2, REC); if next == "partial" { schedule_block(s, p, st2, 10); } else if next == "full" { schedule_block(s, p, st2, 100); } }
+        }
         // ScaffoldingBlock.tick: distance and bottom again; at 7 it falls (FallingBlockEntity.fall) when it was 7 already, else breaks with drops
         "scaffolding" => {
             let i = scaffold_distance(s, p);

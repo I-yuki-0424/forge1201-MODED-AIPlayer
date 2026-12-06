@@ -21,3 +21,5 @@ n2_rabbit
 
 n2_slime
 n2_tnt_cart
+# unit DT11 (player movement): 1 behaviour difference (docs/proposed/fabric-engine/unit-DT11.md)
+n3_fall_powder_snow

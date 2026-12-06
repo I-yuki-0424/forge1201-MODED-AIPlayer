@@ -1702,3 +1702,14 @@ mod tests {
 }
 /// DetectorRailBlock.getAnalogOutputSignal at `p` (the comparator's reading of a container minecart on it).
 pub fn detector_reading(s: &Sim, p: P) -> i32 { components::detector_analog(s, p) }
+
+/// BigDripleafBlock.entityInside (unit DT11, serve/pmove.rs): an entity on the ground above y + 0.6875 tilts an unpowered level leaf to UNSTABLE
+/// (setBlock flag 2) and its tick comes 10 ticks later.
+pub(crate) fn dripleaf_tilt(s: &mut Sim, p: P, on_ground: bool, y: f64) {
+    let Some(st) = s.blk(p[0], p[1], p[2]) else { return };
+    let d = s.d.clone();
+    if d.block(st).name != "big_dripleaf" || pr(&d, st, "tilt") != "none" || !(on_ground && y > p[1] as f64 + 0.6875f32 as f64) || has_neighbor_signal(s, p) { return; }
+    let st2 = with(&d, st, "tilt", "unstable");
+    set_block(s, p, st2, 2, REC);
+    schedule_block(s, p, st2, 10);
+}
