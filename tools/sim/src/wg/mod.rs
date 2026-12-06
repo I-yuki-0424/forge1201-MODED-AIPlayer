@@ -16,6 +16,10 @@ pub mod surface;
 #[cfg(test)]
 mod e2_bench;
 #[cfg(test)]
+mod e6_bench;
+#[cfg(test)]
+mod e6_tests;
+#[cfg(test)]
 mod wg1_tests;
 #[cfg(test)]
 mod wg2_tests;

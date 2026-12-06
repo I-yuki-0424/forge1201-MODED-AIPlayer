@@ -549,6 +549,32 @@ impl Light {
             n -= 1;
         }
     }
+    /// Unit W11 (docs/proposed/fabric-engine/unit-W11.md): a chunk lit after its neighbours. Vanilla lights a chunk once its neighbours'
+    /// sections exist (ChunkStatus.LIGHT after INITIALIZE_LIGHT around it), so light crosses each border both ways; a chunk that comes in
+    /// after its neighbours were lit gets theirs here: each lit neighbour's face cells with a stored level above 1 propagate once toward
+    /// the chunk (LightEngine.QueueEntry.increaseOnlyOneDirection), the chunk's own light having gone out into them by propagate_sources.
+    fn pull_from_neighbours(&mut self, s: &Sim, cx: i32, cz: i32) {
+        // (the neighbour, the direction from its face into this chunk, its face's local x or z)
+        for (ox, oz, d) in [(0, -1, 3usize), (0, 1, 2), (-1, 0, 5), (1, 0, 4)] {
+            let (nx, nz) = (cx + ox, cz + oz);
+            let Some(nc) = self.col(nx, nz) else { continue };
+            if !self.block.lit[nc] && !self.skyl.lit[nc] { continue; }
+            for sky in [false, true] {
+                if sky && self.no_sky { continue; }
+                for sy in MIN_LSEC..MIN_LSEC + LSECS {
+                    let Some(k) = self.sec(nx, sy, nz) else { continue };
+                    if self.eng(sky).layers[k].is_none() { continue; }
+                    for y in 0..16 { for t in 0..16 {
+                        let p = match d { 3 => [nx * 16 + t, sy * 16 + y, nz * 16 + 15], 2 => [nx * 16 + t, sy * 16 + y, nz * 16], 5 => [nx * 16 + 15, sy * 16 + y, nz * 16 + t], _ => [nx * 16, sy * 16 + y, nz * 16 + t] };
+                        let v = Self::stored(self.eng(sky), k, p);
+                        if v <= 1 { continue; }
+                        let st = state(s, self, p);
+                        self.eng(sky).inc.push_back((p, qe::increase_only_one(v, empty_shape(s, st), d)));
+                    } }
+                }
+            }
+        }
+    }
     /// ChunkSkyLightSources.fillFrom.
     fn fill_sources(&mut self, s: &Sim, c: usize, cx: i32, cz: i32) {
         let hi = (0..SECS).rev().find(|&i| self.non_air[c * SECS + i] > 0);
@@ -768,7 +794,7 @@ pub fn add_chunk_lit(s: &mut Sim, cx: i32, cz: i32, disk: Option<Vec<(i32, Optio
         for si in 0..SECS { if l.non_air[c * SECS + si] > 0 { l.section_status(cx, si as i32 + (MINY >> 4), cz, false); } }
         l.run_updates(s);
         l.set_light_enabled(c, saved);
-        if saved { for e in [&mut l.block, &mut l.skyl] { e.retain.remove(&c); } } else { l.propagate_sources(s, cx, cz); }
+        if saved { for e in [&mut l.block, &mut l.skyl] { e.retain.remove(&c); } } else { l.propagate_sources(s, cx, cz); l.pull_from_neighbours(s, cx, cz); }
         l.run_updates(s);
         l.emits = vec![];
     }

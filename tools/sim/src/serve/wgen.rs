@@ -31,6 +31,8 @@ mod w9;
 mod pool;
 #[path = "wgen_w10.rs"]
 pub mod w10;
+#[path = "wgen_w11.rs"]
+pub mod w11;
 pub use w8::be_type;
 
 const RAW: &str = include_str!("../../data/wg6-1.21.1.json");
