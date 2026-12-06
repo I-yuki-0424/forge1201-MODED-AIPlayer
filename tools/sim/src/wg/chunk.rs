@@ -325,13 +325,14 @@ impl Ev<'_> {
         }
     }
     /// Unit E6: a node is pure inside a cell when computing it at a cell position reads no cache state that computing changes and costs
-    /// no noise: constants, y gradients, the interpolators (lerp3 of the cell's corners) and arithmetic over them. Computing such a node
+    /// no noise: constants, y gradients, the interpolators (lerp3 of the cell's corners), the chunk's beardifier and arithmetic over them. Computing such a node
     /// at positions vanilla skips (Mul by 0, Min/Max past the bound, the other branch of a RangeChoice) changes nothing, so it may be
     /// filled array-wise for the whole cell and picked from per position, with the same operations per value.
     fn pure_cell(g: &Graph, id: Id, memo: &mut [u8]) -> bool {
         match memo[id as usize] { 1 => return true, 2 => return false, _ => {} }
         let r = match g.nodes[id as usize] {
-            Node::Const(_) | Node::BlendAlpha | Node::BlendOffset | Node::Beardifier | Node::YGrad { .. } | Node::Chunk(Mark::Interpolated, _, _) => true,
+            Node::Const(_) | Node::BlendAlpha | Node::BlendOffset | Node::Beardifier | Node::YGrad { .. } | Node::Chunk(Mark::Interpolated, _, _)
+            | Node::ChunkBeard => true,
             Node::Ap2(_, a, c) => Ev::pure_cell(g, a, memo) && Ev::pure_cell(g, c, memo),
             Node::Range { input, a, b, .. } => Ev::pure_cell(g, input, memo) && Ev::pure_cell(g, a, memo) && Ev::pure_cell(g, b, memo),
             Node::MulOrAdd { input: i, .. } | Node::Clamp(i, _, _) | Node::Mapped(_, i) | Node::BlendDensity(i) | Node::Marker(_, i) | Node::Holder(i) => Ev::pure_cell(g, i, memo),
@@ -418,7 +419,8 @@ impl Ev<'_> {
     }
     /// Unit E6: a pure node (`pure_cell`) at every position of the cell being filled, index i as NoiseChunk.forIndex maps it; each value is
     /// what `compute` gives there (the same operations in the same order). It leaves the position fields alone: inside a cell fill every
-    /// compute sets them first, and select_cell_yz's caller sets them again before the next read.
+    /// compute sets them first, and after select_cell_yz updateForY, X and Z set them again before anything reads them (doFill,
+    /// iterateNoiseColumn).
     fn fill_pure(&self, st: &mut St, ds: &mut [f64], id: Id) {
         let g = self.g;
         let (w, h) = (st.cell_width as usize, st.cell_height as usize);
@@ -453,6 +455,13 @@ impl Ev<'_> {
                         for (d, &fz) in row.iter_mut().zip(st.fw.iter()) { *d = lerp(fz, b1, b2); }
                     }
                 }
+            }
+            Node::ChunkBeard => {
+                let mut cells = ds.iter_mut();
+                for y in (0..h as i32).rev() { for x in 0..w as i32 { for z in 0..w as i32 {
+                    let Some(d) = cells.next() else { return };
+                    *d = self.beard.compute(st.cell_start_x + x, st.cell_start_y + y, st.cell_start_z + z);
+                } } }
             }
             Node::YGrad { from_y, to_y, from_v, to_v } => {
                 // the value depends on y only: once per y, for the w * w positions of that y
@@ -1172,8 +1181,10 @@ impl NoiseChunk<'_> {
         self.stop_interpolation();
         out
     }
-    /// Calls out of doFill's order (cells selected without updates, an updateForY or X with no updateForZ before a read): the bits of every
-    /// router function after each step.
+    /// Calls out of doFill's order: an updateForY or X with no updateForZ before a read, cells selected without updates (a record that
+    /// must be made real), the bits of every router function after each step. Reads come after updateForY, X and Z have set the position
+    /// once since the last select_cell_yz: the position fields a cell fill leaves are not read by any caller (doFill, iterateNoiseColumn
+    /// and the aquifer read after the updates), and unit E6's array-wise cell fill leaves them alone.
     pub fn odd_trace(&mut self) -> Vec<u64> {
         let ids = self.router.ids();
         let mut out = vec![];
@@ -1186,16 +1197,24 @@ impl NoiseChunk<'_> {
         self.select_cell_yz(c, 0);
         self.update_for_y(c * h + ny + 3, 0.375);
         self.update_for_x(x0 + 1, 0.25);
-        read(self, &mut out);
         self.update_for_z(z0 + 2, 0.5);
         read(self, &mut out);
+        self.update_for_y(c * h + ny + 1, 0.125);
+        read(self, &mut out);
+        self.update_for_x(x0 + 2, 0.5);
+        read(self, &mut out);
+        self.update_for_z(z0 + 3, 0.75);
+        read(self, &mut out);
         self.select_cell_yz(c + 1, 1);
-        read(self, &mut out);
+        self.update_for_y((c + 1) * h + ny + 2, 0.25);
         self.select_cell_yz(c - 1, 0);
-        self.update_for_y((c - 1) * h + ny + 1, 0.125);
-        read(self, &mut out);
+        self.update_for_y((c - 1) * h + ny + 5, 0.625);
         self.update_for_x(x0 + 3, 0.75);
-        self.update_for_z(z0 + 9, 0.25);
+        self.update_for_z(z0 + 1, 0.25);
+        read(self, &mut out);
+        self.update_for_y((c - 1) * h + ny, 0.0);
+        self.update_for_x(x0, 0.0);
+        self.update_for_z(z0, 0.0);
         read(self, &mut out);
         self.advance_cell_x(1);
         read(self, &mut out);
