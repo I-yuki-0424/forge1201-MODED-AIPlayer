@@ -17,18 +17,18 @@ use super::Server;
 use crate::nbt::{comp, uuid as nuuid, N};
 
 /// The attributes the server models (Attrs' fields) by registry id.
-pub const ATTR_IDS: [&str; 19] = ["minecraft:generic.max_health", "minecraft:generic.movement_speed", "minecraft:generic.follow_range", "minecraft:generic.attack_damage",
+pub const ATTR_IDS: [&str; 20] = ["minecraft:generic.max_health", "minecraft:generic.movement_speed", "minecraft:generic.follow_range", "minecraft:generic.attack_damage",
     "minecraft:generic.armor", "minecraft:generic.armor_toughness", "minecraft:generic.knockback_resistance", "minecraft:generic.attack_knockback", "minecraft:generic.step_height",
     "minecraft:generic.gravity", "minecraft:generic.jump_strength", "minecraft:generic.safe_fall_distance", "minecraft:generic.fall_damage_multiplier",
     "minecraft:zombie.spawn_reinforcements", "minecraft:generic.explosion_knockback_resistance", "minecraft:generic.attack_speed", "minecraft:generic.luck",
-    "minecraft:generic.max_absorption", "minecraft:generic.flying_speed"];
+    "minecraft:generic.max_absorption", "minecraft:generic.flying_speed", "minecraft:generic.oxygen_bonus"];
 pub fn attr_at(a: &Attrs, i: usize) -> &Attr {
     match i { 0 => &a.max_health, 1 => &a.speed, 2 => &a.follow, 3 => &a.damage, 4 => &a.armor, 5 => &a.toughness, 6 => &a.kb_res, 7 => &a.attack_kb, 8 => &a.step,
-        9 => &a.gravity, 10 => &a.jump, 11 => &a.safe_fall, 12 => &a.fall_mult, 13 => &a.reinforce, 14 => &a.explosion_kb_res, 15 => &a.attack_speed, 16 => &a.luck, 17 => &a.max_absorption, _ => &a.fly }
+        9 => &a.gravity, 10 => &a.jump, 11 => &a.safe_fall, 12 => &a.fall_mult, 13 => &a.reinforce, 14 => &a.explosion_kb_res, 15 => &a.attack_speed, 16 => &a.luck, 17 => &a.max_absorption, 18 => &a.fly, _ => &a.oxygen }
 }
 pub fn attr_at_mut(a: &mut Attrs, i: usize) -> &mut Attr {
     match i { 0 => &mut a.max_health, 1 => &mut a.speed, 2 => &mut a.follow, 3 => &mut a.damage, 4 => &mut a.armor, 5 => &mut a.toughness, 6 => &mut a.kb_res, 7 => &mut a.attack_kb, 8 => &mut a.step,
-        9 => &mut a.gravity, 10 => &mut a.jump, 11 => &mut a.safe_fall, 12 => &mut a.fall_mult, 13 => &mut a.reinforce, 14 => &mut a.explosion_kb_res, 15 => &mut a.attack_speed, 16 => &mut a.luck, 17 => &mut a.max_absorption, _ => &mut a.fly }
+        9 => &mut a.gravity, 10 => &mut a.jump, 11 => &mut a.safe_fall, 12 => &mut a.fall_mult, 13 => &mut a.reinforce, 14 => &mut a.explosion_kb_res, 15 => &mut a.attack_speed, 16 => &mut a.luck, 17 => &mut a.max_absorption, 18 => &mut a.fly, _ => &mut a.oxygen }
 }
 /// The modifiers the server adds with addPermanentModifier (Mob's and Zombie's spawn bonuses, the zombie leader and reinforcement charges,
 /// the shulker's cover); every other one is transient.
@@ -95,8 +95,8 @@ impl Server {
     /// A mob's attributes: the instances it has created (a horse's max health, speed and jump always: AbstractHorse.randomizeAttributes
     /// and setOffspringAttributes are not tracked lazily).
     pub fn mob_attrs_tag(&self, m: &super::mob::Mob) -> N {
-        let always: &[usize] = if m.hb.is_some() { &[0, 1, 10] } else { &[] };
-        attrs_tag(&m.a, &m.kind.attrs(), always)
+        // the horses' instances are made where vanilla calls getAttribute (randomizeAttributes, setOffspringAttribute: mob/horse; unit W9)
+        attrs_tag(&m.a, &m.kind.attrs(), &[])
     }
 
     // ---- the entities ----
@@ -128,6 +128,7 @@ impl Server {
             _ => {}
         }
         if v.kind.size() > 0 { let items: Vec<Slot> = self.bes.get(&super::mob::ride::vcell(v.id)).cloned().unwrap_or_default(); t.put("Items", items_list(&items)); }
+        self.w9_cart_tag(v.id, &mut t);
         t
     }
     /// AbstractArrow / ThrownTrident with Projectile's Owner, LeftOwner, HasBeenShot.
@@ -185,6 +186,8 @@ impl Server {
         for e in self.s.rt.falling.iter().filter(|e| !e.gone) { out.push((ch(e.pos), self.falling_tag(e))); }
         for k in self.ents.leash.knots.iter().filter(|k| !k.removed) { out.push((ch(k.at()), self.knot_tag(k))); }
         for x in self.ents.ill.snowballs.iter().filter(|x| !x.removed) { out.push((ch(x.pos), self.snowball_tag(x))); }   // serve/dispense.rs
+        for b in self.ents.neth.balls.iter().filter(|b| !b.removed) { out.push((ch(b.pos), self.ball_tag(b))); }          // serve/dt10.rs
+        for o in self.ents.thrown.orbs.iter().filter(|o| !o.removed) { out.push((ch(o.pos), self.orb_tag(o))); }          // serve/dt10.rs
         out
     }
     /// ServerPlayer's RootVehicle: the vehicle tree the player rides (Attach: its direct vehicle), None when it rides nothing.

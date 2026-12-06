@@ -20,6 +20,11 @@ import java.util.Set;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.Container;
+import net.minecraft.world.RandomizableContainer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
@@ -138,6 +143,22 @@ public final class WgOracle implements ModInitializer {
         for (ChunkPos p : order) cache.getChunk(p.x, p.z, ChunkStatus.FEATURES, true);
         for (ChunkPos p : chunks) writeChunk(level, cache.getChunk(p.x, p.z, ChunkStatus.FEATURES, true), "features", out);
         LOG.info("stage features done ({} chunks decorated)", order.size());
+        // the entities the structure pieces put into each requested chunk at FEATURES (before SPAWN adds spawnOriginalMobs; unit W9)
+        JsonObject sents = new JsonObject();
+        for (ChunkPos p : chunks) {
+            ChunkAccess c = cache.getChunk(p.x, p.z, ChunkStatus.FEATURES, true);
+            JsonArray list = new JsonArray();
+            if (c instanceof ProtoChunk pc) for (CompoundTag t : pc.getEntities()) {
+                JsonObject e = new JsonObject();
+                e.addProperty("id", t.getString("id"));
+                ListTag pos = t.getList("Pos", Tag.TAG_DOUBLE);
+                JsonArray pa = new JsonArray(); for (int i = 0; i < pos.size(); i++) pa.add(pos.getDouble(i));
+                e.add("pos", pa);
+                list.add(e);
+            }
+            sents.add(p.x + "_" + p.z, list);
+        }
+        Files.writeString(out.resolve("structure_entities.json"), sents.toString() + "\n");
         // the entities generation put into each requested chunk (structure pieces at FEATURES, spawnOriginalMobs at SPAWN), as the
         // ProtoChunk holds them before FULL hands them to the level (unit W8)
         JsonObject ents = new JsonObject();
@@ -171,6 +192,7 @@ public final class WgOracle implements ModInitializer {
         for (LevelChunk c : full) writeChunk(level, c, "post", out);
         LOG.info("stage post done");
         writeStructures(level, chunks, out.resolve("structures.json"));
+        writeContainers(level, full, out.resolve("containers.json"));
 
         JsonObject done = new JsonObject();
         done.addProperty("seed", Long.toString(level.getSeed()));
@@ -404,6 +426,43 @@ public final class WgOracle implements ModInitializer {
         }
         b.append("\n}\n");
         Files.writeString(file, b);
+    }
+
+    /** containers.json (unit W9): every RandomizableContainer with a LootTable in the requested chunks, (y, z, x) order, before and after
+     *  RandomizableContainer.unpackLootTable(null) (LootTable.fill with the seed): the table, the seed, the size and every non-empty slot as
+     *  ItemStack.save writes it. Runs after every other dump (an exploration map's structure search may generate more chunks). */
+    private static void writeContainers(ServerLevel level, List<LevelChunk> full, Path file) throws IOException {
+        JsonObject all = new JsonObject();
+        for (LevelChunk c : full) {
+            List<BlockPos> ps = new ArrayList<>(c.getBlockEntities().keySet());
+            ps.sort(Comparator.<BlockPos>comparingInt(BlockPos::getY).thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getX));
+            JsonArray list = new JsonArray();
+            for (BlockPos bp : ps) {
+                BlockEntity be = c.getBlockEntity(bp);
+                if (!(be instanceof RandomizableContainer rc) || !(be instanceof Container ct) || rc.getLootTable() == null) continue;
+                JsonObject e = new JsonObject();
+                JsonArray pa = new JsonArray(); pa.add(bp.getX()); pa.add(bp.getY()); pa.add(bp.getZ());
+                e.add("pos", pa);
+                e.addProperty("type", String.valueOf(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(be.getType())));
+                e.addProperty("block", String.valueOf(BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock())));
+                e.addProperty("table", rc.getLootTable().location().toString());
+                e.addProperty("seed", Long.toString(rc.getLootTableSeed()));
+                e.addProperty("size", ct.getContainerSize());
+                rc.unpackLootTable(null);
+                JsonArray items = new JsonArray();
+                for (int i = 0; i < ct.getContainerSize(); i++) {
+                    ItemStack st = ct.getItem(i);
+                    if (st.isEmpty()) continue;
+                    JsonArray it = new JsonArray(); it.add(i); it.add(st.save(level.registryAccess()).toString());
+                    items.add(it);
+                }
+                e.add("items", items);
+                list.add(e);
+            }
+            all.add(c.getPos().x + "_" + c.getPos().z, list);
+        }
+        Files.writeString(file, all.toString() + "\n");
+        LOG.info("stage containers done");
     }
 
     private static String box(BoundingBox bb) {

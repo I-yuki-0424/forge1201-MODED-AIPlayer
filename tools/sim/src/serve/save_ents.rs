@@ -141,7 +141,7 @@ impl Server {
         match m.kind.name() {
             "sheep" => { t.put("Color", N::Byte(o.color as i8)); t.put("Sheared", b(o.sheared)); }
             "zombie" | "husk" | "drowned" | "zombie_villager" => { t.put("IsBaby", b(m.baby)); t.put("CanBreakDoors", b(o.break_doors)); t.put("InWaterTime", N::Int(if m.in_water { o.in_water_time } else { -1 })); t.put("DrownedConversionTime", N::Int(if o.converting { o.conversion } else { -1 })); }
-            "creeper" => { t.put("powered", b(o.powered)); t.put("ignited", b(o.ignited)); t.put("Fuse", N::Short(30)); t.put("ExplosionRadius", N::Byte(3)); }
+            "creeper" => { if o.powered { t.put("powered", b(true)); } t.put("ignited", b(o.ignited)); t.put("Fuse", N::Short(30)); t.put("ExplosionRadius", N::Byte(3)); }
             "chicken" => { t.put("EggLayTime", N::Int(o.egg_time)); t.put("IsChickenJockey", b(false)); }
             "iron_golem" => { t.put("PlayerCreated", b(o.player_created)); }
             "pig" | "strider" => t.put("Saddle", b(o.saddle)),
@@ -170,14 +170,15 @@ impl Server {
         }
         if let Some(n) = &m.neth {
             if m.kind == Kind::Ghast { t.put("ExplosionPower", N::Byte(n.power as i8)); }
-            if matches!(m.kind, Kind::Piglin | Kind::PiglinBrute | Kind::Hoglin) { t.put("IsImmuneToZombification", b(n.immune)); t.put("TimeInOverworld", N::Int(n.overworld)); }
+            // AbstractPiglin / Hoglin.addAdditionalSaveData: IsImmuneToZombification, IsBaby, CannotHunt, CannotBeHunted only when true (unit DT10)
+            if matches!(m.kind, Kind::Piglin | Kind::PiglinBrute | Kind::Hoglin) { if n.immune { t.put("IsImmuneToZombification", b(true)); } t.put("TimeInOverworld", N::Int(n.overworld)); }
             match m.kind {
-                Kind::Piglin => { t.put("IsBaby", b(m.baby)); t.put("CannotHunt", b(n.cannot_hunt)); t.put("Inventory", N::List(n.inv.iter().map(item_tag).collect())); }
-                Kind::Hoglin => t.put("CannotBeHunted", b(n.cannot_be_hunted)),
+                Kind::Piglin => { if m.baby { t.put("IsBaby", b(true)); } if n.cannot_hunt { t.put("CannotHunt", b(true)); } t.put("Inventory", N::List(n.inv.iter().map(item_tag).collect())); }
+                Kind::Hoglin => if n.cannot_be_hunted { t.put("CannotBeHunted", b(true)); },
                 _ => {}
             }
         }
-        if m.kind == Kind::Zoglin { t.put("IsBaby", b(m.baby)); }
+        if m.kind == Kind::Zoglin && m.baby { t.put("IsBaby", b(true)); }
         if let Some(p) = &m.pet {
             let tamable = matches!(m.kind, Kind::Wolf | Kind::Cat | Kind::Parrot);
             if tamable {
@@ -253,6 +254,7 @@ impl Server {
             }
         }
         if let Some(v) = &m.vil { self.villager_tags(v, t); }
+        super::dt10::own_keys(self, m, t);                                      // unit DT10: the keys the families above left out
     }
     /// Villager.addAdditionalSaveData (AbstractVillager's Offers and Inventory).
     fn villager_tags(&self, v: &super::mob::villager::Vil, t: &mut N) {

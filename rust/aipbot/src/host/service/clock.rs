@@ -18,6 +18,7 @@ pub type Waker = Box<dyn Fn() + Send>;
 pub struct Gate {
     until: AtomicU64,
     follow: AtomicBool,
+    late: AtomicU64,
     waker: Mutex<Option<Waker>>,
 }
 
@@ -48,6 +49,17 @@ impl Gate {
             }
         }
         j::o(vec![("t", j::n(now)), ("follow", j::b(f))])
+    }
+    /// A harness request that came while a grant was running (it then took effect at a wall-time-dependent tick): the first 20 are
+    /// logged with the game time, so a run that is not repeatable says which request of the harness was not counted as in flight.
+    pub fn late(&self, what: &str, now: f64) {
+        let n = self.late.fetch_add(1, Ordering::SeqCst);
+        if n < 20 {
+            println!(
+                "[det] a request during a grant at {now:.0} ms: {}",
+                what.chars().take(120).collect::<String>()
+            );
+        }
     }
     /// Any other request or RCON command: the harness acts, the game goes back to its pace.
     pub fn withdraw(&self) {

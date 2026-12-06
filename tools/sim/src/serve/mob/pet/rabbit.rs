@@ -76,9 +76,9 @@ pub fn raid_can_use(srv: &mut Server, m: &mut Mob, mtb: &mut Mtb, wants: &mut bo
         *wants = pv(m).more_carrot <= 0;
     }
     let w = *wants;
-    let next = goals::reduced(200 + m.rng.next_int_b(200));
+    // MoveToBlockGoal.canUse: nextStartTick(mob) draws only once the wait is over (unit DT10)
     if mtb.next_start > 0 { mtb.next_start -= 1; return false; }
-    mtb.next_start = next;
+    mtb.next_start = goals::reduced(200 + m.rng.next_int_b(200));
     let mut c = *can;
     let r = match super::cat::find_nearest_block(srv, m, mtb.range, mtb.vrange, &mut |s: &mut Server, p| raid_valid(s, p, w, &mut c)) { Some(p) => { mtb.pos = p; true } None => false };
     *can = c;

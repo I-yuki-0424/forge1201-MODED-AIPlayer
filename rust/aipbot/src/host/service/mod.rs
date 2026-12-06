@@ -216,8 +216,22 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The simulated host's clocks ([`wall_on`]): `wall()` then reads its game clock, so every date and time limit of the service is game
+/// time and the same in every run (unit SIMDET).
+static GAME_WALL: std::sync::RwLock<Option<Clocks>> = std::sync::RwLock::new(None);
+
+/// `aipbot sim serve`: [`wall`] follows `c` from now on.
+pub fn wall_on(c: Clocks) {
+    if let Ok(mut g) = GAME_WALL.write() {
+        *g = Some(c);
+    }
+}
+
 /// epoch ms
 pub fn wall() -> f64 {
+    if let Some(c) = GAME_WALL.read().ok().and_then(|g| *g) {
+        return c.wall();
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
@@ -261,11 +275,16 @@ fn cut(s: &str, n: usize) -> String {
 impl Service {
     pub fn new(cfg: Config) -> Result<Arc<Service>, String> {
         let host = Host::new(cfg.workers);
-        Service::with_host(cfg, host)
+        Service::with_host(cfg, host, None)
     }
 
     /// The service over a given scheduler (host::sim hands it one whose bots it drives in lockstep with the simulated server).
-    pub fn with_host(cfg: Config, host: Host) -> Result<Arc<Service>, String> {
+    /// `direct`: an RCON link that replaces the one `--rcon` would open (host::sim answers it on its simulation thread).
+    pub fn with_host(
+        cfg: Config,
+        host: Host,
+        direct: Option<rcon_link::RconLink>,
+    ) -> Result<Arc<Service>, String> {
         // the password from the environment only (remote.js sets AIPBOT_RCON_PASSWORD; a harness container has RCON_PASSWORD)
         let pw = std::env::var("AIPBOT_RCON_PASSWORD")
             .ok()
@@ -275,8 +294,11 @@ impl Service {
                     .ok()
                     .filter(|p| !p.is_empty())
             });
-        let rcon = match (&cfg.rcon, pw) {
-            (Some((h, p)), Some(pw)) => Some(Arc::new(rcon_link::RconLink::new(h.clone(), *p, pw))),
+        let rcon = match (&cfg.rcon, pw, direct) {
+            (Some(_), Some(_), Some(d)) => Some(Arc::new(d)),
+            (Some((h, p)), Some(pw), None) => {
+                Some(Arc::new(rcon_link::RconLink::new(h.clone(), *p, pw)))
+            }
             _ => None,
         };
         let reg = Arc::new(Registry::try_vanilla()?);
@@ -419,6 +441,11 @@ impl Service {
         }
         let mut c = lock(&self.clients);
         c.retain(|x| x.alive());
+        // follow: the game time at once, so the harness's clock follows this connection from its start (unit SIMDET: until its first clock
+        // line the other connection's time moved the clock, and a timer could fire before this connection's views of that time were read)
+        if self.gate.follows() {
+            o.send(&clock::event(self.clocks.real()));
+        }
         c.push(o);
     }
     pub fn clients(&self) -> usize {
@@ -511,42 +538,47 @@ impl Service {
         let name = name.to_string();
         let who = name.clone();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let spawned = std::thread::Builder::new()
-            .name(format!("connect-{name}"))
-            .spawn(move || {
-                let opts = Options {
-                    fall_guard,
-                    ..Options::default()
-                };
-                let r = crate::bot::Bot::connect(
-                    me.shared.clone(),
-                    me.kit.clone(),
-                    id,
-                    work_link(&me.cfg.server, &name),
-                    opts,
-                    me.clocks.real(),
-                );
-                match r {
-                    Ok(bot) => {
-                        let mut h = lock(&me.host);
-                        match h.as_mut() {
-                            Some(h) => {
-                                h.add(bot, Box::new(SvcBrain::new(ctl, rules).with_work(wctx)))
-                            }
-                            None => ctl.gone.store(true, Ordering::SeqCst),
-                        }
-                    }
-                    Err(e) => {
-                        {
-                            let mut g = lock(&me.inner);
-                            if let Some(r) = g.bots.get_mut(&name) {
-                                r.error = Some(cut(&e.to_string(), 200));
-                            }
-                        }
-                        ctl.gone.store(true, Ordering::SeqCst);
+        let job = move || {
+            let opts = Options {
+                fall_guard,
+                ..Options::default()
+            };
+            let r = crate::bot::Bot::connect(
+                me.shared.clone(),
+                me.kit.clone(),
+                id,
+                work_link(&me.cfg.server, &name),
+                opts,
+                me.clocks.real(),
+            );
+            match r {
+                Ok(bot) => {
+                    let mut h = lock(&me.host);
+                    match h.as_mut() {
+                        Some(h) => h.add(bot, Box::new(SvcBrain::new(ctl, rules).with_work(wctx))),
+                        None => ctl.gone.store(true, Ordering::SeqCst),
                     }
                 }
-            });
+                Err(e) => {
+                    {
+                        let mut g = lock(&me.inner);
+                        if let Some(r) = g.bots.get_mut(&name) {
+                            r.error = Some(cut(&e.to_string(), 200));
+                        }
+                    }
+                    ctl.gone.store(true, Ordering::SeqCst);
+                }
+            }
+        };
+        // a simulated server in this process (net::mem): the connect does not block, so it runs here, in the order of the requests, and the
+        // bot joins at the next tick (unit SIMDET: on a thread of its own the OS decided which bot joined first, and at which tick)
+        if crate::net::mem::listening(&self.cfg.server) {
+            job();
+            return;
+        }
+        let spawned = std::thread::Builder::new()
+            .name(format!("connect-{who}"))
+            .spawn(job);
         if spawned.is_err() {
             self.note("warn", &format!("bot {who}: no thread to connect"));
         }
@@ -1545,6 +1577,10 @@ impl Service {
         }
         // any request but `clock` is the harness acting: the simulated game goes back to its pace (clock.rs)
         if !matches!(m, Method::Clock { .. }) {
+            if self.gate.until().is_some_and(|u| u > self.clocks.real()) {
+                // a request while the game runs on a grant takes effect at a tick that depends on wall time (unit SIMDET)
+                self.gate.late(&format!("{m:?}"), self.clocks.real());
+            }
             self.gate.withdraw();
         }
         match m {

@@ -25,6 +25,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 #[path = "wgen_w8.rs"]
 mod w8;
+#[path = "wgen_w9.rs"]
+mod w9;
 #[path = "wgen_pool.rs"]
 mod pool;
 pub use w8::be_type;
@@ -54,7 +56,7 @@ pub struct Gen {
     dec: Option<Decorator<'static>>,
     /// Unit W8: what structure pieces and features left beside the blocks (block entities, entities) for chunks not FULL yet, by chunk,
     /// and the block entities of the chunks made FULL (ChunkSerializer writes them with the chunk; `be_tags`).
-    pending_bes: HashMap<(i32, i32), Vec<([i32; 3], N)>>, pending_ents: HashMap<(i32, i32), Vec<(String, [f64; 3])>>,
+    pending_bes: HashMap<(i32, i32), Vec<([i32; 3], N)>>, pending_ents: HashMap<(i32, i32), Vec<(String, [f64; 3], crate::wg::structure::tmpl::How)>>,
     pub bes: HashMap<(i32, i32), Vec<N>>,
     /// Unit W8: the CARVERS workers (wgen_pool.rs), made with the generator.
     pool: Option<pool::Pool>,
@@ -68,6 +70,8 @@ pub struct Gen {
     pub radius: Option<i32>, pub per_tick: Option<usize>,
     /// The world folder, and whether the level's saved proto chunks were read (once, before the first generation).
     pub root: String, protos_read: bool,
+    /// Unit W9: the exploration maps' search state (loot_map.rs).
+    pub maps: super::loot_map::Maps,
 }
 
 /// WorldGenSettings of `root`/level.dat (the seed, generate_features, the dimension's generator), else the server's seed and the default
@@ -97,7 +101,7 @@ pub fn settings(root: &str, dim: u8, server_seed: i64) -> (i64, Source, bool) {
 
 impl Gen {
     pub fn new(dim: u8, seed: i64, source: Source, features: bool) -> Gen {
-        Gen { dim, seed, source, features, wg: None, dec: None, pending_bes: HashMap::new(), pending_ents: HashMap::new(), bes: HashMap::new(), pool: None, threads: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None, root: String::new(), protos_read: false }
+        Gen { dim, seed, source, features, wg: None, dec: None, pending_bes: HashMap::new(), pending_ents: HashMap::new(), bes: HashMap::new(), pool: None, threads: None, full: vec![], full_set: HashSet::new(), ms: [0.0; 4], chunks: 0, radius: None, per_tick: None, root: String::new(), protos_read: false, maps: Default::default() }
     }
     fn dim_key(&self) -> &'static str { super::dims::KEYS[self.dim as usize] }
     /// The noise generator, its decorator and its structure state, made once (the WorldGen lives as long as the process: the decorator
@@ -121,6 +125,11 @@ impl Gen {
     /// The level's structure state (the decorator's Placer).
     fn st(&self) -> Option<&Structures<'static>> { self.dec.as_ref().and_then(|d| d.structures.as_ref()).map(|p| &p.st) }
     /// The generated block entities of chunk (cx, cz) (None: the chunk was not generated here or has none).
+    /// Unit W9: the marked exploration maps of a filled container (loot_map::resolve on this level's structures).
+    pub fn w9_maps(&mut self, slots: &mut [super::items::Slot], origin: [f64; 3]) {
+        let st = self.dec.as_ref().and_then(|d| d.structures.as_ref()).map(|p| &p.st);
+        super::loot_map::resolve(st, slots, origin, &mut self.maps, &self.root);
+    }
     pub fn be_tags(&self, cx: i32, cz: i32) -> Option<&Vec<N>> { self.bes.get(&(cx, cz)) }
     /// Whether the noise generator was made (a chunk was missing).
     pub fn made_generator(&self) -> bool { self.wg.is_some() }
@@ -236,6 +245,7 @@ impl Server {
         let Some(mut g) = self.wgen.take() else { return 0 };
         let made = match g.source.clone() {
             Source::Noise(_) => match g.init() { Ok(()) => { if !g.protos_read { self.load_protos(&mut g); } self.gen_noise(&mut g, &todo) } Err(_) => 0 },
+            Source::Flat(..) if g.init_flat() => { if !g.protos_read { self.load_protos(&mut g); } self.gen_noise(&mut g, &todo) }   // unit W9
             src => {
                 let t0 = std::time::Instant::now();
                 let n = todo.len();
@@ -335,7 +345,7 @@ impl Server {
             if let Some(pl) = dec.structures.as_ref() {
                 let mut sink = pl.sink.borrow_mut();
                 for (p, n) in sink.block_entities.drain(..) { g.pending_bes.entry((p[0] >> 4, p[2] >> 4)).or_default().push((p, n)); }
-                for (id, v) in sink.entities.drain(..) { g.pending_ents.entry(((v[0].floor() as i32) >> 4, (v[2].floor() as i32) >> 4)).or_default().push((id, v)); }
+                for (id, v, h) in sink.entities.drain(..) { g.pending_ents.entry(((v[0].floor() as i32) >> 4, (v[2].floor() as i32) >> 4)).or_default().push((id, v, h)); }
             }
             for &c in todo {
                 let Some(mut f) = dec.w.chunks.remove(&c) else { continue };

@@ -45,9 +45,9 @@ pub fn summon_load(srv: &mut Server, m: &mut super::mob::Mob) {
 pub fn update_rotation(yaw: f32, pitch: f32, v: [f64; 3]) -> (f32, f32) {
     fn lerp_rot(mut f: f32, g: f32) -> f32 { while g - f < -180.0 { f -= 360.0; } while g - f >= 180.0 { f += 360.0; } f + 0.2 * (g - f) }
     let d = (v[0] * v[0] + v[2] * v[2]).sqrt();
-    let pi = std::f32::consts::PI as f64;
-    let x = lerp_rot(pitch, (super::mob::atan2(v[1], d) * 180.0 / pi) as f32);
-    let y = lerp_rot(yaw, (super::mob::atan2(v[0], v[2]) * 180.0 / pi) as f32);
+    // the folded factor 57.2957763671875 (crate::deg, unit DT5; unit DT10)
+    let x = lerp_rot(pitch, crate::deg::to_deg(super::mob::atan2(v[1], d)));
+    let y = lerp_rot(yaw, crate::deg::to_deg(super::mob::atan2(v[0], v[2])));
     (y, x)
 }
 /// The kinds whose checkFallDamage does nothing (FlyingMob: ghast, phantom; Bat, Bee, Parrot, Allay): no fall distance, no fallOn.

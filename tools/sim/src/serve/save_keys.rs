@@ -27,6 +27,15 @@ pub struct Keys {
     pub rec_used: HashMap<[i32; 3], Vec<(String, i32)>>,
     /// Projectile.ownerUUID of arrows whose owner was not loaded yet (cachedOwner null), by arrow id.
     pub owners: HashMap<i32, u128>,
+    /// Unit DT10: the UUIDs of players that left, by entity id (a LoveCause, an Owner, an AngryAt keeps the UUID: vanilla stores it, not
+    /// the entity), and the one player name whose UUID is fixed (the differential test's FakePlayer: dt10::FAKE_UUID).
+    pub gone: HashMap<i32, u128>, pub fake: Option<String>,
+    /// Unit DT10: the thrown eggs and experience bottles among the snowball store's projectiles (by id: "egg", "experience_bottle").
+    pub thrown_as: HashMap<i32, &'static str>,
+    /// Unit DT10: the experience orbs' Entity.fallDistance (checkFallDamage after each move), by id.
+    pub orb_fall: HashMap<i32, f32>,
+    /// Unit DT10: the firework rockets among the snowball store's projectiles: life, lifetime.
+    pub rockets: HashMap<i32, (i32, i32)>,
 }
 
 /// The 1.21.1 cooking recipes (data/minecraft/recipe, from the server jar): furnace type (0 smelting, 1 blasting, 2 smoking), recipe id,
@@ -157,6 +166,7 @@ impl Server {
             let used = self.keys.rec_used.get(&p).map_or(vec![], |v| v.iter().map(|(k, n)| (k.clone(), N::Int(*n))).collect());
             e.put("RecipesUsed", N::Comp(used));
         }
+        if name == "brewing_stand" { self.brew_keys(p, e); }                     // unit DT9
         if name == "hopper" { e.put("TransferCooldown", N::Int(self.hop.get(&p).map_or(-1, |h| h.cooldown))); }
         e.put("keepPacked", N::Byte(0));
     }

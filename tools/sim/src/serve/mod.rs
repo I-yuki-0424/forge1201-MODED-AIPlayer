@@ -51,7 +51,8 @@ mod place;
 mod players;
 mod world;
 pub mod mob;
-pub mod loot; pub mod saved; pub mod structs;
+pub mod loot; pub mod loot_fill; pub mod saved; pub mod structs;
+pub mod loot_map;
 pub mod dims; pub mod portal;
 pub mod save; pub mod save_ents; pub mod save_more;
 pub mod save_keys; pub mod save_brain; pub mod mth_tab;
@@ -59,6 +60,8 @@ pub mod wgen;
 pub mod dt;
 mod dt7;
 mod dt8;
+pub mod dt9;
+mod dt10;
 #[cfg(test)]
 mod wgen_tests;
 #[cfg(test)] mod save_tests;
@@ -67,6 +70,7 @@ mod wgen_tests;
 #[cfg(test)] mod dtr_tests;
 #[cfg(test)] mod e3_bench;
 #[cfg(test)] mod dtb_tests;
+#[cfg(test)] mod dt9_tests;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -177,6 +181,8 @@ pub struct Server {
     pub wgen: Option<Box<wgen::Gen>>,
     /// CrafterBlockEntity's ticks and disabled slots per cell (crafter.rs, unit DT2).
     pub crafters: HashMap<[i32; 3], crafter::Crafter>,
+    /// Brewing stands, campfires, jukeboxes, lecterns (dt9.rs, unit DT9).
+    pub dt9: dt9::Store,
 }
 
 impl Server {
@@ -197,7 +203,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), keys: Default::default(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, crafters: HashMap::new() }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, crafters: HashMap::new(), dt9: Default::default() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -218,6 +224,7 @@ impl Server {
     // ---- block entities ----
     /// The Items of the container block at `c`, made empty when the block has none yet; None when the block keeps no Items.
     pub fn be(&mut self, c: [i32; 3]) -> Option<&mut Vec<Slot>> {
+        if self.wgen.is_some() { self.unpack_loot(c); }   // RandomizableContainerBlockEntity.getItem / setItem: a generated container's loot (unit W9)
         let (_, n) = container_of(&self.name_at(c))?;
         self.be_dirty = true;
         if !self.bes.contains_key(&c) { crate::redstone::register_ticker(&mut self.s, c); }
@@ -226,7 +233,7 @@ impl Server {
         Some(v)
     }
     /// Clearable.tryClear / removeBlockEntity: the block at `c` is replaced.
-    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { self.be_dirty = true; self.crafters.remove(&c); self.furn.remove(&c); self.hop.remove(&c); self.keys.rec_used.remove(&c); self.bes.remove(&c).unwrap_or_default() }
+    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { if self.wgen.is_some() { self.unpack_loot(c); } self.dt9_clear(c); self.be_dirty = true; self.crafters.remove(&c); self.furn.remove(&c); self.hop.remove(&c); self.keys.rec_used.remove(&c); self.bes.remove(&c).unwrap_or_default() }
 
     // ---- the clock ----
     /// One game tick (MinecraftServer.tickServer -> tickChildren): the time to every player every 20 ticks (synchronizeTime, before the level
@@ -442,7 +449,7 @@ impl Server {
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
             "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
             "join" => { self.gen_join(); let p = self.join(q.get("p").s()); let e = self.players[p].eid; extra.push(("eid", J::n(e))); self.mech_join_dimension(e); }
-            "leave" => if let Some(p) = pi { self.ride_leave(p); self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
+            "leave" => if let Some(p) = pi { self.player_gone(p); self.ride_leave(p); self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
             op => {
                 let Some(p) = pi else { return J::o(vec![("error", J::st(&format!("{}: no player {}", op, q.get("p").s())))]) };
                 match op {

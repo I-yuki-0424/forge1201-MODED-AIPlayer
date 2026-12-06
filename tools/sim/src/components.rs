@@ -48,7 +48,8 @@ pub(super) fn signal(s: &Sim, q: P, st: u16, _dir: usize) -> i32 {
         "target" | "daylight_detector" | "sculk_sensor" => power(d, st),
         "calibrated_sculk_sensor" => if _dir != facing(d, st) { power(d, st) } else { 0 },   // CalibratedSculkSensorBlock.getSignal
         "trapped_chest" => s.rs.openers.get(&q).copied().unwrap_or(0).clamp(0, 15),   // TrappedChestBlock: ChestBlockEntity.getOpenCount
-        _ => 0,                                                                           // jukebox: a record playing (none in serve)
+        "jukebox" => s.rs.playing.get(&q).copied().unwrap_or(0),                       // JukeboxBlock.getSignal: 15 while a song plays (unit DT9)
+        _ => 0,
     }
 }
 /// BlockBehaviour.getDirectSignal of the components here.
@@ -78,7 +79,7 @@ pub(super) fn analog_of(d: &Data, st: u16) -> Option<i32> {
         "beehive" | "bee_nest" => int("honey_level"),
         _ if bulb(n) => if on(d, st, "lit") { 15 } else { 0 },
         // block entities serve does not keep: no book, record, last slot, cart, vibration or command (each reads 0 then)
-        "lectern" | "jukebox" | "chiseled_bookshelf" | "detector_rail" | "sculk_sensor" | "calibrated_sculk_sensor" | "command_block"
+        "chiseled_bookshelf" | "detector_rail" | "sculk_sensor" | "calibrated_sculk_sensor" | "command_block"
         | "chain_command_block" | "repeating_command_block" | "crafter" => 0,
         _ => return None,
     })
@@ -164,15 +165,17 @@ pub(super) fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, np:
         // ScaffoldingBlock.updateShape: a tick in 1 (the water part ran before), the state as it is
         "scaffolding" => { schedule_block(s, p, st, 1); st }
         // PointedDripstoneBlock.updateShape for a neighbour above or below: the thickness again (calculateDripstoneThickness with merge = the
-        // state is TIP_MERGE). Not modelled: the branch where it no longer survives (the 1- or 2-tick scheduled tick that drops a stalactite or
-        // breaks a stalagmite) and the early return while a stalactite's tick is waiting; the state is kept then.
+        // state is TIP_MERGE). The branch where it no longer survives schedules the tick that drops a stalactite or breaks a stalagmite
+        // (dripstone.rs, unit DT9).
         "pointed_dripstone" => {
             if dir >> 1 != 0 { return st; }
             let tip = pr(&d, st, "vertical_direction").to_string();
             let tipd = if tip == "up" { UP } else { DOWN };
             let behind = get(s, off(p, opp(tipd)));
             let survives = sturdy(&d, behind, tipd, false) || (nm(&d, behind) == "pointed_dripstone" && pr(&d, behind, "vertical_direction") == tip);
-            if dir == opp(tipd) && !survives { return st; }
+            // a stalactite with its tick waiting keeps its state; one that cannot survive gets its tick (2, a stalagmite 1) (unit DT9)
+            if tipd == DOWN && s.rs.ticks.has_scheduled(p, ty(&d, st)) { return st; }
+            if dir == opp(tipd) && !survives { schedule(s, p, st, if tipd == DOWN { 2 } else { 1 }, NORMAL); return st; }
             let merge = pr(&d, st, "thickness") == "tip_merge";
             with(&d, st, "thickness", dripstone_thickness(s, p, &tip, merge))
         }

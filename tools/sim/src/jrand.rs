@@ -19,6 +19,10 @@ static TRACING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// Appends a line to the trace (a tick or command marker, a getBlockRandomPos position).
 pub fn trace_line(l: String) { if TRACING.load(std::sync::atomic::Ordering::Relaxed) { TRACE.with(|t| t.borrow_mut().push(l)); } }
 /// Switches the trace on or off and returns what it holds.
+/// Unit DT10 (DT_TRACE_MOB): the next entity random made from the mob counter (Ents::rng) is traced instead of Level.random.
+static TRACE_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn trace_next(on: bool) { TRACE_NEXT.store(on, std::sync::atomic::Ordering::Relaxed); }
+pub fn trace_next_take() -> bool { TRACE_NEXT.swap(false, std::sync::atomic::Ordering::Relaxed) }
 pub fn trace_take(on: bool) -> Vec<String> { TRACING.store(on, std::sync::atomic::Ordering::Relaxed); TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())) }
 
 impl JRandom {

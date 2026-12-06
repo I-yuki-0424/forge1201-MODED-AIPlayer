@@ -184,6 +184,8 @@ impl Server {
         let eq = |a: f64, b: f64| (b - a).abs() < 1.0E-5f32 as f64;
         let (hx, hz) = (!eq(v[0], v2[0]), !eq(v[2], v2[2]));
         o.ground = v[1] != v2[1] && v[1] < 0.0;
+        // Entity.checkFallDamage: the fall distance (saved: serve/dt10.rs)
+        { let f = self.keys.orb_fall.entry(o.id).or_insert(0.0); if o.ground { *f = 0.0; } else if v2[1] < 0.0 { *f -= v2[1] as f32; } }
         if hx { o.vel[0] = 0.0; } if hz { o.vel[2] = 0.0; }
         if v[1] != v2[1] {
             let c = [o.pos[0].floor() as i32, (o.pos[1] - 0.2f32 as f64).floor() as i32, o.pos[2].floor() as i32];

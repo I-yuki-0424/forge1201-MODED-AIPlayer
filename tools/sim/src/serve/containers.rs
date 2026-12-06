@@ -14,21 +14,21 @@ use crate::sim::Sim;
 
 /// The menu types the bots meet (MenuType), with the number of slots their container part has.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Inventory, Chest(u8), Shulker, Hopper, Dispenser, Furnace(u8), Crafting, Merchant,
+pub enum Kind { Inventory, Chest(u8), Shulker, Hopper, Dispenser, Furnace(u8), Crafting, Merchant, Brewing,
     /// HorseInventoryMenu (mob/horse/menu.rs): the saddle slot (isSaddleable when opened), the body slot (the mob kind's isBodyArmorItem), 3 x
     /// cols chest slots.
     Horse { cols: u8, saddle: bool, mob: super::mob::Kind } }
 impl Kind {
     /// Slots before the player's 36 (the inventory menu: result, grid, armour).
-    pub fn size(self) -> usize { match self { Kind::Inventory => 9, Kind::Chest(r) => r as usize * 9, Kind::Shulker => 27, Kind::Hopper => 5, Kind::Dispenser => 9, Kind::Furnace(_) => 3, Kind::Crafting => 10, Kind::Merchant => 3, Kind::Horse { cols, .. } => 2 + 3 * cols as usize } }
+    pub fn size(self) -> usize { match self { Kind::Inventory => 9, Kind::Chest(r) => r as usize * 9, Kind::Shulker => 27, Kind::Hopper => 5, Kind::Dispenser => 9, Kind::Furnace(_) => 3, Kind::Crafting => 10, Kind::Merchant => 3, Kind::Brewing => 5, Kind::Horse { cols, .. } => 2 + 3 * cols as usize } }
     /// The menu type's registry name (BuiltInRegistries.MENU): the front end turns it into the protocol id.
     pub fn menu(self) -> &'static str {
         match self { Kind::Chest(6) => "generic_9x6", Kind::Chest(_) => "generic_9x3", Kind::Shulker => "shulker_box", Kind::Hopper => "hopper", Kind::Dispenser => "generic_3x3",
-            Kind::Furnace(1) => "blast_furnace", Kind::Furnace(2) => "smoker", Kind::Furnace(_) => "furnace", Kind::Crafting => "crafting", Kind::Inventory => "inventory", Kind::Merchant => "merchant", Kind::Horse { .. } => "horse" }
+            Kind::Furnace(1) => "blast_furnace", Kind::Furnace(2) => "smoker", Kind::Furnace(_) => "furnace", Kind::Crafting => "crafting", Kind::Brewing => "brewing_stand", Kind::Inventory => "inventory", Kind::Merchant => "merchant", Kind::Horse { .. } => "horse" }
     }
     pub fn title(self) -> &'static str {
         match self { Kind::Chest(6) => "Large Chest", Kind::Chest(_) => "Chest", Kind::Shulker => "Shulker Box", Kind::Hopper => "Item Hopper", Kind::Dispenser => "Dispenser",
-            Kind::Furnace(1) => "Blast Furnace", Kind::Furnace(2) => "Smoker", Kind::Furnace(_) => "Furnace", Kind::Crafting => "Crafting", Kind::Inventory | Kind::Merchant | Kind::Horse { .. } => "" }
+            Kind::Furnace(1) => "Blast Furnace", Kind::Furnace(2) => "Smoker", Kind::Furnace(_) => "Furnace", Kind::Crafting => "Crafting", Kind::Brewing => "Brewing Stand", Kind::Inventory | Kind::Merchant | Kind::Horse { .. } => "" }
     }
     /// The default name of the block entity's container (getDefaultName): a barrel is "Barrel" and a dropper "Dropper", though they show the chest
     /// and the 3x3 menus; a trapped chest is "Chest" (container.chest).
@@ -42,6 +42,7 @@ pub fn container_of(block: &str) -> Option<(Kind, usize)> {
         "hopper" => (Kind::Hopper, 5),
         "dispenser" | "dropper" => (Kind::Dispenser, 9),
         "crafter" => (Kind::Dispenser, 9),                                           // CrafterBlockEntity (unit DT2: crafter.rs; its menu is open)
+        "brewing_stand" => (Kind::Brewing, 5),                                       // BrewingStandBlockEntity (unit DT9: dt9.rs)
         "furnace" => (Kind::Furnace(0), 3), "blast_furnace" => (Kind::Furnace(1), 3), "smoker" => (Kind::Furnace(2), 3),
         _ => return None,
     })
@@ -158,7 +159,7 @@ impl<'a> Menu<'a> {
         let mut st = orig.clone();
         let (n, all) = (self.kind.size(), self.len());
         let ok = match self.kind {
-            Kind::Chest(_) | Kind::Shulker | Kind::Hopper | Kind::Dispenser => if i < n { self.move_to(&mut st, n, all, true) } else { self.move_to(&mut st, 0, n, false) },
+            Kind::Chest(_) | Kind::Shulker | Kind::Hopper | Kind::Dispenser | Kind::Brewing => if i < n { self.move_to(&mut st, n, all, true) } else { self.move_to(&mut st, 0, n, false) },
             Kind::Inventory => {
                 let arm = armor_slot(&st.id);
                 if i == 0 { self.move_to(&mut st, 9, 45, true) }

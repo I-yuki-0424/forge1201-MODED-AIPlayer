@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The loot tables and structure spawn lists of the test server (tools/sim/src/serve/loot.rs, structs.rs), read from the game itself, written
 to data/loot-1.21.1.json:
-  tables      every block and entity loot table, verbatim from data/minecraft/loot_table/{blocks,entities}/**.json, keyed by the table id
+  tables      every block, entity, chest and dispenser loot table, verbatim from data/minecraft/loot_table/{blocks,entities,chests,dispensers,pots}/**.json
+              (chests, dispensers, pots: unit W9, the generated containers' loot), keyed by the table id
               without the namespace (blocks/stone, entities/sheep/white);
   tags        the item, entity type and enchantment tags the tables name (resolved to their member ids, nested tags expanded);
   structures  per structure with spawn_overrides (worldgen/structure/*.json): its type, terrain adaptation and the overrides by MobCategory
@@ -11,7 +12,8 @@ Usage: python3 -I tools/sim/gen_loot.py SERVER_JAR BLOCKS_JAVA   (e.g. /mnt/data
        /mnt/data/forgeaip-play/vanilla/1.21.1/src/net/minecraft/world/level/block/Blocks.java)"""
 import json, sys, zipfile, os, re
 
-TAGS = {"item": ["cluster_max_harvestables", "creeper_drop_music_discs"], "entity_type": ["skeletons"], "enchantment": ["smelts_loot"]}
+TAGS = {"item": ["cluster_max_harvestables", "creeper_drop_music_discs"], "entity_type": ["skeletons"], "enchantment": ["smelts_loot"],
+        "worldgen/structure": ["on_treasure_maps"]}   # ExplorationMapFunction's default destination (unit W9)
 
 def bare(s):
     return s[len("minecraft:"):] if s.startswith("minecraft:") else s
@@ -37,7 +39,7 @@ def main(jar, blocks_java):
     with zipfile.ZipFile(jar) as z:
         for n in sorted(z.namelist()):
             p = "data/minecraft/loot_table/"
-            if n.startswith(p) and n.endswith(".json") and (n.startswith(p + "blocks/") or n.startswith(p + "entities/")):
+            if n.startswith(p) and n.endswith(".json") and (n.startswith(p + "blocks/") or n.startswith(p + "entities/") or n.startswith(p + "chests/") or n.startswith(p + "dispensers/") or n.startswith(p + "pots/")):
                 out["tables"][n[len(p):-5]] = json.loads(z.read(n))
             s = "data/minecraft/worldgen/structure/"
             if n.startswith(s) and n.endswith(".json"):

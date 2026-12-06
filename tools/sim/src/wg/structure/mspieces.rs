@@ -169,8 +169,10 @@ fn chest(w: &mut World, sp: &Sp, b: &super::BB, r: &mut Rng, i: i32, j: i32, k: 
     if inside(b, p) && x.air(w.get(p)) && !x.air(w.get((p.0, p.1 - 1, p.2))) {
         let s = x.set(x.id("rail"), "shape", if r.next_bool() { "north_south" } else { "east_west" });
         sp.place_if(w, s, i, j, k, b, can);
-        let _seed = r.next_long();
-        c.sink.entities.push(("minecraft:chest_minecart".into(), [p.0 as f64 + 0.5, p.1 as f64 + 0.5, p.2 as f64 + 0.5]));
+        let seed = r.next_long();
+        // new MinecartChest(level, x + 0.5, y + 0.5, z + 0.5), setLootTable(ABANDONED_MINESHAFT, seed) (unit W9: the tag the server reads)
+        let tag = crate::nbt::comp(vec![("LootTable", crate::nbt::N::Str("minecraft:chests/abandoned_mineshaft".into())), ("LootTableSeed", crate::nbt::N::Long(seed))]);
+        c.sink.entities.push(("minecraft:chest_minecart".into(), [p.0 as f64 + 0.5, p.1 as f64 + 0.5, p.2 as f64 + 0.5], super::tmpl::How::Template { nbt: tag, finalize: false }));
     }
 }
 /// MineShaftCorridor.placeDoubleLowerOrUpperSupport.

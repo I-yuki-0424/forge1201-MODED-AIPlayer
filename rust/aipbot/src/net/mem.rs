@@ -104,6 +104,11 @@ impl Drop for Listener {
     }
 }
 
+/// Is a simulated server of this process listening on `addr` (a connect to it does not block)?
+pub fn listening(addr: &str) -> bool {
+    find(addr).is_some()
+}
+
 pub(super) fn find(addr: &str) -> Option<Sender<Peer>> {
     lock(listeners()).get(addr).cloned()
 }

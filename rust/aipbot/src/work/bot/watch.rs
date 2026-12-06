@@ -914,6 +914,29 @@ pub struct Fight {
     cur: Option<Foe>,
     /// the watcher's `hurtAt` (the `health` listener's), as of this step
     hurt_at: f64,
+    /// meals started in this fight, and the current one's start and food level (unit SIMDET)
+    meals: u32,
+    meal: (f64, i64),
+}
+
+/// The best sword: netherite first, then diamond, else the first one (a stable sort).
+fn best_sword(cx: &Cx<'_>) -> Option<(usize, String)> {
+    let rank = |n: &str| {
+        (
+            i32::from(n.starts_with("netherite")),
+            i32::from(n.starts_with("diamond")),
+        )
+    };
+    let mut sword: Option<(usize, String)> = None;
+    for (s, i) in cx.bot.inv.inventory.items() {
+        if !i.name.ends_with("_sword") {
+            continue;
+        }
+        if sword.as_ref().is_none_or(|b| rank(&i.name) > rank(&b.1)) {
+            sword = Some((s, i.name.to_string()));
+        }
+    }
+    sword
 }
 
 impl Fight {
@@ -929,24 +952,8 @@ impl Fight {
                             ("dist", j::n(round1(self.first.d))),
                         ]),
                     );
-                    // the best sword: netherite first, then diamond, else the first one (a stable sort)
-                    let rank = |n: &str| {
-                        (
-                            i32::from(n.starts_with("netherite")),
-                            i32::from(n.starts_with("diamond")),
-                        )
-                    };
-                    let mut sword: Option<(usize, String)> = None;
-                    for (s, i) in cx.bot.inv.inventory.items() {
-                        if !i.name.ends_with("_sword") {
-                            continue;
-                        }
-                        if sword.as_ref().is_none_or(|b| rank(&i.name) > rank(&b.1)) {
-                            sword = Some((s, i.name.to_string()));
-                        }
-                    }
                     self.t0 = cx.now;
-                    if let Some((s, n)) = sword {
+                    if let Some((s, n)) = best_sword(cx) {
                         if cx.held_name().as_deref() != Some(n.as_str()) {
                             let _ = cx.equip(s);
                             self.pc = 1;
@@ -965,6 +972,23 @@ impl Fight {
                         self.pc = 4;
                         continue;
                     };
+                    // hurt and hungry with no foe at arm's length (archers, a creeper still coming): eat first, the sword back after.
+                    // Vanilla heals only on a (nearly) full food bar; before, the fight chased archers until the bot died at 2 health
+                    // with its food unused (move_b, unit SIMDET). At most three meals a fight.
+                    let hp = cx.bot.session.state.health.map_or(20.0, f64::from);
+                    let food = cx.bot.session.state.food.map_or(20, i64::from);
+                    if self.meals < 3 && f.d > 3.0 && hp <= 10.0 && food < 20 {
+                        if let Some((s, _)) = cx.item(|n, _| crate::work::values::is_food(n)) {
+                            for k in [Key::Forward, Key::Sprint, Key::Jump] {
+                                cx.ctl(k, false);
+                            }
+                            let _ = cx.equip(s);
+                            self.meals += 1;
+                            self.meal = (cx.now, food);
+                            self.pc = 5;
+                            return Wait::Micro;
+                        }
+                    }
                     let p = cx.pos();
                     if f.name == "creeper" && f.d > 2.6 {
                         let yaw = atan2(-(p[0] - f.pos[0]), -(p[2] - f.pos[2]));
@@ -1016,6 +1040,35 @@ impl Fight {
                     self.pc = 1;
                     return Wait::Sleep {
                         ms: 60.0,
+                        at: cx.now,
+                    };
+                }
+                // the meal: the use key held until the food bar rises (32 ticks), at most 2.4 s, or until a foe is at arm's length
+                5 => {
+                    cx.bot.activate_item();
+                    self.pc = 6;
+                    return Wait::Sleep {
+                        ms: 50.0,
+                        at: cx.now,
+                    };
+                }
+                6 => {
+                    let food = cx.bot.session.state.food.map_or(20, i64::from);
+                    let near = foe(cx, true).is_some_and(|f| f.d <= 2.5);
+                    if food > self.meal.1 || cx.now - self.meal.0 > 2400.0 || near {
+                        if food <= self.meal.1 {
+                            cx.bot.deactivate_item();
+                        }
+                        if let Some((s, n)) = best_sword(cx) {
+                            if cx.held_name().as_deref() != Some(n.as_str()) {
+                                let _ = cx.equip(s);
+                            }
+                        }
+                        self.pc = 1;
+                        return Wait::Micro;
+                    }
+                    return Wait::Sleep {
+                        ms: 50.0,
                         at: cx.now,
                     };
                 }
@@ -1328,6 +1381,8 @@ impl Watcher {
                         hits: 0,
                         cur: None,
                         hurt_at: self.hurt_at,
+                        meals: 0,
+                        meal: (0.0, 20),
                     }),
                 );
                 return true;

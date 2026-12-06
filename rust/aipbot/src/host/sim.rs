@@ -382,6 +382,9 @@ impl Lockstep {
     }
 }
 
+/// Ticks between two `[det]` lines of `aipbot sim serve` (2 game minutes): where two runs part, the first line that differs says when.
+const DET_EVERY: u64 = 2400;
+
 /// Holds the game clock to `pace` (wall time since `t0` for `ticks` ticks).
 fn hold(pace: Pace, t0: Instant, ticks: u64) {
     if let Pace::Speed(k) = pace {
@@ -862,7 +865,26 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     wo.addr = cfg.server.clone();
     let reg = Arc::new(Registry::try_vanilla()?);
     let mut ls = Lockstep::new(wo.open(reg)?);
-    let svc = Service::with_host(cfg, ls.host())?;
+    // the determinism check (unit SIMDET): every client's packet streams, both directions, hashed; `[det]` lines on the game clock and at stop
+    ls.front.hash = true;
+    // SIM_EPOCH_MS (scripts/bot/sim_run.sh): the host's dates count from a fixed epoch (the harness's clock uses the same), and the service's
+    // own `wall()` reads the game clock, so no date, time limit or random seed of the host depends on when or how fast the run went
+    if let Some(ep) = std::env::var("SIM_EPOCH_MS")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+    {
+        ls.clocks = ls.clocks.with_epoch(ep);
+    }
+    service::wall_on(ls.clocks);
+    // the host's own RCON commands (the work env's server moves) are answered on this thread before the next tick, not over TCP
+    let (host_rcon_tx, host_rcon_rx) =
+        channel::<(String, std::sync::mpsc::Sender<service::rcon_link::Reply>)>();
+    let svc = Service::with_host(
+        cfg,
+        ls.host(),
+        Some(service::rcon_link::RconLink::direct(host_rcon_tx)),
+    )?;
     // RCON commands and grant wake-ups reach the simulation thread on one channel, also inside its pacing wait (serve_pacing)
     let (rcon_tx, rcon_rx) = channel::<SimReq>();
     {
@@ -940,6 +962,8 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     // the pace's base: wall time and tick it is measured from (moved forward when the loop fell behind or ran a grant)
     let (mut base, mut tick0, mut behind_s) = (Instant::now(), 0u64, 0.0f64);
     let (mut raced, mut racing, mut grants) = (0u64, false, 0u64);
+    // the game time of the last clock event (follow)
+    let mut clock_sent = -1.0f64;
     let mut last_report = Instant::now();
     loop {
         match &pass {
@@ -958,16 +982,47 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         while let Ok(r) = rcon_rx.try_recv() {
             if let SimReq::Rcon(line, answer) = r {
                 // an RCON command is the harness acting: back to the pace
+                if svc.gate.until().is_some_and(|u| u > ls.now()) {
+                    svc.gate.late(&format!("rcon {line}"), ls.now());
+                }
                 svc.gate.withdraw();
                 let _ = answer.send(ls.front.rcon(&line));
             }
+        }
+        // the bots' own commands of the last tick, answered before this one (the bot reads the reply at its next tick, in every run)
+        while let Ok((line, answer)) = host_rcon_rx.try_recv() {
+            let _ = answer.send(Ok(ls.front.rcon(&line)));
         }
         let grant = svc.gate.until();
         if let Some(u) = grant.filter(|u| *u <= ls.now()) {
             svc.gate.reached(u);
         }
         let grant = grant.filter(|u| *u > ls.now());
+        if follow && grant.is_none() {
+            // follow: the game does not move while the harness acts (unit SIMDET). Before, it ran on at SIM_SPEED x wall until the harness
+            // granted again, so how many ticks a request, an event's handling or the harness's own CPU time cost depended on wall time and
+            // the same commit and seed gave different runs. Now a request takes effect at the tick the game stopped at, and the game moves
+            // only to the times the harness grants (its next timer, when nothing is in flight): every tick is a function of the game state.
+            if clock_sent != ls.now() {
+                clock_sent = ls.now();
+                svc.broadcast(&service::clock::event(clock_sent));
+            }
+            match rcon_rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(SimReq::Rcon(line, answer)) => {
+                    svc.gate.withdraw();
+                    let _ = answer.send(ls.front.rcon(&line));
+                }
+                Ok(SimReq::Wake) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    std::thread::sleep(Duration::from_millis(50))
+                }
+            }
+            continue;
+        }
         ls.step();
+        if ls.counts.ticks.is_multiple_of(DET_EVERY) {
+            println!("[det] t={} {:016x}", ls.counts.ticks, ls.front.det());
+        }
         if last_report.elapsed() >= Duration::from_secs(60) {
             last_report = Instant::now();
             let (rss, cpu) = usage();
@@ -991,7 +1046,8 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
                 svc.gate.reached(u);
                 grants += 1;
                 svc.pass();
-                svc.broadcast(&service::clock::event(ls.now()));
+                clock_sent = ls.now();
+                svc.broadcast(&service::clock::event(clock_sent));
             }
             continue;
         }
@@ -1016,6 +1072,11 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     if let Some(p) = pass {
         let _ = p.join();
     }
+    println!(
+        "[det] {:016x} (ticks {}, the hash of every client's packets both ways)",
+        ls.front.det(),
+        ls.counts.ticks
+    );
     ls.close_all();
     svc.shutdown();
     let _ = svc.save();

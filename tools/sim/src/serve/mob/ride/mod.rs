@@ -744,6 +744,7 @@ impl Server {
         let mk = if v.kind == VKind::HopperMinecart { MK::Hopper } else { MK::Chest(3) };
         let title = match v.kind { VKind::ChestBoat => format!("{} Boat with Chest", cap(WOODS.get(v.wood as usize).copied().unwrap_or("oak"))), VKind::HopperMinecart => "Minecart with Hopper".into(), _ => "Minecart with Chest".into() };
         let title = if v.kind == VKind::ChestBoat && v.wood == 8 { "Bamboo Raft with Chest".to_string() } else { title };
+        self.w9_unpack_cart(v.id);
         self.bes.entry(vcell(v.id)).or_insert_with(|| vec![None; v.kind.size()]);
         self.open_menu_as(pi, mk, vec![vcell(v.id)], Some(title), None);
     }
@@ -796,6 +797,7 @@ impl Server {
         self.eject_passengers(id);
         if self.rule("doEntityDrops") { self.drop_at(v.pos, Item::new(&item_of(v.kind, v.wood), 1)); }
         if v.kind.size() > 0 && self.rule("doEntityDrops") {
+            self.w9_unpack_cart(id);
             let items: Vec<Slot> = self.bes.remove(&vcell(id)).unwrap_or_default();
             for it in items.into_iter().flatten() { for (eid, n) in crate::fluid::drop_item_stack(&mut self.s, v.pos, &it.id, it.n) { self.ent_items.insert(eid, it.with(n)); } }
         }
@@ -998,6 +1000,7 @@ impl Server {
         if list.is_empty() { return None; }
         let k = self.s.rt.random.next_int_b(list.len() as i32) as usize;
         let (id, n) = list[k];
+        self.w9_unpack_cart(id);
         Some((vcell(id), n))
     }
 }

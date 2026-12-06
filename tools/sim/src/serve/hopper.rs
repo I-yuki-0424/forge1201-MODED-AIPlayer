@@ -26,7 +26,7 @@ pub struct Hop { pub cooldown: i32, pub ticked: i64 }
 impl Default for Hop { fn default() -> Hop { Hop { cooldown: -1, ticked: 0 } } }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Ck { Plain, Hopper, Furnace, Shulker }
+enum Ck { Plain, Hopper, Furnace, Shulker, Brewing, Juke, Compost }
 /// A Container: the block entities' cells in slot order with their sizes, and which rules it follows.
 #[derive(Clone, Debug)]
 pub struct Cont { cells: Vec<P>, size: usize, ck: Ck }
@@ -47,6 +47,7 @@ fn suck_box(c: P) -> [f64; 6] { [c[0] as f64, c[1] as f64 + 0.6875, c[2] as f64,
 impl Server {
     /// The Items of the block entity at `c` (made empty when new), without marking anything changed.
     fn items_at(&mut self, c: P, n: usize) -> &mut Vec<Slot> {
+        if self.wgen.is_some() { self.unpack_loot(c); }   // a generated container's loot on the hopper's first access (unit W9)
         if !self.bes.contains_key(&c) { crate::redstone::register_ticker(&mut self.s, c); }
         let v = self.bes.entry(c).or_insert_with(|| vec![None; n]);
         if v.len() != n { *v = vec![None; n]; }
@@ -56,26 +57,51 @@ impl Server {
     /// CompoundContainer, the right half (DoubleBlockCombiner.BlockType.FIRST) first (ChestBlock.getContainer(..., true)).
     pub fn cont_at(&mut self, p: P) -> Option<Cont> {
         let name = self.name_at(p);
+        // ComposterBlock.getContainer (a WorldlyContainerHolder first) and the jukebox's ContainerSingleItem (unit DT9: dt9.rs)
+        match name.as_str() { "composter" => return Some(Cont { cells: vec![p], size: 1, ck: Ck::Compost }), "jukebox" => return Some(Cont { cells: vec![p], size: 1, ck: Ck::Juke }), _ => {} }
         // getEntityContainer: a container minecart or chest boat about the cell, one of them at random (Level.random)
         let Some((_, n)) = container_of(&name) else { return self.vehicle_container_at(p).map(|(c, n)| Cont { cells: vec![c], size: n, ck: Ck::Plain }) };
-        let ck = match name.as_str() { "hopper" => Ck::Hopper, "furnace" | "blast_furnace" | "smoker" => Ck::Furnace, b if is_shulker(b) => Ck::Shulker, _ => Ck::Plain };
+        let ck = match name.as_str() { "hopper" => Ck::Hopper, "furnace" | "blast_furnace" | "smoker" => Ck::Furnace, "brewing_stand" => Ck::Brewing, b if is_shulker(b) => Ck::Shulker, _ => Ck::Plain };
         let mut cells = vec![p];
         if let Some(o) = self.chest_partner(p) { if self.prop(p, "type") == "right" { cells.push(o); } else { cells.insert(0, o); } }
         for c in &cells { self.items_at(*c, n); }
         Some(Cont { cells, size: n, ck })
     }
-    fn slot(&self, k: &Cont, i: usize) -> Slot { let (c, j) = k.loc(i); self.bes.get(&c).and_then(|v| v.get(j).cloned()).flatten() }
+    fn slot(&self, k: &Cont, i: usize) -> Slot {
+        let (c, j) = k.loc(i);
+        match k.ck {
+            Ck::Juke => return self.dt9.juke.get(&c).and_then(|x| x.item.clone()),
+            // the OutputContainer's bone meal; the InputContainer's item until its setChanged
+            Ck::Compost => return if self.prop(c, "level") == "8" { Some(Item::new("bone_meal", 1)) } else { self.dt9.compost_in.as_ref().filter(|x| x.0 == c).map(|x| x.1.clone()) },
+            _ => {}
+        }
+        self.bes.get(&c).and_then(|v| v.get(j).cloned()).flatten()
+    }
     fn put(&mut self, k: &Cont, i: usize, it: Slot) {
         let (c, j) = k.loc(i);
         let it = it.filter(|x| x.n > 0);
+        match k.ck {
+            Ck::Juke => { if self.dt9.juke.get(&c).and_then(|x| x.item.clone()) != it { self.juke_set(c, it); } return; }
+            Ck::Compost => { if self.prop(c, "level") != "8" { self.dt9.compost_in = it.map(|x| (c, x)); } return; }
+            _ => {}
+        }
         if let Some(v) = self.bes.get_mut(&c) { if let Some(s) = v.get_mut(j) { *s = it; } }
     }
     fn cont_empty(&self, k: &Cont) -> bool { (0..k.len()).all(|i| self.slot(k, i).is_none()) }
     /// BlockEntity.setChanged of each block entity of the container (CompoundContainer.setChanged: both halves): the comparators told.
-    fn changed(&mut self, k: &Cont) { for c in k.cells.clone() { self.container_touched(c); } }
+    fn changed(&mut self, k: &Cont) {
+        match k.ck { Ck::Compost => self.compost_changed(k.cells[0]), Ck::Juke => self.be_changed(k.cells[0]), _ => for c in k.cells.clone() { self.container_touched(c); } }
+    }
     /// HopperBlockEntity.getSlots: a WorldlyContainer's getSlotsForFace, else every slot.
     fn slots(&self, k: &Cont, dir: usize) -> Vec<usize> {
-        match k.ck { Ck::Furnace => match dir { DOWN => vec![2, 1], UP => vec![0], _ => vec![1] }, _ => (0..k.len()).collect() }
+        match k.ck {
+            Ck::Furnace => match dir { DOWN => vec![2, 1], UP => vec![0], _ => vec![1] },
+            // BrewingStandBlockEntity: SLOTS_FOR_UP {3}, SLOTS_FOR_DOWN {0, 1, 2, 3}, SLOTS_FOR_SIDES {0, 1, 2, 4}
+            Ck::Brewing => match dir { UP => vec![3], DOWN => vec![0, 1, 2, 3], _ => vec![0, 1, 2, 4] },
+            // InputContainer (level < 7): UP; OutputContainer (8): DOWN; EmptyContainer (7): none
+            Ck::Compost => { let lv = self.prop(k.cells[0], "level"); if (dir == UP && lv != "7" && lv != "8") || (dir == DOWN && lv == "8") { vec![0] } else { vec![] } }
+            _ => (0..k.len()).collect(),
+        }
     }
     /// canPlaceItemInContainer: Container.canPlaceItem (a furnace: never the result, fuel or a bucket into an empty-of-buckets fuel slot),
     /// then a WorldlyContainer's canPlaceItemThroughFace (furnace: canPlaceItem again; shulker box: no shulker boxes), the face not asked.
@@ -83,16 +109,27 @@ impl Server {
         match k.ck {
             Ck::Furnace => i == 0 || (i == 1 && (crate::sim::Sim::fuel_value(&it.id) > 0.0 || (it.id == "bucket" && self.slot(k, 1).map_or(true, |f| f.id != "bucket")))),
             Ck::Shulker => !is_shulker(&it.id),
+            Ck::Brewing => super::dt9::brew_can_place(i, it, &self.slot(k, i)),
+            // JukeboxBlockEntity.canPlaceItem: a jukebox_playable stack into the empty slot
+            Ck::Juke => super::dt9::song_of(it).is_some() && self.slot(k, i).is_none(),
+            // InputContainer.canPlaceItemThroughFace: not changed yet, a compostable (the face is UP by its slots); never into the output
+            Ck::Compost => { let lv = self.prop(k.cells[0], "level"); lv != "7" && lv != "8" && self.dt9.compost_in.is_none() && super::dt9::compost_chance(&it.id).is_some() }
             _ => true,
         }
     }
     /// canTakeItemFromContainer from below: a furnace gives only buckets out of its fuel slot (canTakeItemThroughFace).
-    fn can_take(&self, k: &Cont, i: usize, it: &Item) -> bool { !(k.ck == Ck::Furnace && i == 1) || matches!(it.id.as_str(), "water_bucket" | "bucket") }
+    fn can_take(&self, k: &Cont, i: usize, it: &Item) -> bool {
+        match k.ck {
+            Ck::Brewing => i != 3 || it.id == "glass_bottle",                       // BrewingStandBlockEntity.canTakeItemThroughFace
+            Ck::Compost => it.id == "bone_meal",                                     // OutputContainer.canTakeItemThroughFace
+            _ => !(k.ck == Ck::Furnace && i == 1) || matches!(it.id.as_str(), "water_bucket" | "bucket"),
+        }
+    }
 
     /// HopperBlockEntity.addItem(from, to, stack, face): into a WorldlyContainer through `face` its face slots in order, else every slot
     /// in order, while some of the stack is left. Returns what is left.
     pub fn add_item(&mut self, from: Option<&Cont>, to: &Cont, mut it: Item, face: Option<usize>) -> Option<Item> {
-        let order: Vec<usize> = match (to.ck, face) { (Ck::Furnace | Ck::Shulker, Some(f)) => self.slots(to, f), _ => (0..to.len()).collect() };
+        let order: Vec<usize> = match (to.ck, face) { (Ck::Furnace | Ck::Shulker | Ck::Brewing | Ck::Compost, Some(f)) => self.slots(to, f), _ => (0..to.len()).collect() };
         for i in order { if it.n == 0 { break; } it = self.move_in(from, to, it, i); }
         (it.n > 0).then_some(it)
     }

@@ -483,6 +483,8 @@ pub struct Front {
     /// keep a hash of every client's outbound packet stream (the determinism check)
     pub hash: bool,
     hashes: BTreeMap<String, (u64, u64)>,
+    /// with `hash` on: the same per client of everything serve sent it (the server's side of the run; `[det]`, unit SIMDET)
+    down: BTreeMap<String, (u64, u64)>,
     /// SIM_TRACE=1: every packet's name both ways to stderr (diagnosis)
     trace: bool,
     /// the Syncmatica server side (front/syncmatica.js)
@@ -707,6 +709,7 @@ impl Front {
             now: 0,
             hash: false,
             hashes: BTreeMap::new(),
+            down: BTreeMap::new(),
             trace: std::env::var("SIM_TRACE").is_ok_and(|v| v == "1"),
             sync: super::sim_sync::SyncServer::default(),
         }
@@ -718,6 +721,20 @@ impl Front {
             .iter()
             .map(|(k, v)| (k.clone(), v.0, v.1))
             .collect()
+    }
+
+    /// The run's fingerprint (with `hash` on): FNV-1a over every client's name, packet counts and hashes, both directions, by name.
+    pub fn det(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for (m, dir) in [(&self.hashes, b'>'), (&self.down, b'<')] {
+            for (k, v) in m {
+                h = super::sim::fnv(h, k.as_bytes());
+                h = super::sim::fnv(h, &[dir]);
+                h = super::sim::fnv(h, &v.0.to_le_bytes());
+                h = super::sim::fnv(h, &v.1.to_le_bytes());
+            }
+        }
+        h
     }
 
     pub fn players(&self) -> usize {
@@ -737,11 +754,34 @@ impl Front {
         *self.sent.entry(p.name()).or_insert(0) += 1;
         if self.trace {
             if let Some(c) = self.clients.get(ci) {
-                eprintln!("[sim] t{} {} < {}", self.now, c.name, p.name());
+                // the packets that tell a fight (who appeared, who was hurt, how much health is left) with their fields
+                let more = matches!(
+                    p.name(),
+                    "update_health" | "spawn_entity" | "damage_event" | "death_combat_event"
+                );
+                if more {
+                    eprintln!(
+                        "[sim] t{} {} < {} {}",
+                        self.now,
+                        c.name,
+                        p.name(),
+                        V767::to_json(p)
+                    );
+                } else {
+                    eprintln!("[sim] t{} {} < {}", self.now, c.name, p.name());
+                }
             }
         }
         let b = body(p);
         if let Some(c) = self.clients.get(ci) {
+            if self.hash {
+                let e = self
+                    .down
+                    .entry(c.peer.name().to_string())
+                    .or_insert((0, 0xcbf2_9ce4_8422_2325));
+                e.0 += 1;
+                e.1 = super::sim::fnv(super::sim::fnv(e.1, &self.now.to_le_bytes()), &b);
+            }
             c.peer.send(&b);
         }
     }

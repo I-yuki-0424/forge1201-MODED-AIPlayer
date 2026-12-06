@@ -86,13 +86,13 @@ pub fn read(t: &crate::nbt::N) -> Option<Data> {
 impl Server {
     /// An entity's UUID (a mob's, a player's offline UUID).
     pub fn uuid_of(&self, id: i32) -> Option<u128> {
-        if let Some(p) = self.players.iter().find(|p| p.eid == id) { return Some(crate::serve::players::offline_uuid(&p.name)); }
+        if let Some(p) = self.players.iter().find(|p| p.eid == id) { return Some(self.player_uuid(&p.name)); }
         if let Some(v) = self.vehicle(id) { return Some(v.uuid); }
-        self.ents.get(id).map(|m| m.uuid)
+        self.ents.get(id).map(|m| m.uuid).or_else(|| self.keys.gone.get(&id).copied())
     }
     /// ServerLevel.getEntity(UUID) for players and mobs.
     pub fn entity_by_uuid(&self, u: u128) -> Option<i32> {
-        if let Some(p) = self.players.iter().find(|p| crate::serve::players::offline_uuid(&p.name) == u) { return Some(p.eid); }
+        if let Some(p) = self.players.iter().find(|p| self.player_uuid(&p.name) == u) { return Some(p.eid); }
         if let Some(v) = self.ents.ride.vehicles.iter().flatten().find(|v| v.uuid == u && !v.removed) { return Some(v.id); }
         self.ents.live().find(|m| m.uuid == u).map(|m| m.id)
     }

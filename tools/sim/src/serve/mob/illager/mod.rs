@@ -69,6 +69,8 @@ pub struct Ill {
     pub spell_ticks: i32, pub spell: u8, pub wololo: Option<i32>,
     // Vex: owner, boundOrigin, limitedLifeTicks (None: no limited life), DATA_FLAGS_ID charging
     pub owner: Option<i32>, pub bound: Option<[i32; 3]>, pub life: Option<i32>, pub vex_charging: bool,
+    /// Vex: Entity.isNoGravity (false until the end of its first tick: Vex.tick sets it after super.tick; unit DT10)
+    pub no_grav: bool,
     // Ravager: attackTick, stunnedTick, roarTick
     pub attack_tick: i32, pub stun: i32, pub roar: i32,
     // SnowGolem.DATA_PUMPKIN_ID bit 16
@@ -248,6 +250,7 @@ impl Server {
     }
     /// The kinds' tick after Mob.tick: Vex's limited life (starve damage 1 every 20 ticks once it ran out).
     pub fn ill_tick_end(&mut self, m: &mut Mob) {
+        if m.kind == Kind::Vex { if let Some(i) = m.ill.as_mut() { i.no_grav = true; } }
         if m.kind == Kind::Vex && m.alive() {
             let run_out = match m.ill.as_mut().and_then(|i| i.life.as_mut()) { Some(l) => { *l -= 1; if *l <= 0 { *l = 20; true } else { false } } None => false };
             if run_out { self.mob_hurt(m, 1.0, super::Src::env("starve")); }
