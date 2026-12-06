@@ -961,7 +961,16 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 tell(dx, "idle", &why, false);
                 progress(dx);
             }
-            if idle == 6 && stage != Stage::Settle && !wrapping {
+            // (TASK-092, A1) a bot waiting for its tour area stays at its height
+            let now_w = dx.now();
+            let tour_wait = dx
+                .crew
+                .job()
+                .tour
+                .waiting
+                .get(&name)
+                .is_some_and(|t| now_w - t < 2000.0);
+            if idle == 6 && stage != Stage::Settle && !wrapping && !tour_wait {
                 let w = dx.pz_begin("wait: bench");
                 bench(dx, mv, &dx.cancel).await;
                 dx.pz_end(w);
