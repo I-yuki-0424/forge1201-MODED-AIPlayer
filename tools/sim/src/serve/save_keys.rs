@@ -34,6 +34,8 @@ pub struct Keys {
     pub thrown_as: HashMap<i32, &'static str>,
     /// Unit DT10: the experience orbs' Entity.fallDistance (checkFallDamage after each move), by id.
     pub orb_fall: HashMap<i32, f32>,
+    /// Unit DT10: the firework rockets among the snowball store's projectiles: life, lifetime.
+    pub rockets: HashMap<i32, (i32, i32)>,
 }
 
 /// The 1.21.1 cooking recipes (data/minecraft/recipe, from the server jar): furnace type (0 smelting, 1 blasting, 2 smoking), recipe id,

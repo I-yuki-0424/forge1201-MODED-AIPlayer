@@ -687,7 +687,7 @@ pub fn atan2(mut d: f64, mut e: f64) -> f64 {
     o
 }
 /// The block collision boxes (world coordinates) of the cells around `q`, grouped by cell, those that meet `q` (CollisionContext.empty()).
-fn colliders(s: &Sim, q: &[f64; 6]) -> Vec<Vec<[f64; 6]>> { colliders_for(s, q, None) }
+pub(crate) fn colliders(s: &Sim, q: &[f64; 6]) -> Vec<Vec<[f64; 6]>> { colliders_for(s, q, None) }
 /// `colliders` for an entity's collision context (scaffolding, powder snow: serve/ctx.rs); None = CollisionContext.empty(), the static shapes.
 fn colliders_for(s: &Sim, q: &[f64; 6], ctx: Option<&crate::serve::ctx::Ctx>) -> Vec<Vec<[f64; 6]>> {
     let mut out = vec![];

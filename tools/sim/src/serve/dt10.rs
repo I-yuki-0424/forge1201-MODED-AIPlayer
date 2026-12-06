@@ -242,6 +242,67 @@ impl Server {
     }
 }
 
+impl Server {
+    /// FireworkRocketItem through ProjectileDispenseBehavior: at getEntityPokingOutOfBlockPos (the centre + the facing x (0.50001 - 0.125), y - 0.125),
+    /// new FireworkRocketEntity(level, stack, x, y, z, shotAtAngle true) (its id and random; motion triangle(0, 0.002297), 0.05,
+    /// triangle(0, 0.002297); lifetime 10 x (1 + flight 1) + nextInt(6) + nextInt(7)), then Projectile.shoot(facing, 0.5, 1.0). It flies in
+    /// the snowball store (illager/spell.rs) marked in `keys.rockets`.
+    pub(super) fn dt10_dispense_rocket(&mut self, c: [i32; 3], f: [i32; 3], one: &Item) {
+        let k = 0.5000099999997474 - 0.25f32 as f64 / 2.0;
+        let pos = [c[0] as f64 + 0.5 + f[0] as f64 * k, c[1] as f64 + 0.5 + (f[1] as f64 * k - 0.25f32 as f64 / 2.0), c[2] as f64 + 0.5 + f[2] as f64 * k];
+        let id = self.alloc_eid();
+        let mut rng = self.ents.rng();
+        let _ = (rng.triangle(0.0, 0.002297), rng.triangle(0.0, 0.002297));
+        let flight = one.c.extra.iter().find(|e| e.0 == "fireworks").and_then(|e| super::save_ents::snbt(&e.1)).and_then(|t| t.get("flight_duration").map(|v| v.int() as i32)).unwrap_or(1);
+        let lifetime = 10 * (1 + flight) + rng.next_int_b(6) + rng.next_int_b(7);
+        let (vel, yaw, pitch) = super::mob::thrown::shoot(&mut rng, [f[0] as f64, f[1] as f64, f[2] as f64], 0.5, 1.0);
+        self.ents.ill.snowballs.push(super::mob::illager::spell::Snowball { id, pos, vel, yaw, pitch, owner: None, left_owner: false, removed: false, rng });
+        self.ents.order.push(super::mob::Ent::Thrown(id));
+        self.keys.rockets.insert(id, (0, lifetime));
+    }
+    /// FireworkRocketEntity.tick of a rocket shot at an angle and attached to nothing: Projectile.tick (PROJECTILE_SHOOT once, leftOwner),
+    /// Entity.move of the motion (the motion itself kept), the hit on the move vector (an entity: explode; a block: nothing without
+    /// explosions), Projectile.updateRotation, life + 1, explode past the lifetime (event 17; no explosions, no damage), discarded.
+    pub fn dt10_rocket_tick(&mut self, s: &mut super::mob::illager::spell::Snowball) {
+        self.projectile_shot(s.id, s.pos, s.owner);
+        if !s.left_owner && s.owner.is_none() { s.left_owner = true; }
+        let b = super::mob::bb_of(s.pos, 0.25, 0.25); let v = s.vel;
+        let q = [b[0] + v[0].min(0.0), b[1] + v[1].min(0.0), b[2] + v[2].min(0.0), b[3] + v[0].max(0.0), b[4] + v[1].max(0.0), b[5] + v[2].max(0.0)];
+        let shapes: Vec<[f64; 6]> = super::mob::colliders(&self.s, &q).into_iter().flatten().collect();
+        let v2 = if v == [0.0; 3] { v } else { crate::physics::collide_with_shapes(v, b, &shapes) };
+        if v2[0] * v2[0] + v2[1] * v2[1] + v2[2] * v2[2] > 1.0E-7 { s.pos = [s.pos[0] + v2[0], s.pos[1] + v2[1], s.pos[2] + v2[2]]; }
+        // ProjectileUtil.getHitResultOnMoveVector: an entity hit explodes it
+        let from = s.pos; let to = [from[0] + v[0], from[1] + v[1], from[2] + v[2]];
+        let to = super::mob::clip(&self.s, from, to).map_or(to, |h| h.0);
+        let q = super::mob::bb_of(s.pos, 0.25, 0.25);
+        let sweep = [q[0] + v[0].min(0.0) - 1.0, q[1] + v[1].min(0.0) - 1.0, q[2] + v[2].min(0.0) - 1.0, q[3] + v[0].max(0.0) + 1.0, q[4] + v[1].max(0.0) + 1.0, q[5] + v[2].max(0.0) + 1.0];
+        let hit = self.entities_in(sweep, None).into_iter().any(|l| {
+            if !l.alive || l.spectator || (Some(l.id) == s.owner && !s.left_owner) { return false; }
+            let e = l.bb(); super::mob::arrow::segment_enters(&[e[0] - 0.3, e[1] - 0.3, e[2] - 0.3, e[3] + 0.3, e[4] + 0.3, e[5] + 0.3], from, to).is_some()
+        });
+        (s.yaw, s.pitch) = super::dt8::update_rotation(s.yaw, s.pitch, s.vel);
+        let Some(r) = self.keys.rockets.get_mut(&s.id) else { return };
+        r.0 += 1;
+        if hit || r.0 > r.1 { self.ents.ill.statuses.push((s.id, 17)); s.removed = true; }
+    }
+    /// FireworkRocketEntity as EntityStorage saves it: Entity.saveWithoutId, Projectile (LeftOwner, HasBeenShot), Life, LifeTime,
+    /// FireworksItem, ShotAtAngle.
+    pub fn rocket_tag(&self, x: &super::mob::illager::spell::Snowball) -> N {
+        use super::save_ents::{dl, fl};
+        let (life, lifetime) = self.keys.rockets.get(&x.id).copied().unwrap_or((0, 0));
+        let mut t = comp(vec![("id", N::Str("minecraft:firework_rocket".into())), ("Pos", dl(&x.pos)), ("Motion", dl(&x.vel)), ("Rotation", fl(&[x.yaw, x.pitch])),
+            ("FallDistance", N::Float(0.0)), ("Fire", N::Short(-1)), ("Air", N::Short(300)), ("OnGround", b(false)), ("Invulnerable", b(false)), ("PortalCooldown", N::Int(0)),
+            ("UUID", nuuid(((x.id as u128) << 64) | 0x4000_8000_0000_0000_0008u128))]);
+        if let Some(u) = x.owner.and_then(|o| self.uuid_of(o)) { t.put("Owner", nuuid(u)); }
+        if x.left_owner { t.put("LeftOwner", b(true)); }
+        t.put("HasBeenShot", b(self.ents.u15.shot.contains(&x.id)));
+        t.put("Life", N::Int(life)); t.put("LifeTime", N::Int(lifetime));
+        t.put("FireworksItem", super::save_ents::item_tag(&Item::new("firework_rocket", 1)));
+        t.put("ShotAtAngle", b(true));
+        t
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

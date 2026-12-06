@@ -46,6 +46,7 @@ impl Server {
     /// caller then only marks the dispenser changed); false: the caller's own behaviours go on.
     pub fn dispense_more(&mut self, c: [i32; 3], f: [i32; 3], k: usize, one: &Item) -> bool {
         if super::containers::is_shulker(&one.id) { self.dispense_shulker(c, f, k, one); return true; }
+        if one.id == "firework_rocket" { self.dt10_dispense_rocket(c, f, one); self.dispenser_take(c, k); return true; }   // dt10.rs
         if one.id == "fire_charge" { self.dt10_dispense_fire_charge(c, f); self.dispenser_take(c, k); return true; }   // dt10.rs
         let Some((power, unc)) = config(&one.id) else { return false };
         // DispenserBlock.getDispensePosition(source, 0.7, (0, 0.1, 0)): the block's centre + 0.7 x the facing + the offset
@@ -114,6 +115,7 @@ impl Server {
     }
     /// Snowball (ThrowableItemProjectile, Projectile, Entity.saveWithoutId) as EntityStorage saves it: Item, Owner, LeftOwner, HasBeenShot.
     pub fn snowball_tag(&self, b: &super::mob::illager::spell::Snowball) -> N {
+        if self.keys.rockets.contains_key(&b.id) { return self.rocket_tag(b); }    // a firework rocket (dt10.rs)
         let ty = self.keys.thrown_as.get(&b.id).copied().unwrap_or("snowball");     // an egg or experience bottle (dt10.rs)
         let mut t = crate::nbt::comp(vec![("id", N::Str(format!("minecraft:{}", ty))), ("Pos", super::save_ents::dl(&b.pos)), ("Motion", super::save_ents::dl(&b.vel)),
             ("Rotation", super::save_ents::fl(&[b.yaw, b.pitch])), ("FallDistance", N::Float(0.0)), ("Fire", N::Short(-1)), ("Air", N::Short(300)), ("OnGround", N::Byte(0)),

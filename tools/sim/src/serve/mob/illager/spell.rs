@@ -272,6 +272,8 @@ impl Server {
     fn snowball_tick(&mut self, i: usize) {
         let mut s = self.ents.ill.snowballs[i].clone();
         if s.removed { return; }
+        // a firework rocket (serve/dt10.rs, unit DT10)
+        if self.keys.rockets.contains_key(&s.id) { self.dt10_rocket_tick(&mut s); if let Some(x) = self.ents.ill.snowballs.get_mut(i) { *x = s; } return; }
         // Projectile.tick: PROJECTILE_SHOOT once (u15.rs)
         self.projectile_shot(s.id, s.pos, s.owner);
         if !s.left_owner {
