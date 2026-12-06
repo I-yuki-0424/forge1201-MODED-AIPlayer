@@ -79,6 +79,9 @@ sent after a teleport, logins, RCON) do not scale with the tick rate; shortening
   `RemoteWorkService._call`); when none is in flight, the service connection has handled every acting event the clock's connection saw, and the next timer
   is in the future, it grants that timer's tick. A host that goes away: the clock runs on at SIM_SPEED x wall by itself (the test fails on its requests
   instead of hanging); a hung host: the CI's wall cap.
+- **Since unit SIMDET (2026-12-06, docs/proposed/efficiency/unit-SIMDET.md)** the game stands still while no grant runs (it no longer runs at
+  SIM_SPEED x wall while the harness acts), the clock follows the service connection and moves after the lines before its clock line are
+  handled, and the host prints a `[det]` fingerprint: every run of a commit is the same run. The two items below describe the earlier design.
 - So the game time a test gets is the same as before: the game is paced exactly when the harness acts (a request in flight, an event to handle) and runs
   unpaced only to the harness's next timer, when nothing the harness could do happens earlier. What goes is the wall time the harness spent waiting.
 

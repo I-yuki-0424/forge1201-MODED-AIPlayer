@@ -182,8 +182,8 @@ pub fn debug_state(d: &crate::data::Data, x: i32, z: i32) -> u16 {
 /// The generation radius around a player in chunks: SIM_GEN_RADIUS, else SIM_VIEW (the chunks the front end serves), else 4.
 /// The chunks one tick makes FULL around the players: SIM_GEN_PER_TICK, else 1 (a chunk costs about 50 to 100 ms; a walking player
 /// enters a new row of chunks about every 60 ticks).
-pub fn per_tick() -> usize { std::env::var("SIM_GEN_PER_TICK").ok().and_then(|v| v.parse().ok()).unwrap_or(1) }
-pub fn radius() -> i32 { std::env::var("SIM_GEN_RADIUS").ok().or_else(|| std::env::var("SIM_VIEW").ok()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32 }
+pub fn per_tick() -> usize { static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SIM_GEN_PER_TICK").ok().and_then(|v| v.parse().ok()).unwrap_or(1)) }
+pub fn radius() -> i32 { static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new(); *V.get_or_init(|| std::env::var("SIM_GEN_RADIUS").ok().or_else(|| std::env::var("SIM_VIEW").ok()).and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32) }
 
 impl Server {
     /// The level's generation settings, set when the world is opened from a folder (serve::open) or a level is made (dims.rs): nothing

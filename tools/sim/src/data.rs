@@ -17,14 +17,14 @@ pub const NO_SHAPE: u16 = u16::MAX;
 /// recipe (`shape`, rows of item names, "" = empty) or the ingredients of a shapeless one (`ingr`).
 pub struct Recipe { pub result: String, pub count: u32, pub need: Vec<(String, u32)>, pub table: bool, pub shape: Vec<Vec<String>>, pub ingr: Vec<String> }
 pub struct Data {
-    pub items: Vec<String>, pub entities: Vec<String>, pub item_ix: HashMap<String, u16>, pub ent_ix: HashMap<String, u16>,
-    pub blocks: Vec<Block>, pub block_ix: HashMap<String, u16>, pub recipes: Vec<Recipe>, pub foods: HashMap<String, (f64, f64)>, pub unknown: u16, pub air: u16,
+    pub items: Vec<String>, pub entities: Vec<String>, pub item_ix: crate::wg::fx::FxMap<String, u16>, pub ent_ix: crate::wg::fx::FxMap<String, u16>,
+    pub blocks: Vec<Block>, pub block_ix: crate::wg::fx::FxMap<String, u16>, pub recipes: Vec<Recipe>, pub foods: HashMap<String, (f64, f64)>, pub unknown: u16, pub air: u16,
     pub cmds: Vec<String>, pub categories: Vec<String>,
     /// Block ids are block STATE ids (tables of a version with `states`): `blocks[state]` is that state's block with its own kind and shapes,
     /// `bid(name)` gives the default state.
     pub states: bool, pub shapes: Vec<Vec<[f64; 6]>>,
     /// Per block name: its first state id and its properties in protocol order with their values (state id from properties, region files).
-    pub props_of: HashMap<String, (u16, Vec<(String, Vec<String>)>)>,
+    pub props_of: crate::wg::fx::FxMap<String, (u16, Vec<(String, Vec<String>)>)>,
     /// Minecraft version of the tables ("" = the built-in 1.20.1 set).
     pub version: String,
     /// Per state id: how much sky light the block takes away (minecraft-data filterLight; 0 = the sky shows through). Tables with `fl` only.
@@ -107,7 +107,7 @@ impl Data {
         let item_ix = items.iter().enumerate().map(|(i, n)| (n.clone(), i as u16)).collect();
         let ent_ix = entities.iter().enumerate().map(|(i, n)| (n.clone(), i as u16)).collect();
         let mut blocks = Vec::new();
-        let mut block_ix = HashMap::new();
+        let mut block_ix = crate::wg::fx::FxMap::default();
         for (i, b) in j.get("blocks").arr().iter().enumerate() {
             if b.is_null() { blocks.push(Block { name: format!("?{}", i), hard: -1.0, diggable: false, kind: Kind::Solid, cat: 9, harvest: None, drops: vec![], mult: vec![], aim: NO_SHAPE, coll: NO_SHAPE, props: vec![] }); continue; }
             let kind = match b.get("k").s() { "air" => Kind::Air, "liquid" => Kind::Liquid, "climb" => Kind::Climb, "passable" => Kind::Passable, _ => Kind::Solid };
@@ -118,7 +118,7 @@ impl Data {
         }
         // per-state tables: one Block per state id, with the state's own kind and shapes; names point at the default state
         let has_states = !j.get("states").is_null();
-        let mut props_of = HashMap::new();
+        let mut props_of = crate::wg::fx::FxMap::default();
         let shapes: Vec<Vec<[f64; 6]>> = j.get("shapes").arr().iter().map(|l| l.arr().iter().map(|b| { let mut a = [0.0; 6]; for (k, v) in a.iter_mut().enumerate() { *v = b.at(k).f(); } a }).collect()).collect();
         if has_states {
             let base = std::mem::take(&mut blocks);

@@ -113,7 +113,10 @@ pub fn nearest(s: &Sim, g: usize, ix: &Option<Rc<Idx>>) -> Vec<[i32; 3]> {
                     } }
                 }
             }
-            for (k, _) in s.edits.iter() { let p = [k.0, k.1, k.2]; if chunk_apart(me, p) <= CHUNKS && !worse(p, &v) && want(p) { push(p, &mut v); } }
+            // unit E3: the edits in sorted order (a hash map's order decided which of two equally near cells stayed in the M nearest)
+            let mut near: Vec<[i32; 3]> = s.edits.keys().map(|k| [k.0, k.1, k.2]).filter(|&p| chunk_apart(me, p) <= CHUNKS).collect();
+            near.sort_unstable();
+            for p in near { if !worse(p, &v) && want(p) { push(p, &mut v); } }
         }
     }
     v.into_iter().map(|x| x.1).collect()
