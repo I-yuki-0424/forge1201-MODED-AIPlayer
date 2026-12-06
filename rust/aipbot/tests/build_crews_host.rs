@@ -138,10 +138,10 @@ fn construct_jobs_come_back_after_a_restart() {
         by("j6").is_none(),
         "a job whose .litematic is gone is left out"
     );
-    assert_eq!(
-        by("j3").expect("the pit job kept").get("notPorted").bool(),
-        Some(true)
-    );
+    // a pit job is rebuilt as well (unit a3c, resume.rs): it was paused, it stays paused
+    let j3 = by("j3").expect("the pit job rebuilt");
+    assert!(j3.get("notPorted").is_null(), "{j3}");
+    assert_eq!(j3.get("state").str(), Some("paused"));
     // the target is the same as the placement's: 24 cells of the sorter cell
     let v = c.ok("job_detail", r#"{"id":"j4","build":true,"cells":[[1,2,3]],"items":true,"leftover":true,"reset":true,"sinceMs":60000}"#);
     let b = v.get("build");
@@ -189,7 +189,7 @@ fn construct_jobs_come_back_after_a_restart() {
             .items()
             .iter()
             .any(|j| j.get("id").str() == Some("j3")),
-        "the pit job verbatim"
+        "the pit job saved"
     );
     c.ok("stop", "{}");
     drop(svc);
