@@ -31,6 +31,9 @@ impl Server {
         };
         let p = &mut self.players[pi];
         p.in_water = w; p.eye_water = eye;
+        // updateInWaterStateAndDoWaterCurrentPushing: touching water resets the fall distance every base tick (unit DT13: the real server's 0 after a
+        // client's sink packet, n3_dt13_sink; ServerPlayer.checkFallDamage is empty, so the server's own travel step adds nothing back)
+        if w { p.fall = 0.0; }
     }
     /// LivingEntity.baseTick after Entity.baseTick: isInWall (1 in_wall damage), the air supply (one less a tick with the eye in water but not in a
     /// bubble column, drowning damage 2 when it reaches -20, then 0; out of water 4 more a tick up to 300), the hurt time counting down.
