@@ -164,11 +164,16 @@ reconnects, finished commands, view events, the delayed save), one connect threa
 
 Jobs (pit, construct, build, layout, gather, crew), routines (`startRoutine`, runLoop), the stored-script API (`runScript(name)`, `listScripts` ...),
 `leave_pit`, the operator's meta commands other than move_to / deposit / withdraw / build_bridge / surface (journey, obtain, gather, bridge,
-break_bedrock, trade, come, set_spawn, expert_*), operator RCON helpers, structures, maps, inventories pages, the problem log, the bot object's
+break_bedrock, trade, come, set_spawn, expert_*), operator RCON helpers, maps, inventories pages, the problem log, the bot object's
 world reads (`bot.blockAt`, `blockUpdate`: the tests read through `svc.blockAt` / `svc.blocks` or RCON, test-reads.md). Consequence for
 the T26 tests: of the nine CI tests only those that use nothing but `addBot` / `runCommand` / RCON run on `rust` today (none of the nine: move_a reads
 `blockUpdate` and scans blocks through the bot; tags runs a work script through `envFactory`; the others create jobs). `scripts/bot/service_e2e.js` is
 the test that does.
+
+Ported since (unit a3b, unit-a3b.md): the structure library (`listStructures`, `structureDetail`, `structureFile`, `structureLayer`, `putStructure`,
+`editStructure`, `deleteStructure`, `generate`: structures.js run in the console process over `<dataDir>/structures`), `createBuild` (ends in the
+host's `build_from`; the crew is `spec.bots`), and `deleteJob` / `repairJob` of a build job (host methods `delete_job`, `repair_job`; pit and
+construct jobs still answer `not_ported` there).
 
 ## 7. Harness
 

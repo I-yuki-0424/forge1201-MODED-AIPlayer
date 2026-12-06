@@ -85,6 +85,7 @@ class RemoteWorkService extends EventEmitter {
         this.o.kit = this.o.kit || DEFAULT_KIT;
         need(this.o.dataDir, 'dataDir');
         fs.mkdirSync(this.o.dataDir, { recursive: true });
+        fs.mkdirSync(path.join(this.o.dataDir, 'structures'), { recursive: true });   // the structure library (structures.js, run on this side)
         this.runtime = 'rust';
         this.shared = this.o.shared ?? process.env.AIPBOT_SHARED === '1';
         this.known = this.o.known || null;
@@ -409,6 +410,12 @@ class RemoteWorkService extends EventEmitter {
     }
     /** `cancelJob(id)`: every bot's drive is cancelled (each takes its own temporary blocks away first). */
     async cancelJob(id) { const r = await this._call('cancel_job', { id: String(id) }); const j = this.jobs.get(id); if (j && j.state === 'running') j.state = 'cancelled'; return r; }
+    /** jobs.js `deleteJob(id)` of a build job (host: service::build_admin): not while running or paused; the bots are freed, the job's blueprint copy removed. */
+    async deleteJob(id) { const r = await this._call('delete_job', { id: String(id) }); this.jobs.delete(String(id)); return r; }
+    /** jobs.js `repairJob(id)` of a build job: every stuck unit requeued, a finished job runs again. {requeued, job} */
+    async repairJob(id) { const r = await this._call('repair_job', { id: String(id) }); if (r.job && r.job.id) this.jobs.set(r.job.id, r.job); return r; }
+    /** index.js `_dirty()` for the parts run on this side (the structure library): the console refreshes; nothing of theirs is in state.json. */
+    _dirty() { this.emit('change'); }
     /** `wrapJob(id)`: the build's wrap-up (only the temporary blocks are work from now on). */
     wrapJob(id) { return this._call('wrap_job', { id: String(id) }); }
     botDetail(name) { return this._call('bot_detail', { name }); }
@@ -533,11 +540,11 @@ function siteWire(s) { const o = {}; for (const k of SITE_KEYS) if (s[k] !== und
 const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep', 'dumpAll', 'storeMin', 'discardWorn', 'food', 'foodItem', 'depot', 'tempReserve', 'value', 'stack'];
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
-for (const m of ['_envFor', '_command', '_actView', 'createBuild', 'createBuildFromPlacement',
-    'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
+for (const m of ['_envFor', '_command', '_actView', 'createBuildFromPlacement',
+    'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
     'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
-    'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
-    'deleteStructure', 'generate', 'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {
+    'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities',
+    'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {
     Object.defineProperty(RemoteWorkService.prototype, m, { value() { throw notPorted(m); }, writable: true, configurable: true });
 }
 
@@ -546,6 +553,15 @@ for (const m of ['_envFor', '_command', '_actView', 'createBuild', 'createBuildF
 {
     const Jobs = Object.values(require('./jobs'))[0];
     for (const m of ['_withRange', '_dimSpec', '_limits', 'createLayout', 'previewLayout']) Object.defineProperty(RemoteWorkService.prototype, m, Object.getOwnPropertyDescriptor(Jobs.prototype, m));
+}
+
+// The structure library (service/structures.js: .nbt files in <dataDir>/structures, names by STRUCT_NAME, no bot) runs on this side, and a build
+// from a stored structure (jobs.js createBuild: the structure read and edited here) ends in this proxy's _buildFrom: the blueprint is written to the
+// host's jobs/ and the build job runs in the host (build_from). Only the console reads structures/: the host never needs them (unit a3b).
+{
+    const Structures = Object.values(require('./structures'))[0], Jobs = Object.values(require('./jobs'))[0];
+    for (const m of Object.getOwnPropertyNames(Structures.prototype)) if (m !== 'constructor') Object.defineProperty(RemoteWorkService.prototype, m, Object.getOwnPropertyDescriptor(Structures.prototype, m));
+    Object.defineProperty(RemoteWorkService.prototype, 'createBuild', Object.getOwnPropertyDescriptor(Jobs.prototype, 'createBuild'));
 }
 
 module.exports = { RemoteWorkService, RemoteBot, RemoteTemps, PROTOCOL, siteWire, policyWire };
