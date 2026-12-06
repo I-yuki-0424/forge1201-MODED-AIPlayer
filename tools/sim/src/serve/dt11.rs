@@ -102,12 +102,23 @@ pub fn entity(srv: &Server) -> Option<J> {
 
 impl Server {
     /// `summon minecraft:experience_orb x y z {Value:n}`: ExperienceOrb(EntityType, Level) draws nothing (no yaw, no motion; its random from the
-    /// item counter, as the DT mod's EntitySeed), the tag's Value (Count 1, Health 5).
+    /// item counter, as the DT mod's EntitySeed), then readAdditionalSaveData: the tag's Value, Count at least 1, Health the tag's (0 when absent).
     pub(super) fn summon_orb(&mut self, pos: [f64; 3], tag: &str) -> String {
         let value = super::items::parse_snbt(tag).and_then(|t| t.get("Value").map(|v| if let super::items::Nbt::Num(x) = v { *x as i32 } else { 0 })).unwrap_or(0);
         let id = self.add_orb(pos, value);
         let seed = self.s.rt.item_seed;
-        if let Some(o) = self.ents.thrown.orbs.iter_mut().find(|o| o.id == id) { o.yaw = 0.0; o.vel = [0.0; 3]; o.rng = crate::jrand::JRandom::new(seed); }
+        if let Some(o) = self.ents.thrown.orbs.iter_mut().find(|o| o.id == id) { o.yaw = 0.0; o.vel = [0.0; 3]; o.health = 0; o.rng = crate::jrand::JRandom::new(seed); }
         "Summoned new Experience Orb".into()
     }
+}
+
+/// The saved form of an experience orb (ExperienceOrb.addAdditionalSaveData with Entity's fields) for the dump: Fire 0 until its first tick, then
+/// -1 (Entity.move outside fire: -getFireImmuneTicks()).
+pub fn orb_tag(o: &super::mob::xp::Orb) -> crate::nbt::N {
+    use crate::nbt::N;
+    let c = |v: Vec<(&str, N)>| N::Comp(v.into_iter().map(|(k, x)| (k.to_string(), x)).collect());
+    let dl = |v: &[f64; 3]| N::List(v.iter().map(|x| N::Double(*x)).collect());
+    c(vec![("id", N::Str("minecraft:experience_orb".into())), ("Pos", dl(&o.pos)), ("Motion", dl(&o.vel)), ("Rotation", N::List(vec![N::Float(o.yaw), N::Float(0.0)])),
+        ("FallDistance", N::Float(0.0)), ("Fire", N::Short(if o.tick_count == 0 { 0 } else { -1 })), ("Air", N::Short(300)), ("OnGround", N::Byte(o.ground as i8)),
+        ("Invulnerable", N::Byte(0)), ("PortalCooldown", N::Int(0)), ("Health", N::Short(o.health as i16)), ("Age", N::Short(o.age as i16)), ("Value", N::Short(o.value as i16)), ("Count", N::Int(o.count))])
 }

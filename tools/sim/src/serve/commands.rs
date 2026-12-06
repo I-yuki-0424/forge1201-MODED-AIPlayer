@@ -355,7 +355,7 @@ impl Server {
         if !is_coord(a(at)) {
             let Some(&d) = self.targets(a(at), ctx).first() else { return "No entity was found".into() };
             let p = self.players[d].pos;
-            for &t in &ts { self.teleport(t, p[0], p[1], p[2], None, None); }
+            for &t in &ts { self.teleport(t, p[0], p[1], p[2], None, None); self.tp_landed(t); }
             return format!("Teleported {} to {}", self.players[ts[0]].name, self.players[d].name);
         }
         let mut last = [0.0; 3];
@@ -364,6 +364,7 @@ impl Server {
             let (Some(x), Some(y), Some(z)) = (coord(a(at), p[0]), coord(a(at + 1), p[1]), coord(a(at + 2), p[2])) else { return "Expected double".into() };
             let (yaw, pitch) = (coord(a(at + 3), self.players[t].yaw), coord(a(at + 4), self.players[t].pitch));
             self.teleport(t, x, y, z, yaw, pitch);
+            self.tp_landed(t);
             last = [x, y, z];
         }
         format!("Teleported {} to {:.6}, {:.6}, {:.6}", self.players[ts[0]].name, last[0], last[1], last[2])

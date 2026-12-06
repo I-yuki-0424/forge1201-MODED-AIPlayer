@@ -42,6 +42,8 @@ def add(sc, T, R):
        [J(*P), M(jump(3.5, 3.5, 0), jump(3.5, 3.5, 0), jump(3.5, 3.5, 0)), M(stand(P, 3))])
     sc("n3_sprint_jump", "Sprint jumps forward (0.2 exhaustion a jump plus the sprint distance).", B, [],
        [J(0.5, 0, 3.5, -90), M(cmd(jump(0.5, 3.5, 0, 0.3), "start_sprinting"), jump(4.1, 3.5, 0, 0.3)), M(stand((7.7, 0, 3.5), 3))])
+    sc("n3_sprint_jump_ticks", "The sprint jumps of n3_sprint_jump with a dump after every tick (the exhaustion and the server's motion tick by tick).", B, [],
+       [J(0.5, 0, 3.5, -90)] + [M([e]) for e in cmd(jump(0.5, 3.5, 0, 0.3), "start_sprinting") + jump(4.1, 3.5, 0, 0.3) + stand((7.7, 0, 3.5), 3)])
     sc("n3_too_fast", "A move of 12 blocks in one tick: 'moved too quickly', a teleport back, the client confirms and walks on.", B, [],
        [J(1.5, 0, 3.5, -90), M(walk((1.5, 0, 3.5), (2.5, 0, 3.5), 5), [[14.5, 0, 3.5, True]], stand((2.5, 0, 3.5), 2), walk((2.5, 0, 3.5), (3.5, 0, 3.5), 5))])
     sc("n3_wall", "A move into a stone wall: 'moved wrongly' / colliding with something new, a teleport back.", B, ["fill 5 0 0 5 2 7 minecraft:stone"],

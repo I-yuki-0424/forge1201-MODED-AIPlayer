@@ -18,15 +18,15 @@ fn hit(a: &Bx, b: &Bx) -> bool { (0..3).all(|k| a[k] < b[k + 3] && a[k + 3] > b[
 
 impl Server {
     /// Entity.isInWater after updateInWaterStateAndDoFluidPushing and updateFluidOnEyes (the baseTick's start): touching water, the eye in
-    /// it (the fluid's height in the eye's cell, 8/9 for a source under air, above the eye's y - 0.11111111).
+    /// it (the fluid's height in the eye's cell as a float, 8/9 for a source under air, above the eye's y).
     pub(super) fn player_fluids(&mut self, pi: usize) {
         let w = self.player_in_water(pi);
         let p = &self.players[pi];
-        let d = p.eye()[1] - 0.11111111f32 as f64;
+        let d = p.eye()[1];
         let c = [p.pos[0].floor() as i32, d.floor() as i32, p.pos[2].floor() as i32];
         let eye = self.water_at(c) && {
-            let h = if self.water_at([c[0], c[1] + 1, c[2]]) { 1.0 } else { self.s.blk(c[0], c[1], c[2]).and_then(|b| self.d.prop(b, "level")).and_then(|l| l.parse::<i32>().ok()).map_or(8.0f32 / 9.0, |l| if l == 0 || l >= 8 { 8.0f32 / 9.0 } else { (8 - l) as f32 / 9.0 }) as f64 };
-            c[1] as f64 + h > d
+            let h: f32 = if self.water_at([c[0], c[1] + 1, c[2]]) { 1.0 } else { self.s.blk(c[0], c[1], c[2]).and_then(|b| self.d.prop(b, "level")).and_then(|l| l.parse::<i32>().ok()).map_or(8.0f32 / 9.0, |l| if l == 0 || l >= 8 { 8.0f32 / 9.0 } else { (8 - l) as f32 / 9.0 }) };
+            (c[1] as f32 + h) as f64 > d
         };
         let p = &mut self.players[pi];
         p.in_water = w; p.eye_water = eye;
@@ -53,7 +53,7 @@ impl Server {
     fn player_in_wall(&self, pi: usize) -> bool {
         let p = &self.players[pi];
         if p.gm == 3 { return false; }
-        let e = p.eye();
+        let e = [p.pos[0], p.pos[1] + self.pose_eye(pi), p.pos[2]];
         let b = [e[0] - 0.24, e[1] - 5.0e-7, e[2] - 0.24, e[0] + 0.24, e[1] + 5.0e-7, e[2] + 0.24];
         for y in b[1].floor() as i32..=b[4].floor() as i32 { for z in b[2].floor() as i32..=b[5].floor() as i32 { for x in b[0].floor() as i32..=b[3].floor() as i32 {
             if !self.bf([x, y, z]).suffocating { continue; }
@@ -61,6 +61,16 @@ impl Server {
         } } }
         false
     }
+    /// The eye height of the pose Player.updatePlayerPose would give (only for isInWall; the body keeps its own box): the wanted pose (swimming,
+    /// crouching, standing) when its box fits (Level.noCollision of the box less 1.0E-7), else crouching, else swimming (eyes 1.62, 1.27, 0.4).
+    fn pose_eye(&self, pi: usize) -> f64 {
+        let p = &self.players[pi];
+        let fits = |h: f64| self.no_collision(pi, &[p.pos[0] - 0.3 + 1e-7, p.pos[1] + 1e-7, p.pos[2] - 0.3 + 1e-7, p.pos[0] + 0.3 - 1e-7, p.pos[1] + h - 1e-7, p.pos[2] + 0.3 - 1e-7]);
+        let want = if p.swim { (0.6, 0.4) } else if p.sneak { (1.5, 1.27) } else { (1.8, 1.62) };
+        if p.gm == 3 || fits(want.0) { want.1 } else if fits(1.5) { 1.27 } else if fits(0.6) { 0.4 } else { want.1 }
+    }
+    /// TeleportCommand.performTeleport after the teleport of a player (not fall flying): the motion's y zeroed and on the ground.
+    pub(super) fn tp_landed(&mut self, pi: usize) { if let Some(p) = self.players.get_mut(pi) { p.vel[1] = 0.0; p.ground = true; } }
     /// LivingEntity.jumpFromGround for the jump handleMovePlayer infers: the motion's y the jump power (0.42 times the block's jump factor, plus
     /// jump boost), sprinting 0.2 more towards the look. Player.jumpFromGround's exhaustion is `jump_exhaustion`.
     pub(super) fn player_jump(&mut self, pi: usize) {
@@ -202,7 +212,7 @@ impl Server {
             let c = self.on_pos_legacy(pi);
             let n = self.name_at(c);
             let p = &mut self.players[pi];
-            let bounce = if p.sneak { 0.0 } else if n == "slime_block" { 1.0 } else if n.ends_with("_bed") { 0.66 } else { 0.0 };
+            let bounce = if p.sneak { 0.0 } else if n == "slime_block" { 1.0 } else if n.ends_with("_bed") { 0.66f32 as f64 } else { 0.0 };
             if bounce == 0.0 { p.vel[1] = 0.0; } else if p.vel[1] < 0.0 { p.vel[1] = -p.vel[1] * bounce; }
         }
         if self.players[pi].ground { self.player_step_on(pi); }
