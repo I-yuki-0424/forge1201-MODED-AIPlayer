@@ -563,9 +563,9 @@ function siteWire(s) { const o = {}; for (const k of SITE_KEYS) if (s[k] !== und
 const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep', 'dumpAll', 'storeMin', 'discardWorn', 'food', 'foodItem', 'depot', 'tempReserve', 'value', 'stack'];
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
-for (const m of ['_envFor', '_command', '_actView', 'createBuildFromPlacement',
-    'stageMaterials', 'leavePit', 'kitBot',
-    'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
+for (const m of ['_envFor', '_command', '_actView',
+    'leavePit', 'kitBot',
+    'botsInRange', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities',
     'checkRange', 'dimensionsList', 'rcon']) {
     Object.defineProperty(RemoteWorkService.prototype, m, { value() { throw notPorted(m); }, writable: true, configurable: true });

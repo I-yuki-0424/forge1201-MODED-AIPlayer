@@ -169,7 +169,7 @@ function fakeHost(sock) {
     assert.throws(() => env.exec('mine', {}), (e) => e.status === 501);
     assert.throws(() => svc.envFactory({ username: 'Nobody' }), (e) => e.status === 404);
 
-    for (const m of ['createBuild', 'runScript', 'deleteJob', 'repairJob']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
+    for (const m of ['inventory', 'mapIndex', 'players', 'checkRange']) assert.throws(() => svc[m]({}), (e) => e.status === 501, m);
     assert.strictEqual(svc.jobs.size, 0);
     // the pit job through the host (rust/aipbot/src/host/service/pit.rs): the spec's closed keys go over, the view comes back and is pushed again with the views
     await assert.rejects(svc.createPit({ box: { x0: 0, z0: 0, x1: 15, z1: 15, top: 70, bottom: 63 }, range: { from: 1, to: 2 } }), (e) => e.status === 400 && /range/.test(e.message));
