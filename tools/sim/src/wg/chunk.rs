@@ -166,6 +166,25 @@ impl Ev<'_> {
     fn pos(st: &St, ctx: Ctx) -> (i32, i32, i32) {
         ctx.unwrap_or((st.cell_start_x + st.in_x, st.cell_start_y + st.in_y, st.cell_start_z + st.in_z))
     }
+    /// Unit E6: compute(id) at the NoiseChunk's position for the reads doFill makes per block: a cell cache or an interpolator is read
+    /// directly (what chunk_compute does for them), anything else is computed.
+    #[inline]
+    fn read(&self, st: &mut St, id: Id) -> f64 {
+        if st.fast() && st.interpolating && id != st.pm.0 {
+            match self.g.nodes[id as usize] {
+                Node::Chunk(Mark::CacheAllInCell, slot, _) => {
+                    let (i, j, k) = (st.in_x, st.in_y, st.in_z);
+                    if i >= 0 && j >= 0 && k >= 0 && i < st.cell_width && j < st.cell_height && k < st.cell_width {
+                        let idx = (((st.cell_height - 1 - j) * st.cell_width + i) * st.cell_width + k) as usize;
+                        if let Slot::Cell(v) = &st.slots[slot as usize] { return v[idx]; }
+                    }
+                }
+                Node::Chunk(Mark::Interpolated, slot, _) if !st.filling_cell && !st.eager => return st.interp_value(slot as usize),
+                _ => {}
+            }
+        }
+        self.compute(st, id, None)
+    }
     fn compute(&self, st: &mut St, id: Id, ctx: Ctx) -> f64 {
         let g = self.g;
         if id == st.pm.0 && Ev::pos(st, ctx) == st.pm.1 { return st.pm.2; }
@@ -861,7 +880,7 @@ impl<'a> NoiseChunk<'a> {
     /// The block rule list: the aquifer over the final density, then the ore veins. None = the default block.
     fn interpolated_state(&mut self) -> Option<u8> {
         let ev = Ev { g: &self.g, beard: &self.beard };
-        let d = ev.compute(&mut self.st, self.final_fill, None);
+        let d = ev.read(&mut self.st, self.final_fill);
         let (x, y, z) = Ev::pos(&self.st, None);
         let r = self.compute_substance(x, y, z, d);
         if r.is_some() { return r; }
@@ -1032,7 +1051,7 @@ impl<'a> NoiseChunk<'a> {
     /// OreVeinifier's filler.
     fn ore(&mut self, x: i32, i: i32, z: i32) -> Option<u8> {
         let ev = Ev { g: &self.g, beard: &self.beard };
-        let d = ev.compute(&mut self.st, self.router.vein_toggle, None);
+        let d = ev.read(&mut self.st, self.router.vein_toggle);
         let copper = d > 0.0;
         let (min_y, max_y) = if copper { (0, 50) } else { (-60, -8) };
         let e = d.abs();
@@ -1044,7 +1063,7 @@ impl<'a> NoiseChunk<'a> {
         if e + f < 0.4f32 as f64 { return None; }
         let mut r = self.rs.ore_random.at(x, i, z);
         if r.next_float() > 0.7f32 { return None; }
-        if ev.compute(&mut self.st, self.router.vein_ridged, None) >= 0.0 { return None; }
+        if ev.read(&mut self.st, self.router.vein_ridged) >= 0.0 { return None; }
         let g = clamped_map(e, 0.4f32 as f64, 0.6f32 as f64, 0.1f32 as f64, 0.3f32 as f64);
         let base = if copper { COPPER_ORE } else { COPPER_ORE + 3 };
         if (r.next_float() as f64) < g && ev.compute(&mut self.st, self.router.vein_gap, None) > -0.3f32 as f64 {
@@ -1168,7 +1187,7 @@ impl NoiseChunk<'_> {
                             for ab in 0..m {
                                 self.update_for_z(l + r * m + ab, ab as f64 / m as f64);
                                 let ev = Ev { g: &self.g, beard: &self.beard };
-                                out.push(ev.compute(&mut self.st, self.final_fill, None).to_bits());
+                                out.push(ev.read(&mut self.st, self.final_fill).to_bits());
                                 count += 1;
                                 if count % 61 == 0 { for &id in &ids { out.push(ev.compute(&mut self.st, id, None).to_bits()); } }
                             }

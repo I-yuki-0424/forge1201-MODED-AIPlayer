@@ -3,6 +3,7 @@
 //! (docs/proposed/efficiency/unit-E6.md):
 //!   cargo test --release -q e6_bench -- --ignored --nocapture --test-threads 1
 //!   E6_N=4 (grid side, 0 = setup only, for instruction counts)   E6_DIMS=overworld,the_nether,the_end   E6_REPS=1
+//!   E6_NOFILL=1 (biomes only: the NOISE stage's instructions are the difference to a full run)
 use super::{Beard, WorldGen};
 use std::time::Instant;
 
@@ -14,6 +15,7 @@ fn e6_bench_noise() {
     let n: i32 = std::env::var("E6_N").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
     let reps: usize = std::env::var("E6_REPS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     let only = std::env::var("E6_DIMS").unwrap_or_default();
+    let nofill = std::env::var("E6_NOFILL").is_ok();
     for dim in ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"] {
         let d = dim.trim_start_matches("minecraft:");
         if !only.is_empty() && !only.split(',').any(|o| o == d) { continue; }
@@ -28,6 +30,7 @@ fn e6_bench_noise() {
                 let mut nc = g.noise_chunk(cx - 3, cz + 5, Beard::default());
                 let _ = g.fill_biomes(&mut nc, cx - 3, cz + 5);
                 tb += t.elapsed().as_secs_f64() * 1000.0;
+                if nofill { continue; }
                 let t = Instant::now();
                 let out = nc.fill(g.level_min_y, g.level_height);
                 tf += t.elapsed().as_secs_f64() * 1000.0;
