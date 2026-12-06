@@ -51,6 +51,8 @@ cycle, no traders, patrols, insomnia; randomTickSpeed 3) and then:
 | Level.random | `setSeed(seed)` | `rt.random = JRandom(seed)` |
 | Level.randValue (getBlockRandomPos) | set to `seed` (LevelAccess) | `rt.rand_value = seed` |
 | Entity.random of mobs, TNT and other entities | reseeded at the end of Entity.<init> from an LCG counter `seed + 1000` (EntitySeed) | `Ents.seed = seed + 1000` |
+| a mob's UUID (Mth.createInsecureUUID of the unseeded random, before the reseed; unit DT10) | set to the Rust one: most bits 0x4000 \| id, least Long.MIN_VALUE (DtMod.onEntity) | `Mob::new` |
+| the action player (unit DT10) | FakePlayer's equipment update and full attack strength before an `attack`, removed after each action (a player who left) | `attack_ticker` 100, `leave`; FakePlayer UUID 41C82C87-7AFB-4024-BA57-13D2C99CAE77 (`keys.fake`) |
 | Entity.random of falling blocks | LCG counter `seed + 2000` | `rt.entity_seed = seed + 2000` |
 | Entity.random of items and experience orbs (unit DT6) | LCG counter `seed + 3000` (EntitySeed) | `rt.item_seed = seed + 3000` (Rt::item_rng, fluid::spawn, add_orb) |
 | ShufflingList.random (every RunOne / SHUFFLED GateBehavior / TriggerGate of a Brain; unit DT6) | each new list reseeded at the end of its constructor from LCG counter `seed + 4000` (ShufflingSeed) | `Ents.shuffle_seed = seed + 4000` (Ents::shuffle_rng in Shuffling::new) |
@@ -146,22 +148,24 @@ flower pots). Two new step kinds: `{"interact"|"attack": {item, target: entity t
 Player.attack on the entity of that type nearest to the player; tools/dt-mod and serve/dt.rs). Every scenario's real dumps change
 between steps (checked on real-20261206-070009). 70 of 93 identical (report-20261206-074838.json, real-20261206-074838); the first run had 14
 (report-20261206-064454.json, mobs then ran 80 ticks). Causes fixed and the rest: unit-DT8.md.
+Unit DT10 (unit-DT10.md): in strict mode 77 of 93 identical (report-20261206-114029.json and the n2_ runs before it); the 16 left are
+in KNOWN_DIFF.txt with the causes in the last column.
 
 | scenario | steps | first run (diffs, first step) | now |
 |---|---|---|---|
-| n2_allay | 6 | 14 from step 1 | same |
-| n2_armadillo | 6 | 18 from step 1 | 5 from step 5: brain movement (its walk target) after 120 ticks: not traced |
+| n2_allay | 6 | 14 from step 1 | same, strict too (unit DT10) |
+| n2_armadillo | 6 | 18 from step 1 | brain walk target after 120 ticks and the gaze_cooldown_ticks memory a tick early on the real side (strict): not traced (unit DT10: draws identical up to there) |
 | n2_arrow_zombie | 7 | same | same |
-| n2_axolotl | 6 | 37 from step 1 | 24 from step 3: swimming brain (random swim target) from step 3: not traced |
+| n2_axolotl | 6 | 37 from step 1 | swimming brain: the Rust axolotl draws extra RandomPos directions from tick 6000 (its swim target search), not ported further |
 | n2_bat | 6 | 38 from step 1 | same |
-| n2_bee_hive | 6 | 28 from step 1 | 7 from step 5: bee wander / pollinate goal targets from step 5: not traced |
+| n2_bee_hive | 6 | 28 from step 1 | bee wander / pollinate goal targets from step 5: not traced |
 | n2_berry_bush | 6 | same | same |
 | n2_blaze | 6 | 12 from step 1 | same |
 | n2_boat_ice | 5 | 8 from step 1 | same |
 | n2_boat_water | 6 | 10 from step 1 | same |
 | n2_bonemeal_sapling | 6 | same | same |
 | n2_cactus | 6 | same | same |
-| n2_camel | 6 | 27 from step 1 | 5 from step 5: camel brain walk from step 5: not traced |
+| n2_camel | 6 | 27 from step 1 | camel brain walk and gaze_cooldown_ticks memory from step 4: not traced |
 | n2_cart_collide | 6 | 4 from step 2 | same |
 | n2_cart_powered | 7 | 2 from step 3 | same |
 | n2_cart_slope | 7 | 4 from step 3 | same |
@@ -169,79 +173,79 @@ between steps (checked on real-20261206-070009). 70 of 93 identical (report-2026
 | n2_cauldron | 6 | 8 from step 1 | same |
 | n2_cave_spider | 6 | 12 from step 1 | same |
 | n2_chicken | 6 | 12 from step 1 | same |
-| n2_cod | 6 | 27 from step 1 | 19 from step 3: FishSwimGoal / flopping motion from step 3 (real moves 0.001, Rust none): not traced |
+| n2_cod | 6 | 27 from step 1 | AbstractFish swim: the real cod paths (FishMoveControl, swim-sound draws from tick 6061), the Rust cod never gets a path: not ported |
 | n2_copper_wax_scrape | 6 | 12 from step 1 | same |
 | n2_cow | 6 | 12 from step 1 | same |
-| n2_cow_attack | 7 | 22 from step 1 | 5 from step 6: panic path after the hit from step 6 (the hit itself is identical): not traced |
-| n2_cow_breed | 7 | 31 from step 1 | 8 from step 6: BreedGoal approach from step 6 (love mode identical): not traced |
-| n2_creeper_ignite | 8 | 203 from step 1 | same |
-| n2_dolphin | 6 | 35 from step 1 | same |
+| n2_cow_attack | 7 | 22 from step 1 | panic path after the hit from step 6 (the hit, HurtByTimestamp and the leaving player now identical: unit DT10) |
+| n2_cow_breed | 7 | 31 from step 1 | BreedGoal approach from step 6 (love mode and LoveCause identical: unit DT10) |
+| n2_creeper_ignite | 8 | 203 from step 1 | same, strict too (unit DT10) |
+| n2_dolphin | 6 | 35 from step 1 | same, strict too (unit DT10) |
 | n2_drown | 6 | same | same |
 | n2_drowned | 6 | 12 from step 1 | same |
-| n2_end_crystal | 5 | 1 from step 1 | same (the runner now dumps and targets crystals) |
+| n2_end_crystal | 5 | 1 from step 1 | same, strict too (unit DT10) |
 | n2_enderman | 6 | 12 from step 1 | same |
 | n2_endermite | 6 | 12 from step 1 | same |
 | n2_fall_damage | 7 | 12 from step 1 | same |
 | n2_falling_torch | 6 | same | same |
-| n2_fire_block | 6 | 16 from step 2 | 12 from step 4: panic path while burning from step 4 (fire ticks identical): not traced |
-| n2_fire_charge | 6 | 8 from step 3 | 8 from step 3: a dispensed fire charge is not a small fireball on the Rust side (it drops as an item): missing dispense behaviour |
-| n2_firework | 6 | 5 from step 3 | 5 from step 3: no firework rocket entity on the Rust side (dispensed as an item): missing entity |
-| n2_fox | 6 | 25 from step 1 | 6 from step 4: fox sleeps at step 4 on the Rust side (FoxSleepGoal / Fox.canSleep): not traced |
-| n2_frog | 6 | 12 from step 1 | same |
+| n2_fire_block | 6 | 16 from step 2 | panic path while burning from step 4: not traced |
+| n2_fire_charge | 6 | 8 from step 3 | same, strict too (unit DT10) |
+| n2_firework | 6 | 5 from step 3 | same, strict too (unit DT10) |
+| n2_fox | 6 | 25 from step 1 | the Rust fox lacks DefendTrustedTargetGoal, FoxSearchForItemsGoal, PerchAndSearchGoal and others (their draws from tick 6000; unit DT10 trace), so it falls asleep |
+| n2_frog | 6 | 12 from step 1 | the LONG_JUMP activity (LongJumpToPreferredBlock) is not ported: its draw at tick 6124 and its cooldown memory (strict) |
 | n2_ghast | 6 | 15 from step 1 | same |
-| n2_goat | 6 | 14 from step 1 | 4 from step 5: goat brain walk / long jump from step 5: not traced |
+| n2_goat | 6 | 14 from step 1 | goat brain long jump / ram cooldowns from step 4 (the long jump activity is not ported) |
 | n2_guardian | 6 | 12 from step 1 | same |
 | n2_hoe_till | 6 | 6 from step 3 | same |
-| n2_hoglin | 6 | 15 from step 1 | same |
+| n2_hoglin | 6 | 15 from step 1 | same, strict too (unit DT10) |
 | n2_hopper_cart_chest | 6 | same | same |
 | n2_horse | 6 | 13 from step 1 | same |
 | n2_husk | 6 | 12 from step 1 | same |
 | n2_kill_drops | 8 | 17 from step 1 | same |
 | n2_lava | 6 | same | same |
-| n2_llama | 6 | 13 from step 1 | same |
-| n2_magma_cube | 6 | 18 from step 1 | 14 from step 2: jump direction draw from step 2 (Slime MoveControl yRot): not traced |
+| n2_llama | 6 | 13 from step 1 | same, strict too (unit DT10) |
+| n2_magma_cube | 6 | 18 from step 1 | jump direction: draws identical, landing ticks differ (MagmaCube jump physics): not traced further |
 | n2_magma_floor | 6 | same | same |
 | n2_panda | 6 | 20 from step 1 | same |
-| n2_parrot | 6 | 28 from step 1 | 2 from step 4: yaw differs at 1e-5 at step 4 (rotation float precision in the fly look): not traced |
+| n2_parrot | 6 | 28 from step 1 | same, strict too (unit DT10) |
 | n2_phantom | 6 | 40 from step 1 | same |
 | n2_pig | 6 | 12 from step 1 | same |
 | n2_pig_saddle | 6 | 10 from step 1 | same |
-| n2_piglin | 6 | 15 from step 1 | same |
-| n2_pillager | 6 | 18 from step 1 | same |
+| n2_piglin | 6 | 15 from step 1 | same, strict too (unit DT10) |
+| n2_pillager | 6 | 18 from step 1 | same, strict too (unit DT10) |
 | n2_place_door_bed | 5 | same | same |
-| n2_place_hanging | 6 | 12 from step 1 | 12 from step 1: item frames, paintings and armor stands are not modelled entities: missing subsystem |
-| n2_place_sign_banner_head | 7 | 3 from step 4 | same |
+| n2_place_hanging | 6 | 12 from step 1 | item frames, paintings and armor stands are not modelled entities: missing subsystem |
+| n2_place_sign_banner_head | 7 | 3 from step 4 | same, strict too (unit DT10) |
 | n2_place_vehicles | 7 | same | same |
 | n2_portal_ignite | 4 | 3 from step 1 | same |
 | n2_pumpkin_carve | 5 | 11 from step 1 | same |
-| n2_rabbit | 6 | 25 from step 1 | 16 from step 2: Rotation 90 vs 0 at step 2 (RabbitJumpControl / RabbitMoveControl look): not traced |
+| n2_rabbit | 6 | 25 from step 1 | RaidGardenGoal fixed (unit DT10); the real rabbit faces and jumps along its stroll path from tick 6001 (Rabbit.customServerAiStep facePoint / RabbitJumpControl), the Rust one never moves: not ported |
 | n2_ravager | 6 | 12 from step 1 | same |
 | n2_sheep_dye | 6 | 10 from step 1 | same |
 | n2_sheep_grass | 6 | 10 from step 1 | same |
 | n2_sheep_shear | 6 | 24 from step 1 | same |
-| n2_shovel_path | 6 | 12 from step 1 | same |
-| n2_shulker | 6 | 17 from step 1 | same |
+| n2_shovel_path | 6 | 12 from step 1 | same, strict too (unit DT10) |
+| n2_shulker | 6 | 17 from step 1 | same, strict too (unit DT10) |
 | n2_silverfish_block | 5 | same | same |
-| n2_skeleton_golem | 6 | same | same |
-| n2_slime | 7 | 14 from step 1 | 14 from step 2: jump direction draw from step 2 (same cause as magma_cube) |
+| n2_skeleton_golem | 6 | same | same, strict too (unit DT10) |
+| n2_slime | 7 | 14 from step 1 | draws identical; the hop displacement differs by ~0.5 degree (SlimeMoveControl over the first ticks): not traced further |
 | n2_sniffer | 6 | 16 from step 1 | same |
-| n2_snow_golem | 6 | 42 from step 1 | same |
+| n2_snow_golem | 6 | 42 from step 1 | same, strict too (unit DT10) |
 | n2_spider | 6 | 12 from step 1 | same |
 | n2_squid | 6 | 12 from step 1 | same |
 | n2_strip_log | 6 | 12 from step 1 | same |
 | n2_suffocate | 7 | same | same |
-| n2_throw_egg | 7 | 5 from step 1 | 5 from step 1: no thrown egg entity on the Rust side (ThrownEgg, chick chance): missing entity |
-| n2_throw_snowball | 5 | 3 from step 1 | same |
-| n2_throw_xp_bottle | 6 | 9 from step 1 | 9 from step 1: no ThrownExperienceBottle entity on the Rust side: missing entity |
-| n2_tnt_cart | 6 | 34 from step 4 | 34 from step 4: MinecartTNT explosion from step 4: fewer blocks destroyed and drops in one merged stack on the real side: not traced |
+| n2_throw_egg | 7 | 5 from step 1 | same, strict too (unit DT10) |
+| n2_throw_snowball | 5 | 3 from step 1 | same, strict too (unit DT10) |
+| n2_throw_xp_bottle | 6 | 9 from step 1 | same, strict too (unit DT10) |
+| n2_tnt_cart | 6 | 34 from step 4 | MinecartTNT explosion from step 4: fewer blocks destroyed and drops in one merged stack on the real side: not traced |
 | n2_turtle | 6 | 12 from step 1 | same |
-| n2_vex | 6 | 23 from step 1 | 9 from step 2: Vex NoGravity / its charge-free fly motion from step 2: not traced |
-| n2_vindicator | 6 | 12 from step 1 | same |
+| n2_vex | 6 | 23 from step 1 | same, strict too (unit DT10) |
+| n2_vindicator | 6 | 12 from step 1 | same, strict too (unit DT10) |
 | n2_witch | 6 | 12 from step 1 | same |
-| n2_wither_skeleton | 6 | 22 from step 1 | 2 from step 3: sun burn (isSunBurnTick draw) at step 3: the mob random order differs, not traced |
+| n2_wither_skeleton | 6 | 22 from step 1 | same, strict too (unit DT10) |
 | n2_wolf | 6 | 12 from step 1 | same |
-| n2_zoglin | 6 | 19 from step 1 | same |
-| n2_zombie_sword | 7 | 27 from step 1 | 15 from step 3: damage of the FakePlayer's hit: the FakePlayer never ticks, so its held sword's attribute and attack strength differ from the Rust player (harness artifact, step 3) |
+| n2_zoglin | 6 | 19 from step 1 | same, strict too (unit DT10) |
+| n2_zombie_sword | 7 | 27 from step 1 | same, strict too (unit DT10) |
 
 ## What the test found and this unit fixed (each with a `dt_*` test in serve/dt.rs, or a vanilla-derived test updated)
 
