@@ -1321,6 +1321,17 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
         if let Some(f) = failed.as_ref() {
             if nav_trace() {
                 eprintln!("[nav] {:?} failed {}", env.here(), f.json());
+                let h = env.here();
+                for dy in -1..=2 {
+                    let mut row = Vec::new();
+                    for dz in -1..=1 {
+                        for dx in -1..=1 {
+                            let n = name_at(env, [h[0] + dx, h[1] + dy, h[2] + dz]);
+                            row.push(format!("{dx},{dz}:{}", n.strip_prefix("minecraft:").unwrap_or(&n)));
+                        }
+                    }
+                    eprintln!("[nav]   dy {dy}: {}", row.join(" "));
+                }
             }
             info.add("replans", 1.0);
             let k = format!("{},{},{}:{}", f.at[0], f.at[1], f.at[2], f.step);
