@@ -953,10 +953,12 @@ impl BuildJob {
                     })
                     .filter(|f| js::hypot((f.0 - c0.0) as f64, (f.2 - c0.2) as f64) <= self.o.reach)
                     .collect();
+                // (off unless ACCESS_FIRST=1: alone it gave 1023 wrong on build_ci vs 910 without; kept for the diagnostics)
+                let first = std::env::var("ACCESS_FIRST").is_ok_and(|v| v == "1");
                 let stations = if best.is_some() {
                     Vec::new()
                 } else {
-                    let mut v = col_cells.clone();
+                    let mut v = if first { col_cells.clone() } else { Vec::new() };
                     v.extend(stations_around(c0, self.o.reach, down));
                     v
                 };
