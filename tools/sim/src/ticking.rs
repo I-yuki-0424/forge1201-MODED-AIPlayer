@@ -68,11 +68,13 @@ pub struct Rt {
     /// Unit E3: the players' chunk box (min x, min z, max x, max z) of this chunk loop, set by `chunks_begin`: a chunk more than 8 chunks
     /// outside it has no player close enough, without the per-player test.
     near_box: Option<[i32; 4]>,
+    /// The chunk of each of `players` as `chunks_begin` saw them (unit E5: close_enough without two floors per player and chunk).
+    near_cs: Vec<(i32, i32)>,
 }
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: Default::default(), fluid: vec![], built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, item_seed: 0x1D3A_17E5, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false, near_box: None }
+            players: vec![], sections: Default::default(), fluid: vec![], built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, item_seed: 0x1D3A_17E5, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false, near_box: None, near_cs: vec![] }
     }
 }
 impl Rt {
@@ -177,11 +179,12 @@ pub fn block_random_pos(rt: &mut Rt, x: i32, y: i32, z: i32, mask: i32) -> P {
 /// (squared 16384) from the chunk's centre.
 fn close_enough(rt: &Rt, cx: i32, cz: i32) -> bool {
     if let Some(b) = rt.near_box { if cx < b[0] - 8 || cz < b[1] - 8 || cx > b[2] + 8 || cz > b[3] + 8 { return false; } }
-    rt.players.iter().any(|q| {
-        let (px, pz) = ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4);
+    let near = |q: &[f64; 3], (px, pz): (i32, i32)| {
         let (dx, dz) = ((cx * 16 + 8) as f64 - q[0], (cz * 16 + 8) as f64 - q[2]);
         (cx - px).abs().max((cz - pz).abs()) <= 8 && dx * dx + dz * dz < 16384.0
-    })
+    };
+    if rt.near_cs.len() == rt.players.len() { return rt.players.iter().zip(&rt.near_cs).any(|(q, &c)| near(q, c)); }
+    rt.players.iter().any(|q| near(q, ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4)))
 }
 /// ServerChunkCache.tickChunks' chunk loop: the loaded chunks shuffled with Level.random, ServerLevel.tickChunk for each one near a player.
 pub fn tick_chunks(s: &mut Sim) {
@@ -195,7 +198,8 @@ pub fn chunks_begin(s: &mut Sim) {
     let t = s.tile.clone();
     let mut list: Vec<(i32, i32)> = (0..t.h).flat_map(|z| (0..t.w).map(move |x| (x, z))).filter(|&(x, z)| t.chunks[(z * t.w + x) as usize].is_some()).map(|(x, z)| (x + t.cx0, z + t.cz0)).collect();
     jrand::shuffle(&mut list, &mut s.rt.random);
-    s.rt.near_box = s.rt.players.iter().map(|q| ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4))
+    s.rt.near_cs = s.rt.players.iter().map(|q| ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4)).collect();
+    s.rt.near_box = s.rt.near_cs.iter().copied()
         .fold(None, |b: Option<[i32; 4]>, (x, z)| Some(b.map_or([x, z, x, z], |b| [b[0].min(x), b[1].min(z), b[2].max(x), b[3].max(z)])));
     s.rt.queue = list.into(); s.rt.spawned = false; s.rt.wx.thunder_rolled = false;
 }
