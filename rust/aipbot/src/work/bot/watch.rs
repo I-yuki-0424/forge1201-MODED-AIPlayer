@@ -1085,17 +1085,22 @@ impl Fight {
                         }
                     }
                     let p = cx.pos();
-                    if f.name == "creeper" && f.d > 2.6 {
+                    // a creeper: straight away; when that is blocked (a wall, a drop), a free way that still gains distance; with none
+                    // (cornered) the sword: running against the wall let the creeper come and blow up (unit DT13)
+                    let mut run = f.name == "creeper" && f.d > 2.6;
+                    let mut yaw = atan2(-(p[0] - f.pos[0]), -(p[2] - f.pos[2]));
+                    if run {
                         let (ax, az) = (p[0] - f.pos[0], p[2] - f.pos[2]);
-                        let mut yaw = atan2(-ax, -az);
-                        // straight away blocked (a wall, a drop): a free way that still gains distance, if there is one (unit DT13)
                         let n = (ax * ax + az * az).sqrt();
                         if n > 1e-6 && !way_free(&mut cx.kinds(), p, ax / n, az / n) {
                             let others = hostiles_near(cx, f.id, 10.0);
-                            if let Some(w) = flee_yaw(&mut cx.kinds(), p, f.pos, &others) {
-                                yaw = w;
+                            match flee_yaw(&mut cx.kinds(), p, f.pos, &others) {
+                                Some(w) => yaw = w,
+                                None => run = false,
                             }
                         }
+                    }
+                    if run {
                         cx.bot.look(yaw, 0.0, true);
                         self.cur = Some(f);
                         self.pc = 2;
