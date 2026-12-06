@@ -532,10 +532,6 @@ impl BuildJob {
         let mut low_tk: Vec<Option<TaskRef>> = vec![None; n * nb];
         let mut work = vec![false; n * nb];
         for tr in self.tasks.values() {
-            // (TASK-092, A1) an observer or a power source waits for cells of its machine, often above it: it is placed late on
-            // purpose and must not hold its tile's window down meanwhile (run 08acc104: about 200 observers waiting, most place
-            // tasks "above the window" for minutes)
-            let late = self.machine_waits(tr, now).is_some();
             let tk = tr.get();
             // (a planned rail waiting for its step is built by its group's order, not by the layers: job/rails.rs)
             if self.parked.has(&tk.k) || self.rail_hold.contains(&tk.k) {
@@ -565,9 +561,6 @@ impl BuildJob {
                 if *ns != 0.0 && now - ns > 15000.0 && placing {
                     continue;
                 }
-            }
-            if placing && late {
-                continue;
             }
             if placing && y < f {
                 f = y;
