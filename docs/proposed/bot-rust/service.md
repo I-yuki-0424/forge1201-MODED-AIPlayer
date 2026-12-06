@@ -162,9 +162,8 @@ reconnects, finished commands, view events, the delayed save), one connect threa
 
 ## 6. Not ported (answered `not_ported` / 501, by design of this stage)
 
-Jobs (pit, construct, build, layout, gather, crew), routines (`startRoutine`, runLoop), the stored-script API (`runScript(name)`, `listScripts` ...),
-`leave_pit`, the operator's meta commands other than move_to / deposit / withdraw / build_bridge / surface (journey, obtain, gather, bridge,
-break_bedrock, trade, come, set_spawn, expert_*), operator RCON helpers, structures, maps, inventories pages, the problem log, the bot object's
+Jobs (pit, construct, build, layout, gather, crew), `leave_pit`, the operator commands `trades`, `trade` and `break_bedrock` (unit a3d:
+docs/proposed/bot-rust/unit-a3d.md; the stored scripts, routines, `say`, `teleport`, `come`, `bridge` and `expert_*` are ported there), operator RCON helpers, structures, maps, inventories pages, the problem log, the bot object's
 world reads (`bot.blockAt`, `blockUpdate`: the tests read through `svc.blockAt` / `svc.blocks` or RCON, test-reads.md). Consequence for
 the T26 tests: of the nine CI tests only those that use nothing but `addBot` / `runCommand` / RCON run on `rust` today (none of the nine: move_a reads
 `blockUpdate` and scans blocks through the bot; tags runs a work script through `envFactory`; the others create jobs). `scripts/bot/service_e2e.js` is
