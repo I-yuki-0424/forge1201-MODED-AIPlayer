@@ -1,5 +1,7 @@
 # TEST-WORLDS-T26: the server-graded test worlds (Fabric 1.21.1 since 2026-11-25, 26.1.2 frozen), the tests and how to watch them
 
+> **Status 2026-12-06:** the last result lines on this page are of 2026-11-26 (JavaScript bots). No T26 suite has been run for the Rust bot host after 2026-12-03 nor for any change of 2026-12-06; the required rates below are therefore unverified for the code on main (`docs/proposed/REMAINING-WORK-20261206.md` item B1).
+
 `TASK-20261114-063` (owner 2026-11-14), version-agnostic since `TASK-20261125-074`. The place where movement, mining and placement are measured while the basics are built (MOD support is set aside):
 disposable Fabric worlds, each a new random seed on every run, three or more in parallel, graded by the server, never by the bot. The name "T26" and the folder `scripts/t26/` are historical:
 the scripts serve every version.

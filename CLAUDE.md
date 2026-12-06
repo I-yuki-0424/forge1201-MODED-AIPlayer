@@ -13,6 +13,41 @@ JS runs as comparison experiments. A change to Rust behaviour may break a test t
 maintained only as far as Rust needs it: the web console and the test harness. Build behaviour is checked first on the Rust server (`scripts/sim/ci.sh`) and on a real world
 only for what it cannot model; a run is stopped as soon as the fault under study is visible (minutes, not hours).
 
+## Where the work stands and what is open
+
+`docs/proposed/REMAINING-WORK-20261206.md` is the ordered list of everything still to do (overview, scope, priority, failures caused, dependencies per item).
+Read it before picking work; update it when an item closes.
+
+## The Rust server (`tools/sim`) and its three checks (2026-12-06)
+
+`tools/sim` is the server: a Rust port of vanilla 1.21.1 that must behave exactly like the real Fabric server, bugs, order and random draws included
+(`docs/proposed/FABRIC-ENGINE-v1.md`; one page per ported unit in `docs/proposed/fabric-engine/unit-*.md`). It is checked against the REAL server three ways,
+and a change is merged only when all three hold:
+
+```bash
+# Rust builds and tests run on the owner's PC, never cargo on this VPS (docs/guides/briefs/BRIEF-COMMON.md):
+scripts/pc/gate.sh FILTER MIN                 # the working tree: tools/sim builds without warnings, every test passes, >= MIN test names contain FILTER
+DIRTY=1 scripts/pc/rust.sh run 'cd tools/sim && cargo +1.99.1 test --release -q NAME'    # one test; `scripts/pc/rust.sh test` = the full suite (about 1 h)
+# 1. differential test (docs/proposed/fabric-engine/dt.md): the same scenario on a throwaway real server (docker, tools/dt-mod) and on the Rust server
+STRICT=1 scripts/dt/check.sh NAME...          # exit 0 = identical at every step, every saved NBT key counted; scenarios: tools/sim/dt/*.json
+python3 scripts/dt/catalogue.py tools/sim/dt  # regenerate the scenarios from their source (catalogue*.py); known differences: tools/sim/dt/KNOWN_DIFF.txt
+DT_TRACE=id scripts/dt/run.sh id              # every Level.random draw with its caller on both sides: how causes are found
+# 2. world generation oracle (docs/proposed/fabric-engine/wg-oracle.md): chunks dumped by the real server (tools/wg-oracle-mod, scripts/wg/oracle.sh)
+#    `cargo test --release wg7_oracle` prints `ORACLE wg-all total N/N`, `wg6_oracle` the chunks the server itself generates, `wg9_oracle` loot and structure mobs
+# 3. host_sim (rust/aipbot/tests/host_sim.rs): the bot host on the server, byte-identical run to run
+scripts/pc/validate.sh FILTER MIN             # THE MERGE GATE: all of the above; read its last line `VERDICT: OK` (never chain a push on a grep of the log)
+```
+
+The simulated CI (`scripts/sim/ci.sh`) is repeatable since 2026-12-06: the same commit gives the same `[det] <hash>` line in every `<test>-fixed.log`. It takes
+`REF`, `TESTS`, `LABEL`, `JOBS`, `CI_ENV` as ENVIRONMENT variables and tests a commit fetched from GitHub: push work to a staging ref
+(`git push origin HEAD:refs/heads/main-stage`, `REF=origin/main-stage scripts/sim/ci.sh`) and run it before anything the bots can feel goes to `main`.
+Exit 75 = another run holds the lock.
+
+Work is done as units: one `jobd_agent` per unit in its own worktree with a test command, briefs in `docs/guides/briefs/` (COMMON, DT, WG, EFF), a unit page per
+unit. A blocking `jobd_exec` / `jobd_wait` call is killed after about a minute at the MCP layer: start with `wait: false` and block on
+`scripts/pc/waitany.sh ID...` (590 s). An agent cut off by a usage limit ends as `error` with its commits on its branch: continue it with an agent whose `cwd`
+is that worktree. Efficiency work (`docs/proposed/efficiency/unit-*.md`) must keep outputs identical: the server bench digests (`E3_DIGEST`), the oracles, host_sim.
+
 ## Verification standard (owner 2026-11-14, binding, MASTER_GUIDANCE `<verification>` "T26 STANDARD")
 
 Tests run on the test worlds of the current profile (Fabric 1.21.1 since 2026-11-25, `docker/tw/PROFILE`; 26.1.2 frozen; docs/implemented/TEST-WORLDS-T26.md): `scripts/t26/suite.sh <test> 3` (three NEW random-seed worlds in parallel, server-graded, the owner's
@@ -181,7 +216,12 @@ src/                runtime (agent_manager, bot_actuator + actuator/*, forge_han
 tests/              the files run by `npm test` (list: tests/suite.txt) (+ mocks, run_tests.js, smoke.js)
 public/             WebUI (static)
 aux_console/        Forge 1.20.1 mod `aipconsole` (Java/Gradle): F12 web view of the work console, Tag Tool; aux_mod/ = older unused companion mod
-tools/              registry-dump (Java), sim (Rust simulator), tblog (training log -> TensorBoard), site-finder, tickrate, train-dash
+tools/sim/          THE RUST SERVER (forgeaip-sim; std only): src/serve (players, containers, entities, saving, commands, the dt runner), src/serve/mob (all mob
+                    kinds, brains, goals, paths), src/wg (world generation: noise, surface, carvers, features, structures), redstone / fluid / ticking / light,
+                    dt/ (differential scenarios + KNOWN_DIFF.txt); FABRIC-ENGINE-v1 and docs/proposed/fabric-engine/
+tools/              dt-mod and wg-oracle-mod (Fabric mods for the real-server side of the differential test and the generation oracle), aipserver-mod,
+                    registry-dump (Java), tblog (training log -> TensorBoard), site-finder, tickrate, train-dash, route
+rust/aipserver/     wraps a server jar for normal mode (Fabric 1.21.1 + mods at 20 ticks/s or more); the Rust engine is the full-test mode
 docker/             compose for a CUDA dev box, the full stack (forge-server), the RL server (rl-server) and the build world (world-server)
 data/               system_presets.json + junk_list.json (tracked); data/sample/configs (mod dictionary); everything else here is runtime state and ignored
 scripts/            tooling; scripts/adhoc = old probes, not tests
@@ -258,7 +298,7 @@ Initialises Mineflayer with pathfinder, collectblock, DynamicRegistryInjector an
 
 ## Task and docs workflow
 
-- Task state: the knowledge-DB (schedule for status, one memory record per task; see MASTER_GUIDANCE `<task_tracking>`); specs in `docs/proposed/` → `docs/implemented/`; history before 2026-10-30 in `docs/archive/`.
+- Task state: the knowledge-DB (schedule for status, one memory record per task; see MASTER_GUIDANCE `<task_tracking>`); specs in `docs/proposed/` → `docs/implemented/`; history in `docs/archive/` (before 2026-10-30, and the superseded notes archived on 2026-12-06). Exception: `docs/proposed/fabric-engine/`, `bot-rust/`, `efficiency/` and the specs they belong to (FABRIC-ENGINE-v1, SIM-SERVER-v1, CORE-RUST-v1) describe implemented work but stay where they are, because several hundred source comments cite those paths.
 - After a code change: run the task's `validation_commands`, record each completed change as a memory entry tagged with its task id, and update `smoke_status` with the real last `npm test` date and result. Not `STATE.yaml`.
 - A job that runs more than a few minutes (server, training, soak test, build) is registered on the schedule first (`schedule_add`), restart-safe (MASTER_GUIDANCE `<mcp>`).
 - Docs are indexed into the knowledge-DB after each push: keep them accurate, give each doc a specific first heading and a one-sentence opening (`docs/README.md`).

@@ -1,5 +1,7 @@
 # CONSTRUCT-FAULTS-v1: why the survival builder fails on the one-chunk CI sample
 
+> **Status 2026-12-06 (TASK-092, branch `t092-plan-order`, not on main):** the build order is not the bottleneck. A constraint order with counterexample repair judged by a dry build on the Rust server cut order faults on CI-build from 202 to about 71, and a partial order in the claim loop placed 38 % more blocks, but the wrong count at minute 14 did not improve (960 builder alone, 910 best with access columns). A time ledger shows walking is 62 % of bot time and climbing plus descending about half of all of it; the claim loop never chooses a stance on an access column (0 of 82 climbs). The proposal of section 4 (per-area tours) is therefore the next step: `REMAINING-WORK-20261206.md` item A1. Section 3 D's placeholder: the simulator part of this analysis was never written; the Rust server's own state is in `FABRIC-ENGINE-v1.md`.
+
 The owner's `tests/fixtures/CI-build.litematic` (16 x 320 x 16, 1 899 cells to place, 77 item types, one portal, 23 filled containers) run on flat ground with 8 bots, once per
 runtime, on 2026-12-03 (TASK-20261203-088), with the faults sorted by origin.
 
@@ -54,7 +56,7 @@ Temporary blocks left; parked "no stance" cells; no clean finish of any larger b
 
 **D. Simulator**
 
-SIM_SECTION
+Not written (see the status note at the top of this page): the Rust server as it is now is described in `FABRIC-ENGINE-v1.md` and `fabric-engine/dt.md`.
 
 ## 4. What would remove them (proposal, not built)
 
