@@ -110,6 +110,8 @@ impl Server {
         // LivingEntity.aiStep's travel: the server's own motion (pmove.rs, unit DT11)
         self.player_travel(pi);
         self.food_tick(pi);
+        // Player.tick's end: updatePlayerPose (pmove.rs, unit DT11)
+        self.player_pose(pi);
         self.send_health(pi);
     }
     /// ServerPlayer.doTick's packet: update_health when the health or the food level changed, or when the saturation became or stopped being exactly 0

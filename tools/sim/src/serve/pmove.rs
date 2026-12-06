@@ -53,7 +53,7 @@ impl Server {
     fn player_in_wall(&self, pi: usize) -> bool {
         let p = &self.players[pi];
         if p.gm == 3 { return false; }
-        let e = [p.pos[0], p.pos[1] + self.pose_eye(pi), p.pos[2]];
+        let e = [p.pos[0], p.pos[1] + p.pose_eye, p.pos[2]];
         let b = [e[0] - 0.24, e[1] - 5.0e-7, e[2] - 0.24, e[0] + 0.24, e[1] + 5.0e-7, e[2] + 0.24];
         for y in b[1].floor() as i32..=b[4].floor() as i32 { for z in b[2].floor() as i32..=b[5].floor() as i32 { for x in b[0].floor() as i32..=b[3].floor() as i32 {
             if !self.bf([x, y, z]).suffocating { continue; }
@@ -63,11 +63,13 @@ impl Server {
     }
     /// The eye height of the pose Player.updatePlayerPose would give (only for isInWall; the body keeps its own box): the wanted pose (swimming,
     /// crouching, standing) when its box fits (Level.noCollision of the box less 1.0E-7), else crouching, else swimming (eyes 1.62, 1.27, 0.4).
+    /// Player.tick's end: updatePlayerPose (kept as its eye height).
+    pub(super) fn player_pose(&mut self, pi: usize) { let e = self.pose_eye(pi); self.players[pi].pose_eye = e; }
     fn pose_eye(&self, pi: usize) -> f64 {
         let p = &self.players[pi];
         let fits = |h: f64| self.no_collision(pi, &[p.pos[0] - 0.3 + 1e-7, p.pos[1] + 1e-7, p.pos[2] - 0.3 + 1e-7, p.pos[0] + 0.3 - 1e-7, p.pos[1] + h - 1e-7, p.pos[2] + 0.3 - 1e-7]);
         let want = if p.swim { (0.6, 0.4) } else if p.sneak { (1.5, 1.27) } else { (1.8, 1.62) };
-        if p.gm == 3 || fits(want.0) { want.1 } else if fits(1.5) { 1.27 } else if fits(0.6) { 0.4 } else { want.1 }
+        if p.gm == 3 || fits(want.0) { want.1 } else if fits(1.5) { 1.27 } else if fits(0.6) { 0.4 } else { p.pose_eye }
     }
     /// TeleportCommand.performTeleport after the teleport of a player (not fall flying): the motion's y zeroed and on the ground.
     pub(super) fn tp_landed(&mut self, pi: usize) { if let Some(p) = self.players.get_mut(pi) { p.vel[1] = 0.0; p.ground = true; } }
@@ -82,7 +84,7 @@ impl Server {
         if f <= 1.0e-5 { return; }
         let p = &mut self.players[pi];
         p.vel[1] = f as f64;
-        if p.sprint { let g = p.yaw as f32 * DEG; p.vel[0] += (-mth_sin(g) * 0.2) as f64; p.vel[2] += (mth_cos(g) * 0.2) as f64; }
+        if p.sprint { let g = p.yaw as f32 * DEG; p.vel[0] += -mth_sin(g) as f64 * 0.2; p.vel[2] += mth_cos(g) as f64 * 0.2; }
     }
     /// getBlockPosBelowThatAffectsMyMovement (getOnPos(0.500001F)): the friction and speed factor's block.
     fn speed_cell(&self, pi: usize) -> [i32; 3] {
@@ -118,6 +120,12 @@ impl Server {
     /// Player.travel (a swimmer's pull towards the look). The caller (conn_tick) moves the player back to firstGood afterwards.
     pub(super) fn player_travel(&mut self, pi: usize) {
         if self.players[pi].dead || self.players[pi].gm == 3 { return; }
+        // ServerPlayer.travel: the movement statistics (and their exhaustion) of the server's own move
+        let from = self.players[pi].pos;
+        self.living_travel(pi);
+        if self.players.get(pi).map_or(false, |p| !p.dead) { self.move_exhaustion(pi, from); }
+    }
+    fn living_travel(&mut self, pi: usize) {
         {
             let p = &mut self.players[pi];
             for k in 0..3 { if p.vel[k].abs() < 0.003 { p.vel[k] = 0.0; } }

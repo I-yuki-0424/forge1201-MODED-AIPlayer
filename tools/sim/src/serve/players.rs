@@ -66,6 +66,8 @@ pub struct Player {
     /// unit DT11 (pmove.rs): the server's own motion, air supply, hurt time, last horizontal collision, stuck multiplier, position at the last
     /// level tick (xOld), touching water and the eyes in water (baseTick)
     pub vel: [f64; 3], pub air: i32, pub hurt_time: i32, pub hcoll: bool, pub stuck: [f64; 3], pub old_pos: [f64; 3], pub in_water: bool, pub eye_water: bool,
+    /// the eye height of the pose Player.updatePlayerPose chose at the end of the last tick (pmove.rs pose_eye; only isInWall reads it)
+    pub pose_eye: f64,
 }
 
 pub const EYE: f64 = 1.62; pub const EYE_SNEAK: f64 = 1.27;
@@ -83,7 +85,7 @@ impl Player {
             tp_wait: None, next_tp: 1, dig: None, delayed: None, dig_last: ([0; 3], 0), invulnerable_time: 0, last_hurt: 0.0, spawn_invulnerable: 60, drop_spam: (0, 0), tick_count: 0,
             track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false, attack_ticker: 0,
             fx: Default::default(), attrs: super::mob::attr::Attrs::player(), fire: -super::burn::FIRE_IMMUNE, fire_flag: false, ender: vec![None; 27], xp_seed: 0,
-            vel: [0.0; 3], air: 300, hurt_time: 0, hcoll: false, stuck: [0.0; 3], old_pos: [0.5, 100.0, 0.5], in_water: false, eye_water: false }
+            vel: [0.0; 3], air: 300, hurt_time: 0, hcoll: false, stuck: [0.0; 3], old_pos: [0.5, 100.0, 0.5], in_water: false, eye_water: false, pose_eye: 1.62 }
     }
     /// LivingEntity.getMaxHealth (20 and health boost).
     pub fn max_hp(&self) -> f64 { self.attrs.max_health.value() as f32 as f64 }
