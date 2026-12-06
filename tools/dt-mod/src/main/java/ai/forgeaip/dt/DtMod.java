@@ -54,7 +54,8 @@ import org.slf4j.LoggerFactory;
  * Differential test runner, the real side (docs/proposed/fabric-engine/dt.md). With -Ddt.request=FILE ({"out": DIR, "scenarios": [...]})
  * the server, once started, prepares the area (game rules, forceload of chunks -2..2, time), then runs every scenario in turn at the end of
  * server ticks (ServerTickEvents.END_SERVER_TICK = between two ticks, where the Rust runner's requests land too):
- *   reset (every non-player entity discarded, the area x/z -16..31 refilled: stone y -8..-1, air y 0..31, the area's scheduled ticks
+ *   reset (every non-player entity discarded, the area x/z -16..31 refilled: stone y -16..-1 (a whole section: water a scenario set
+ *   below the floor would keep it randomly ticking, LevelChunkSection.setBlockState's tickingFluidCount), air y 0..31, the area's scheduled ticks
  *   cleared, 10 ticks to settle) -> start (game time 6000, day time 6000, Level.random.setSeed(seed), Level.randValue = seed, the two entity
  *   counters, see mixin.EntitySeed) -> setup commands -> dump 0 -> each step, then a dump.
  * Steps: {"run": [commands]}, {"ticks": N}, {"use_on": {...}}, {"use": {...}}, {"break": {...}} (a Fabric FakePlayer: not in the level's
@@ -197,6 +198,9 @@ public class DtMod implements ModInitializer {
         List<Entity> gone = new ArrayList<>();
         for (Entity e : lvl.getAllEntities()) if (!(e instanceof Player)) gone.add(e);
         for (Entity e : gone) e.discard();
+        // stone y -16..-1 in two fills (the fill limit 32768): every scenario box lies above y -16 (the Rust test nextfix_scenarios_inside_the_reset);
+        // the n3_dt13 pools reach y -11, and water left under the floor keeps section -16..-1 randomly ticking for the next scenario
+        cmd(s, "fill -16 -16 -16 31 -9 31 minecraft:stone");
         cmd(s, "fill -16 -8 -16 31 -1 31 minecraft:stone");
         for (int z = -16; z < 32; z += 16) cmd(s, "fill -16 0 " + z + " 31 31 " + (z + 15) + " minecraft:air");
         BoundingBox all = new BoundingBox(-32, -64, -32, 47, 319, 47);

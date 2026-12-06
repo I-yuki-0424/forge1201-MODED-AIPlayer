@@ -361,6 +361,12 @@ attributes, summoned vehicles, tripwire, scaffolding items: unit-DT3.md) and DT4
 by Level.random traces on both sides: unit-DT4.md). Two causes were the runner's own: the first scenarios of a real run ticked 13 of the
 25 chunks (the forced chunks were still loading; tools/dt-mod now waits until every chunk -2..2 ticks) and a scenario's game rules stayed
 set for the next one (the runner resets them). A third was the Rust runner's: a player action gave back every entity id drawn during it, not only the joining player's, so later drops reused ids (pl_break_drops, pl_scaffolding). dr_dropper_chain is identical since the chunk wait.
+A fourth (on `next`, the merge of main and the player-physics line): rt_ice_snow and rt_sapling differed only when run after the
+n3_dt13_* scenarios in the same real server. Their pools reach y -11, below the reset's stone (then y -8..-1); LevelChunkSection.setBlockState
+counts any non-empty fluid into tickingFluidCount, so the water left at y -11..-9 kept section -16..-1 of chunk 0,0 randomly ticking and
+shifted every later random-tick position by 16 (the real trace's `P` lines; the Rust side, a fresh world per scenario, was right). The
+reset now refills stone y -16..-1; the Rust tests `nextfix_*` keep every scenario box inside the reset volume and show the leak on the Rust
+side's own counters.
 
 ## Vanilla non-determinism that the runner does not seed
 

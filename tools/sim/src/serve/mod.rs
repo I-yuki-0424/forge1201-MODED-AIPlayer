@@ -71,6 +71,7 @@ mod wgen_tests;
 #[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
 #[cfg(test)] mod dtr_tests;
+#[cfg(test)] mod nextfix_tests;
 #[cfg(test)] mod e3_bench;
 #[cfg(test)] mod dtb_tests;
 #[cfg(test)] mod dt9_tests;
