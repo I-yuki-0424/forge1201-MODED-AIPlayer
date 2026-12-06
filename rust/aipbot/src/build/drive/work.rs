@@ -200,6 +200,7 @@ pub async fn work(
     let name = dx.name.clone();
     let mut results: Vec<Done> = Vec::new();
     let tw = dx.now();
+    let y0 = B::pos(&dx.io.bot())[1];
     let tail = {
         let job = dx.crew.job();
         job.tasks.len() < 400
@@ -219,7 +220,16 @@ pub async fn work(
         )
         .await;
     let t1 = dx.now();
-    time_add(&mut dx.crew.job(), "walk", t1 - tw);
+    // where walking goes (TASK-092): level, climbing (ending more than a block higher) or coming down
+    let dy = B::pos(&dx.io.bot())[1] - y0;
+    let walk_kind = if dy > 1.5 {
+        "walk_up"
+    } else if dy < -1.5 {
+        "walk_down"
+    } else {
+        "walk"
+    };
+    time_add(&mut dx.crew.job(), walk_kind, t1 - tw);
     if super::trace_on() {
         let p = B::pos(&dx.io.bot());
         dx.say(&format!(
