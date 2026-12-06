@@ -17,6 +17,7 @@ pub mod construct;
 pub mod pit;
 pub mod proto;
 pub mod rcon_link;
+pub mod resume;
 pub mod socket;
 pub mod state;
 
@@ -1448,6 +1449,7 @@ impl Service {
     pub fn save(&self) -> Result<(), Error> {
         let mut cj: Vec<Json> = self.construct_saved();
         cj.extend(self.pit_saved());
+        cj.extend(self.builds_saved());
         let v = {
             let mut g = lock(&self.inner);
             g.dirty = None;
@@ -1474,7 +1476,8 @@ impl Service {
         state::save(&self.cfg.data, &v).map_err(|e| Error::new("internal", format!("save: {e}")))
     }
 
-    /// index.js `restore()`: settings, registries and jobs from state.json, then the bots (jobs come back as they were: not ported).
+    /// index.js `restore()`: settings, registries and jobs from state.json (construct, build and pit jobs rebuilt: construct.rs, resume.rs),
+    /// then the bots, who go back to their jobs when they come online.
     pub fn restore(self: &Arc<Self>) -> Result<Json, Error> {
         let st = state::load(&self.cfg.data);
         {
@@ -1489,11 +1492,11 @@ impl Service {
             g.settings = st.settings.clone();
             g.seq = st.seq;
         }
-        // construct jobs are rebuilt from their .litematic and placement (construct.rs); the other kinds are kept as they were (not ported)
-        let kept = self.construct_restore(
-            &st.jobs,
-            st.settings.get("resumeJobs").bool() != Some(false),
-        );
+        // construct jobs are rebuilt from their .litematic and placement (construct.rs), build and pit jobs with their progress (resume.rs);
+        // other kinds are kept as they were
+        let resume = st.settings.get("resumeJobs").bool() != Some(false);
+        let kept = self.construct_restore(&st.jobs, resume);
+        let kept = self.jobs_restore(kept, resume);
         lock(&self.inner).jobs = kept;
         self.sync_work(&st.settings);
         {
@@ -1508,10 +1511,12 @@ impl Service {
             *write(&self.ws.sites) = sites;
             lock(&self.placed).extend(st.placed.iter().copied());
         }
+        // (a job that could not be rebuilt is gone: its bots come back without a job, as JS `this.jobs.has(b.job)`)
         let job_ids: Vec<String> = st
             .jobs
             .iter()
             .filter_map(|j| j.get("id").str().map(str::to_string))
+            .filter(|id| self.job_known(id))
             .collect();
         let mut n = 0;
         for (name, job) in &st.bots {
@@ -1526,7 +1531,7 @@ impl Service {
         self.note(
             "info",
             &format!(
-                "restored {n} bots, {} jobs (construct jobs rebuilt from their .litematic; the other kinds are not ported to BOT_RUNTIME=rust: kept as they were)",
+                "restored {n} bots, {} jobs (bots work as soon as they are online)",
                 st.jobs.len()
             ),
         );
@@ -1704,12 +1709,20 @@ impl Service {
                 Some(v) => v,
                 None => self.wrap_job(&id),
             },
+            Method::PauseJob { id } if self.is_build(&id) => self.build_pause(&id),
             Method::PauseJob { id } => match self.pit_pause(&id) {
                 Some(v) => v,
                 None => self.pause_job(&id),
             },
             Method::CreatePit(spec) => self.create_pit(&spec),
+            Method::StartJob { id } if self.is_build(&id) => self.build_start(&id),
+            Method::StartJob { id } if lock(&self.constructs).get(&id).is_some() => {
+                self.construct_start(&id)
+            }
             Method::StartJob { id } => self.start_job(&id),
+            Method::Assign { id, bots } => self.assign(&id, &bots),
+            Method::Unassign { id, bots } => self.unassign(&id, &bots),
+            Method::ResumeBot { name } => self.resume_bot(&name),
             Method::NotPorted { method, port } => Err(Error::new(
                 "not_ported",
                 format!("{method} is not ported to BOT_RUNTIME=rust yet ({port})"),
@@ -1888,6 +1901,7 @@ impl Service {
         }
         // bots.js: a bot that comes online goes back to its job (workers.js `_resume`; construct jobs: construct.rs)
         self.construct_resume(&onlined);
+        self.jobs_resume(&onlined);
         let due = lock(&self.inner)
             .dirty
             .is_some_and(|t| t.elapsed() >= Duration::from_millis(500));

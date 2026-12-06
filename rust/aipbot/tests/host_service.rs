@@ -481,11 +481,11 @@ fn every_method_over_the_socket() {
 
 #[test]
 fn state_json_of_the_js_service_round_trips() {
-    // a state.json as service/index.js save() writes it, with a job (not ported: kept verbatim) and its bot
+    // a state.json as service/index.js save() writes it, with a job of a kind the host does not know (kept verbatim) and its bot
     let d = tmp("state");
     let data = d.join("data");
     std::fs::create_dir_all(&data).expect("data");
-    let job = r#"{"id":"j3","kind":"pit","name":"pit 3","spec":{"box":{"x0":0,"z0":0,"x1":15,"z1":15,"top":70,"bottom":60},"depot":{"x":1,"y":71,"z":1}},"state":"paused","created":1795000000000,"bots":["Work1"],"homes":{"Work1":"r0"}}"#;
+    let job = r#"{"id":"j3","kind":"legacy","name":"pit 3","spec":{"box":{"x0":0,"z0":0,"x1":15,"z1":15,"top":70,"bottom":60},"depot":{"x":1,"y":71,"z":1}},"state":"paused","created":1795000000000,"bots":["Work1"],"homes":{"Work1":"r0"}}"#;
     let js = format!(
         r#"{{"settings":{{"autoKit":false,"teleport":"off","tempBlock":"pumpkin","reachChunks":40,"toolPolicy":{{"wooden":"use_up","stone":"use_up","iron":"use_up","golden":"use_up","diamond":"keep","netherite":"keep"}},"extraFromAFutureJs":7}},"seq":3,"sites":[{{"name":"tools","x":1,"y":64,"z":2,"purpose":"tools","tags":["tools"]}},{{"name":"oven","x":3,"y":64,"z":2,"purpose":"furnace","tags":["furnace"],"via":"tools"}}],"placed":["1,2,3","bad",""],"temps":[{{"dim":"overworld","x":5,"y":64,"z":5,"item":"pumpkin","kind":"pillar","by":"Work1","at":{now}}}],"bots":[{{"name":"Work1","job":"j3"}},{{"name":"Work2","job":"j9"}},{{"name":"no","job":null}}],"jobs":[{job}]}}"#,
         now = aipbot::host::service::wall().floor()
@@ -678,4 +678,68 @@ fn served_bots_ask_for_the_work_services_view_distance() {
     assert_eq!(l.cfg.info_config.view_distance, 10);
     assert_eq!(l.cfg.addr, "mc:25565");
     assert_eq!(aipbot::host::service::WORK_VIEW_DISTANCE, 4);
+}
+
+#[test]
+fn a3c_pit_and_build_jobs_come_back_after_a_restart() {
+    // a running pit job with its post and four done units, a build job whose structure file is gone (not restored, as JS), their bots
+    let d = tmp("a3c");
+    let data = d.join("data");
+    std::fs::create_dir_all(&data).expect("data");
+    let pit = r#"{"id":"j3","kind":"pit","name":"pit 3","spec":{"box":{"x0":0,"z0":0,"x1":15,"z1":15,"top":70,"bottom":67},"depot":null,"lanes":1,"method":"rows","road":true,"dim":"overworld"},"state":"running","bots":["Work1"],"created":1795000000000,"homes":{"Work1":"c0_0"},"done":{"c0_0":[[0,3]]}}"#;
+    let build = r#"{"id":"j4","kind":"build","name":"b","spec":{"structure":null,"origin":{"x":1,"y":64,"z":2},"file":"gone.nbt","zones":1,"mode":"area","window":0,"dim":null},"state":"running","created":1795000000000,"bots":["Work2"]}"#;
+    let js = format!(
+        r#"{{"settings":{{"resumeJobs":true}},"seq":4,"sites":[],"placed":[],"temps":[],"bots":[{{"name":"Work1","job":"j3"}},{{"name":"Work2","job":"j4"}}],"jobs":[{pit},{build}]}}"#
+    );
+    std::fs::write(data.join("state.json"), &js).expect("write");
+    let (svc, sock, _) = start("a3c2", Some(data.clone()));
+    let mut c = Client::new(&sock);
+    c.ok("restore", "{}");
+    let st = c.ok("status", "{}");
+    let jobs = st.get("jobs").items();
+    let j3 = jobs
+        .iter()
+        .find(|j| j.get("id").str() == Some("j3"))
+        .expect("the pit job is back");
+    assert_eq!(j3.get("kind").str(), Some("pit"));
+    assert_eq!(
+        j3.get("state").str(),
+        Some("running"),
+        "running again (resumeJobs)"
+    );
+    assert_eq!(j3.get("notPorted").bool(), None);
+    assert_eq!(j3.get("progress").get("done").num(), Some(4.0), "{j3}");
+    assert!(jobs.iter().all(|j| j.get("id").str() != Some("j4")));
+    // the crew: assign, unassign, resume_bot (refusals first)
+    c.err("assign", r#"{"id":"j99","bots":["Work2"]}"#, "not_found");
+    c.err("assign", r#"{"id":"j3","bots":["Nobody"]}"#, "not_found");
+    c.err("assign", r#"{"id":"j3","bots":[]}"#, "invalid");
+    let v = c.ok("assign", r#"{"id":"j3","bots":["Work2"]}"#);
+    assert_eq!(v.get("bots").to_string(), r#"["Work1","Work2"]"#);
+    let v = c.ok("unassign", r#"{"id":"j3","bots":["Work2"]}"#);
+    assert_eq!(v.get("bots").to_string(), r#"["Work1"]"#);
+    c.err("resume_bot", r#"{"name":"Nobody"}"#, "not_found");
+    let v = c.ok("resume_bot", r#"{"name":"Work1"}"#);
+    assert_eq!(v.get("name").str(), Some("Work1"));
+    let v = c.ok("pause_job", r#"{"id":"j3"}"#);
+    assert_eq!(v.get("state").str(), Some("paused"));
+    c.ok("save", "{}");
+    let saved = Json::parse(&std::fs::read_to_string(data.join("state.json")).expect("read"))
+        .expect("JSON");
+    let sj = saved.get("jobs").items();
+    assert_eq!(sj.len(), 1, "{saved}");
+    let p = &sj[0];
+    let want = Json::parse(pit).expect("pit");
+    for k in [
+        "id", "kind", "name", "spec", "bots", "created", "homes", "done",
+    ] {
+        assert_eq!(p.get(k).to_string(), want.get(k).to_string(), "{k}");
+    }
+    assert_eq!(p.get("state").str(), Some("paused"));
+    assert_eq!(
+        saved.get("bots").to_string(),
+        r#"[{"name":"Work1","job":"j3"},{"name":"Work2","job":null}]"#
+    );
+    c.ok("stop", "{}");
+    drop(svc);
 }

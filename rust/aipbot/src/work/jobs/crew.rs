@@ -825,6 +825,46 @@ impl<M: Clone> Ledger<M> {
         self.regions.values().all(|r| r.complete())
     }
 
+    /// The done units per region, as ranges `[first, last]` (what the host keeps in state.json across a restart; unit a3c).
+    pub fn done_ranges(&self) -> Vec<(String, Vec<[usize; 2]>)> {
+        let mut out = Vec::new();
+        for r in self.regions.values() {
+            let mut rs: Vec<[usize; 2]> = Vec::new();
+            for (u, &s) in r.state.iter().enumerate() {
+                if s != DONE {
+                    continue;
+                }
+                match rs.last_mut() {
+                    Some(l) if l[1] + 1 == u => l[1] = u,
+                    _ => rs.push([u, u]),
+                }
+            }
+            if !rs.is_empty() {
+                out.push((r.id.clone(), rs));
+            }
+        }
+        out
+    }
+
+    /// Marks pending units of a region done again after a restart (no bot, no event): settled as [`Ledger::done`] settles them, so a
+    /// gated layer is read again before the front moves past it (the world stays the truth). Returns how many were marked.
+    pub fn restore_done(&mut self, rid: &str, units: &[usize]) -> usize {
+        let mut n = 0;
+        for &u in units {
+            let Some(r) = self.regions.get_mut(&rid.to_string()) else {
+                return n;
+            };
+            if u >= r.n || r.state[u] != PENDING {
+                continue;
+            }
+            r.state[u] = DONE;
+            r.done_n += 1;
+            self.settle(rid, u);
+            n += 1;
+        }
+        n
+    }
+
     fn ev(&mut self, e: Json) {
         if self.log.len() > 500 {
             self.log.pop_front();

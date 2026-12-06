@@ -385,6 +385,14 @@ class RemoteWorkService extends EventEmitter {
     _jobView(job) { return job; }
     /** `pauseJob(id)`: a pit job's workers stop (pit.rs); a construct job's drives stop (each takes its own temporary blocks away first, as JS `_stopWorker` + drive.js leaving). The job is `paused`. */
     async pauseJob(id) { const v = await this._call('pause_job', { id: String(id) }); this.jobs.set(v.id, v); return v; }
+    /** jobs.js `assign(id, names)`, `unassign(id, name)`, `unassignMany(id, names)`; workers.js `resumeBot(name)` (host: resume.rs, unit a3c). */
+    async assign(id, names) { const v = await this._call('assign', { id: String(id), bots: [...names].map(String) }); this.jobs.set(v.id, v); return v; }
+    async unassign(id, name) { return this.unassignMany(id, [name]); }
+    async unassignMany(id, names) {
+        if (!names || !names.length) return this.jobs.get(String(id)) || null;
+        const v = await this._call('unassign', { id: String(id), bots: [...names].map(String) }); this.jobs.set(v.id, v); return v;
+    }
+    async resumeBot(name) { return this._call('resume_bot', { name: String(name) }); }
     /**
      * `jobDetail(id, o)`: the host's view of the job (construct: history, parked, stats; pit: report, recent units, regions, endReport); `o.build` adds what a test harness reads of the build (construct.js buildDetail:
      * reset, sinceMs, leftover, cells, items). `o.cells` go in calls of at most CLASSIFY_CELLS (the host's 4 KiB argument cap), their answers joined.
@@ -534,8 +542,7 @@ const POLICY_KEYS = ['freeLow', 'surplusTrip', 'freeTarget', 'neverToss', 'keep'
 function policyWire(p) { const o = {}; for (const k of POLICY_KEYS) { const v = typeof p[k] === 'function' ? p[k]() : p[k]; if (v !== undefined) o[k] = v; } return o; }
 
 for (const m of ['_envFor', '_command', '_actView', 'createBuild', 'createBuildFromPlacement',
-    'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'resumeBot', 'assign', 'unassign',
-    'unassignMany', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
+    'deleteJob', 'repairJob', 'stageMaterials', 'runScript', 'startRoutine', 'leavePit', 'kitBot', 'botsInRange', 'supply', 'syncPlacements', 'materialCheck', 'materialStock', 'litematicPreview', 'inventory', 'moveStack', 'moveAllStacks', 'mapIndex', 'mapRegion', 'mapRefresh',
     'enderStorage', 'players', 'surface', 'survey', 'containersNear', 'nearbyEntities', 'listStructures', 'structureDetail', 'structureFile', 'structureLayer', 'putStructure', 'editStructure',
     'deleteStructure', 'generate', 'listScripts', 'putScript', 'deleteScript', 'checkRange', 'dimensionsList', 'rcon']) {
     Object.defineProperty(RemoteWorkService.prototype, m, { value() { throw notPorted(m); }, writable: true, configurable: true });

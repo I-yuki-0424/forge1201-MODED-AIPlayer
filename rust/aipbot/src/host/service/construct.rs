@@ -93,7 +93,7 @@ impl super::Service {
 
     /// construct.js `_supplySites(job)`: tagged containers a bot may take from, of purpose materials, tools or free, in the job's dimension
     /// (read when a drive starts, as the JS reads it in `_driveConstruct`).
-    fn supply_sites(&self, dim: &str) -> Vec<Site> {
+    pub(super) fn supply_sites(&self, dim: &str) -> Vec<Site> {
         let s = crate::work::shared::read(&self.ws.sites);
         s.list()
             .into_iter()
@@ -136,7 +136,7 @@ impl super::Service {
 
     /// workers.js `_startWorker` -> `_driveConstruct` for one bot: a drive order (the bot's job set to this one). False when the bot is gone.
     /// `lines`: the registry's log lines (the pit worker's unit notes go there; the registry may be locked by the caller).
-    fn order_drive(
+    pub(super) fn order_drive(
         &self,
         g: &mut super::Inner,
         jb: &mut CJob,
