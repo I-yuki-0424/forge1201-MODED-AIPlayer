@@ -870,27 +870,6 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     }
                 }
             }
-            {
-                // (TASK-092, A1) the chest is known to be out of everything asked for (and no peer gave it): no trip down and back up
-                // for nothing (run 4edc3480: 17 of 42 trips came back with one item kind or none)
-                let now = dx.now();
-                let all_out = !need.is_empty()
-                    && need
-                        .iter()
-                        .all(|(it, _)| dx.crew.ds().out_of.get(it).copied().unwrap_or(0.0) > now);
-                if all_out {
-                    let until = now + 60000.0;
-                    let mut ds = dx.crew.ds();
-                    let mut m = ds.no_item.get(&name).cloned().unwrap_or_default();
-                    for (it, _) in need {
-                        m.set(it.clone(), until);
-                    }
-                    ds.no_item.set(name.clone(), m);
-                    drop(ds);
-                    stat_add(&mut dx.crew.job(), "tripSkipped", 1.0);
-                    continue;
-                }
-            }
             let tt = dx.now();
             let w = dx.pz_begin("trip");
             let t = dx.within(&dx.cancel, 180000.0);
