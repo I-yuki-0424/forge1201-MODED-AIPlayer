@@ -98,6 +98,8 @@ Server completeness (C1..C9) and efficiency leftovers (E1..E3) hang on nothing a
 
 ### P0-3 Saving into a folder other than the world folder can bring back an old chunk
 
+**Done 2026-12-07 by unit P03** (docs/proposed/fabric-engine/unit-P03.md, branch p03-save-dir): the save folder is the world folder's copy-on-write overlay.
+
 - **Overview:** found by unit W11: with a save folder distinct from the world folder, a later save copies the world's untouched region
   files again (`save.rs` `store_kind` reads the source), which can revert a chunk saved by an earlier unload. Tests save into the world
   folder itself, so none shows it.

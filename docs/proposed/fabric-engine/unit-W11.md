@@ -58,8 +58,9 @@ hooks in `wgen_w10.rs`, `light.rs` (`pull_from_neighbours`), one line each in `m
   (above the column's top) relies on the existing from-empty-sections logic and is covered only by the test scene's roof/cave layout.
 - The view rule is a stated substitute for vanilla, where every level loads its view. A saved generated world reopened on a window its
   files fully hold becomes a fixed set until a player leaves the window.
-- With a save folder distinct from the world folder, a later save copies the world's untouched region files again (save.rs store_kind
-  reads the source), which can revert a chunk saved by an earlier unload. W10's tests and W11's save into the world folder itself.
+- ~~With a save folder distinct from the world folder, a later save copies the world's untouched region files again (save.rs store_kind
+  reads the source), which can revert a chunk saved by an earlier unload.~~ Fixed by unit P03 (unit-P03.md): the save folder is now the
+  world folder's copy-on-write overlay.
 - Ticket levels are still one radius (+2 ring for FULL), with no lower-status border chunks. Saving before an unload still saves the
   whole active level.
 

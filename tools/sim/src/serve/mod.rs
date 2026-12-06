@@ -69,6 +69,7 @@ mod dt10;
 #[cfg(test)]
 mod wgen_tests;
 #[cfg(test)] mod save_tests;
+#[cfg(test)] mod save_p03_tests;
 #[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
 #[cfg(test)] mod dtr_tests;

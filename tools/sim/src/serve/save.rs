@@ -172,6 +172,9 @@ impl Server {
     }
     /// One storage kind (region, entities, poi) of a level: the source's region files the save does not touch copied as they are; each
     /// touched region file read, its chunks given to `f` (Some(Some(tag)): store the tag; Some(None): remove; None: keep as stored), written.
+    /// Unit P03: a save folder other than the world folder is the world's copy-on-write overlay (vanilla has one folder): a source file is
+    /// copied only while the save folder lacks it, a touched region starts from the save folder's file when there is one, and an emptied
+    /// one is kept as an empty file.
     #[allow(clippy::too_many_arguments)]
     fn store_kind(&self, src: Option<&str>, out: &str, kind: &str, same: bool, regs: &BTreeSet<(i32, i32)>, stamp: u32, mut f: impl FnMut(&Server, i32, i32, Option<Raw>) -> Option<Option<N>>) -> Result<(), String> {
         let (sdir, odir) = (src.map(|s| format!("{}/{}", s, kind)), format!("{}/{}", out, kind));
@@ -179,20 +182,27 @@ impl Server {
             for e in std::fs::read_dir(sd).into_iter().flatten().flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let touched = av::region_xz(&name).map_or(false, |r| regs.contains(&r));
-                if touched || !(name.ends_with(".mca") || name.ends_with(".mcc")) { continue; }
+                let to = format!("{}/{}", odir, name);
+                if touched || !(name.ends_with(".mca") || name.ends_with(".mcc")) || std::path::Path::new(&to).exists() { continue; }
                 std::fs::create_dir_all(&odir).map_err(|e| e.to_string())?;
-                std::fs::copy(e.path(), format!("{}/{}", odir, name)).map_err(|e| e.to_string())?;
+                std::fs::copy(e.path(), &to).map_err(|e| e.to_string())?;
             }
         }
         for &(rx, rz) in regs {
             let file = format!("r.{}.{}.mca", rx, rz);
-            let mut chunks = sdir.as_ref().and_then(|d| av::read_raw(&format!("{}/{}", d, file))).unwrap_or_else(|| vec![None; 1024]);
+            let mut chunks = av::read_raw(&format!("{}/{}", odir, file)).or_else(|| sdir.as_ref().and_then(|d| av::read_raw(&format!("{}/{}", d, file)))).unwrap_or_else(|| vec![None; 1024]);
             for lz in 0..32 { for lx in 0..32 {
                 let (cx, cz) = (rx * 32 + lx, rz * 32 + lz);
                 let i = chunk_ix(cx, cz);
                 match f(self, cx, cz, chunks[i].clone()) { Some(Some(t)) => chunks[i] = Some((av::compress(&t), stamp)), Some(None) => chunks[i] = None, None => {} }
             } }
-            av::write_region(&format!("{}/{}", odir, file), &chunks)?;
+            let to = format!("{}/{}", odir, file);
+            // unit P03: an emptied region the world folder still holds stays in the save folder as an empty file (its header): removing
+            // it would let the world's older copy through again
+            if !same && chunks.iter().all(|c| c.is_none()) && sdir.as_ref().map_or(false, |d| std::path::Path::new(&format!("{}/{}", d, file)).exists()) {
+                std::fs::create_dir_all(&odir).map_err(|e| e.to_string())?;
+                std::fs::write(&to, vec![0u8; 8192]).map_err(|e| e.to_string())?;
+            } else { av::write_region(&to, &chunks)?; }
         }
         Ok(())
     }
