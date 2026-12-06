@@ -345,6 +345,24 @@ fn foe(cx: &Cx<'_>, hurt: bool) -> Option<Foe> {
     best
 }
 
+/// A drop of three or more blocks 0.7 blocks ahead of `p` on the way to `to` (the cell there free down to the floor).
+fn ledge_ahead(kind: &mut dyn FnMut(i32, i32, i32) -> K, p: [f64; 3], to: [f64; 3]) -> bool {
+    let (dx, dz) = (to[0] - p[0], to[2] - p[2]);
+    let n = (dx * dx + dz * dz).sqrt();
+    if n < 1e-6 {
+        return false;
+    }
+    let (x, y, z) = (
+        (p[0] + dx / n * 0.7).floor() as i32,
+        (p[1] + 0.01).floor() as i32,
+        (p[2] + dz / n * 0.7).floor() as i32,
+    );
+    if !matches!(kind(x, y, z), K::Air | K::Climb) {
+        return false;
+    }
+    drop_below(kind, x, y, z, 40).is_some_and(|d| d >= 3)
+}
+
 /// One running reflex: which one and where it stands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Run {
@@ -1029,7 +1047,10 @@ impl Fight {
                     let d = f.d;
                     let e = cx.bot.act.body.entity;
                     let reach = d <= 3.0;
-                    cx.ctl(Key::Forward, !reach && d < 12.0);
+                    // never off a ledge towards a foe: on a pillar top the chase walked move_b's bot onto the edge of its last block,
+                    // 8 blocks over five zombies, and the walk could not take it back (unit B1). It waits for the foe to come instead.
+                    let ledge = !reach && ledge_ahead(&mut cx.kinds(), cx.pos(), f.pos);
+                    cx.ctl(Key::Forward, !reach && d < 12.0 && !ledge);
                     cx.ctl(Key::Sprint, !reach && d > 5.0 && !e.in_water);
                     cx.ctl(Key::Jump, !reach && e.collided_h);
                     if reach && cx.now - self.last_hit > 620.0 {
@@ -1541,6 +1562,40 @@ mod tests {
             w.checkpoint(&mut cx);
         }
         w.after(&mut cx);
+    }
+
+    #[test]
+    fn b1_the_chase_stops_at_a_ledge() {
+        // a pillar top at (0, 9, 0) (the bot's feet at y 10), the ground at y 0 around it
+        let mut k = |x: i32, y: i32, z: i32| {
+            if (x == 0 && z == 0 && y <= 9) || y <= 0 {
+                K::Solid
+            } else {
+                K::Air
+            }
+        };
+        assert!(super::ledge_ahead(
+            &mut k,
+            [0.5, 10.0, 0.5],
+            [6.0, 2.0, 0.5]
+        ));
+        assert!(!super::ledge_ahead(
+            &mut k,
+            [0.5, 1.0, 3.5],
+            [6.0, 1.0, 3.5]
+        ));
+        assert!(!super::ledge_ahead(
+            &mut k,
+            [0.5, 10.0, 0.5],
+            [0.5, 2.0, 0.5]
+        ));
+        // a step down of two is walked
+        let mut k2 = |_x: i32, y: i32, _z: i32| if y <= 7 { K::Solid } else { K::Air };
+        assert!(!super::ledge_ahead(
+            &mut k2,
+            [0.5, 10.0, 0.5],
+            [6.0, 8.0, 0.5]
+        ));
     }
 
     #[test]

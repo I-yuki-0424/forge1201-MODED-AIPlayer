@@ -1194,6 +1194,25 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
             ));
         }
         let list = steps(&planned.path);
+        if nav_trace() {
+            let l: Vec<String> = list
+                .iter()
+                .map(|s| {
+                    let c: Vec<String> = s
+                        .cells
+                        .iter()
+                        .map(|n| format!("{},{},{}", n.x, n.y, n.z))
+                        .collect();
+                    format!("{}[{}]", s.kind, c.join(" "))
+                })
+                .collect();
+            eprintln!(
+                "[nav] {:?} plan{} {}",
+                env.here(),
+                if planned.partial { " (partial)" } else { "" },
+                l.join(" ")
+            );
+        }
         let mut failed: Option<Failed> = None;
         for s in &list {
             if env.cancel().is_set() {
@@ -1304,6 +1323,23 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
             }
         }
         if let Some(f) = failed.as_ref() {
+            if nav_trace() {
+                eprintln!("[nav] {:?} failed {}", env.here(), f.json());
+                let h = env.here();
+                for dy in -1..=2 {
+                    let mut row = Vec::new();
+                    for dz in -1..=1 {
+                        for dx in -1..=1 {
+                            let n = name_at(env, [h[0] + dx, h[1] + dy, h[2] + dz]);
+                            row.push(format!(
+                                "{dx},{dz}:{}",
+                                n.strip_prefix("minecraft:").unwrap_or(&n)
+                            ));
+                        }
+                    }
+                    eprintln!("[nav]   dy {dy}: {}", row.join(" "));
+                }
+            }
             info.add("replans", 1.0);
             let k = format!("{},{},{}:{}", f.at[0], f.at[1], f.at[2], f.step);
             if f.reason.as_deref() != Some("interrupted") {
@@ -1378,6 +1414,19 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
     ));
 }
 
+/// NAV_TRACE=1: the walker prints each plan (steps and cells) and each failed step to stderr (diagnosis of a simulated run, unit B1).
+fn nav_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("NAV_TRACE").is_ok_and(|v| v == "1"))
+}
+
+/// `feed`'s rule: eat between steps when the food bar is below 18, hurt or not, or below 20 when hurt below 12. Vanilla heals only from
+/// 18 food up: move_b's bot lost its last 13 health to arrows at 17 food (unit SIMDET), and later walked into five zombies and a
+/// skeleton at full health but 17 food, so it healed nothing in the fight and died (unit B1). A player keeps the bar topped up in a cave.
+pub fn wants_meal(food: i64, hp: f64) -> bool {
+    food < 18 || (hp < 12.0 && food < 20)
+}
+
 /// go.js watch's `feed`: hunger is fed between steps. A meal a reflex took the body from (a fight: the sword in hand, the use key
 /// let go) is eaten again once the reflex is over, at most twice more: before, the walk went on hurt and hungry with the food unused
 /// until its next step, and move_b's bot died at 2 health with 31 cooked beef in its pack (unit SIMDET).
@@ -1389,8 +1438,7 @@ async fn feed(env: &mut dyn Env) {
         };
         let Some(food) = food else { return };
         let hp = health.map_or(f64::NAN, f64::from);
-        // vanilla heals only from 18 food up: a hurt bot below it eats (move_b's bot lost its last 13 health to arrows at 17 food)
-        if !(food <= 14 || (hp < 12.0 && food < 20) || (hp < 20.0 && food < 18)) {
+        if !wants_meal(i64::from(food), hp) {
             return;
         }
         let r = exec(env, "eat", j::o(vec![]), ticks(200)).await;
@@ -1449,4 +1497,17 @@ pub fn protected_for(
 /// A reason of the closed list as text (for callers comparing results).
 pub fn reason_str(r: Reason) -> &'static str {
     r.as_str()
+}
+
+#[cfg(test)]
+mod b1_tests {
+    #[test]
+    fn b1_feed_keeps_the_food_bar_at_18_even_at_full_health() {
+        assert!(super::wants_meal(17, 20.0));
+        assert!(super::wants_meal(14, 20.0));
+        assert!(!super::wants_meal(18, 20.0));
+        assert!(!super::wants_meal(18, 12.0));
+        assert!(super::wants_meal(19, 11.0));
+        assert!(!super::wants_meal(20, 3.0));
+    }
 }

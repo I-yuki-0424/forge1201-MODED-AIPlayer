@@ -785,10 +785,18 @@ impl Front {
         *self.sent.entry(p.name()).or_insert(0) += 1;
         if self.trace {
             if let Some(c) = self.clients.get(ci) {
-                // the packets that tell a fight (who appeared, who was hurt, how much health is left) with their fields
+                // the packets that tell a fight (who appeared, who was hurt, how much health is left, where the mobs went) with their
+                // fields; the moves let a script follow each mob next to the bot's own position packets (unit B1)
                 let more = matches!(
                     p.name(),
-                    "update_health" | "spawn_entity" | "damage_event" | "death_combat_event"
+                    "update_health"
+                        | "spawn_entity"
+                        | "damage_event"
+                        | "death_combat_event"
+                        | "rel_entity_move"
+                        | "entity_move_look"
+                        | "entity_teleport"
+                        | "entity_destroy"
                 );
                 if more {
                     eprintln!(
