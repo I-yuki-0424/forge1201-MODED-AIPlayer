@@ -345,55 +345,58 @@ fn foe(cx: &Cx<'_>, hurt: bool) -> Option<Foe> {
     best
 }
 
-/// Unit DT13: the way away from a creeper. Of 16 directions, the one whose two cells ahead (0.8 and 1.6 blocks) the bot can walk into (feet
-/// and head free over a floor less than three down, or a one-block step with the room above) and that leaves it farthest from the creeper; None
-/// when no free way gains at least 0.3 blocks. Running straight away put move_b's bot into a cave corner, where it jumped against the wall until
-/// two creepers blew it up. Returns the yaw (mineflayer's: forward is (-sin, -cos)).
+/// Unit DT13: can the bot walk 1.6 blocks from `p` along (ux, uz)? Its two cells ahead (0.8 and 1.6 blocks): feet and head free over a floor
+/// less than three down, or a one-block step with the room above the bot's head.
+fn way_free(kind: &mut dyn FnMut(i32, i32, i32) -> K, p: [f64; 3], ux: f64, uz: f64) -> bool {
+    let free = |k: K| matches!(k, K::Air | K::Climb);
+    let y0 = (p[1] + 0.01).floor() as i32;
+    let mut up = 0;
+    for s in [0.8, 1.6] {
+        let (x, z) = (
+            (p[0] + ux * s).floor() as i32,
+            (p[2] + uz * s).floor() as i32,
+        );
+        let y = y0 + up;
+        if free(kind(x, y, z)) && free(kind(x, y + 1, z)) {
+            if drop_below(kind, x, y, z, 3).is_none_or(|d| d >= 3) {
+                return false;
+            }
+        } else if up == 0
+            && free(kind(x, y + 1, z))
+            && free(kind(x, y + 2, z))
+            && free(kind(p[0].floor() as i32, y + 2, p[2].floor() as i32))
+        {
+            up = 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// Unit DT13: the way away from a creeper when straight away is blocked. Of 16 directions the free ones ([`way_free`]) that take the bot at
+/// least 0.3 blocks farther from the creeper, the one that keeps it farthest from the nearest of the creeper and `others` (the other hostiles
+/// near); None when there is none. Running straight away put move_b's bot into a cave corner, where it jumped against the wall until two
+/// creepers blew it up. Returns the yaw (mineflayer's: forward is (-sin, -cos)).
 fn flee_yaw(
     kind: &mut dyn FnMut(i32, i32, i32) -> K,
     p: [f64; 3],
     from: [f64; 3],
     others: &[[f64; 3]],
 ) -> Option<f64> {
-    let free = |k: K| matches!(k, K::Air | K::Climb);
-    let y = (p[1] + 0.01).floor() as i32;
     let here = ((p[0] - from[0]).powi(2) + (p[2] - from[2]).powi(2)).sqrt();
     let mut best: Option<(f64, f64)> = None;
     for i in 0..16 {
         let a = f64::from(i) * std::f64::consts::PI / 8.0;
         let (ux, uz) = (a.cos(), a.sin());
-        let mut ok = true;
-        let mut up = 0;
-        for s in [0.8, 1.6] {
-            let (x, z) = (
-                (p[0] + ux * s).floor() as i32,
-                (p[2] + uz * s).floor() as i32,
-            );
-            let y = y + up;
-            if free(kind(x, y, z)) && free(kind(x, y + 1, z)) {
-                if drop_below(kind, x, y, z, 3).is_none_or(|d| d >= 3) {
-                    ok = false;
-                    break;
-                }
-            } else if up == 0
-                && free(kind(x, y + 1, z))
-                && free(kind(x, y + 2, z))
-                && free(kind(p[0].floor() as i32, y + 2, p[2].floor() as i32))
-            {
-                up = 1;
-            } else {
-                ok = false;
-                break;
-            }
-        }
-        if !ok {
+        if !way_free(kind, p, ux, uz) {
             continue;
         }
-        let g = ((p[0] + ux * 1.6 - from[0]).powi(2) + (p[2] + uz * 1.6 - from[2]).powi(2)).sqrt();
-        // the other hostiles near count too: the way that keeps the farthest from the nearest of them all
-        let m = others.iter().fold(g, |m, o| {
-            m.min(((p[0] + ux * 1.6 - o[0]).powi(2) + (p[2] + uz * 1.6 - o[2]).powi(2)).sqrt())
-        });
+        let d = |o: &[f64; 3]| {
+            ((p[0] + ux * 1.6 - o[0]).powi(2) + (p[2] + uz * 1.6 - o[2]).powi(2)).sqrt()
+        };
+        let g = d(&from);
+        let m = others.iter().fold(g, |m, o| m.min(d(o)));
         if g >= here + 0.3 && best.is_none_or(|b| m > b.0) {
             best = Some((m, atan2(-ux, -uz)));
         }
@@ -1082,17 +1085,17 @@ impl Fight {
                         }
                     }
                     let p = cx.pos();
-                    // a creeper: away by a free way (unit DT13); with none and the creeper near, the sword (a cornered bot that only ran
-                    // jumped against the wall until it blew up)
-                    let way = if f.name == "creeper" {
-                        let others = hostiles_near(cx, f.id, 10.0);
-                        flee_yaw(&mut cx.kinds(), p, f.pos, &others)
-                    } else {
-                        None
-                    };
-                    if f.name == "creeper" && (way.is_some() || f.d > 3.5) {
-                        let yaw =
-                            way.unwrap_or_else(|| atan2(-(p[0] - f.pos[0]), -(p[2] - f.pos[2])));
+                    if f.name == "creeper" && f.d > 2.6 {
+                        let (ax, az) = (p[0] - f.pos[0], p[2] - f.pos[2]);
+                        let mut yaw = atan2(-ax, -az);
+                        // straight away blocked (a wall, a drop): a free way that still gains distance, if there is one (unit DT13)
+                        let n = (ax * ax + az * az).sqrt();
+                        if n > 1e-6 && !way_free(&mut cx.kinds(), p, ax / n, az / n) {
+                            let others = hostiles_near(cx, f.id, 10.0);
+                            if let Some(w) = flee_yaw(&mut cx.kinds(), p, f.pos, &others) {
+                                yaw = w;
+                            }
+                        }
                         cx.bot.look(yaw, 0.0, true);
                         self.cur = Some(f);
                         self.pc = 2;
@@ -1867,7 +1870,7 @@ mod tests {
         assert!(r.preempted() && w.active());
     }
 
-    /// Unit DT13: away from a creeper by a free way: along a wall when straight away is the wall; none in a corner (the sword then).
+    /// Unit DT13: away from a creeper by a free way: along a wall when straight away is the wall; none in a corner.
     #[test]
     fn dt13_flee_from_a_creeper_by_a_free_way() {
         let mut wall = |x: i32, y: i32, _z: i32| if y <= 0 || x <= -1 { K::Solid } else { K::Air };
