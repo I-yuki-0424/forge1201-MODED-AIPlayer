@@ -215,6 +215,11 @@ fn optimal_jump(srv: &Server, m: &mut Mob, v: [f64; 3]) -> Option<[f64; 3]> {
 }
 /// LongJumpUtil.calculateJumpVectorForAngle(mob, target, maxSpeed, angle, true).
 pub fn jump_vector(srv: &Server, m: &Mob, v: [f64; 3], f: f32, i: i32) -> Option<[f64; 3]> {
+    let k2 = if m.baby { 0.5 } else { 1.0 };
+    jump_vector_dims(srv, m, v, f, i, 0.9f32 * 0.7 * k2, 1.3f32 * 0.7 * k2)
+}
+/// LongJumpUtil.calculateJumpVectorForAngle with the mob's LONG_JUMPING dimensions (dw x dh) given (unit DT12: the frog's are its own).
+pub fn jump_vector_dims(srv: &Server, m: &Mob, v: [f64; 3], f: f32, i: i32, dw: f32, dh: f32) -> Option<[f64; 3]> {
     let p = m.pos;
     let h0 = [v[0] - p[0], 0.0, v[2] - p[2]];
     let l0 = (h0[0] * h0[0] + h0[2] * h0[2]).sqrt();
@@ -238,8 +243,6 @@ pub fn jump_vector(srv: &Server, m: &Mob, v: [f64; 3], f: f32, i: i32) -> Option
     let vv = (h / t).ceil() as i32 * 2;
     let mut w = 0.0;
     let mut prev: Option<[f64; 3]> = None;
-    let k2 = if m.baby { 0.5 } else { 1.0 };
-    let (dw, dh) = (0.9f32 * 0.7 * k2, 1.3f32 * 0.7 * k2);
     for _ in 0..(vv - 1).max(0) {
         w += h / vv as f64;
         let y = n / o * w - w.powi(2) * k / (2.0 * r * o.powi(2));

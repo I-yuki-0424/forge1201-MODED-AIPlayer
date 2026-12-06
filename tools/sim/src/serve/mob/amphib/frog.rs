@@ -12,7 +12,7 @@
 //!   Tadpole: AbstractFish (mob/water/) with its brain (AnimalPanic, FollowTemptation 1.25 with slime balls, swim 0.5), the age (24000
 //!   ticks to a frog: Frog with CONVERSION, persistent), feeding with slime balls (AgeableMob.getSpeedUpSecondsWhenFeeding), the bucket.
 //!   Frog.calculateFallDamage (5 less: mob/mod.rs).
-//! Not here: LongJumpMidJump / LongJumpToPreferredBlock (the LONG_JUMP activity), FrogspawnBlock's hatching.
+//! The LONG_JUMP activity (LongJumpMidJump, LongJumpToPreferredBlock): frog_jump.rs (unit DT12). Not here: FrogspawnBlock's hatching.
 use super::axolotl::{countdown, panic_ctl, wet, Attackables, FollowTemptation, If, MakeLove, Swim, Tempting};
 use super::super::brain::behavior::{Ctl, Order, Running, Task, Trigger};
 use super::super::brain::behaviors::{LookAtTargetSink, MoveToTargetSink, RandomStroll, SetEntityLookTargetSometimes, Speed, StartAttacking, StopAttackingIfTargetInvalid, WalkFromLook};
@@ -65,7 +65,7 @@ pub fn frog_init(srv: &mut Server, m: &mut Mob) {
     let lay_run = Ctl::run_one(srv, vec![], vec![(RandomStroll::new(1.0, true), 2), (WalkFromLook::new(1.0, 3), 1), (croak(), 2), (Ctl::shot(If(|_, m| m.ground)), 1)]);
     br.add_activity_with_conditions(Act::LaySpawn, vec![(0, look_sometimes()), (1, start_attacking()), (2, Ctl::shot(TryFindLandNearWater { range: 8, speed: 1.0, until: 0 })),
         (3, Ctl::shot(TryLaySpawn)), (4, lay_run)], vec![(Mem::LongJumpMidJump, Absent), (Mem::IsPregnant, Present)]);
-    // UNIT U8 (open): the LONG_JUMP activity (LongJumpMidJump, LongJumpToPreferredBlock) is not ported; it is never valid here
+    super::frog_jump::add_activity(&mut br);                                   // the LONG_JUMP activity (unit DT12)
     br.add_activity_and_remove_memory_when_stopped(Act::Tongue, 0, vec![StopAttackingIfTargetInvalid::new(),
         Ctl::beh(vec![(Mem::WalkTarget, Absent), (Mem::LookTarget, Registered), (Mem::AttackTarget, Present), (Mem::IsPanicking, Absent)], 100, 100, ShootTongue::default())], Mem::AttackTarget);
     br.set_core_activities(&[Act::Core]);

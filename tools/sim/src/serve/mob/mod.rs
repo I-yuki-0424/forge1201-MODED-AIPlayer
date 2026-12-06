@@ -1663,7 +1663,7 @@ impl Server {
             if (m.hcoll || m.jumping) && self.on_climbable(m) { v[1] = 0.2; }
             let q = v[1] - d;
             // LivingEntity.shouldDiscardFriction (the breeze's long jump: mob/boss/; pet::discard_friction)
-            m.vel = if boss::discard_friction(m) || pet::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, if matches!(m.kind, Kind::Bee | Kind::Parrot) { q * f as f64 } else { q * 0.98f32 as f64 }, v[2] * f as f64] };   // FlyingAnimal: q * f (unit DT8)
+            m.vel = if boss::discard_friction(m) || pet::discard_friction(m) || amphib::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, if matches!(m.kind, Kind::Bee | Kind::Parrot) { q * f as f64 } else { q * 0.98f32 as f64 }, v[2] * f as f64] };   // FlyingAnimal: q * f (unit DT8)
         }
     }
     /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).

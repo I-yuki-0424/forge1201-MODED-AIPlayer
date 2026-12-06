@@ -13,6 +13,8 @@
 //! Not here: TurtleEggBlock's hatching and trampling, the game events (no vibration system), sounds.
 pub mod axolotl;
 pub mod frog;
+pub mod frog_jump;
+pub use frog_jump::discard_friction;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +34,8 @@ pub struct Amph {
     pub variant: i32, pub playing_dead: bool, pub from_bucket: bool, pub air0: i32,
     /// Frog: DATA_VARIANT_ID (0 temperate, 1 warm, 2 cold), DATA_TONGUE_TARGET_ID, DATA_POSE (0 standing, 6 long jumping, 8 croaking, 9 using tongue).
     pub frog_variant: i32, pub tongue: Option<i32>, pub pose: u8,
+    /// Frog: Entity.discardFriction while long jumping (unit DT12, frog_jump.rs).
+    pub discard_friction: bool,
     /// Tadpole.age.
     pub age: i32,
 }
@@ -331,11 +335,16 @@ impl Server {
     // ---- AmphibiousPathNavigation ----
     /// PathNavigation.createPath(Set.of(pos), 8, false, reach) for the amphibious navigation (canUpdatePath is always true). None: not ours.
     pub fn amph_create_path(&mut self, m: &mut Mob, p: [i32; 3], reach: i32) -> Option<Option<Path>> {
+        let f = m.a.follow.value() as f32;
+        self.amph_create_path_f(m, p, reach, f)
+    }
+    /// PathNavigation.createPath(Set, 8, false, reach, f) for the amphibious navigation (unit DT12: f = 8 for LongJumpToRandomPos).
+    pub fn amph_create_path_f(&mut self, m: &mut Mob, p: [i32; 3], reach: i32, f: f32) -> Option<Option<Path>> {
         if amph_nav(m.kind) == 0 { return None; }
         if m.pos[1] < crate::tile::MINY as f64 { return Some(None); }
         if let Some(cur) = &m.nav.path { if !cur.is_done() && m.nav.target_pos == Some(p) { return Some(Some(cur.clone())); } }
         let who = m.path_who(self.difficulty);
-        let path = find_path(&self.s, &self.ents.table, &who, p, m.a.follow.value() as f32, reach, m.nav.max_visited, m.nav.mult);
+        let path = find_path(&self.s, &self.ents.table, &who, p, f, reach, m.nav.max_visited, m.nav.mult);
         if let Some(pa) = &path { m.nav.target_pos = Some(pa.target); m.nav.reach = reach; m.nav.timeout_node = [0; 3]; m.nav.timeout_timer = 0; m.nav.timeout_limit = 0.0; m.nav.stuck = false; }
         Some(path)
     }

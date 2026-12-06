@@ -84,7 +84,6 @@ pub fn dump(srv: &mut Server, b: &[i32; 6], what: &str) -> J {
     for e in srv.s.fl.items.iter().filter(|e| e.n > 0) { tags.push(srv.item_ent_tag(e)); }
     // the end crystals (written by save.rs beside the other entities; unit DT8)
     for c in srv.ents.boss.dragon.crystals.iter().filter(|c| !c.removed) { if let Some(t) = srv.save_crystal(c.id) { tags.push(t); } }
-    for o in srv.ents.thrown.orbs.iter().filter(|o| !o.removed) { tags.push(super::dt11::orb_tag(o)); }   // unit DT11
     let mut ents = vec![];
     for (k, t) in tags.iter().enumerate() {
         let p: Vec<f64> = t.get("Pos").map_or(vec![], |l| l.list().iter().map(|v| if let N::Double(x) = v { *x } else { 0.0 }).collect());

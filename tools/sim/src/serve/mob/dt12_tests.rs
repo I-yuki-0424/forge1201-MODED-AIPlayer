@@ -32,3 +32,37 @@ fn dt12_slime_move_control_starts_at_zero() {
     assert_eq!(m.cave.as_ref().map_or(0.0, |c| c.mv_yrot), 0.0);
     assert_eq!(m.yaw, 0.0);
 }
+
+/// FrogAi's LONG_JUMP activity (unit DT12, n2_frog): once LONG_JUMP_COOLDOWN_TICKS runs out on open ground every landing spot is reachable by
+/// a path, so LongJumpToPreferredBlock chooses no jump and canStillUse puts back TIME_BETWEEN_LONG_JUMPS.sample / 2 (50-70) without a jump.
+#[test]
+fn dt12_frog_long_jump_search_sets_half_cooldown() {
+    let mut s = world();
+    let id = spawn::summon(&mut s, Kind::Frog, [20.5, 64.0, 20.5]);
+    for _ in 0..5 { tick(&mut s); }
+    if let Some(br) = s.ents.get_mut(id).and_then(|m| m.brain.as_mut()) { br.put(brain::Mem::LongJumpCooldownTicks, brain::MemVal::Int(1)); }
+    let p0 = s.ents.get(id).map(|m| m.pos).expect("frog");
+    let mut seen = None;
+    for _ in 0..10 {
+        tick(&mut s);
+        if let Some(brain::MemVal::Int(i)) = s.ents.get(id).and_then(|m| m.brain.as_ref()).and_then(|b| b.get(brain::Mem::LongJumpCooldownTicks)).cloned() { if i > 1 { seen = Some(i); break; } }
+    }
+    let i = seen.expect("no cooldown after the search");
+    assert!((45..=70).contains(&i), "{i}");
+    let m = s.ents.get(id).expect("frog");
+    assert!(!super::amphib::discard_friction(m));
+    assert!((m.pos[1] - p0[1]).abs() < 1e-9, "the frog jumped");
+}
+
+/// The DT dump lists each experience orb once, in its saved form (ExperienceOrb.addAdditionalSaveData; Fire 0 before its first tick): unit
+/// DT11's own orb list and unit DT10's save path had both added it after the merge (n2_cow_breed showed the breeding orb twice).
+#[test]
+fn dt12_dump_lists_an_orb_once() {
+    let mut s = world();
+    s.add_orb([20.5, 64.0, 20.5], 3);
+    let d = crate::serve::dt::dump(&mut s, &[16, 60, 16, 24, 68, 24], "t");
+    let crate::json::J::Arr(es) = d.get("entities") else { panic!("no entities") };
+    let orbs: Vec<_> = es.iter().filter(|e| matches!(e.get("type"), crate::json::J::Str(t) if t == "minecraft:experience_orb")).collect();
+    assert_eq!(orbs.len(), 1);
+    assert!(matches!(orbs[0].get("nbt").get("Fire"), crate::json::J::Num(f) if *f == 0.0));
+}
