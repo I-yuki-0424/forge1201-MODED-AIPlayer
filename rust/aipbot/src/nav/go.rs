@@ -1198,7 +1198,11 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
             let l: Vec<String> = list
                 .iter()
                 .map(|s| {
-                    let c: Vec<String> = s.cells.iter().map(|n| format!("{},{},{}", n.x, n.y, n.z)).collect();
+                    let c: Vec<String> = s
+                        .cells
+                        .iter()
+                        .map(|n| format!("{},{},{}", n.x, n.y, n.z))
+                        .collect();
                     format!("{}[{}]", s.kind, c.join(" "))
                 })
                 .collect();
@@ -1327,7 +1331,10 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
                     for dz in -1..=1 {
                         for dx in -1..=1 {
                             let n = name_at(env, [h[0] + dx, h[1] + dy, h[2] + dz]);
-                            row.push(format!("{dx},{dz}:{}", n.strip_prefix("minecraft:").unwrap_or(&n)));
+                            row.push(format!(
+                                "{dx},{dz}:{}",
+                                n.strip_prefix("minecraft:").unwrap_or(&n)
+                            ));
                         }
                     }
                     eprintln!("[nav]   dy {dy}: {}", row.join(" "));
