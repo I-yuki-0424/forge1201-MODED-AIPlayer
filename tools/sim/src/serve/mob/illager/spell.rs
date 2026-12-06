@@ -293,7 +293,9 @@ impl Server {
             let bb = l.bb(); let bb = [bb[0] - 0.3, bb[1] - 0.3, bb[2] - 0.3, bb[3] + 0.3, bb[4] + 0.3, bb[5] + 0.3];
             if let Some(t) = segment_enters(&bb, from, to) { let e = t * t; if hit.as_ref().map_or(true, |h| e < h.0) { hit = Some((e, l)); } }
         }
-        if let Some((_, l)) = hit {
+        // a thrown egg or experience bottle (serve/dt10.rs, unit DT10)
+        if (hit.is_some() || block.is_some()) && self.dt10_thrown_hit(&mut s, hit.as_ref().map(|h| &h.1)) { s.removed = true; }
+        else if let Some((_, l)) = hit {
             let f = if l.kind == Some(Kind::Blaze) { 3.0 } else { 0.0 };
             let src = Src { ty: "thrown", attacker: s.owner.or(Some(s.id)), direct: Some(s.id), pos: Some(s.pos), direct_vel: Some(s.vel) };
             match l.player { Some(pi) => { self.player_hurt(pi, f, src); } None => { self.hurt_mob_id(l.id, f, src); } }
@@ -305,7 +307,7 @@ impl Server {
             let w = crate::fluid::entity_push(&mut self.s, bb_of(s.pos, 0.25, 0.25), &mut [0.0; 3], false, 0.0).0;
             let k = if w { 0.8 } else { 0.99f32 as f64 };
             s.pos = [s.pos[0] + s.vel[0], s.pos[1] + s.vel[1], s.pos[2] + s.vel[2]];
-            s.vel = [s.vel[0] * k, s.vel[1] * k - 0.03, s.vel[2] * k];
+            s.vel = [s.vel[0] * k, s.vel[1] * k - self.dt10_thrown_gravity(s.id), s.vel[2] * k];
         }
         if let Some(x) = self.ents.ill.snowballs.get_mut(i) { *x = s; }
     }

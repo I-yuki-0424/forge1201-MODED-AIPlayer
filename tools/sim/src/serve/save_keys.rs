@@ -30,6 +30,10 @@ pub struct Keys {
     /// Unit DT10: the UUIDs of players that left, by entity id (a LoveCause, an Owner, an AngryAt keeps the UUID: vanilla stores it, not
     /// the entity), and the one player name whose UUID is fixed (the differential test's FakePlayer: dt10::FAKE_UUID).
     pub gone: HashMap<i32, u128>, pub fake: Option<String>,
+    /// Unit DT10: the thrown eggs and experience bottles among the snowball store's projectiles (by id: "egg", "experience_bottle").
+    pub thrown_as: HashMap<i32, &'static str>,
+    /// Unit DT10: the experience orbs' Entity.fallDistance (checkFallDamage after each move), by id.
+    pub orb_fall: HashMap<i32, f32>,
 }
 
 /// The 1.21.1 cooking recipes (data/minecraft/recipe, from the server jar): furnace type (0 smelting, 1 blasting, 2 smoking), recipe id,

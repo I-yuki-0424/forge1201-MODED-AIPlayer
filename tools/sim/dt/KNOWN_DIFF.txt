@@ -35,7 +35,6 @@ n2_cod
 n2_cow_attack
 n2_cow_breed
 n2_fire_block
-n2_fire_charge
 n2_firework
 n2_fox
 n2_frog
@@ -44,6 +43,4 @@ n2_magma_cube
 n2_place_hanging
 n2_rabbit
 n2_slime
-n2_throw_egg
-n2_throw_xp_bottle
 n2_tnt_cart

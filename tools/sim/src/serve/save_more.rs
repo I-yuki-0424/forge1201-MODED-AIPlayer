@@ -187,6 +187,8 @@ impl Server {
         for e in self.s.rt.falling.iter().filter(|e| !e.gone) { out.push((ch(e.pos), self.falling_tag(e))); }
         for k in self.ents.leash.knots.iter().filter(|k| !k.removed) { out.push((ch(k.at()), self.knot_tag(k))); }
         for x in self.ents.ill.snowballs.iter().filter(|x| !x.removed) { out.push((ch(x.pos), self.snowball_tag(x))); }   // serve/dispense.rs
+        for b in self.ents.neth.balls.iter().filter(|b| !b.removed) { out.push((ch(b.pos), self.ball_tag(b))); }          // serve/dt10.rs
+        for o in self.ents.thrown.orbs.iter().filter(|o| !o.removed) { out.push((ch(o.pos), self.orb_tag(o))); }          // serve/dt10.rs
         out
     }
     /// ServerPlayer's RootVehicle: the vehicle tree the player rides (Attach: its direct vehicle), None when it rides nothing.

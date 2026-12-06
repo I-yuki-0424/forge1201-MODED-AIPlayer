@@ -48,6 +48,7 @@ impl Server {
     fn ball_tick(&mut self, b: &mut Ball) {
         let owner_gone = b.owner.map_or(false, |o| self.liv(o).map_or(true, |l| !l.alive) && !self.players.iter().any(|p| p.eid == o));
         if owner_gone || self.s.blk(b.pos[0].floor() as i32, 0, b.pos[2].floor() as i32).is_none() { b.removed = true; return; }
+        let (yo, po) = (b.yaw, b.pitch);                                         // Entity.baseTick's yRotO, xRotO
         // Projectile.tick: PROJECTILE_SHOOT once (u15.rs)
         self.projectile_shot(b.id, b.pos, b.owner);
         // Projectile.checkLeftOwner
@@ -71,6 +72,8 @@ impl Server {
         }
         if let Some((_, id)) = hit { self.ball_hit(b, Some(id), None); }
         else if let Some((p, c)) = block { self.ball_hit(b, None, Some((p, c))); }
+        // ProjectileUtil.rotateTowardsMovement(this, 0.2F) (serve/dt10.rs, unit DT10)
+        if let Some((y, x)) = super::super::dt10::rotate_towards(yo, po, b.yaw, b.pitch, b.vel) { b.yaw = y; b.pitch = x; }
         // the motion: inertia 0.95 (0.8 in water), the acceleration along the motion
         let c = [b.pos[0].floor() as i32, b.pos[1].floor() as i32, b.pos[2].floor() as i32];
         let h = if self.bf(c).fluid == 1 { 0.8f32 } else { 0.95f32 } as f64;

@@ -131,6 +131,117 @@ const IGNORED_BEE_TAGS: [&str; 30] = ["Air", "ArmorDropChances", "ArmorItems", "
     "HandDropChances", "HandItems", "HurtByTimestamp", "HurtTime", "LeftHanded", "Motion", "NoGravity", "OnGround", "PortalCooldown", "Pos", "Rotation",
     "SleepingX", "SleepingY", "SleepingZ", "CannotEnterHiveTicks", "TicksSincePollination", "CropsGrownSincePollination", "hive_pos", "Passengers", "leash", "UUID"];
 
+impl Server {
+    /// EggItem.use / ExperienceBottleItem.use: the throw sound's pitch from level.random, the projectile at the eyes - 0.1 (a new entity from
+    /// the mob counter), shootFromRotation(player, xRot, yRot, zOffset, v, 1.0) (egg 0 / 1.5, bottle -20 / 0.7; the player taken as still),
+    /// one used. They fly as ThrowableItemProjectiles in the snowball store (illager/spell.rs), marked in `keys.thrown_as`.
+    pub(super) fn dt10_use_item(&mut self, pi: usize, slot: usize, it: &Item) -> bool {
+        use crate::jrand::{mth_cos, mth_sin};
+        use super::mob::DEG;
+        let (ty, z, v): (&'static str, f32, f32) = match it.id.as_str() { "egg" => ("egg", 0.0, 1.5), "experience_bottle" => ("experience_bottle", -20.0, 0.7), _ => return false };
+        let _ = self.s.rt.random.next_float();
+        let p = &self.players[pi];
+        let (eye, yaw, pitch, eid, creative) = ([p.pos[0], p.pos[1] + 1.62f32 as f64, p.pos[2]], p.yaw as f32, p.pitch as f32, p.eid, p.creative());
+        let id = self.alloc_eid();
+        let mut rng = self.ents.rng();
+        let f = -mth_sin(yaw * DEG) * mth_cos(pitch * DEG);
+        let g = -mth_sin((pitch + z) * DEG);
+        let h = mth_cos(yaw * DEG) * mth_cos(pitch * DEG);
+        let (vel, y, x) = super::mob::thrown::shoot(&mut rng, [f as f64, g as f64, h as f64], v, 1.0);
+        let pos = [eye[0], eye[1] - 0.1f32 as f64, eye[2]];
+        self.ents.ill.snowballs.push(super::mob::illager::spell::Snowball { id, pos, vel, yaw: y, pitch: x, owner: Some(eid), left_owner: false, removed: false, rng });
+        self.ents.order.push(super::mob::Ent::Thrown(id));
+        self.keys.thrown_as.insert(id, ty);
+        if !creative { if let Some(s) = self.players[pi].inv[slot].as_mut() { s.n -= 1; if s.n == 0 { self.players[pi].inv[slot] = None; } } }
+        true
+    }
+    /// ThrowableItemProjectile.getDefaultGravity: 0.03, ThrownExperienceBottle 0.07.
+    pub fn dt10_thrown_gravity(&self, id: i32) -> f64 { if self.keys.thrown_as.get(&id) == Some(&"experience_bottle") { 0.07 } else { 0.03 } }
+    /// The hit of a thrown egg (ThrownEgg.onHitEntity: 0 thrown damage; onHit: nextInt(8) == 0 gives one chick, four when nextInt(32) == 0,
+    /// each EntityType.create'd (no finalizeSpawn), setAge(-24000), at the egg with its yaw; event 3) or experience bottle
+    /// (ThrownExperienceBottle.onHit: levelEvent 2002, 3 + nextInt(5) + nextInt(5) of level.random as orbs: ExperienceOrb.award). False for
+    /// a snowball (the caller's own hit).
+    pub fn dt10_thrown_hit(&mut self, s: &mut super::mob::illager::spell::Snowball, ent: Option<&super::mob::Liv>) -> bool {
+        let Some(&ty) = self.keys.thrown_as.get(&s.id) else { return false };
+        if ty == "egg" {
+            if let Some(l) = ent {
+                let src = super::mob::Src { ty: "thrown", attacker: s.owner.or(Some(s.id)), direct: Some(s.id), pos: Some(s.pos), direct_vel: Some(s.vel) };
+                match l.player { Some(pi) => { self.player_hurt(pi, 0.0, src); } None => { self.hurt_mob_id(l.id, 0.0, src); } }
+            }
+            if s.rng.next_int_b(8) == 0 {
+                let n = if s.rng.next_int_b(32) == 0 { 4 } else { 1 };
+                for _ in 0..n {
+                    let mut c = self.new_mob(Kind::Chicken, s.pos, s.yaw);
+                    self.set_age(&mut c, -24000);
+                    self.add_mob(c);
+                }
+            }
+            self.ents.ill.statuses.push((s.id, 3));
+        } else {
+            let i = 3 + self.s.rt.random.next_int_b(5) + self.s.rt.random.next_int_b(5);
+            self.award_xp(s.pos, i);
+        }
+        true
+    }
+}
+
+/// ProjectileUtil.rotateTowardsMovement(entity, 0.2F): the rotation of the motion, each angle lerped from the tick's old one (yo, po) moved
+/// within 180 of the new; None for no motion.
+pub fn rotate_towards(mut yo: f32, mut po: f32, _yaw: f32, _pitch: f32, v: [f64; 3]) -> Option<(f32, f32)> {
+    if v[0] * v[0] + v[1] * v[1] + v[2] * v[2] == 0.0 { return None; }
+    let d = (v[0] * v[0] + v[2] * v[2]).sqrt();
+    // `* 180.0F / (float)Math.PI` is one multiplication by 57.2957763671875 in the class file (crate::deg)
+    let y = crate::deg::to_deg(super::mob::atan2(v[2], v[0])) + 90.0;
+    let x = crate::deg::to_deg(super::mob::atan2(d, v[1])) - 90.0;
+    while x - po < -180.0 { po -= 360.0; } while x - po >= 180.0 { po += 360.0; }
+    while y - yo < -180.0 { yo -= 360.0; } while y - yo >= 180.0 { yo += 360.0; }
+    Some((yo + 0.2 * (y - yo), po + 0.2 * (x - po)))
+}
+
+impl Server {
+    /// FireChargeItem.asProjectile through ProjectileDispenseBehavior: at getDispensePosition(source, 1.0, ZERO), the direction three
+    /// triangle(step, 0.11485) draws of level.random, new SmallFireball(level, x, y, z, dir.normalize()) (its id and random, then
+    /// assignDirectionalMovement: normalised again x 0.1; no owner, rotation 0); FireChargeItem.shoot does nothing.
+    pub(super) fn dt10_dispense_fire_charge(&mut self, c: [i32; 3], f: [i32; 3]) {
+        let pos = [c[0] as f64 + 0.5 + f[0] as f64, c[1] as f64 + 0.5 + f[1] as f64, c[2] as f64 + 0.5 + f[2] as f64];
+        let r = &mut self.s.rt.random;
+        let dir = [r.triangle(f[0] as f64, 0.11485000000000001), r.triangle(f[1] as f64, 0.11485000000000001), r.triangle(f[2] as f64, 0.11485000000000001)];
+        let id = self.alloc_eid();
+        let rng = self.ents.rng();
+        let n = super::mob::cave::normalize(super::mob::cave::normalize(dir));
+        let vel = [n[0] * 0.1, n[1] * 0.1, n[2] * 0.1];
+        self.ents.neth.balls.push(super::mob::fireball::Ball { id, small: true, owner: None, pos, vel, yaw: 0.0, pitch: 0.0, accel: 0.1, power: 1, left_owner: false, removed: false, rng });
+    }
+    /// SmallFireball / LargeFireball as EntityStorage saves them: Entity.saveWithoutId (Fire 20 once ticked: AbstractHurtingProjectile.tick's
+    /// igniteForSeconds(1)), Projectile (Owner, LeftOwner, HasBeenShot), acceleration_power, Fireball's Item, LargeFireball's ExplosionPower.
+    pub fn ball_tag(&self, x: &super::mob::fireball::Ball) -> N {
+        use super::save_ents::{dl, fl};
+        let shot = self.ents.u15.shot.contains(&x.id);
+        let mut t = comp(vec![("id", N::Str(if x.small { "minecraft:small_fireball" } else { "minecraft:fireball" }.into())), ("Pos", dl(&x.pos)), ("Motion", dl(&x.vel)),
+            ("Rotation", fl(&[x.yaw, x.pitch])), ("FallDistance", N::Float(0.0)), ("Fire", N::Short(if shot { 20 } else { -1 })), ("Air", N::Short(300)), ("OnGround", b(false)),
+            ("Invulnerable", b(false)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(((x.id as u128) << 64) | 0x4000_8000_0000_0000_0006u128))]);
+        if let Some(u) = x.owner.and_then(|o| self.uuid_of(o)) { t.put("Owner", nuuid(u)); }
+        if x.left_owner { t.put("LeftOwner", b(true)); }
+        t.put("HasBeenShot", b(shot));
+        t.put("acceleration_power", N::Double(x.accel));
+        t.put("Item", super::save_ents::item_tag(&Item::new("fire_charge", 1)));
+        if !x.small { t.put("ExplosionPower", N::Byte(x.power as i8)); }
+        t
+    }
+}
+
+impl Server {
+    /// ExperienceOrb as EntityStorage saves it: Entity.saveWithoutId (its fall distance from `keys.orb_fall`), Health, Age, Value (shorts),
+    /// Count.
+    pub fn orb_tag(&self, o: &super::mob::xp::Orb) -> N {
+        use super::save_ents::{dl, fl};
+        comp(vec![("id", N::Str("minecraft:experience_orb".into())), ("Pos", dl(&o.pos)), ("Motion", dl(&o.vel)), ("Rotation", fl(&[o.yaw, 0.0])),
+            ("FallDistance", N::Float(self.keys.orb_fall.get(&o.id).copied().unwrap_or(0.0))), ("Fire", N::Short(-1)), ("Air", N::Short(300)), ("OnGround", b(o.ground)),
+            ("Invulnerable", b(false)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(((o.id as u128) << 64) | 0x4000_8000_0000_0000_0007u128)),
+            ("Health", N::Short(o.health as i16)), ("Age", N::Short(o.age as i16)), ("Value", N::Short(o.value as i16)), ("Count", N::Int(o.count))])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,5 +357,30 @@ mod tests {
         s.tick();
         let m = s.ents.live().find(|m| m.id == id).expect("cow");
         assert!(m.hurt_by.is_none() && m.hurt_by_ts > tc - 1, "{} {}", m.hurt_by_ts, tc);
+    }
+    /// The thrown egg: a ThrownEgg in flight, saved with its item; the experience bottle 0.07 gravity; the orbs saved.
+    #[test]
+    fn dt10_thrown_egg_and_bottle() {
+        let mut s = dtw();
+        s.command("fill 0 0 10 12 5 10 minecraft:stone");
+        let r = s.handle(&crate::json::parse(r#"{"op":"join","p":"t"}"#).expect("json"));
+        let _ = r;
+        let pi = s.pidx("t").expect("player");
+        s.teleport(pi, 6.5, 0.0, 2.5, Some(0.0), Some(-5.0));
+        s.players[pi].tp_wait = None; s.players[pi].gm = 0; s.players[pi].yaw = 0.0; s.players[pi].pitch = -5.0; s.players[pi].held = 0;
+        s.players[pi].inv[36] = Some(Item::new("egg", 1));
+        s.use_item(pi, 0);
+        let t = tag_of(&s, "minecraft:egg");
+        assert_eq!(t.get("Item").and_then(|i| i.get("id")).map(|v| v.str().to_string()), Some("minecraft:egg".to_string()));
+        for _ in 0..40 { s.tick(); }
+        assert!(s.more_entity_tags().iter().all(|x| x.1.get("id").map(|v| v.str()) != Some("minecraft:egg")));
+        assert_eq!(s.dt10_thrown_gravity(-5), 0.03);
+    }
+    /// ProjectileUtil.rotateTowardsMovement: the folded degree factor and the 0.2 lerp from the old rotation.
+    #[test]
+    fn dt10_rotate_towards() {
+        assert_eq!(rotate_towards(0.0, 0.0, 0.0, 0.0, [0.0; 3]), None);
+        let (y, x) = rotate_towards(0.0, 0.0, 0.0, 0.0, [1.0, 0.0, 0.0]).expect("rot");
+        assert!((y - 18.0).abs() < 1e-4 && x.abs() < 1e-4, "{} {}", y, x);
     }
 }
