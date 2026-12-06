@@ -867,6 +867,12 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     let mut ls = Lockstep::new(wo.open(reg)?);
     // the determinism check (unit SIMDET): every client's packet streams, both directions, hashed; `[det]` lines on the game clock and at stop
     ls.front.hash = true;
+    // SIM_DET_EVERY=N (unit SIMDET2): a `[det] t=` line every N ticks instead of DET_EVERY, to bisect the first tick two runs part at
+    let det_every = std::env::var("SIM_DET_EVERY")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(DET_EVERY);
     // SIM_EPOCH_MS (scripts/bot/sim_run.sh): the host's dates count from a fixed epoch (the harness's clock uses the same), and the service's
     // own `wall()` reads the game clock, so no date, time limit or random seed of the host depends on when or how fast the run went
     if let Some(ep) = std::env::var("SIM_EPOCH_MS")
@@ -1020,7 +1026,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             continue;
         }
         ls.step();
-        if ls.counts.ticks.is_multiple_of(DET_EVERY) {
+        if ls.counts.ticks.is_multiple_of(det_every) {
             println!("[det] t={} {:016x}", ls.counts.ticks, ls.front.det());
         }
         if last_report.elapsed() >= Duration::from_secs(60) {
