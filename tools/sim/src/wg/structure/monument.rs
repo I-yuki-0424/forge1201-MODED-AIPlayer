@@ -248,7 +248,7 @@ impl V<'_> {
     /// OceanMonumentPiece.spawnElder: the elder guardian at the block's centre (finalizeSpawn uses the level's random, not the piece's).
     fn spawn_elder(&mut self, w: &mut World, bb: &BB, i: i32, j: i32, k: i32) {
         let p = self.sp.pos(i, j, k);
-        if super::pieces::inside(bb, p) { self.sink.entities.push(("minecraft:elder_guardian".into(), [p.0 as f64 + 0.5, p.1 as f64, p.2 as f64 + 0.5])); }
+        if super::pieces::inside(bb, p) { self.sink.entities.push(("minecraft:elder_guardian".into(), [p.0 as f64 + 0.5, p.1 as f64, p.2 as f64 + 0.5], super::tmpl::How::Plain { finalize: true, persist: false, hut: false })); }
     }
 }
 

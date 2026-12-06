@@ -95,8 +95,8 @@ impl Server {
     /// A mob's attributes: the instances it has created (a horse's max health, speed and jump always: AbstractHorse.randomizeAttributes
     /// and setOffspringAttributes are not tracked lazily).
     pub fn mob_attrs_tag(&self, m: &super::mob::Mob) -> N {
-        let always: &[usize] = if m.hb.is_some() { &[0, 1, 10] } else { &[] };
-        attrs_tag(&m.a, &m.kind.attrs(), always)
+        // the horses' instances are made where vanilla calls getAttribute (randomizeAttributes, setOffspringAttribute: mob/horse; unit W9)
+        attrs_tag(&m.a, &m.kind.attrs(), &[])
     }
 
     // ---- the entities ----
@@ -128,6 +128,7 @@ impl Server {
             _ => {}
         }
         if v.kind.size() > 0 { let items: Vec<Slot> = self.bes.get(&super::mob::ride::vcell(v.id)).cloned().unwrap_or_default(); t.put("Items", items_list(&items)); }
+        self.w9_cart_tag(v.id, &mut t);
         t
     }
     /// AbstractArrow / ThrownTrident with Projectile's Owner, LeftOwner, HasBeenShot.

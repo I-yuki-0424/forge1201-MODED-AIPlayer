@@ -124,6 +124,7 @@ fn template_piece(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
             let y = ruin_height(w, tpos, p2);
             set_pos(p, [pos[0], y, pos[2]]);
             let sea = w.wg.rs.settings.sea_level;
+            let mut drowned: Vec<[i32; 3]> = vec![];
             place_template(w, p, &t, &mut st, r, c, &mut |w, m, q, r, _| {
                 if m == "chest" {
                     let wl = super::tmpl::is_water(w.get(tp(q)));
@@ -131,10 +132,12 @@ fn template_piece(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
                     let _ = r.next_long();
                     let _ = large;
                 } else if m == "drowned" {
-                    // the drowned (an entity; its finalizeSpawn draws are not modelled) and the block it stood in
+                    // the drowned (setPersistenceRequired, moveTo(pos, 0, 0), finalizeSpawn STRUCTURE: unit W9) and the block it stood in
+                    drowned.push(q);
                     w.set(tp(q), if q[1] > sea { bs().air } else { bs().water });
                 }
             });
+            for q in drowned { c.sink.entities.push(("minecraft:drowned".into(), [q[0] as f64 + 0.5, q[1] as f64, q[2] as f64 + 0.5], super::tmpl::How::Plain { finalize: true, persist: true, hut: false })); }
         }
         "minecraft:rupo" => {
             let tb = t_box(p, &t);
@@ -158,9 +161,14 @@ fn template_piece(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
         }
         _ => {
             // EndCityPiece
+            let mut sentries: Vec<[i32; 3]> = vec![];
+            let in_bounds = |q: [i32; 3]| q[0].abs() < 30_000_000 && q[2].abs() < 30_000_000 && q[1] >= -20_000_000 && q[1] < 20_000_000;
             place_template(w, p, &t, &mut st, r, c, &mut |_, m, q, r, bb| {
                 if m.starts_with("Chest") { if contains(bb, [q[0], q[1] - 1, q[2]]) { let _ = r.next_long(); } }
+                // the Sentry shulker (setPos at the cell's bottom centre, addFreshEntity; unit W9); Elytra's item frame is not modelled
+                else if contains(bb, q) && in_bounds(q) && m.starts_with("Sentry") { sentries.push(q); }
             });
+            for q in sentries { c.sink.entities.push(("minecraft:shulker".into(), [q[0] as f64 + 0.5, q[1] as f64, q[2] as f64 + 0.5], super::tmpl::How::Bare)); }
         }
     }
 }
@@ -225,7 +233,7 @@ fn place_element(w: &mut World, el: &El, pos: [i32; 3], rot: u8, r: &mut Rng, c:
         El::Single { legacy, loc, rigid, procs } => {
             let Some(t) = template(loc) else { return false };
             // SinglePoolElement.getSettings (LegacySinglePoolElement swaps STRUCTURE_BLOCK for STRUCTURE_AND_AIR at the end)
-            let mut st = Settings { rot, bb: Some(c.bb), known_shape: true, waterlog, ..Settings::default() };
+            let mut st = Settings { rot, bb: Some(c.bb), known_shape: true, waterlog, finalize: true, ..Settings::default() };
             if !legacy { st.procs.push(ignore(&["structure_block"])); }
             st.procs.push(Proc::Jigsaw);
             st.procs.extend(Proc::list(&crate::json::J::Str(procs.clone())));

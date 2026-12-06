@@ -45,7 +45,13 @@ pub struct WorldGen {
     pub surface: surface::SurfaceSystem, pub carvers: carver::Carvers,
     /// Unit E2: recorded BIOMES fills of recent chunks (`biome::Recorded`), for the neighbours' grids the surface's BiomeManager reads.
     pub grids: std::cell::RefCell<GridCache>,
+    /// Unit W9: FlatLevelSource in place of the noise (None: noise).
+    pub flat: Option<Flat>,
 }
+/// Unit W9: a FlatLevelSource with structure overrides: its layers as one state per y from the level's bottom (getLayers), its biome
+/// (FixedBiomeSource), the structure sets it generates (structure_overrides) and its sea level (-63).
+#[derive(Debug, Clone)]
+pub struct Flat { pub column: Vec<String>, pub biome: String, pub sets: Vec<String> }
 /// Recorded BIOMES fills by chunk, the oldest dropped beyond `GridCache::CAP` (a dropped one is filled again when asked for).
 #[derive(Debug, Default)]
 pub struct GridCache { map: std::collections::HashMap<(i32, i32), std::rc::Rc<biome::Recorded>>, order: std::collections::VecDeque<(i32, i32)>, pub index: Vec<usize> }
@@ -76,7 +82,7 @@ impl WorldGen {
         let surface = surface::SurfaceSystem::new(&rs, min_y, h, sid)?;
         let carvers = carver::Carvers::new(&biomes, surface.min_gen_y, surface.gen_depth)?;
         let grids = std::cell::RefCell::new(GridCache { index: biome::fill_order(min_y, h), ..Default::default() });
-        Ok(WorldGen { dim: dim.to_string(), rs, biomes, level_min_y: min_y, level_height: h, surface, carvers, grids })
+        Ok(WorldGen { dim: dim.to_string(), rs, biomes, level_min_y: min_y, level_height: h, surface, carvers, grids, flat: None })
     }
     /// The NoiseChunk of chunk (cx, cz) (NoiseChunk.forChunk) with the Beardifier's inputs of its structures.
     pub fn noise_chunk(&self, cx: i32, cz: i32, beard: Beard) -> NoiseChunk<'_> {
@@ -102,8 +108,30 @@ impl WorldGen {
     }
     /// Unit W3a: chunk (cx, cz) through CARVERS with its AIR carving mask (the features stage's carving_mask placement reads it).
     pub fn generate_carved(&self, cx: i32, cz: i32, beard: Beard) -> (surface::Proto, Vec<bool>) { let (p, m, _) = self.generate_carved_post(cx, cz, beard); (p, m) }
+    /// Unit W9: the overworld generator turned into FlatLevelSource (`flat`): the noise router stays for the random state only.
+    pub fn new_flat(seed: i64, flat: Flat) -> Result<WorldGen, String> {
+        let mut g = WorldGen::new(seed, "minecraft:overworld", None)?;
+        g.flat = Some(flat);
+        Ok(g)
+    }
     /// Unit W6: `generate_carved` with the postprocessing marks NOISE and CARVERS made (block positions, in call order).
     pub fn generate_carved_post(&self, cx: i32, cz: i32, beard: Beard) -> (surface::Proto, Vec<bool>, Vec<(i32, i32, i32)>) {
+        if let Some(f) = &self.flat {
+            // FlatLevelSource.fillFromNoise (the layers in every column; no beards), no surface, applyCarvers does nothing
+            let mut palette: Vec<String> = vec!["minecraft:air".into()];
+            let mut col: Vec<u8> = vec![];
+            for y in 0..self.level_height as usize {
+                let st = f.column.get(y).cloned().unwrap_or_else(|| "minecraft:air".into());
+                let k = palette.iter().position(|p| *p == st).unwrap_or_else(|| { palette.push(st); palette.len() - 1 });
+                col.push(k as u8);
+            }
+            let mut blocks = vec![0u8; self.level_height as usize * 256];
+            for (y, &k) in col.iter().enumerate() { for i in 0..256 { blocks[y * 256 + i] = k; } }
+            let out = NoiseOut { min_y: self.level_min_y, height: self.level_height, palette, blocks };
+            let b = vec![f.biome.clone(); (self.level_height as usize / 4) * 16];
+            let p = surface::Proto::from_noise(cx, cz, &out, b);
+            return (p, vec![false; self.level_height as usize * 256], vec![]);
+        }
         let mut nc = self.noise_chunk(cx, cz, beard);
         let b = self.fill_biomes(&mut nc, cx, cz);
         let out = nc.fill(self.level_min_y, self.level_height);
@@ -136,12 +164,15 @@ impl WorldGen {
     }
     /// BiomeSource.getNoiseBiome(qx, qy, qz, randomState.sampler()).
     pub fn biome_at(&self, qx: i32, qy: i32, qz: i32) -> String {
+        if let Some(f) = &self.flat { return f.biome.clone(); }
         let r = &self.rs.router;
         let ids = [r.temperature, r.vegetation, r.continents, r.erosion, r.depth, r.ridges];
         self.biomes.noise_biome(&ids, &mut |id, x, y, z| self.rs.g.point(id, x, y, z), qx, qy, qz)
     }
     /// NoiseBasedChunkGenerator.getBaseHeight with the opaque or the motion-blocking predicate given as `stop` (no structures).
     pub fn base_height(&self, x: i32, z: i32, stop: &dyn Fn(&str) -> bool) -> i32 {
+        // FlatLevelSource.getBaseHeight: the highest layer the heightmap's predicate stops at, + 1
+        if let Some(f) = &self.flat { return (0..f.column.len().min(self.level_height as usize)).rev().find(|&k| stop(&f.column[k])).map_or(self.level_min_y, |k| self.level_min_y + k as i32 + 1); }
         let w = self.rs.settings.cell_width;
         let mut nc = NoiseChunk::new(1, &self.rs, x.div_euclid(w) * w, z.div_euclid(w) * w, Beard::default());
         nc.column(x, z, stop).0.unwrap_or(self.level_min_y)

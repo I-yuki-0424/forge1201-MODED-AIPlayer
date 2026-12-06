@@ -22,7 +22,6 @@ n2_fox
 n2_frog
 n2_goat
 n2_hoglin
-n2_llama
 n2_magma_cube
 n2_parrot
 n2_piglin

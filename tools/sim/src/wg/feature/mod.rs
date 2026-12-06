@@ -30,6 +30,7 @@ pub struct Step { pub features: Vec<Arc<Placed>>, pub index: HashMap<String, usi
 
 /// The dimension's possible biomes in BiomeSource.possibleBiomes()'s order.
 pub fn possible_biomes(wg: &WorldGen) -> Vec<String> {
+    if let Some(f) = &wg.flat { return vec![f.biome.clone()]; }
     match &wg.biomes {
         crate::wg::biome::Source::Multi(l) => l.biomes.clone(),
         crate::wg::biome::Source::End => ["minecraft:the_end", "minecraft:end_highlands", "minecraft:end_midlands", "minecraft:small_end_islands", "minecraft:end_barrens"]

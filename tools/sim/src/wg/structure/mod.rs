@@ -174,7 +174,7 @@ impl<'a> Ctx<'a> {
         rng.set_large_feature_seed(seed, cx, cz);
         Ctx { wg, seed, cx, cz, rng }
     }
-    pub fn sea_level(&self) -> i32 { self.wg.rs.settings.sea_level }
+    pub fn sea_level(&self) -> i32 { if self.wg.flat.is_some() { -63 } else { self.wg.rs.settings.sea_level } }
     pub fn min_y(&self) -> i32 { self.wg.rs.settings.min_y }
     /// ChunkGenerator.getBaseHeight.
     pub fn base_height(&self, x: i32, z: i32, t: Hm) -> i32 {
@@ -185,6 +185,7 @@ impl<'a> Ctx<'a> {
     }
     /// ChunkGenerator.getBaseColumn: the column's states from the noise bottom (settings min_y) up, no structures.
     pub fn base_column(&self, x: i32, z: i32) -> Vec<String> {
+        if let Some(f) = &self.wg.flat { return f.column.clone(); }
         let w = self.wg.rs.settings.cell_width;
         let mut nc = super::chunk::NoiseChunk::new(1, &self.wg.rs, x.div_euclid(w) * w, z.div_euclid(w) * w, Beard::default());
         nc.column(x, z, &|_| false).1
@@ -311,13 +312,15 @@ pub struct Structures<'a> {
 impl<'a> Structures<'a> {
     /// createForNormal: the sets with a structure whose biomes the biome source can make.
     pub fn new(wg: &'a WorldGen, seed: i64) -> Structures<'a> {
-        let possible: Vec<String> = match &wg.biomes {
+        let possible: Vec<String> = if let Some(f) = &wg.flat { vec![f.biome.clone()] } else { match &wg.biomes {
             super::biome::Source::Multi(p) => p.biomes.clone(),
             super::biome::Source::End => ["minecraft:the_end", "minecraft:end_highlands", "minecraft:end_midlands", "minecraft:small_end_islands", "minecraft:end_barrens"].map(String::from).to_vec(),
-        };
+        } };
         let d = data();
         let mut sets = vec![];
         for id in d.get("order").arr() {
+            // unit W9: ChunkGeneratorStructureState.createForFlat: only the flat settings' structure_overrides
+            if wg.flat.as_ref().map_or(false, |f| !f.sets.iter().any(|x| x == id.s())) { continue; }
             let s = Set::from_json(id.s(), d.get("structure_sets").get(id.s()));
             let ok = s.structures.iter().any(|(st, _)| d.get("structures").get(st).get("biomes").arr().iter().any(|b| possible.iter().any(|p| p == b.s())));
             if ok { sets.push(s); }

@@ -337,9 +337,10 @@ impl Server {
                 let sp = (0.45f32 as f64 + r.next_double() * 0.3 + r.next_double() * 0.3 + r.next_double() * 0.3) * 0.25;
                 let jp = 0.4f32 as f64 + r.next_double() * 0.2 + r.next_double() * 0.2 + r.next_double() * 0.2;
                 m.a.max_health.base = hp as f64; m.a.speed.base = sp; m.a.jump.base = jp;
+                m.a.max_health.touch(); m.a.speed.touch(); m.a.jump.touch();
             }
-            Kind::Donkey | Kind::Mule | Kind::Llama | Kind::TraderLlama => { let hp = 15.0 + r.next_int_b(8) as f32 + r.next_int_b(9) as f32; m.a.max_health.base = hp as f64; }
-            Kind::SkeletonHorse | Kind::ZombieHorse => { m.a.jump.base = 0.4f32 as f64 + r.next_double() * 0.2 + r.next_double() * 0.2 + r.next_double() * 0.2; }
+            Kind::Donkey | Kind::Mule | Kind::Llama | Kind::TraderLlama => { let hp = 15.0 + r.next_int_b(8) as f32 + r.next_int_b(9) as f32; m.a.max_health.base = hp as f64; m.a.max_health.touch(); }
+            Kind::SkeletonHorse | Kind::ZombieHorse => { m.a.jump.base = 0.4f32 as f64 + r.next_double() * 0.2 + r.next_double() * 0.2 + r.next_double() * 0.2; m.a.jump.touch(); }
             _ => {}
         }
         // the health stays above the new max health until the tick's refreshDirtyAttributes (mob/mod.rs, unit DT8)
@@ -562,6 +563,7 @@ impl Server {
             c.a.max_health.base = offspring_attribute(m.a.max_health.base, o.a.max_health.base, MIN_HEALTH, MAX_HEALTH, &mut m.rng);
             c.a.jump.base = offspring_attribute(m.a.jump.base, o.a.jump.base, min_jump(), max_jump(), &mut m.rng);
             c.a.speed.base = offspring_attribute(m.a.speed.base, o.a.speed.base, min_speed(), max_speed(), &mut m.rng);
+            c.a.max_health.touch(); c.a.jump.touch(); c.a.speed.touch();
             if c.hp > c.max_hp() { let f = c.max_hp(); c.set_hp(f); }
         }
         if llama(kind) {
