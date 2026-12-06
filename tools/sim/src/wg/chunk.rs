@@ -616,8 +616,8 @@ impl Fluid { fn at(&self, y: i32) -> u8 { if y < self.level { self.block } else 
 struct Aq {
     pos: Pos, cache: Vec<Option<Fluid>>, loc: Vec<Option<(i32, i32, i32)>>, min_gx: i32, min_gy: i32, min_gz: i32, size_x: i32, size_z: i32,
     pub schedule: bool,
-    /// Unit E7: per slot, the grid cell (l, m, n) of a location scan and its 12 centres with their cache index, in vanilla's scan order.
-    key: [(i32, i32, i32); 4], near: [[(i32, i32, i32, usize); 12]; 4],
+    /// Unit E7: the last location scans (four slots).
+    scans: [Scan; 4],
 }
 
 /// The NOISE stage of one chunk: blocks (index (y - min_y) * 256 + z * 16 + x over the level's height) and their palette.
@@ -724,7 +724,7 @@ impl<'a> NoiseChunk<'a> {
             let min_gz = (cz * 16).div_euclid(16) - 1;
             let size_z = ((cz * 16 + 15).div_euclid(16) + 1) - min_gz + 1;
             let o = (size_x * m * size_z) as usize;
-            Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false, key: [(i32::MIN, i32::MIN, i32::MIN); 4], near: [[(0, 0, 0, 0); 12]; 4] })
+            Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false, scans: [Scan::EMPTY; 4] })
         } else { None };
         let fluid = palette.iter().map(|n| if n.starts_with("minecraft:lava") { 1 } else if n.starts_with("minecraft:water") { 2 } else { 0 }).collect();
         NoiseChunk { rs, g, st, beard, router, final_fill, prelim: Default::default(), aq, palette, sea_level: s.sea_level, fluid, pt: None, post: vec![],
@@ -921,41 +921,49 @@ impl<'a> NoiseChunk<'a> {
         // (a centre lies in its own grid cell: rand(10) < 16, rand(9) < 12).
         // Four slots by the parity of l and n: a 4-block cell column crossing a grid boundary at x or z = 5 (mod 16) alternates between
         // two keys per row.
-        let slot = ((l & 1) * 2 + (n & 1)) as usize;
-        if a.key[slot] != (l, m, n) {
+        let (mgx, mgy, mgz, szx, szz) = (a.min_gx, a.min_gy, a.min_gz, a.size_x, a.size_z);
+        let Aq { scans, loc, pos, .. } = a;
+        let sc = &mut scans[((l & 1) * 2 + (n & 1)) as usize];
+        if sc.key != (l, m, n) {
             let mut c = 0;
             for u in 0..=1 {
                 for v in -1..=1 {
                     for w in 0..=1 {
                         let (x, y, z) = (l + u, m + v, n + w);
-                        let aa = a.idx(x, y, z);
-                        let ac = match a.loc[aa] {
+                        let aa = (((y - mgy) * szz + (z - mgz)) * szx + (x - mgx)).max(0) as usize; // Aq::idx
+                        let ac = match loc[aa] {
                             Some(c) => c,
                             None => {
-                                let mut rs = a.pos.at(x, y, z);
+                                let mut rs = pos.at(x, y, z);
                                 let c = (x * 16 + rs.next_int_b(10), y * 12 + rs.next_int_b(9), z * 16 + rs.next_int_b(10));
-                                a.loc[aa] = Some(c);
+                                loc[aa] = Some(c);
                                 c
                             }
                         };
-                        a.near[slot][c] = (ac.0, ac.1, ac.2, aa);
+                        (sc.x[c], sc.y[c], sc.z[c], sc.idx[c]) = (ac.0, ac.1, ac.2, aa);
                         c += 1;
                     }
                 }
             }
-            a.key[slot] = (l, m, n);
+            sc.key = (l, m, n);
+            sc.row = None;
         }
-        let near = &a.near[slot];
+        // ad * ad + ae * ae (the same sum vanilla adds af * af to) per centre, once per (x, y) row
+        if sc.row != Some((i, j)) {
+            for c in 0..12 { let (ad, ae) = (sc.x[c] - i, sc.y[c] - j); sc.dxy[c] = ad * ad + ae * ae; }
+            sc.row = Some((i, j));
+        }
         let (mut o, mut p, mut q) = (i32::MAX, i32::MAX, i32::MAX);
         let (mut r, mut s, mut t) = (0usize, 0usize, 0usize);
-        for (c, &(x, y, z, _)) in near.iter().enumerate() {
-            let (ad, ae, af) = (x - i, y - j, z - k);
-            let ag = ad * ad + ae * ae + af * af;
+        for c in 0..12 {
+            let af = sc.z[c] - k;
+            let ag = sc.dxy[c] + af * af;
             if o >= ag { t = s; s = r; r = c; q = p; p = o; o = ag; }
             else if p >= ag { t = s; s = c; q = p; p = ag; }
             else if q >= ag { t = c; q = ag; }
         }
-        let (r, s, t) = (near[r], near[s], near[t]);
+        let (r, s, t) = (r & 15, s & 15, t & 15); // < 12: lets the reads below go without bounds checks
+        let (r, s, t) = ((sc.x[r], sc.y[r], sc.z[r], sc.idx[r]), (sc.x[s], sc.y[s], sc.z[s], sc.idx[s]), (sc.x[t], sc.y[t], sc.z[t], sc.idx[t]));
         let fs2 = self.status_at(r);
         let e = similarity(o, p);
         let bs = fs2.at(j);
@@ -1248,7 +1256,16 @@ impl<'a> NoiseChunk<'a> {
     }
 }
 
+/// Unit E7: a location scan of NoiseBasedAquifer.computeSubstance: the grid cell (l, m, n), its 12 centres in vanilla's scan order with their
+/// cache index, and the row (x, y) the partial squared distances `dxy` were computed for.
+/// (Arrays of 16 for unchecked reads by an index & 15; entries 12..16 unused.)
+struct Scan { key: (i32, i32, i32), x: [i32; 16], y: [i32; 16], z: [i32; 16], idx: [usize; 16], row: Option<(i32, i32)>, dxy: [i32; 16] }
+impl Scan {
+    const EMPTY: Scan = Scan { key: (i32::MIN, i32::MIN, i32::MIN), x: [0; 16], y: [0; 16], z: [0; 16], idx: [0; 16], row: None, dxy: [0; 16] };
+}
+
 impl Aq {
+    #[cfg(test)]
     fn idx(&self, i: i32, j: i32, k: i32) -> usize {
         let (l, m, n) = (i - self.min_gx, j - self.min_gy, k - self.min_gz);
         ((m * self.size_z + n) * self.size_x + l).max(0) as usize
