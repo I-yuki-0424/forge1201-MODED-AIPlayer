@@ -16,9 +16,11 @@ pub mod builder;
 pub mod clock;
 pub mod construct;
 pub mod litematica;
+pub mod operator;
 pub mod pit;
 pub mod proto;
 pub mod rcon_link;
+pub mod scripts;
 pub mod socket;
 pub mod state;
 
@@ -214,6 +216,8 @@ pub struct Service {
     pits: Mutex<pit::Registry>,
     /// the bots' Syncmatica clients (litematica.rs)
     syncs: litematica::Syncs,
+    /// the running routines (scripts.rs)
+    routines: scripts::Book,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -412,6 +416,7 @@ impl Service {
             builds: Mutex::new(builder::Registry::default()),
             pits: Mutex::new(pit::Registry::default()),
             syncs: litematica::Syncs::default(),
+            routines: scripts::Book::default(),
         }))
     }
 
@@ -771,8 +776,16 @@ impl Service {
             ("pickaxes", j::i(pickaxes)),
             ("free", if on { j::i(free as i64) } else { Json::Null }),
             ("tools", j::a(tools)),
-            ("script", null.clone()),
-            ("routine", null.clone()),
+            (
+                "script",
+                self.routines
+                    .script_view(&r.name, r.script.as_ref().map(|s| s.0)),
+            ),
+            (
+                "routine",
+                self.routines
+                    .routine_view(&r.name, r.script.as_ref().map(|s| s.0)),
+            ),
             ("phase", null.clone()),
             ("act", null.clone()),
             ("problem", null.clone()),
@@ -901,13 +914,15 @@ impl Service {
         // the meta commands are the work layer's (journey, gather, bridge ...): not ported
         let ported = crate::skills::COMMANDS.contains(&command)
             || command == "stop"
-            || OPS.contains(&command);
+            || OPS.contains(&command)
+            || operator::OPS.contains(&command);
         if !ported {
             return Err(Error::new(
                 "not_ported",
-                format!("command {command} is not ported to BOT_RUNTIME=rust (the work layer: src/work/service/commands.js)"),
+                operator::not_ported(command).unwrap_or_else(|| format!("command {command} is not ported to BOT_RUNTIME=rust (the work layer: src/work/service/commands.js)")),
             ));
         }
+        operator::check_args(command, &args).map_err(Error::invalid)?;
         if command == "journey" {
             crate::work::bot::journey::check_args(&args).map_err(Error::invalid)?;
         }
@@ -963,6 +978,12 @@ impl Service {
                 if let Some(c) = r.cmd.as_ref().filter(|c| c.status == "running") {
                     c.cancel.cancel();
                 }
+                // commands.js: Stop ends a routine too (never a one-off script)
+                if let Some((id, c)) = &r.script {
+                    if self.routines.is_routine(&n, Some(*id)) {
+                        c.cancel();
+                    }
+                }
                 started.push(j::s(&n));
                 continue;
             }
@@ -983,7 +1004,7 @@ impl Service {
                     .iter()
                     .all(|k| args.get(k).num().is_some_and(|v| v.fract() == 0.0)),
                 "build_bridge" | "surface" | "journey" | "gather" | "obtain" | "set_spawn" => true,
-                _ => false,
+                _ => operator::OPS.contains(&command),
             };
             let skills_cmd = crate::skills::COMMANDS.contains(&command);
             // the operator's `dim` of move_to is the work env's (commands.js: another dimension -> journey, the same one -> dropped)
@@ -1729,6 +1750,7 @@ impl Service {
                 None => self.pause_job(&id),
             },
             Method::CreatePit(spec) => self.create_pit(&spec),
+            Method::Scripts(r) => self.scripts_call(r),
             Method::StartJob { id } => self.start_job(&id),
             Method::DeleteJob { id } if self.is_build(&id) => self.build_delete(&id),
             Method::RepairJob { id } if self.is_build(&id) => self.build_repair(&id),

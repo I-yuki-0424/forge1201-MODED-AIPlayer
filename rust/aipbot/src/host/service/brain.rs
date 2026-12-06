@@ -281,6 +281,7 @@ pub async fn run_op(env: &mut BotEnv, name: &str, args: &Json) -> Json {
             )
             .await
         }
+        n if super::operator::OPS.contains(&n) => super::operator::run(env, n, args).await,
         other => crate::work::bot::env::res_json(
             false,
             Some("refused"),
