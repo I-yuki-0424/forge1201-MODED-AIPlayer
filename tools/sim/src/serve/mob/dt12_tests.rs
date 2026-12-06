@@ -66,3 +66,32 @@ fn dt12_dump_lists_an_orb_once() {
     assert_eq!(orbs.len(), 1);
     assert!(matches!(orbs[0].get("nbt").get("Fire"), crate::json::J::Num(f) if *f == 0.0));
 }
+
+/// CountDownCooldownTicks.timedOut is false: the behaviour counts its memory down past the Behavior's 60 ticks (n2_axolotl, n2_camel).
+#[test]
+fn dt12_countdown_never_times_out() {
+    use super::brain::behavior::Task;
+    let mut c = super::amphib::axolotl::CountDown { mem: brain::Mem::TemptationCooldownTicks };
+    assert!(!c.timed_out(60, 1000));
+}
+
+/// Bee.getAmbientSound and Tadpole's return null: Mob.playAmbientSound draws no pitch for them (n2_bee_hive).
+#[test]
+fn dt12_bee_and_tadpole_have_no_ambient_sound() {
+    assert!(!Kind::Bee.has_ambient_sound() && !Kind::Tadpole.has_ambient_sound());
+    assert!(Kind::Cow.has_ambient_sound() && Kind::Frog.has_ambient_sound());
+}
+
+/// LivingEntity.getLastDamageSource forgets the source 40 ticks after the hit, which ends PanicGoal.shouldPanic (n2_cow_attack).
+#[test]
+fn dt12_last_damage_source_forgotten_after_40_ticks() {
+    let mut s = world();
+    let id = spawn::summon(&mut s, Kind::Cow, [20.5, 64.0, 20.5]);
+    let t = s.game_time();
+    let mut m = s.ents.get(id).cloned().expect("cow");
+    m.last_damage = Some("player_attack"); m.last_damage_stamp = t - 40;
+    assert_eq!(goals::last_damage_source(&s, &mut m), Some("player_attack"));
+    m.last_damage_stamp = t - 41;
+    assert_eq!(goals::last_damage_source(&s, &mut m), None);
+    assert_eq!(m.last_damage, None);
+}
