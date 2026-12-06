@@ -692,7 +692,8 @@ pub fn build(s: &mut Sim) {
     for &(c, cx, cz) in &cols { if !saved.contains(&c) { l.propagate_sources(s, cx, cz); } }
     // cells changed since the file was written
     if !saved.is_empty() {
-        let edits: Vec<P> = s.edits.keys().map(|&(x, y, z)| [x, y, z]).collect();
+        let mut edits: Vec<P> = s.edits.keys().map(|&(x, y, z)| [x, y, z]).collect();
+        edits.sort_unstable();                                                  // unit E3: the check queue in an order that does not depend on the hasher
         for p in edits {
             let Some(c) = l.col(p[0] >> 4, p[2] >> 4) else { continue };
             if !saved.contains(&c) { continue; }
