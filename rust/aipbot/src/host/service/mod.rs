@@ -14,6 +14,7 @@ pub mod brain;
 pub mod builder;
 pub mod clock;
 pub mod construct;
+pub mod litematica;
 pub mod pit;
 pub mod proto;
 pub mod rcon_link;
@@ -210,6 +211,8 @@ pub struct Service {
     builds: Mutex<builder::Registry>,
     /// the pit jobs (pit.rs; locked after `inner`, never before)
     pits: Mutex<pit::Registry>,
+    /// the bots' Syncmatica clients (litematica.rs)
+    syncs: litematica::Syncs,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -407,6 +410,7 @@ impl Service {
             constructs: Mutex::new(construct::Registry::default()),
             builds: Mutex::new(builder::Registry::default()),
             pits: Mutex::new(pit::Registry::default()),
+            syncs: litematica::Syncs::default(),
         }))
     }
 
@@ -538,6 +542,7 @@ impl Service {
         let name = name.to_string();
         let who = name.clone();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let sync = self.syncs.fresh(&name);
         let job = move || {
             let opts = Options {
                 fall_guard,
@@ -547,7 +552,14 @@ impl Service {
                 me.shared.clone(),
                 me.kit.clone(),
                 id,
-                work_link(&me.cfg.server, &name),
+                {
+                    let mut l = work_link(&me.cfg.server, &name);
+                    if litematica::enabled() {
+                        l.channels
+                            .register(crate::net::syncmatica::CHANNEL, sync.channel());
+                    }
+                    l
+                },
                 opts,
                 me.clocks.real(),
             );
@@ -555,7 +567,13 @@ impl Service {
                 Ok(bot) => {
                     let mut h = lock(&me.host);
                     match h.as_mut() {
-                        Some(h) => h.add(bot, Box::new(SvcBrain::new(ctl, rules).with_work(wctx))),
+                        Some(h) => h.add(
+                            bot,
+                            Box::new(litematica::SyncBrain {
+                                inner: SvcBrain::new(ctl, rules).with_work(wctx),
+                                sb: sync,
+                            }),
+                        ),
                         None => ctl.gone.store(true, Ordering::SeqCst),
                     }
                 }
@@ -1687,6 +1705,7 @@ impl Service {
                 r.map(|_| j::o(vec![("ok", j::b(true))]))
             }
             Method::CreateConstruct(spec) => self.create_construct(&spec),
+            Method::Litematica(r) => self.litematica(r),
             Method::BuildFrom(spec) => self.build_from(&spec),
             Method::JobDetail { id, .. } if self.is_build(&id) => self.build_detail(&id),
             Method::JobDetail { id, build } => match self.pit_detail(&id) {
