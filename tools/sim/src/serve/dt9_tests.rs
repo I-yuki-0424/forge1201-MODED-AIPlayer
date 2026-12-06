@@ -167,3 +167,13 @@ fn dt9_dripstone_grows_and_merges() {
     assert_eq!(blk(&st[4], "3,2,3"), "pointed_dripstone[thickness=tip_merge,vertical_direction=up,waterlogged=false]");
     assert_eq!(blk(&st[4], "3,3,3"), "pointed_dripstone[thickness=tip_merge,vertical_direction=down,waterlogged=false]");
 }
+/// DropperBlock.dispenseFrom: a shulker box the shulker box refuses goes back with setItem, whose limitSize cuts the overstacked stack of 2
+/// to the item's stack size 1 (vanilla; Fabric API's DropperBlockMixin only acts when there is no container).
+#[test]
+fn dt9_dropper_set_item_limits_an_overstacked_stack() {
+    let st = scen("n1_dropper_shulker");
+    let it = |s: &J| be(s, "1,0,3").get("Items").arr().iter().find(|x| x.get("Slot").i() == 1).map(|x| x.get("count").i());
+    assert_eq!(it(&st[9]), Some(2));
+    assert_eq!(it(&st[10]), Some(1));
+    assert!(items(&st[12]).is_empty());
+}

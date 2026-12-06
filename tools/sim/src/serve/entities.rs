@@ -247,7 +247,11 @@ impl Server {
                 // DropperBlock.dispenseFrom: HopperBlockEntity.addItem(dropper, container in front, one, facing.opposite) (the lowest slot that
                 // is empty or takes it; face slots; the target's setChanged), then the dropper's setItem (its setChanged)
                 let me = self.cont_at(c);
-                if self.add_item(me.as_ref(), &to, one, Some(super::place::DIRS.iter().position(|d| d.1 == [-f[0], -f[1], -f[2]]).unwrap_or(0))).is_none() { take(self); }
+                let taken = self.add_item(me.as_ref(), &to, one, Some(super::place::DIRS.iter().position(|d| d.1 == [-f[0], -f[1], -f[2]]).unwrap_or(0))).is_none();
+                if taken { take(self); }
+                // the dropper's setItem(i, rest): limitSize(getMaxStackSize(stack)) cuts an overstacked stack to its item's size (unit DT9)
+                let max = it.max(&self.d).min(99);
+                if let Some(v) = self.be(c) { if let Some(x) = v[k].as_mut() { if x.n > max { x.n = max; } } }
                 self.container_touched(c);
                 return;
             }
