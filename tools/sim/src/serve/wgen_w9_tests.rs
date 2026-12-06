@@ -224,3 +224,34 @@ fn wg9_oracle_structure_entities() {
     let _ = out.write_all(format!("\n{}\n", lines.join("\n")).as_bytes());
     let _ = out.flush();
 }
+
+/// Part 4 measured: a classic flat world (bedrock, two dirt, grass; plains; features and lakes off; structure_overrides
+/// [minecraft:villages]) served around the village the real server starts at chunk 9, 11 for seed 42 (SIM_WG_ORACLE/w9/flat/42), each
+/// chunk's FULL and post-processed cells against the oracle. FlatLevelSource's structure overrides are not generated here (unit-W9.md),
+/// so the line counts the chunks the village does not reach as the exact ones.
+#[test]
+fn wg9_oracle_flat() {
+    use std::io::Write;
+    let Ok(root) = std::env::var("SIM_WG_ORACLE") else { println!("SKIP wg9 flat: SIM_WG_ORACLE unset"); return };
+    let dir = format!("{root}/w9/flat/42");
+    if !std::path::Path::new(&format!("{dir}/done.json")).exists() { println!("SKIP wg9 flat: no {dir}"); return; }
+    let world = tmp("flat");
+    let l: Vec<N> = [("minecraft:bedrock", 1), ("minecraft:dirt", 2), ("minecraft:grass_block", 1)].iter().map(|(b, h)| comp(vec![("block", N::Str(b.to_string())), ("height", N::Int(*h))])).collect();
+    let set = comp(vec![("layers", N::List(l)), ("biome", N::Str("minecraft:plains".into())), ("features", N::Byte(0)), ("lakes", N::Byte(0)),
+        ("structure_overrides", N::List(vec![N::Str("minecraft:villages".into())]))]);
+    let g = comp(vec![("type", N::Str("minecraft:flat".into())), ("settings", set)]);
+    let dims = comp(vec![("minecraft:overworld", comp(vec![("type", N::Str("minecraft:overworld".into())), ("generator", g)]))]);
+    let w = comp(vec![("seed", N::Long(42)), ("generate_features", N::Byte(1)), ("bonus_chest", N::Byte(0)), ("dimensions", dims)]);
+    let lvl = comp(vec![("Data", comp(vec![("WorldGenSettings", w), ("LevelName", N::Str("wg9flat".into()))]))]);
+    let _ = std::fs::write(world.join("level.dat"), crate::deflate::gzip(&crate::nbt::write(&lvl)));
+    let Ok(mut s) = super::super::super::open(d(), &world.join("region").display().to_string(), "", 9, 11, 4) else { println!("SKIP wg9 flat: open"); return };
+    s.set_world_seed(42);
+    s.gen_enable(&world.display().to_string(), 0);
+    let chunks: Vec<(i32, i32)> = (9..=13).flat_map(|z| (7..=11).map(move |x| (x, z))).collect();
+    s.gen_chunks(&chunks);
+    let line = super::super::super::wgen_tests::compare(&s, &dir, "classic flat with villages, chunks 7..11 x 9..13", "42", &chunks).replacen("ORACLE served", "ORACLE flat", 1);
+    let _ = std::fs::remove_dir_all(&world);
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(format!("\n{line}\n").as_bytes());
+    let _ = out.flush();
+}

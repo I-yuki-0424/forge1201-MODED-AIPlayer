@@ -5,6 +5,8 @@
 #                                               features: the chunks and their ring decorated row by row, sorted by (cz, cx)
 #   scripts/wg/oracle.sh --request FILE         {"seed": S, "dimension": "minecraft:...", "chunks": [[cx,cz]...], "featuresOrder": [[cx,cz]...],
 #                                                "samples": [[x,y,z]...], "quarts": [[qx,qy,qz]...]}   (featuresOrder, samples, quarts optional)
+#                                               optional "levelType": "minecraft:flat" with "generatorSettings": {...} (server.properties
+#                                               generator-settings, FlatLevelGeneratorSettings' JSON; unit W9's flat sets)
 #   scripts/wg/oracle.sh --fixed                the fixed set for the port's units (seeds 1082013240725284109 and 42, see the doc)
 # Output: /mnt/data/forgeaip-play/wg/oracle/<seed>[-<dim>]/ (overworld without the suffix; OUT_ROOT overrides the root).
 # Each run is a fresh throwaway server (docker, no network at all, a temp dir removed afterwards) with only Fabric API and tools/wg-oracle-mod.
@@ -48,6 +50,9 @@ run_request() {
   seed=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["seed"]))' "$req")
   dim=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("dimension","minecraft:overworld"))' "$req")
   case $dim in minecraft:overworld) suffix=;; minecraft:the_nether) suffix=-nether;; minecraft:the_end) suffix=-end;; *) suffix=-${dim##*:};; esac
+  local ltype gset
+  ltype=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("levelType","minecraft:normal").replace(":", "\\:"))' "$req")
+  gset=$(python3 -c 'import json,sys; g=json.load(open(sys.argv[1])).get("generatorSettings"); print("generator-settings=" + json.dumps(g, separators=(",", ":")).replace(":", "\\:") if g else "")' "$req")
   out=$OUT_ROOT/$seed$suffix
   [ -f "$BASE/$LAUNCHER" ] || { echo "no Fabric server bundle in $BASE" >&2; exit 1; }
   [ -f "$API" ] || { echo "no Fabric API jar at $API" >&2; exit 1; }
@@ -61,7 +66,8 @@ run_request() {
   echo eula=true > "$tmp/eula.txt"
   cat > "$tmp/server.properties" <<EOF
 level-seed=$seed
-level-type=minecraft\:normal
+level-type=$ltype
+$gset
 generate-structures=true
 online-mode=false
 enable-rcon=false

@@ -176,7 +176,7 @@ fn piece_boxes(dir: &str) -> Vec<[i32; 6]> {
 }
 /// Compares the level's chunks `chunks` with the oracle's `full` (the tile: blocks as FULL left them) and `post` (the level's blocks after
 /// the post-processing) dumps. Returns the ORACLE line.
-fn compare(s: &Server, dir: &str, label: &str, seed: &str, chunks: &[(i32, i32)]) -> String {
+pub(super) fn compare(s: &Server, dir: &str, label: &str, seed: &str, chunks: &[(i32, i32)]) -> String {
     let b = bs();
     let boxes = piece_boxes(dir);
     let in_piece = |x: i32, y: i32, z: i32| boxes.iter().any(|q| x >= q[0] && x <= q[3] && y >= q[1] && y <= q[4] && z >= q[2] && z <= q[5]);
