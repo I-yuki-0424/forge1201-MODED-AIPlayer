@@ -272,6 +272,8 @@ impl Server {
                 // BigDripleafBlock.entityInside (redstone.rs)
                 "big_dripleaf" => { let (g, py) = (self.players[pi].ground, self.players[pi].pos[1]); crate::redstone::dripleaf_tilt(&mut self.s, [x, y, z], g, py); }
                 "cobweb" => { let p = &mut self.players[pi]; p.fall = 0.0; p.stuck = [0.25, 0.05f32 as f64, 0.25]; }
+                // PowderSnowBlock.entityInside: stuck (0.9, 1.5, 0.9) with the feet in powder snow (unit DT12; a burning player's melting: not modelled)
+                "powder_snow" => { let f = self.players[pi].pos.map(|v| v.floor() as i32); if self.name_at(f) == "powder_snow" { let p = &mut self.players[pi]; p.fall = 0.0; p.stuck = [0.9f32 as f64, 1.5, 0.9f32 as f64]; } }
                 "sweet_berry_bush" => {
                     { let p = &mut self.players[pi]; p.fall = 0.0; p.stuck = [0.8f32 as f64, 0.75, 0.8f32 as f64]; }
                     let p = &self.players[pi];

@@ -167,3 +167,19 @@ fn dt12_boat_lands_on_a_boat() {
     let (a, b) = (s.vehicle(low).map(|v| v.pos[1]).expect("low"), s.vehicle(high).map(|v| (v.pos[1], v.ground)).expect("high"));
     assert!((b.0 - (a + 0.5625)).abs() < 1e-6 && b.1, "low {a} high {b:?}");
 }
+
+/// PowderSnowBlock.entityInside: with the feet in powder snow the player is stuck (0.9, 1.5, 0.9), which resets the fall distance, so the
+/// FALLING_COLLISION_SHAPE (fall distance over 2.5) no longer counts in isPlayerCollidingWithAnythingNew: the server accepts the client's
+/// landing inside the snow (n3_fall_powder_snow: no teleport back to y 1.1555).
+#[test]
+fn dt12_powder_snow_landing_is_accepted() {
+    use crate::json::{self, J};
+    let p = format!("{}/dt/n3_fall_powder_snow.json", env!("CARGO_MANIFEST_DIR"));
+    let sc = json::parse(&std::fs::read_to_string(p).expect("scenario")).expect("json");
+    let out = crate::serve::dt::run_one(super::super::tests::d(), &sc);
+    let steps = out.get("steps").arr().to_vec();
+    let last = steps.last().expect("steps");
+    let pl = last.get("entities").arr().iter().find(|e| e.get("type").s() == "minecraft:player").cloned().expect("player");
+    assert!(matches!(pl.get("nbt").get("dt:events"), J::Arr(v) if v.is_empty()), "{:?}", pl.get("nbt").get("dt:events"));
+    assert!(matches!(pl.get("nbt").get("Pos"), J::Arr(v) if matches!(v.get(1), Some(J::Num(y)) if *y == 0.0)));
+}
