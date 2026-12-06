@@ -92,7 +92,10 @@ pub fn tour_merge_bands(bands: &[(i32, i32)], work: &[f64], n: usize) -> Vec<((i
             i + 1
         };
         let (a, b) = (i.min(j), i.max(j));
-        let m = ((v[a].0 .0.min(v[b].0 .0), v[a].0 .1.max(v[b].0 .1)), v[a].1 + v[b].1);
+        let m = (
+            (v[a].0 .0.min(v[b].0 .0), v[a].0 .1.max(v[b].0 .1)),
+            v[a].1 + v[b].1,
+        );
         v[a] = m;
         v.remove(b);
     }
@@ -283,8 +286,16 @@ impl BuildJob {
                     "{}..{}/{}..{}/{}..{} ({})",
                     a.x0,
                     a.x1,
-                    if a.y0 == i32::MIN { "-".into() } else { a.y0.to_string() },
-                    if a.y1 == i32::MAX { "-".into() } else { a.y1.to_string() },
+                    if a.y0 == i32::MIN {
+                        "-".into()
+                    } else {
+                        a.y0.to_string()
+                    },
+                    if a.y1 == i32::MAX {
+                        "-".into()
+                    } else {
+                        a.y1.to_string()
+                    },
                     a.z0,
                     a.z1,
                     a.work
@@ -443,7 +454,11 @@ mod tests {
         let a = tour_split(&cells, &[(0, 9), (30, 49)], (0, 15), (0, 15), 4);
         assert_eq!(a.len(), 4);
         for (c, _) in &cells {
-            assert_eq!(a.iter().filter(|r| r.has(c.0, c.1, c.2)).count(), 1, "{c:?}");
+            assert_eq!(
+                a.iter().filter(|r| r.has(c.0, c.1, c.2)).count(),
+                1,
+                "{c:?}"
+            );
         }
         // the heavy upper band (1280) gets three bots, the ground (320) one
         assert_eq!(a.iter().filter(|r| r.y1 == i32::MAX).count(), 3);

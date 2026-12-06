@@ -453,7 +453,10 @@ impl BuildJob {
                 let mine = match &tour {
                     Some(a) => a.meets(x * g, y * g, z * g, g),
                     None => {
-                        x * g + g > sec.x0 && x * g <= sec.x1 && z * g + g > sec.z0 && z * g <= sec.z1
+                        x * g + g > sec.x0
+                            && x * g <= sec.x1
+                            && z * g + g > sec.z0
+                            && z * g <= sec.z1
                     }
                 };
                 let gf = g as f64;
@@ -892,8 +895,19 @@ impl BuildJob {
         let mut bms: HashMap<i32, HashMap<(i32, i32), i32>> = HashMap::new();
         let seeds: Vec<TaskRef> = if tour.is_some() {
             // (A1) the area's first, and a few elsewhere in case no stance reaches the area's
-            let mut v: Vec<TaskRef> = doable.iter().filter(|t| in_tour(t)).take(10).cloned().collect();
-            v.extend(doable.iter().filter(|t| !in_tour(t)).take(12 - v.len().min(10)).cloned());
+            let mut v: Vec<TaskRef> = doable
+                .iter()
+                .filter(|t| in_tour(t))
+                .take(10)
+                .cloned()
+                .collect();
+            v.extend(
+                doable
+                    .iter()
+                    .filter(|t| !in_tour(t))
+                    .take(12 - v.len().min(10))
+                    .cloned(),
+            );
             v
         } else {
             doable.iter().take(12).cloned().collect()
