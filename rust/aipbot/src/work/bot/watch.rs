@@ -327,11 +327,6 @@ fn foe(cx: &Cx<'_>, hurt: bool) -> Option<Foe> {
         if d > r || (e.position[1] - p[1]).abs() > if hurt { 6.0 } else { 2.5 } {
             continue;
         }
-        // an archer out of arm's reach is not chased: the walk goes on out of its line of sight (unit SIMDET: move_b's bot, chasing one
-        // skeleton after another through the cave, stood in the arrows of the others until it died)
-        if super::guard::ranged(nm) && d > 4.0 {
-            continue;
-        }
         let h = if e.height != 0.0 { e.height } else { 1.8 };
         let aim = [e.position[0], e.position[1] + h * 0.8, e.position[2]];
         if !see_line(cx, eye, aim) {
