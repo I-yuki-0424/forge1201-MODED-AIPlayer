@@ -1,7 +1,7 @@
 # Rules for the efficiency units (owner 2026-12-06: "review the entire source, find inefficient code, fix it"; efficiency = load, speed, behaviour)
 
-Read BRIEF-COMMON.md in this folder first for how builds and tests run (ONLY on the owner's PC through scripts/pc/rust.sh and
-scripts/pc/gate.sh, never cargo on this VPS; foreground only; commit on your own branch; no progress messages). You are not porting
+Read BRIEF-COMMON.md in this folder first for how builds and tests run (ONLY through scripts/pc/rust.sh and
+scripts/pc/gate.sh, which run on the VPS at nice 10; foreground only; commit on your own branch; no progress messages). You are not porting
 vanilla code: you make existing code cheaper WITHOUT changing what it computes.
 
 - Measure first. Before changing anything, build a repeatable measurement for your scope (a `#[test] #[ignore]` bench or a small CLI

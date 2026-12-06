@@ -25,7 +25,8 @@ Read it before picking work; update it when an item closes.
 and a change is merged only when all three hold:
 
 ```bash
-# Rust builds and tests run on the owner's PC, never cargo on this VPS (docs/guides/briefs/BRIEF-COMMON.md):
+# Rust builds and tests go through scripts/pc/rust.sh: on THIS VPS by default since 2026-12-07 (owner: the PC is for the owner's own work; nice 10,
+# RUST_JOBS=6), RUST_ON=pc only with the owner's permission (docs/guides/briefs/BRIEF-COMMON.md):
 scripts/pc/gate.sh FILTER MIN                 # the working tree: tools/sim builds without warnings, every test passes, >= MIN test names contain FILTER
 DIRTY=1 scripts/pc/rust.sh run 'cd tools/sim && cargo +1.99.1 test --release -q NAME'    # one test; `scripts/pc/rust.sh test` = the full suite (about 1 h)
 # 1. differential test (docs/proposed/fabric-engine/dt.md): the same scenario on a throwaway real server (docker, tools/dt-mod) and on the Rust server
