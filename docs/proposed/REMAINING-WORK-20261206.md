@@ -397,6 +397,13 @@ lenient (mining 2.8 times too fast, placements never fail).
 - Whether the LLM front-end is still a goal (F2).
 - A scaffolding kit item for builds (`build_t` `SCAFFOLDS=n`, added on the builder branch) as a standing test setting.
 
+**Owner decisions (answered 2026-12-07)**
+
+- Switch the creative console to the Rust bots: decided, yes. The JavaScript bots are fully frozen as a result. Defects are fixed on the Rust side only.
+- Shrinking game-time waits on real servers at speed factors above 1: permitted.
+- Main storage required contents: state match is mandatory, including NBT match, filters included. Items other than filters are also specified because the non-filter contents of hoppers are often deeply involved in the circuits.
+- LLM front-end: downgraded to a low-importance item. Reason: implementation is not very difficult, and the console is the primary means of operation. If implemented, it would only let the LLM interpret console operations from chat input and execute them. For example, "Strip-mine between X,Y,Z 0,70,0 and 16,-59,-16" would be interpreted as a Pit mining job over that range, and the corresponding command would be sent.
+- Scaffolding kit item (build_t SCAFFOLDS=n) as a standing test setting: not specified. The correct criterion is whether building it into the standard tests brings a benefit; decide on that basis.
 ## 12. Suggested order
 
 1. P0-1 to P0-4 (one day in total, in parallel).
