@@ -156,3 +156,67 @@ fn wg11_view_over_window_edge() {
     assert_eq!((f.w10.view, f.s.tile.extra.map.len()), (Some(false), 0));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A chunk of the light scene at (cx, cz): stone up to y 63 with a cave (air 50..56) under it, a stone roof at y 70 over half of the
+/// chunk (sky light goes in sideways under it), glowstone in the cave and on the roof at the chunk's borders.
+fn light_chunk(d: &crate::data::Data, cx: i32, cz: i32) -> crate::tile::Chunk {
+    use crate::tile::{Section, MINY, SECS};
+    let (stone, glow) = (d.bid("stone"), d.bid("glowstone"));
+    let mut v = vec![0u16; 4096 * SECS];
+    for y in MINY..MINY + 384 { for z in 0..16 { for x in 0..16 {
+        let wx = cx * 16 + x;
+        let mut b = if y < 64 && !(50..56).contains(&y) { stone } else { 0 };
+        if y == 70 && (wx + cz).rem_euclid(3) != 0 && z < 9 { b = stone; }
+        if (y == 52 || y == 71) && (x == 0 || x == 15 || z == 0 || z == 15) && (x + z + y) % 5 == 0 { b = glow; }
+        v[((y - MINY) as usize) * 256 + (z * 16 + x) as usize] = b;
+    } } }
+    crate::tile::Chunk { secs: (0..SECS).map(|si| Section::from_blocks(&v[si * 4096..(si + 1) * 4096])).collect() }
+}
+/// The block and sky light of the cells of chunks -1..1, y 40..80.
+fn light_of(s: &crate::sim::Sim) -> Vec<(i32, i32)> {
+    let mut v = vec![];
+    for y in 40..80 { for z in -16..32 { for x in -16..32 { v.push((s.rt.light.block_value([x, y, z]), s.rt.light.sky_value([x, y, z]))); } } }
+    v
+}
+fn light_sim(w: i32, present: &[(i32, i32)]) -> crate::sim::Sim {
+    let d = d();
+    let (x0, n) = (-(w / 2), w * w);
+    let chunks = (0..n).map(|i| { let (cx, cz) = (x0 + i % w, x0 + i / w); if present.contains(&(cx, cz)) { Some(light_chunk(&d, cx, cz)) } else { None } }).collect();
+    let tile = std::rc::Rc::new(crate::tile::Tile { extra: Default::default(), name: "l".into(), site: [0, 64, 0], cx0: x0, cz0: x0, w, h: w, chunks });
+    let mut s = crate::sim::Sim::new(d, tile, 1);
+    crate::light::run(&mut s);
+    s
+}
+
+/// Light across the border of chunks that come in one by one (in the window, and beyond it as extra chunks, one of them unloaded and
+/// loaded again) equals the light engine run over the whole 3 x 3 at once.
+#[test]
+fn wg11_light_across_loading_chunk_borders() {
+    let all: Vec<(i32, i32)> = (-1..=1).flat_map(|z| (-1..=1).map(move |x| (x, z))).collect();
+    let whole = light_of(&light_sim(3, &all));
+    let lit = whole.iter().filter(|v| v.0 > 0).count();
+    // the window's chunks one by one, in an order that lights each before some of its neighbours
+    let mut a = light_sim(3, &[(0, 0)]);
+    for &c in &[(1, 0), (-1, -1), (0, 1), (1, 1), (-1, 0), (0, -1), (1, -1), (-1, 1)] {
+        let ch = light_chunk(&a.d, c.0, c.1);
+        std::rc::Rc::make_mut(&mut a.tile).put(c.0, c.1, ch);
+        crate::light::add_chunk(&mut a, c.0, c.1);
+    }
+    let la = light_of(&a);
+    // beyond a 1 x 1 window: the eight as extra chunks, then (1, 0) unloaded and loaded again
+    let mut b = light_sim(1, &[(0, 0)]);
+    for &c in &[(-1, 1), (1, 1), (0, -1), (1, 0), (-1, -1), (0, 1), (-1, 0), (1, -1)] {
+        let ch = light_chunk(&b.d, c.0, c.1);
+        std::rc::Rc::make_mut(&mut b.tile).put(c.0, c.1, ch);
+        crate::light::add_chunk(&mut b, c.0, c.1);
+    }
+    let ch = std::rc::Rc::make_mut(&mut b.tile).take(1, 0).expect("taken");
+    crate::light::remove_chunk(&mut b, 1, 0);
+    std::rc::Rc::make_mut(&mut b.tile).put(1, 0, ch);
+    crate::light::add_chunk(&mut b, 1, 0);
+    let lb = light_of(&b);
+    let (ea, eb) = (la.iter().zip(&whole).filter(|(x, y)| x == y).count(), lb.iter().zip(&whole).filter(|(x, y)| x == y).count());
+    println!("ORACLE wg11 light window {ea}/{n} extra {eb}/{n} cells equal to the whole area lit at once ({lit} block-lit cells)", n = whole.len());
+    assert!(lit > 1000);
+    assert_eq!((ea, eb), (whole.len(), whole.len()));
+}
