@@ -179,6 +179,17 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Failures today:** the survival console runs Rust bots but cannot start or resume a blueprint build; the creative console stays on
   the frozen JavaScript bots for that reason.
 - **Dependencies:** none. Blocks A5 and retiring the JavaScript bots.
+- **Done 2026-12-07** (main `864277b0`, deployed 08:11 JST; units a3a-a3d, pages `docs/proposed/bot-rust/unit-a3a.md` .. `unit-a3d.md`): the Rust
+  host serves Syncmatica placements, preview and `createBuildFromPlacement` (construct builder; `builder: 'legacy'` stays 501), the material
+  reads and supply over RCON, the structure library (in the console process) and `createBuild`, `deleteJob` / `repairJob` for build jobs,
+  build and pit jobs rebuilt after a host restart with their progress, resume after `wrong_dimension`, assign / unassign / resumeBot,
+  stored scripts and routines, and the operator commands say, teleport, come, expert_walk, expert_escape, bridge. Still 501: `trades`,
+  `trade`, `break_bedrock`, the map / inventory / players pages, `leavePit`, `kitBot`, `deleteJob` / `repairJob` for pit and construct
+  jobs (lists in each unit page). Simulated CI identical to A0 (`1207-0801-864277b0-a3-int`), JS suite 123/123, aipbot suite green after
+  retiring four JS-oracle tests that the A0 builder changes on purpose (`build_job_matches_js`, `survey_and_place_equal_the_js`,
+  `litematic_files_placements_and_targets_equal_js`, `states_recipes_orient_predict_equal_js`) and rebuilding `aipcore.wasm` (stale since
+  A0). The creative console runs the Rust bots since `27af137c` (owner decision of section 11). Not yet exercised by a person on a live
+  world: start a Litematica build from the creative console once.
 
 ### A4 CI-build on a real Fabric 1.21.1 test world
 
