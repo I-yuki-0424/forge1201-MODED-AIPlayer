@@ -121,6 +121,8 @@ struct St {
     /// for the current one, `np` for the one before) with the same lerps updateForY/X/Z do. A select_cell_yz that would drop corners a
     /// record still needs makes the values real (`materialize`) and turns `eager` on: from then on the updates run as vanilla's.
     nver: u32, ver_y: (u32, f64), ver_x: (u32, f64, f64), ver_v: (u32, f64, f64, f64), eager: bool,
+    /// Unit E6: per node, `Ev::pure_pos`; `pm` = (node, position, value) of the RangeChoice input being chosen on (see `Ev::range_memo`).
+    pure_pos: Vec<bool>, pm: (Id, (i32, i32, i32), f64),
 }
 /// Unit E6: valueXZ (updateForY), valueZ (updateForX) and value (updateForZ) of one interpolator from its corners and the fractions.
 fn xz_of(n: &[f64; 8], dy: f64) -> [f64; 4] { [lerp(dy, n[0], n[2]), lerp(dy, n[4], n[6]), lerp(dy, n[1], n[3]), lerp(dy, n[5], n[7])] }
@@ -166,6 +168,7 @@ impl Ev<'_> {
     }
     fn compute(&self, st: &mut St, id: Id, ctx: Ctx) -> f64 {
         let g = self.g;
+        if id == st.pm.0 && Ev::pos(st, ctx) == st.pm.1 { return st.pm.2; }
         match g.nodes[id as usize] {
             Node::Const(v) => f64::from_bits(v),
             Node::Noise { n, xz, y } => {
@@ -194,7 +197,10 @@ impl Ev<'_> {
             Node::Mapped(t, i) => map_t(t, self.compute(st, i, ctx)),
             Node::Range { input, lo, hi, a, b } => {
                 let v = self.compute(st, input, ctx);
-                if v >= f64::from_bits(lo) && v < f64::from_bits(hi) { self.compute(st, a, ctx) } else { self.compute(st, b, ctx) }
+                let old = Ev::range_memo(st, input, ctx, v);
+                let r = if v >= f64::from_bits(lo) && v < f64::from_bits(hi) { self.compute(st, a, ctx) } else { self.compute(st, b, ctx) };
+                st.pm = old;
+                r
             }
             Node::YGrad { from_y, to_y, from_v, to_v } => {
                 let (_, y, _) = Ev::pos(st, ctx);
@@ -333,6 +339,74 @@ impl Ev<'_> {
         };
         memo[id as usize] = if r { 1 } else { 2 };
         r
+    }
+    /// Unit E6: a node whose value is a function of the position's x and z alone, whatever cache state it is computed in: noises with y
+    /// scale 0 (y * 0.0 is 0.0 or -0.0, either gives the same sample: ImprovedNoise adds the offset, wrap keeps a zero), shift_a / shift_b,
+    /// end islands, arithmetic and splines over such nodes, FlatCache / Cache2D over such a node.
+    fn y_free(g: &Graph, id: Id, memo: &mut [u8]) -> bool {
+        match memo[id as usize] { 1 => return true, 2 => return false, _ => {} }
+        let r = match g.nodes[id as usize] {
+            Node::Const(_) | Node::BlendAlpha | Node::BlendOffset | Node::Beardifier | Node::EndIslands(_) => true,
+            Node::Noise { y, .. } => f64::from_bits(y) == 0.0,
+            Node::Shifted { sx, sy, sz, y, .. } => f64::from_bits(y) == 0.0 && Ev::y_free(g, sx, memo) && Ev::y_free(g, sy, memo) && Ev::y_free(g, sz, memo),
+            Node::Shift(t, _) => !matches!(t, super::density::ShiftT::Xyz),
+            Node::Ap2(_, a, c) => Ev::y_free(g, a, memo) && Ev::y_free(g, c, memo),
+            Node::Range { input, a, b, .. } => Ev::y_free(g, input, memo) && Ev::y_free(g, a, memo) && Ev::y_free(g, b, memo),
+            // a FlatCache at a position inside its array: the value stored for the position's quart x and z
+            Node::Chunk(Mark::FlatCache, _, _) => true,
+            Node::MulOrAdd { input: i, .. } | Node::Clamp(i, _, _) | Node::Mapped(_, i) | Node::BlendDensity(i) | Node::Marker(_, i) | Node::Holder(i)
+            | Node::Chunk(Mark::Cache2D, _, i) => Ev::y_free(g, i, memo),
+            Node::Spline(k) => Ev::coords(&g.splines[k as usize]).into_iter().all(|i| Ev::y_free(g, i, memo)),
+            _ => false,
+        };
+        memo[id as usize] = if r { 1 } else { 2 };
+        r
+    }
+    fn coords(s: &super::density::Spline) -> Vec<Id> {
+        fn go(s: &super::density::Spline, out: &mut Vec<Id>) { if let super::density::Spline::M { coord, vals, .. } = s { out.push(*coord); for v in vals { go(v, out); } } }
+        let mut c = vec![];
+        go(s, &mut c);
+        c
+    }
+    /// Unit E6: a node whose value is a function of the position alone, whatever cache state and context it is computed in, so that
+    /// skipping a computation of it (and of everything below it) changes no later value: no CacheOnce (keyed by counters, and its first
+    /// value is 0), interpolator or cell cache below it, and a Cache2D only over a y-free node (a Cache2D over a y-dependent node returns
+    /// the value of the last y). Both analyses hold at positions inside the FlatCaches' arrays (`in_flat`), where a FlatCache returns its
+    /// stored value and never computes what it wraps (vanilla's overworld wraps a CacheOnce of blend_alpha there).
+    fn pure_at(g: &Graph, id: Id, memo: &mut [u8], yf: &mut [u8]) -> bool {
+        match memo[id as usize] { 1 => return true, 2 => return false, _ => {} }
+        let r = match g.nodes[id as usize] {
+            Node::Const(_) | Node::BlendAlpha | Node::BlendOffset | Node::Beardifier | Node::EndIslands(_) | Node::Noise { .. } | Node::Shift(..)
+            | Node::YGrad { .. } | Node::OldBlended(_) | Node::ChunkBeard => true,
+            Node::Shifted { sx, sy, sz, .. } => Ev::pure_at(g, sx, memo, yf) && Ev::pure_at(g, sy, memo, yf) && Ev::pure_at(g, sz, memo, yf),
+            Node::Ap2(_, a, c) => Ev::pure_at(g, a, memo, yf) && Ev::pure_at(g, c, memo, yf),
+            Node::Range { input, a, b, .. } => Ev::pure_at(g, input, memo, yf) && Ev::pure_at(g, a, memo, yf) && Ev::pure_at(g, b, memo, yf),
+            Node::MulOrAdd { input: i, .. } | Node::Clamp(i, _, _) | Node::Mapped(_, i) | Node::BlendDensity(i) | Node::Marker(_, i) | Node::Holder(i)
+            | Node::Weird { input: i, .. } => Ev::pure_at(g, i, memo, yf),
+            Node::Chunk(Mark::FlatCache, _, _) => true,
+            Node::Chunk(Mark::Cache2D, _, i) => Ev::y_free(g, i, yf),
+            Node::Spline(k) => Ev::coords(&g.splines[k as usize]).into_iter().all(|i| Ev::pure_at(g, i, memo, yf)),
+            _ => false,
+        };
+        memo[id as usize] = if r { 1 } else { 2 };
+        r
+    }
+    /// Unit E6: RangeChoice computes its input, then a branch that may compute the same input again at the same position (vanilla's
+    /// overworld final density does so with sloped_cheese at every cell corner). When the input is `pure_at`, the branch takes the value
+    /// already computed. Returns the previous memo, to put back after the branch.
+    #[inline(always)]
+    fn range_memo(st: &mut St, input: Id, ctx: Ctx, v: f64) -> (Id, (i32, i32, i32), f64) {
+        let old = st.pm;
+        if st.fast() && st.pure_pos.get(input as usize).copied().unwrap_or(false) {
+            let p = Ev::pos(st, ctx);
+            if Ev::in_flat(st, p.0, p.2) { st.pm = (input, p, v); }
+        }
+        old
+    }
+    /// Unit E6: the position's quart x and z index every FlatCache's array (filled at construction, noise_size_xz + 1 per side).
+    fn in_flat(st: &St, x: i32, z: i32) -> bool {
+        let (k, l) = ((x >> 2) - st.first_noise_x, (z >> 2) - st.first_noise_z);
+        k >= 0 && l >= 0 && k <= st.noise_size_xz && l <= st.noise_size_xz
     }
     /// Unit E6: `fill_pure` into a spare array.
     fn pure_array(&self, st: &mut St, n: usize, id: Id) -> Vec<f64> {
@@ -473,7 +547,9 @@ impl Ev<'_> {
                 for i in 0..ds.len() {
                     let d = ds[i];
                     Ev::for_index(st, p, i);
+                    let old = Ev::range_memo(st, input, None, d);
                     ds[i] = if d >= f64::from_bits(lo) && d < f64::from_bits(hi) { self.compute(st, a, None) } else { self.compute(st, b, None) };
+                    st.pm = old;
                 }
             }
             Node::Marker(_, w) | Node::Holder(w) => self.fill(st, p, ds, w),
@@ -548,7 +624,7 @@ impl<'a> NoiseChunk<'a> {
             spare: vec![], fw: (0..w).map(|i| i as f64 / w as f64).collect(), fh: (0..h).map(|i| i as f64 / h as f64).collect(), pure: vec![],
             #[cfg(test)]
             old: false,
-            nver: 0, ver_y: (0, 0.0), ver_x: (0, 0.0, 0.0), ver_v: (0, 0.0, 0.0, 0.0), eager: false,
+            nver: 0, ver_y: (0, 0.0), ver_x: (0, 0.0, 0.0), ver_v: (0, 0.0, 0.0, 0.0), eager: false, pure_pos: vec![], pm: (Id::MAX, (0, 0, 0), 0.0),
         };
         let mut g = Graph { noises: rs.g.noises.clone(), blended: rs.g.blended.clone(), islands: rs.g.islands.clone(), ..Default::default() };
         let mut memo = HashMap::new();
@@ -599,6 +675,8 @@ impl<'a> NoiseChunk<'a> {
         let final_fill = visit(&mut g, Node::Marker(Mark::CacheAllInCell, sum));
         let mut memo = vec![0u8; g.nodes.len()];
         st.pure = (0..g.nodes.len() as Id).map(|i| Ev::pure_cell(&g, i, &mut memo)).collect();
+        let (mut m1, mut m2) = (vec![0u8; g.nodes.len()], vec![0u8; g.nodes.len()]);
+        st.pure_pos = (0..g.nodes.len() as Id).map(|i| Ev::pure_at(&g, i, &mut m1, &mut m2)).collect();
         let mut palette: Vec<String> = vec!["minecraft:air".into(), s.default_block.clone(), "minecraft:lava[level=0]".into(), s.default_fluid.clone()];
         palette.extend(PALETTE_FIXED.iter().map(|x| x.to_string()));
         let aq = if s.aquifers {
