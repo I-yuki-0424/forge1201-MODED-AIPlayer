@@ -235,11 +235,19 @@ public class DtMod implements ModInitializer {
         JsonArray steps = sc.has("steps") ? sc.getAsJsonArray("steps") : new JsonArray();
         // a "ticks" step whose wait just ran out ends here
         if (step > 0 && steps.get(step - 1).getAsJsonObject().has("ticks") && wait == 0 && pendingTicks) { pendingTicks = false; dumps.add(dump(sc, "ticks")); }
+        if (pendingMove && wait == 0) {
+            if (moveAt < moveLeft.size()) { DtPlayer.entry(moveLeft.get(moveAt++)); wait = 1; return; }
+            pendingMove = false; dumps.add(dump(sc, "move"));
+        }
         while (step < steps.size()) {
             JsonObject st = steps.get(step).getAsJsonObject();
             step++;
             if (st.has("ticks")) { int n = st.get("ticks").getAsInt(); if (n <= 0) { dumps.add(dump(sc, "ticks")); continue; } wait = n; pendingTicks = true; return; }
             if (st.has("run")) { for (JsonElement c : st.getAsJsonArray("run")) cmd(s, c.getAsString()); dumps.add(dump(sc, "run")); continue; }
+            // unit DT11: a real player that moves (DtPlayer): join, the per-tick packets of a `move` step (one tick after each entry), leave
+            if (st.has("join")) { long seed = sc.has("seed") ? sc.get("seed").getAsLong() : 1L; DtPlayer.join(s, lvl, st.getAsJsonObject("join"), seed); dumps.add(dump(sc, "join")); continue; }
+            if (st.has("leave")) { DtPlayer.leave(s); dumps.add(dump(sc, "leave")); continue; }
+            if (st.has("move")) { moveLeft = st.getAsJsonArray("move"); moveAt = 0; if (moveLeft.size() == 0) { dumps.add(dump(sc, "move")); continue; } DtPlayer.entry(moveLeft.get(moveAt++)); wait = 1; pendingMove = true; return; }
             String kind = st.has("use_on") ? "use_on" : st.has("use") ? "use" : st.has("break") ? "break" : st.has("interact") ? "interact" : st.has("attack") ? "attack" : null;
             if (kind == null) throw new IllegalArgumentException("unknown step " + st);
             act(kind, st.getAsJsonObject(kind));
@@ -247,7 +255,8 @@ public class DtMod implements ModInitializer {
         }
         finish();
     }
-    private boolean pendingTicks = false;
+    private boolean pendingTicks = false, pendingMove = false;
+    private JsonArray moveLeft; private int moveAt;
     private int warm = 0;
     /** Every chunk -2..2 block ticking (ServerChunkCache.tickChunks lists it) and entity ticking (isNaturalSpawningAllowed: tickChunk runs). */
     private boolean areaTicking() {
@@ -265,7 +274,8 @@ public class DtMod implements ModInitializer {
             try (Writer w = Files.newBufferedWriter(out.resolve(id(sc) + ".json"), StandardCharsets.UTF_8)) { w.write(o.toString()); }
             LOG.info("dt: {} done ({} dumps)", id(sc), dumps.size());
             if (traceOut != null) { traced = null; traceOut.close(); traceOut = null; }
-            active = false; pendingTicks = false;
+            DtPlayer.leave(lvl.getServer());
+            active = false; pendingTicks = false; pendingMove = false;
             next(lvl.getServer());
         } catch (Exception e) { LOG.error("dt: finish", e); phase = 3; lvl.getServer().halt(false); }
     }
@@ -381,6 +391,8 @@ public class DtMod implements ModInitializer {
             j.add("nbt", js(t));
             ents.add(j);
         }
+        JsonObject pj = DtPlayer.dump();   // unit DT11: the moving player, if one joined
+        if (pj != null) ents.add(pj);
         o.add("entities", ents);
         return o;
     }

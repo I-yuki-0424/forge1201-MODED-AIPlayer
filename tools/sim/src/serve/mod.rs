@@ -57,6 +57,7 @@ pub mod save; pub mod save_ents; pub mod save_more;
 pub mod save_keys; pub mod save_brain; pub mod mth_tab;
 pub mod wgen;
 pub mod dt;
+mod dt11;
 mod dt7;
 mod dt8;
 #[cfg(test)]

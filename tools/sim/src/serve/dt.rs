@@ -28,10 +28,11 @@ pub fn world(d: Rc<Data>) -> Server {
     let mut srv = Server::new(d, s);
     srv.spawn = [8.5, 0.0, 8.5]; srv.s.rt.pop_drops = true;
     srv.set_world_seed(1);                                                      // the real side's level-seed: the loot tables' random sequences
+    srv.allow_flight = false;                                                   // the real side's server.properties (unit DT11: the floating kick)
     srv
 }
 
-fn nj(t: &N) -> J {
+pub(super) fn nj(t: &N) -> J {
     match t {
         N::Byte(x) => J::n(*x), N::Short(x) => J::n(*x), N::Int(x) => J::n(*x), N::Long(x) => J::Num(*x as f64),
         // a float as Java prints it (Float.toString's shortest digits), read back as a double: what the real side's JSON holds
@@ -91,6 +92,7 @@ pub fn dump(srv: &mut Server, b: &[i32; 6], what: &str) -> J {
         if let J::Obj(v) = &mut nbt { v.retain(|(k, _)| k != "id"); }
         ents.push(J::o(vec![("type", J::st(&ty)), ("k", J::n(k as f64)), ("nbt", nbt)]));
     }
+    if let Some(p) = super::dt11::entity(srv) { ents.push(p); }                // unit DT11: the moving player
     J::o(vec![("what", J::st(what)), ("time", J::Num(srv.s.tick as f64)), ("blocks", J::Obj(blocks)), ("bes", J::Obj(bes)), ("ticks", J::Arr(ticks)),
         ("fluid_ticks", J::Arr(fticks)), ("entities", J::Arr(ents))])
 }
@@ -98,7 +100,7 @@ pub fn dump(srv: &mut Server, b: &[i32; 6], what: &str) -> J {
 /// A command as a request (`cmd`), so what it sets off (drops, dispensers, comparator readings) is flushed before the next one, as each
 /// vanilla command's effects happen inside it.
 fn cmd(srv: &mut Server, line: &str) { crate::jrand::trace_line(format!("C {}", line.trim_start_matches('/'))); let r = J::o(vec![("op", J::st("cmd")), ("line", J::st(line.trim_start_matches('/')))]).dump(); q(srv, r); }
-fn q(srv: &mut Server, line: String) -> J { match json::parse(&line) { Ok(j) => srv.handle(&j), Err(e) => J::o(vec![("error", J::st(&e))]) } }
+pub(super) fn q(srv: &mut Server, line: String) -> J { let a = match json::parse(&line) { Ok(j) => srv.handle(&j), Err(e) => J::o(vec![("error", J::st(&e))]) }; super::dt11::seen(&a); a }
 
 /// A player action as the real side's FakePlayer does it: the item in the main hand, the player at `player` looking (yaw, pitch).
 fn act(srv: &mut Server, kind: &str, a: &J) {
@@ -156,6 +158,7 @@ fn nearest(srv: &Server, ty: &str, p: [f64; 3]) -> Option<i32> {
 pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     let mut srv = world(d);
     let b = bx(sc);
+    super::dt11::reset();
     for c in ["gamerule doMobSpawning false", "gamerule doWeatherCycle false", "gamerule doDaylightCycle false", "gamerule doTraderSpawning false",
         "gamerule doPatrolSpawning false", "gamerule doInsomnia false", "gamerule randomTickSpeed 3", "difficulty normal", "weather clear", "time set 6000"] { cmd(&mut srv, c); }
     let seed = if sc.get("seed").is_null() { 1 } else { sc.get("seed").i() };
@@ -179,6 +182,12 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
         } else if !st.get("run").is_null() {
             for c in st.get("run").arr() { cmd(&mut srv, c.s()); }
             dumps.push(dump(&mut srv, &b, "run"));
+        // unit DT11: the moving player (dt11.rs): join, a `move` step's entries with a tick after each, leave
+        } else if !st.get("join").is_null() { super::dt11::join(&mut srv, st.get("join")); dumps.push(dump(&mut srv, &b, "join"));
+        } else if !st.get("leave").is_null() { super::dt11::leave(&mut srv); dumps.push(dump(&mut srv, &b, "leave"));
+        } else if !st.get("move").is_null() {
+            for e in st.get("move").arr() { super::dt11::entry(&mut srv, e); crate::jrand::trace_line(format!("T {}", srv.s.tick)); q(&mut srv, r#"{"op":"tick"}"#.into()); }
+            dumps.push(dump(&mut srv, &b, "move"));
         } else if let Some(kind) = ["use_on", "use", "break", "interact", "attack"].into_iter().find(|k| !st.get(k).is_null()) {
             act(&mut srv, kind, st.get(kind));
             dumps.push(dump(&mut srv, &b, kind));
