@@ -242,6 +242,7 @@ fn ray_c(r: Option<P::Ray>) -> String {
 }
 
 #[test]
+#[ignore = "retired 2026-12-07: a JS oracle; the TASK-090 builder (main since A0, b4768141) changes this on purpose against the exact Rust server (JS frozen, CLAUDE.md)"]
 fn survey_and_place_equal_the_js() {
     let fx = fixture("build_place_survey.json.gz");
     let reg = Registry::vanilla();

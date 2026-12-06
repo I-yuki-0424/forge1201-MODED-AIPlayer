@@ -361,6 +361,7 @@ fn same(a: &Json, b: &Json) -> bool {
 }
 
 #[test]
+#[ignore = "retired 2026-12-07: a JS oracle; the TASK-090 builder (main since A0, b4768141) changes this on purpose against the exact Rust server (JS frozen, CLAUDE.md)"]
 fn build_job_matches_js() {
     let fx = fixture("build_job.json.gz");
     // the job's state as data at some ops (scripts/bot/build_job_fixtures.js --dumps, crew_dump.js): at each, a job is built from the dump

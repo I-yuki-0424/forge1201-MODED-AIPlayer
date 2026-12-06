@@ -219,6 +219,7 @@ fn rec_c(r: &Result<Option<rules::Recipe>, String>) -> String {
 }
 
 #[test]
+#[ignore = "retired 2026-12-07: a JS oracle; the TASK-090 builder (main since A0, b4768141) changes this on purpose against the exact Rust server (JS frozen, CLAUDE.md)"]
 fn states_recipes_orient_predict_equal_js() {
     let f = fixture("work_states.json.gz");
     let mut bad = Vec::new();
@@ -737,6 +738,7 @@ fn sources_order(m: &machine::Machines) -> Vec<Json> {
 }
 
 #[test]
+#[ignore = "retired 2026-12-07: a JS oracle; the TASK-090 builder (main since A0, b4768141) changes this on purpose against the exact Rust server (JS frozen, CLAUDE.md)"]
 fn litematic_files_placements_and_targets_equal_js() {
     let f = fixture("work_blueprints.json.gz");
     let mut bad = Vec::new();
