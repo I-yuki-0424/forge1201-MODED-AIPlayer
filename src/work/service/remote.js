@@ -548,4 +548,8 @@ for (const m of ['_envFor', '_command', '_actView', 'createBuild', 'createBuildF
     for (const m of ['_withRange', '_dimSpec', '_limits', 'createLayout', 'previewLayout']) Object.defineProperty(RemoteWorkService.prototype, m, Object.getOwnPropertyDescriptor(Jobs.prototype, m));
 }
 
+// The Litematica page (placements, preview, the build from a placement; material reads and supply over RCON): remote_litematica.js (unit a3a),
+// installed after the list above, so its members replace the 501 ones.
+require('./remote_litematica').install(RemoteWorkService);
+
 module.exports = { RemoteWorkService, RemoteBot, RemoteTemps, PROTOCOL, siteWire, policyWire };
