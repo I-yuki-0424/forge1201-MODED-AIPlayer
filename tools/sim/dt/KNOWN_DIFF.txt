@@ -7,6 +7,5 @@ n2_fox
 
 n2_place_hanging
 
-n2_tnt_cart
 # unit DT11 (player movement): 1 behaviour difference (docs/proposed/fabric-engine/unit-DT11.md)
 n3_fall_powder_snow

@@ -140,3 +140,18 @@ fn dt12_animal_fire_maluses() {
     assert_eq!(f(&s.new_mob(Kind::Strider, [0.5, 64.0, 0.5], 0.0)), (Some(0.0), Some(0.0)));
     assert_eq!(f(&s.new_mob(Kind::Zombie, [0.5, 64.0, 0.5], 0.0)), (None, None));
 }
+
+/// MinecartTNT's EntityBasedExplosionDamageCalculator while primed: a rail and the block under a rail resist 0 and stay (n2_tnt_cart: the
+/// redstone block under the activator rail survives, the rays go deeper into the stone); an unprimed cart's explosion destroys both.
+#[test]
+fn dt12_primed_tnt_cart_spares_rails() {
+    for primed in [true, false] {
+        let mut s = world();
+        let (rail, red) = (s.d.bid("activator_rail"), s.d.bid("redstone_block"));
+        s.s.set(20, 64, 20, rail); s.s.set(20, 63, 20, red);
+        let calc = boss::Calc { primed_cart: primed, ..boss::Calc::default() };
+        s.explode_with(None, [20.5, 64.0, 20.5], 4.0, boom::Interaction::Destroy, None, &calc);
+        let name = |s: &Server, y: i32| s.s.blk(20, y, 20).map(|id| s.d.block(id).name.clone()).unwrap_or_default();
+        assert_eq!((name(&s, 64) == "activator_rail", name(&s, 63) == "redstone_block"), (primed, primed), "primed {primed}");
+    }
+}

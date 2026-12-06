@@ -104,8 +104,10 @@ pub struct Calc {
     pub wind: bool,
     /// The source is a BREEZE_WIND_CHARGE (Explosion.canTriggerBlocks asks mobGriefing).
     pub breeze: bool,
+    /// A primed MinecartTNT's getBlockExplosionResistance / shouldBlockExplode: rails and the blocks under rails resist 0 and stay (unit DT12).
+    pub primed_cart: bool,
 }
-impl Default for Calc { fn default() -> Self { Calc { damages: true, kb: None, dangerous_skull: false, wind: false, breeze: false } } }
+impl Default for Calc { fn default() -> Self { Calc { damages: true, kb: None, dangerous_skull: false, wind: false, breeze: false, primed_cart: false } } }
 impl Calc {
     /// getBlockExplosionResistance.
     pub fn resistance(&self, name: &str, r: f32) -> f32 {

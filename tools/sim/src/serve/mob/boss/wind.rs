@@ -18,7 +18,7 @@ use crate::jrand::{mth_cos, mth_sin};
 use crate::serve::items::Item;
 
 /// SimpleExplosionDamageCalculator of the burst: no entity damage, the knockback multiplier, the immune blocks.
-pub fn calc(kb: Option<f32>, breeze: bool) -> Calc { Calc { damages: false, kb, dangerous_skull: false, wind: true, breeze } }
+pub fn calc(kb: Option<f32>, breeze: bool) -> Calc { Calc { damages: false, kb, dangerous_skull: false, wind: true, breeze, primed_cart: false } }
 
 impl Server {
     /// AbstractWindCharge.explode of a charge in flight at `at` (WindCharge: 1.2 with knockback 1.22; BreezeWindCharge: 3).
