@@ -69,3 +69,10 @@ Pass rates on this seed: before 2/8 (move_b), 8/9 (build_t), each run a differen
 - The service's reconnect back-off and save debounce are still wall time (no simulated test disconnects).
 - place_c's second client over TCP (sim_tcp) and other harness I/O that is not a counted request (a file read the test awaits) can still
   let a grant run while the harness works; the `[det] a request during a grant` line shows it.
+
+## 6. Tried and backed out (2026-12-06)
+
+- Not chasing an archer beyond 4 blocks (the walk to go on out of its line of sight): the bot died at tick 636 (09e84d8e), sooner.
+- The fight's meal from 14 health down instead of 10: died at tick 536 (06d7157d). Kept: 10 (e245db5c, death at 2146).
+Small changes move the whole run (one deterministic trajectory per commit); getting this cave's run to pass needs a fight policy against
+several archers (cover, walls, pillars) rather than a threshold.
