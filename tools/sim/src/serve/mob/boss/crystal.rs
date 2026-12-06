@@ -179,6 +179,8 @@ impl Server {
         let c = self.crystal(id)?;
         let mut v: Vec<(String, N)> = vec![("id".into(), N::Str("minecraft:end_crystal".into())), ("Pos".into(), N::List(c.pos.iter().map(|&x| N::Double(x)).collect())),
             ("Rotation".into(), N::List(vec![N::Float(c.yaw), N::Float(0.0)])), ("Invulnerable".into(), N::Byte(c.invulnerable as i8))];
+        // Entity.saveWithoutId's other keys: a crystal never moves, its fire stays at -getFireImmuneTicks (unit DT10)
+        for (k, x) in [("Motion", N::List(vec![N::Double(0.0); 3])), ("FallDistance", N::Float(0.0)), ("Fire", N::Short(-1)), ("Air", N::Short(300)), ("OnGround", N::Byte(0)), ("PortalCooldown", N::Int(0))] { v.push((k.into(), x)); }
         if let Some(b) = c.beam { v.push(("beam_target".into(), N::Ints(b.to_vec()))); }
         v.push(("ShowBottom".into(), N::Byte(c.show_bottom as i8)));
         Some(N::Comp(v))

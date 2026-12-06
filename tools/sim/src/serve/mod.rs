@@ -61,6 +61,7 @@ pub mod dt;
 mod dt7;
 mod dt8;
 pub mod dt9;
+mod dt10;
 #[cfg(test)]
 mod wgen_tests;
 #[cfg(test)] mod save_tests;
@@ -448,7 +449,7 @@ impl Server {
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
             "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
             "join" => { self.gen_join(); let p = self.join(q.get("p").s()); let e = self.players[p].eid; extra.push(("eid", J::n(e))); self.mech_join_dimension(e); }
-            "leave" => if let Some(p) = pi { self.ride_leave(p); self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
+            "leave" => if let Some(p) = pi { self.player_gone(p); self.ride_leave(p); self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
             op => {
                 let Some(p) = pi else { return J::o(vec![("error", J::st(&format!("{}: no player {}", op, q.get("p").s())))]) };
                 match op {

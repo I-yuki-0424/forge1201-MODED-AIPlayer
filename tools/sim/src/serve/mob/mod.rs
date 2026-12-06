@@ -648,7 +648,7 @@ impl Ents {
     /// A new ShufflingList's random (brain/behavior.rs Shuffling::new): the next value of the shuffle counter.
     pub fn shuffle_rng(&mut self) -> JRandom { self.shuffle_seed = self.shuffle_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.shuffle_seed) }
     /// A fresh entity random (Entity.random = RandomSource.create(): vanilla seeds from the clock; here a fixed sequence).
-    pub fn rng(&mut self) -> JRandom { self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.seed) }
+    pub fn rng(&mut self) -> JRandom { self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); let mut r = JRandom::new(self.seed); if crate::jrand::trace_next_take() { r.set_trace(true); } r }
     fn file(&mut self, id: i32, sec: (i32, i32, i32)) -> u64 { self.stamp += 1; let st = self.stamp; self.sections.entry(sec).or_default().push((st, id)); st }
     fn unfile(&mut self, id: i32, sec: (i32, i32, i32)) { if let Some(v) = self.sections.get_mut(&sec) { v.retain(|e| e.1 != id); if v.is_empty() { self.sections.remove(&sec); } } }
 }
@@ -687,7 +687,7 @@ pub fn atan2(mut d: f64, mut e: f64) -> f64 {
     o
 }
 /// The block collision boxes (world coordinates) of the cells around `q`, grouped by cell, those that meet `q` (CollisionContext.empty()).
-fn colliders(s: &Sim, q: &[f64; 6]) -> Vec<Vec<[f64; 6]>> { colliders_for(s, q, None) }
+pub(crate) fn colliders(s: &Sim, q: &[f64; 6]) -> Vec<Vec<[f64; 6]>> { colliders_for(s, q, None) }
 /// `colliders` for an entity's collision context (scaffolding, powder snow: serve/ctx.rs); None = CollisionContext.empty(), the static shapes.
 fn colliders_for(s: &Sim, q: &[f64; 6], ctx: Option<&crate::serve::ctx::Ctx>) -> Vec<Vec<[f64; 6]>> {
     let mut out = vec![];
@@ -995,6 +995,7 @@ impl Server {
     /// Mob.finalizeSpawn and the type's own (Zombie, AbstractSkeleton, Sheep, Chicken, AgeableMob): the level's random draws in vanilla's
     /// order. `group` carries SpawnGroupData between the mobs of one pack (Zombie: baby; AgeableMob: the group count).
     pub fn finalize_spawn(&mut self, m: &mut Mob, reason: &str, group: &mut Option<spawn::Group>) {
+        super::dt10::finalize_attrs(m);                                         // Goat.ageBoundaryReached, Rabbit.setVariant (unit DT10)
         // the cave family's own finalizeSpawn before Mob's (cave.rs); CaveSpider's skips it
         if cave::mine(m.kind) && self.cave_finalize_pre(m, reason) { return; }
         if water::mine(m.kind) { self.water_finalize_pre(m); }
@@ -1275,6 +1276,8 @@ impl Server {
         m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
         // LivingEntity.tick's refreshDirtyAttributes: a health above a lowered max health is cut (unit DT8)
         if m.hp > m.max_hp() { let f = m.max_hp(); m.set_hp(f); }
+        // LivingEntity.tick's detectEquipmentUpdates: a changed slot's item modifiers make their instances (unit DT10)
+        if m.dirty.equip { super::dt10::equip_attrs(m); }
         // Mob.tick: updateControlFlags every 5 ticks (nobody rides: every flag stays on); Spider.tick: climbing while blocked sideways
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
         // Villager.tick after super.tick
@@ -1342,6 +1345,8 @@ impl Server {
         m.first_tick = false;
         // Leashable.tickLeash (leash.rs)
         if m.leash.is_some() { self.tick_leash(m); }
+        // LivingEntity.baseTick: a fire-immune entity's fire is cleared after super.baseTick (unit DT10)
+        if m.kind.fire_immune() { m.fire = 0; }
         // LivingEntity.baseTick
         if m.alive() {
             // Entity.isInWall: never for noPhysics (the dragon)
@@ -1350,7 +1355,7 @@ impl Server {
             if m.eye_water && !self.bf(eye_cell).bubble {
                 if !m.kind.breathes_water() && !m.kind.keeps_air() {
                     // decreaseAirSupply with respiration's oxygen bonus (enchant_more.rs)
-                    m.air = enchant_more::decrease_air(m.air, enchant_more::oxygen_bonus(m.equip[5].as_ref()), &mut m.rng);
+                    m.air = enchant_more::decrease_air(m.air, enchant_more::oxygen_bonus(m.equip[5].as_ref()), &mut m.rng); m.a.oxygen.touch();
                     if m.air == -20 {
                         m.air = 0;
                         for _ in 0..8 { for _ in 0..6 { m.rng.next_double(); } }
@@ -1372,7 +1377,8 @@ impl Server {
         }
         if m.hurt_by_player_time > 0 { m.hurt_by_player_time -= 1; } else { m.hurt_by_player = None; }
         if let Some(t) = m.last_hurt_mob { if !self.liv(t).map_or(false, |l| l.alive) { m.last_hurt_mob = None; } }
-        if let Some(t) = m.hurt_by { if !self.liv(t).map_or(false, |l| l.alive) || m.tick_count - m.hurt_by_ts > 100 { m.hurt_by = None; } }
+        // setLastHurtByMob(null) also stamps the tick (unit DT10)
+        if let Some(t) = m.hurt_by { if !self.liv(t).map_or(false, |l| l.alive) || m.tick_count - m.hurt_by_ts > 100 { m.hurt_by = None; m.hurt_by_ts = m.tick_count; } }
         self.mob_tick_effects(m);
         m.body_o = m.body; m.head_o = m.head; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
         // Mob.baseTick: the ambient sound clock

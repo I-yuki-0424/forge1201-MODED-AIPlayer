@@ -28,6 +28,7 @@ pub fn world(d: Rc<Data>) -> Server {
     let mut srv = Server::new(d, s);
     srv.spawn = [8.5, 0.0, 8.5]; srv.s.rt.pop_drops = true;
     srv.set_world_seed(1);                                                      // the real side's level-seed: the loot tables' random sequences
+    srv.keys.fake = Some("dt".into());                                       // the action player has the FakePlayer's UUID (unit DT10)
     srv
 }
 
@@ -123,6 +124,8 @@ fn act_as(srv: &mut Server, kind: &str, a: &J) {
     q(srv, format!(r#"{{"op":"confirm","p":"dt","tp":{}}}"#, tp));
     { let pl = &mut srv.players[pi]; pl.gm = 0; pl.yaw = yaw; pl.pitch = pitch; pl.sneak = a.get("sneak") == &J::Bool(true);
       for s in pl.inv.iter_mut() { *s = None; } pl.held = 0;
+      // an attack at full strength, as the real side's FakePlayer is given (tools/dt-mod LivingAccess; unit DT10)
+      if kind == "attack" { pl.attack_ticker = 100; }
       if !a.get("item").s().is_empty() { pl.inv[36] = Some(Item::new(a.get("item").s(), if a.get("count").is_null() { 1 } else { a.get("count").i().max(1) as u32 })); } }
     let c = v3("pos", [0.0; 3]); let c = [c[0].floor() as i32, c[1].floor() as i32, c[2].floor() as i32];
     match kind {
@@ -163,7 +166,9 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
     srv.s.rt.random = JRandom::new(seed); srv.s.rt.rand_value = seed as i32;
     // DT_TRACE=id,id|all: every Level.random draw of these scenarios with its caller, on stderr (the real side's -Ddt.trace, dt.md)
     let traced = std::env::var("DT_TRACE").is_ok_and(|v| v.split(',').any(|x| x == "all" || x == sc.get("id").s()));
-    if traced { srv.s.rt.random.set_trace(true); crate::jrand::trace_take(true); }
+    // DT_TRACE_MOB=1: the first entity random of the mob counter instead (unit DT10; the real side's -Ddt.tracemob=true)
+    let mob = std::env::var("DT_TRACE_MOB").is_ok_and(|v| v == "1");
+    if traced { if mob { crate::jrand::trace_next(true); } else { srv.s.rt.random.set_trace(true); } crate::jrand::trace_take(true); }
     srv.ents.seed = seed + 1000; srv.s.rt.entity_seed = seed + 2000;
     // unit DT6: the item / orb counter, the ShufflingLists' counter and Sensor.RANDOM (dt-mod EntitySeed, ShufflingSeed, SensorAccess)
     srv.s.rt.item_seed = seed + 3000; srv.ents.shuffle_seed = seed + 4000; srv.ents.sensor_rng = JRandom::new(seed + 5000);
@@ -184,7 +189,7 @@ pub fn run_one(d: Rc<Data>, sc: &J) -> J {
             dumps.push(dump(&mut srv, &b, kind));
         } else { dumps.push(J::o(vec![("error", J::st("unknown step"))])); break; }
     }
-    if traced { for l in crate::jrand::trace_take(false) { eprintln!("{}", l); } }
+    if traced { crate::jrand::trace_next(false); for l in crate::jrand::trace_take(false) { eprintln!("{}", l); } }
     J::o(vec![("id", sc.get("id").clone()), ("steps", J::Arr(dumps))])
 }
 

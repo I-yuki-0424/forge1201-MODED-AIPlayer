@@ -481,6 +481,7 @@ impl Server {
             Kind::Vex => {
                 if let (Some(a), Some(c), Some(d)) = (i("BoundX"), i("BoundY"), i("BoundZ")) { x.bound = Some([a as i32, c as i32, d as i32]); }
                 if let Some(l) = i("LifeTicks") { x.life = Some(l as i32); }
+                x.no_grav = b("NoGravity");
             }
             Kind::Ravager => { x.attack_tick = i("AttackTick").unwrap_or(0) as i32; x.stun = i("StunTick").unwrap_or(0) as i32; x.roar = i("RoarTick").unwrap_or(0) as i32; }
             _ => {}

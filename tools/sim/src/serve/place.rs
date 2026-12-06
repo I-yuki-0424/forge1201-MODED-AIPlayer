@@ -114,6 +114,8 @@ impl Server {
         if self.fam_use_item(pi, slot, &it) { return; }
         // SnowballItem.use (dt8.rs)
         if self.dt8_use_item(pi, slot, &it) { return; }
+        // EggItem.use, ExperienceBottleItem.use (dt10.rs)
+        if self.dt10_use_item(pi, slot, &it) { return; }
         if self.boat_use(pi, slot, &it) { return; }
         // potions: drinking, throwing splash and lingering ones (mob/thrown.rs)
         if self.use_potion(pi, slot, &it) { return; }

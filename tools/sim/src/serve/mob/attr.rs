@@ -18,7 +18,8 @@ impl Attr {
     }
     pub fn has(&self, id: &str) -> bool { self.mods.iter().any(|m| m.0 == id) }
     pub fn get(&self, id: &str) -> Option<f64> { self.mods.iter().find(|m| m.0 == id).map(|m| m.2) }
-    pub fn remove(&mut self, id: &str) { self.mods.retain(|m| m.0 != id); }
+    /// getAttribute(..).removeModifier: the instance is created by the lookup (unit DT10).
+    pub fn remove(&mut self, id: &str) { self.made = true; self.mods.retain(|m| m.0 != id); }
     /// addOrReplacePermanentModifier / addTransientModifier (one modifier per id).
     pub fn set(&mut self, id: &'static str, op: Op, v: f64) { self.made = true; self.remove(id); self.mods.push((id, op, v)); }
     /// LivingEntity.getAttribute: AttributeMap.getInstance creates the instance on first access.
@@ -33,6 +34,8 @@ pub struct Attrs {
     pub explosion_kb_res: Attr,
     /// generic.attack_speed, generic.luck, generic.max_absorption, generic.flying_speed (what the effects and the flying mobs touch).
     pub attack_speed: Attr, pub luck: Attr, pub max_absorption: Attr, pub fly: Attr,
+    /// generic.oxygen_bonus (LivingEntity.decreaseAirSupply's getAttribute creates it; unit DT10).
+    pub oxygen: Attr,
 }
 impl Attrs {
     /// Player.createAttributes (attack damage 1, movement speed 0.1F; the rest of the player-only attributes are not modelled here).
@@ -44,6 +47,7 @@ impl Attrs {
             attack_kb: Attr::new(0.0, 0.0, 5.0), step: Attr::new(0.6, 0.0, 10.0), gravity: Attr::new(0.08, -1.0, 1.0), jump: Attr::new(0.42f32 as f64, 0.0, 32.0),
             safe_fall: Attr::new(3.0, -1024.0, 1024.0), fall_mult: Attr::new(1.0, 0.0, 100.0), reinforce: Attr::new(0.0, 0.0, 1.0), explosion_kb_res: Attr::new(0.0, 0.0, 1.0),
             attack_speed: Attr::new(4.0, 0.0, 1024.0), luck: Attr::new(0.0, -1024.0, 1024.0), max_absorption: Attr::new(0.0, 0.0, 2048.0), fly: Attr::new(0.4, 0.0, 1024.0),
+            oxygen: Attr::new(0.0, 0.0, 1024.0),
         }
     }
 }
