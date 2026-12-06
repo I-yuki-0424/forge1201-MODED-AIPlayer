@@ -259,8 +259,12 @@ async fn raise_in(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok) 
                     job.lowered(&tk);
                 }
             }
-            stat_add(&mut job, "placed", f64::from(now_top - top));
-            stat_add(&mut job, "columnRaised", f64::from(now_top - top));
+            // the target's cells count as placed; an access column's are temporaries (TASK-092)
+            let k = if c.temp { "accessRaised" } else { "placed" };
+            stat_add(&mut job, k, f64::from(now_top - top));
+            if !c.temp {
+                stat_add(&mut job, "columnRaised", f64::from(now_top - top));
+            }
             drop(job);
             top = now_top;
             progress_now(dx);
