@@ -664,6 +664,7 @@ impl BuildJob {
         if self.f.ledger.unkeep(|e| &*e.by == by) > 0 {
             self.f.ledger.orphan(by, "wrap-up: access columns");
         }
+        self.f.scaffold_cols.retain(|c| !c.temp);
         if self.pit_phase.as_ref().is_some_and(|p| !p.done) {
             if let Some(p) = self.pit_impl.as_mut() {
                 p.wrap_up();

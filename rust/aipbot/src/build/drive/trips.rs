@@ -90,6 +90,23 @@ pub fn needs_for(dx: &Dx, need: &Counts) -> Counts {
         }
         out.retain(|e| e.0 != "scaffolding" || e.1 > 0.0);
     }
+    // TASK-092: the raiser of an access column takes the scaffolding it asked for, up to what the supply holds: the build's own needs do not
+    // count the kit's extra scaffolding (build_t SCAFFOLDS), so the bill above has none of it
+    if ds.column_by.as_deref() == Some(dx.name.as_str()) {
+        let want = pure::get_count(need, "scaffolding");
+        let avail = job
+            .supply
+            .as_ref()
+            .and_then(|s| s.totals.get(&"scaffolding".to_string()).copied())
+            .unwrap_or(0.0);
+        let n = want.min(avail);
+        if n > 0.0 {
+            match out.iter_mut().find(|e| e.0 == "scaffolding") {
+                Some(e) => e.1 = e.1.max(n),
+                None => out.push(("scaffolding".to_string(), n)),
+            }
+        }
+    }
     out
 }
 

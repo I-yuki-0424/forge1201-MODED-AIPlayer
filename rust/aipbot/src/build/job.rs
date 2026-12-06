@@ -789,6 +789,18 @@ impl BuildJob {
             f: {
                 let mut f = JobFacts::new(t.clone(), TempLedger::new(now.clone()));
                 f.scaffold_cols = crate::build::drive::column::columns(&t);
+                // the plan's access columns too (TASK-092): no bot digs through them while they stand (wrap-up takes them out again)
+                if let Some(p) = plan.as_ref() {
+                    f.scaffold_cols.extend(p.columns.iter().map(|&(x, z, top)| {
+                        crate::build::drive::column::Column {
+                            x,
+                            z,
+                            y0: t.bx[1],
+                            y1: top,
+                            temp: true,
+                        }
+                    }));
+                }
                 f
             },
             t,
