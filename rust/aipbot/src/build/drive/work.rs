@@ -230,6 +230,19 @@ pub async fn work(
         "walk"
     };
     time_add(&mut dx.crew.job(), walk_kind, t1 - tw);
+    if walk_kind == "walk_up" {
+        // (TASK-092) did the climb end in an access column or on something else (a pillar, a bridge)? Per bot and in all.
+        let f = B::feet(&dx.io.bot());
+        let mut job = dx.crew.job();
+        let on_col = job
+            .f
+            .scaffold_cols
+            .iter()
+            .any(|c| c.temp && c.x == f.0 && c.z == f.2);
+        let k = if on_col { "climbAccess" } else { "climbOther" };
+        stat_add(&mut job, k, 1.0);
+        stat_add(&mut job, &format!("{k}:{name}"), 1.0);
+    }
     if super::trace_on() {
         let p = B::pos(&dx.io.bot());
         dx.say(&format!(
