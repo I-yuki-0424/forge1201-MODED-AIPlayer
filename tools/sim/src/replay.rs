@@ -181,7 +181,7 @@ pub fn world(t: &Trace, d: &Data) -> World {
     }
     for (ms, p, s) in &t.blks { events.push((*ms, *p, sim_id(*s, &mut unknown), t.vine_bits.get(s).copied().unwrap_or(0))); }
     events.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    World { tile: Rc::new(Tile { name: t.bot.clone(), site: [0; 3], cx0: x0.min(x1), cz0: z0.min(z1), w, h, chunks }), events, unknown, vine }
+    World { tile: Rc::new(Tile { extra: Default::default(), name: t.bot.clone(), site: [0; 3], cx0: x0.min(x1), cz0: z0.min(z1), w, h, chunks }), events, unknown, vine }
 }
 
 /// One compared command.

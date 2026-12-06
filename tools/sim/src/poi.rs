@@ -330,6 +330,16 @@ impl Default for PoiManager {
 }
 
 impl PoiManager {
+    /// Unit W10: a chunk beyond the window left the level: its records leave the index (the distance tracker told) and its sections go.
+    pub fn w10_unload(&mut self, cx: i32, cz: i32) {
+        let keys: Vec<Sec> = self.sections.keys().filter(|s| s.0 == cx && s.2 == cz).copied().collect();
+        for k in keys {
+            let mut ps: Vec<P> = self.sections.get(&k).map_or(vec![], |s| s.records.keys().copied().collect());
+            ps.sort_unstable();
+            for p in ps { self.remove(p); }
+            self.sections.remove(&k);
+        }
+    }
     /// PoiTypes.forState from the table made by `build`.
     pub fn type_of_state(&self, id: u16) -> Option<PoiType> { self.states.get(id as usize).copied().flatten() }
     /// SectionStorage.getOrLoad (outsideStoredRange: empty).
@@ -474,13 +484,13 @@ pub fn build(s: &mut Sim) {
     let mut m = PoiManager { built: true, states: (0..d.blocks.len()).map(|i| PoiType::for_state(&d, i as u16)).collect(), ..Default::default() };
     // mayHavePoi: the palettes, and the sections an edit put such a state into
     let mut todo: BTreeSet<(i32, i32, i32)> = BTreeSet::new();                       // (cz, cx, sy)
-    for cz in 0..tile.h { for cx in 0..tile.w {
-        let Some(c) = tile.chunks[(cz * tile.w + cx) as usize].as_ref() else { continue };
+    for (cx, cz) in tile.loaded() {
+        let Some(c) = tile.chunk(cx, cz) else { continue };
         for (i, sec) in c.secs.iter().enumerate().take(SECS) {
             let may = |id: &u16| m.type_of_state(*id).is_some();
-            if match sec { Section::Uniform(b) => may(b), Section::Pal(p, _) => p.iter().any(may), Section::Raw(v) => v.iter().any(may) } { todo.insert((cz + tile.cz0, cx + tile.cx0, i as i32 + MIN_SECTION)); }
+            if match sec { Section::Uniform(b) => may(b), Section::Pal(p, _) => p.iter().any(may), Section::Raw(v) => v.iter().any(may) } { todo.insert((cz, cx, i as i32 + MIN_SECTION)); }
         }
-    } }
+    }
     for (&(x, y, z), &b) in &s.edits {
         if m.type_of_state(b).is_some() && (MINY..MINY + HEIGHT).contains(&y) { todo.insert((z >> 4, x >> 4, y >> 4)); }
     }
@@ -729,7 +739,7 @@ mod tests {
         cells[ix(1, 2, 3)] = bell; cells[ix(4, 0, 4)] = head; cells[ix(4, 0, 5)] = foot;
         let mut secs: Vec<Section> = (0..SECS).map(|_| Section::Uniform(0)).collect();
         secs[8] = Section::from_blocks(&cells);                                        // y 64..80
-        let tile = Rc::new(Tile { name: "t".into(), site: [0, 64, 0], cx0: 2, cz0: -1, w: 1, h: 1, chunks: vec![Some(Chunk { secs })] });
+        let tile = Rc::new(Tile { extra: Default::default(), name: "t".into(), site: [0, 64, 0], cx0: 2, cz0: -1, w: 1, h: 1, chunks: vec![Some(Chunk { secs })] });
         let mut s = Sim::new(d.clone(), tile, 1);
         s.set(33, -60, -16, d.bid("grindstone"));                                      // before the index exists
         s.set(33, 66, -13, d.air);                                                     // the bell goes again

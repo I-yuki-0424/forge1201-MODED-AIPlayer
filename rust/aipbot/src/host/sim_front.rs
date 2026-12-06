@@ -162,6 +162,29 @@ impl Capture {
 
 // ---- JSON between serve (tools/sim's J) and the codec (proto::json::Json) ------------------------------------------------------------
 
+/// Unit E5: the last packet `deliver_one` shaped and encoded: serve's name and params, the packet, its body.
+type Last<'a> = Option<(&'a str, &'a J, Packet, Vec<u8>)>;
+
+/// Unit E5: two serve values equal to the bit (numbers by their bits: 0.0 and -0.0, or two NaNs, are told apart as the encoding does).
+fn same_bits(a: &J, b: &J) -> bool {
+    match (a, b) {
+        (J::Num(x), J::Num(y)) => x.to_bits() == y.to_bits(),
+        (J::Arr(x), J::Arr(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same_bits(p, q))
+        }
+        (J::Obj(x), J::Obj(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y)
+                    .all(|((k, p), (l, q))| k == l && same_bits(p, q))
+        }
+        (J::Null, J::Null) => true,
+        (J::Bool(x), J::Bool(y)) => x == y,
+        (J::Str(x), J::Str(y)) => x == y,
+        _ => false,
+    }
+}
+
 pub fn to_json(v: &J) -> Json {
     match v {
         J::Null => Json::Null,
@@ -487,6 +510,8 @@ pub struct Front {
     down: BTreeMap<String, (u64, u64)>,
     /// SIM_TRACE=1: every packet's name both ways to stderr (diagnosis)
     trace: bool,
+    /// SIM_TRACE=2: also every outbound packet's length and FNV-1a hash (the first packet two runs differ in, unit SIMDET2)
+    trace_bytes: bool,
     /// the Syncmatica server side (front/syncmatica.js)
     sync: super::sim_sync::SyncServer,
 }
@@ -710,7 +735,8 @@ impl Front {
             hash: false,
             hashes: BTreeMap::new(),
             down: BTreeMap::new(),
-            trace: std::env::var("SIM_TRACE").is_ok_and(|v| v == "1"),
+            trace: std::env::var("SIM_TRACE").is_ok_and(|v| v == "1" || v == "2"),
+            trace_bytes: std::env::var("SIM_TRACE").is_ok_and(|v| v == "2"),
             sync: super::sim_sync::SyncServer::default(),
         }
     }
@@ -750,14 +776,27 @@ impl Front {
 
     /// Sends one packet to a client (by index).
     fn send(&mut self, ci: usize, p: &Packet) {
+        let b = body(p);
+        self.send_enc(ci, p, &b);
+    }
+    /// `send` with the packet's body already encoded (unit E5: one encoding for the clients that get the same packet).
+    fn send_enc(&mut self, ci: usize, p: &Packet, b: &[u8]) {
         self.stats.packets_out += 1;
         *self.sent.entry(p.name()).or_insert(0) += 1;
         if self.trace {
             if let Some(c) = self.clients.get(ci) {
-                // the packets that tell a fight (who appeared, who was hurt, how much health is left) with their fields
+                // the packets that tell a fight (who appeared, who was hurt, how much health is left, where the mobs went) with their
+                // fields; the moves let a script follow each mob next to the bot's own position packets (unit B1)
                 let more = matches!(
                     p.name(),
-                    "update_health" | "spawn_entity" | "damage_event" | "death_combat_event"
+                    "update_health"
+                        | "spawn_entity"
+                        | "damage_event"
+                        | "death_combat_event"
+                        | "rel_entity_move"
+                        | "entity_move_look"
+                        | "entity_teleport"
+                        | "entity_destroy"
                 );
                 if more {
                     eprintln!(
@@ -772,7 +811,18 @@ impl Front {
                 }
             }
         }
-        let b = body(p);
+        if self.trace_bytes {
+            if let Some(c) = self.clients.get(ci) {
+                let h = super::sim::fnv(0xcbf2_9ce4_8422_2325, b);
+                eprintln!(
+                    "[sim] t{} {} <# {} {} {h:016x}",
+                    self.now,
+                    c.name,
+                    p.name(),
+                    b.len()
+                );
+            }
+        }
         if let Some(c) = self.clients.get(ci) {
             if self.hash {
                 let e = self
@@ -780,9 +830,9 @@ impl Front {
                     .entry(c.peer.name().to_string())
                     .or_insert((0, 0xcbf2_9ce4_8422_2325));
                 e.0 += 1;
-                e.1 = super::sim::fnv(super::sim::fnv(e.1, &self.now.to_le_bytes()), &b);
+                e.1 = super::sim::fnv(super::sim::fnv(e.1, &self.now.to_le_bytes()), b);
             }
-            c.peer.send(&b);
+            c.peer.send(b);
         }
     }
     /// A play packet from its minecraft-protocol params; a shape the codec refuses is counted and logged once.
@@ -1225,6 +1275,8 @@ impl Front {
             }
             m
         });
+        // unit E5: the last shaped and encoded packet; the copies serve makes for each watcher reuse it (equal to the bit)
+        let mut last: Last = None;
         for o in out {
             let (to, name, params) = (o.at(0).s(), o.at(1).s(), o.at(2));
             let scan = |cs: &[Client]| cs.iter().position(|c| c.joined && c.name == to);
@@ -1249,7 +1301,7 @@ impl Front {
                 self.clients[ci].sent.clear();
                 self.clients[ci].swept = None;
             }
-            self.deliver_one(ci, name, params);
+            self.deliver_one(ci, name, params, &mut last);
         }
     }
 
@@ -1275,16 +1327,32 @@ impl Front {
                 ),
                 ("type", num(s)),
             ]);
+            // unit E5: encoded once for the clients that have the chunk
+            let mut enc: Option<(Packet, Vec<u8>)> = None;
             for ci in 0..self.clients.len() {
                 if self.clients[ci].dim == dim && self.clients[ci].sent.contains(&k) {
-                    self.send_json(ci, "block_change", &p);
+                    if enc.is_none() {
+                        match V767::from_json(State::Play, Dir::ToClient, "block_change", &p) {
+                            Ok(pk) => {
+                                let b = body(&pk);
+                                enc = Some((pk, b));
+                            }
+                            Err(e) => {
+                                self.log_once(format!("block_change: does not encode: {}", e.0));
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some((pk, b)) = &enc {
+                        self.send_enc(ci, pk, b);
+                    }
                 }
             }
         }
     }
 
     /// One packet of serve to its client.
-    fn deliver_one(&mut self, ci: usize, name: &str, params: &J) {
+    fn deliver_one<'a>(&mut self, ci: usize, name: &'a str, params: &'a J, last: &mut Last<'a>) {
         if name == "position" {
             self.clients[ci].pos = [
                 params.get("x").f(),
@@ -1301,8 +1369,24 @@ impl Front {
             self.clients[ci].peer.close();
             return;
         }
+        if let Some((n, j, p, b)) = last.as_ref() {
+            if *n == name && same_bits(j, params) {
+                self.send_enc(ci, p, b);
+                return;
+            }
+        }
         let (pname, shaped) = self.shape(name, params);
-        self.send_json(ci, pname, &shaped);
+        match V767::from_json(State::Play, Dir::ToClient, pname, &shaped) {
+            Ok(p) => {
+                let b = body(&p);
+                self.send_enc(ci, &p, &b);
+                *last = Some((name, params, p, b));
+            }
+            Err(e) => {
+                self.log_once(format!("{pname}: does not encode: {}", e.0));
+                *last = None;
+            }
+        }
     }
 
     /// serve's packet params -> the protocol's shapes (server.js `shape`).

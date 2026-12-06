@@ -52,7 +52,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             chunks.push(ch);
         } }
         if !full { continue; }
-        let t = Tile { name: name.to_string(), site: [sx, sy, sz], cx0, cz0, w, h: w, chunks };
+        let t = Tile { extra: Default::default(), name: name.to_string(), site: [sx, sy, sz], cx0, cz0, w, h: w, chunks };
         let path = format!("{}/{}-{}.tile", out, name, ci);
         t.save(&path).map_err(|e| e.to_string())?;
         bytes += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);

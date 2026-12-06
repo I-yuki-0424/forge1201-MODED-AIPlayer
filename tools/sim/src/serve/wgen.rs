@@ -29,6 +29,8 @@ mod w8;
 mod w9;
 #[path = "wgen_pool.rs"]
 mod pool;
+#[path = "wgen_w10.rs"]
+pub mod w10;
 pub use w8::be_type;
 
 const RAW: &str = include_str!("../../data/wg6-1.21.1.json");
@@ -202,8 +204,9 @@ impl Server {
     pub fn gen_tick(&mut self) {
         let Some(g) = self.wgen.as_ref() else { return };
         let (r, budget, end) = (g.radius.unwrap_or_else(radius), g.per_tick.unwrap_or_else(per_tick), g.dim == super::dims::END);
+        let grows = self.w10_grows();
         let t = self.s.tile.clone();
-        let missing = |c: (i32, i32)| c.0 >= t.cx0 && c.1 >= t.cz0 && c.0 < t.cx0 + t.w && c.1 < t.cz0 + t.h && t.chunks[((c.1 - t.cz0) * t.w + c.0 - t.cx0) as usize].is_none();
+        let missing = |c: (i32, i32)| (grows || t.in_window(c.0, c.1)) && !t.has(c.0, c.1);   // unit W10: beyond the window too
         let centres: Vec<(i32, i32)> = self.players.iter().map(|p| ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4)).collect();
         let mut near: Vec<(i32, (i32, i32))> = vec![];
         for &(cx, cz) in &centres { for z in cz - r..=cz + r { for x in cx - r..=cx + r {
@@ -235,17 +238,17 @@ impl Server {
     /// Brings every chunk of `want` that the window holds and no region file gave to FULL (module doc); the number made.
     pub fn gen_chunks(&mut self, want: &[(i32, i32)]) -> usize {
         if self.wgen.is_none() { return 0; }
+        let grows = self.w10_grows();
         let t = self.s.tile.clone();
-        let inside = |c: (i32, i32)| c.0 >= t.cx0 && c.1 >= t.cz0 && c.0 < t.cx0 + t.w && c.1 < t.cz0 + t.h;
-        let missing = |c: (i32, i32)| inside(c) && t.chunks[((c.1 - t.cz0) * t.w + c.0 - t.cx0) as usize].is_none();
+        let missing = |c: (i32, i32)| (grows || t.in_window(c.0, c.1)) && !t.has(c.0, c.1);   // unit W10: beyond the window too
         let mut todo: Vec<(i32, i32)> = want.iter().copied().filter(|&c| missing(c)).collect::<BTreeSet<_>>().into_iter().collect();
         drop(t);   // the tile is changed in place below (Rc::make_mut must not copy it)
         if todo.is_empty() { return 0; }
         todo.sort_by_key(|c| (c.1, c.0));
         let Some(mut g) = self.wgen.take() else { return 0 };
         let made = match g.source.clone() {
-            Source::Noise(_) => match g.init() { Ok(()) => { if !g.protos_read { self.load_protos(&mut g); } self.gen_noise(&mut g, &todo) } Err(_) => 0 },
-            Source::Flat(..) if g.init_flat() => { if !g.protos_read { self.load_protos(&mut g); } self.gen_noise(&mut g, &todo) }   // unit W9
+            Source::Noise(_) => match g.init() { Ok(()) => { if !g.protos_read { self.load_protos(&mut g); } self.w10_before_gen(&mut g, &todo); todo.retain(|c| !self.s.tile.has(c.0, c.1)); self.gen_noise(&mut g, &todo) } Err(_) => 0 },
+            Source::Flat(..) if g.init_flat() => { if !g.protos_read { self.load_protos(&mut g); } self.w10_before_gen(&mut g, &todo); todo.retain(|c| !self.s.tile.has(c.0, c.1)); self.gen_noise(&mut g, &todo) }   // unit W9
             src => {
                 let t0 = std::time::Instant::now();
                 let n = todo.len();
@@ -291,7 +294,8 @@ impl Server {
     fn gen_noise(&mut self, g: &mut Gen, todo: &[(i32, i32)]) -> usize {
         let (cx0, cz0, w, h) = (self.s.tile.cx0, self.s.tile.cz0, self.s.tile.w, self.s.tile.h);
         let present: Vec<bool> = self.s.tile.chunks.iter().map(|c| c.is_some()).collect();
-        let saved = |c: (i32, i32)| -> bool { c.0 >= cx0 && c.1 >= cz0 && c.0 < cx0 + w && c.1 < cz0 + h && present[((c.1 - cz0) * w + c.0 - cx0) as usize] };
+        let extra: crate::wg::fx::FxSet<(i32, i32)> = self.s.tile.extra.map.keys().copied().collect();   // unit W10
+        let saved = |c: (i32, i32)| -> bool { if c.0 >= cx0 && c.1 >= cz0 && c.0 < cx0 + w && c.1 < cz0 + h { present[((c.1 - cz0) * w + c.0 - cx0) as usize] } else { extra.contains(&c) } };
         type Made = ((i32, i32), Chunk, (i32, i32, Vec<String>), Vec<(i32, i32, i32)>, Vec<i32>);
         let mut made: Vec<Made> = vec![];
         // unit W8: what the decoration wrote into saved FULL neighbours (WorldGenRegion.setBlock into a LevelChunk), and those chunks
@@ -418,8 +422,8 @@ impl Server {
     fn put_chunk(&mut self, g: &mut Gen, c: (i32, i32), ch: Chunk, biomes: Option<(i32, i32, Vec<String>)>) {
         {
             let t = Rc::make_mut(&mut self.s.tile);
-            let i = ((c.1 - t.cz0) * t.w + c.0 - t.cx0) as usize;
-            if let Some(slot) = t.chunks.get_mut(i) { *slot = Some(ch); }
+            if !t.in_window(c.0, c.1) { self.w10.seen.insert(c, self.now); }   // unit W10: beyond the window, after the extra chunks
+            t.put(c.0, c.1, ch);
         }
         let (min_y, h, names) = match biomes {
             Some(b) => b,
@@ -443,6 +447,7 @@ impl Server {
     /// LIGHT (when the level's light is already built: otherwise its build lights every chunk), SPAWN, then the post-processing.
     fn finish_chunk(&mut self, g: &Gen, c: (i32, i32), post: Vec<(i32, i32, i32)>, hm: Option<Vec<i32>>) {
         crate::light::add_chunk(&mut self.s, c.0, c.1);
+        crate::ticking::add_chunk(&mut self.s, c.0, c.1);                      // unit W10: its sections in the random tick index
         if let (Source::Noise(set), Some(hm)) = (&g.source, hm) {
             let off = data().get("disable_mob_generation").get(set).b();
             if !off { self.spawn_original_mobs(g, c, &hm); }
@@ -577,7 +582,7 @@ impl Server {
         let Some(g) = self.wgen.as_ref() else { return Ok(()) };
         let Some(dec) = g.dec.as_ref() else { return Ok(()) };
         let t = &self.s.tile;
-        let loaded = |c: (i32, i32)| c.0 >= t.cx0 && c.1 >= t.cz0 && c.0 < t.cx0 + t.w && c.1 < t.cz0 + t.h && t.chunks[((c.1 - t.cz0) * t.w + c.0 - t.cx0) as usize].is_some();
+        let loaded = |c: (i32, i32)| t.has(c.0, c.1);
         let mut by_reg: HashMap<(i32, i32), Vec<(i32, i32)>> = HashMap::new();
         for &c in dec.w.chunks.keys() { if !loaded(c) { by_reg.entry((c.0.div_euclid(32), c.1.div_euclid(32))).or_default().push(c); } }
         let b = bs();
@@ -638,12 +643,18 @@ impl Server {
             let Some(reg) = reg.as_mut() else { continue };
             let (lx, lz) = (c.0.rem_euclid(32) as usize, c.1.rem_euclid(32) as usize);
             if !reg.has(lx, lz) { continue; }
-            let Ok(Some(mut root)) = reg.chunk_nbt(lx, lz) else { continue };
+            let Ok(Some(root)) = reg.chunk_nbt(lx, lz) else { continue };
+            if let Some(f) = self.proto_of(root, c, min_y, h) { dec.w.chunks.insert(c, f); }
+        } }
+    }
+    /// ChunkSerializer.read of a stored proto chunk (Status features or carvers) as the decorator's FChunk (None for another status).
+    fn proto_of(&self, mut root: N, c: (i32, i32), min_y: i32, h: i32) -> Option<FChunk> {
+        {
             let status = root.get("Status").map_or("", |s| s.str()).to_string();
-            if status != "minecraft:features" && status != "minecraft:carvers" { continue; }
+            if status != "minecraft:features" && status != "minecraft:carvers" { return None; }
             root.put("Status", N::Str("minecraft:full".into()));
             let mut unknown = HashMap::new();
-            let Some(ch) = crate::anvil::chunk_sections(&root, &self.d, &mut unknown) else { continue };
+            let ch = crate::anvil::chunk_sections(&root, &self.d, &mut unknown)?;
             let mut names = vec![];
             let bio = crate::anvil::chunk_biomes(&root, &mut names).unwrap_or_default();
             let n = crate::wg::chunk::NoiseOut { min_y, height: h, palette: vec!["minecraft:air".into()], blocks: vec![0; (h * 256) as usize] };
@@ -674,8 +685,8 @@ impl Server {
                 for (k, on) in f.carving.iter_mut().enumerate() { *on = w.get(k / 64).map_or(false, |x| (*x >> (k % 64)) & 1 != 0); }
             }
             f.decorated = status == "minecraft:features";
-            dec.w.chunks.insert(c, f);
-        } }
+            Some(f)
+        }
     }
 }
 

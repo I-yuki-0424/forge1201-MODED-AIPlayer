@@ -862,7 +862,7 @@ mod tests {
         let d = Rc::new(Data::from_file(concat!(env!("CARGO_MANIFEST_DIR"), "/data/data-1.21.1.json")).unwrap());
         let (stone, air) = (d.bid("stone"), d.air);
         let chunks = (0..16).map(|_| Some(Chunk { secs: (0..SECS).map(|i| Section::Uniform(if i < 4 { stone } else { air })).collect() })).collect();
-        let tile = Rc::new(Tile { name: "flat".into(), site: [0; 3], cx0: -2, cz0: -2, w: 4, h: 4, chunks });
+        let tile = Rc::new(Tile { extra: Default::default(), name: "flat".into(), site: [0; 3], cx0: -2, cz0: -2, w: 4, h: 4, chunks });
         let mut s = Sim::new(d, tile, 1);
         s.redstone = true; s.tick = 1000;
         s

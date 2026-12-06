@@ -131,7 +131,7 @@ pub fn load_regions_full(dir: &str, d: &Data, cx: i32, cz: i32, r: i32) -> Resul
             }
         }
     } }
-    Ok((Tile { name: dir.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks }, biomes, lights, structs))
+    Ok((Tile { extra: Default::default(), name: dir.to_string(), site: [cx * 16 + 8, 64, cz * 16 + 8], cx0: cx - r, cz0: cz - r, w, h, chunks }, biomes, lights, structs))
 }
 
 pub const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
@@ -181,6 +181,8 @@ pub struct Server {
     pub save: save::SaveCfg,
     /// World generation of the level's missing chunks (wgen.rs, unit W6): None = never generates.
     pub wgen: Option<Box<wgen::Gen>>,
+    /// Unit W10: the level following its players beyond its window (wgen_w10.rs).
+    pub w10: wgen::w10::Follow,
     /// CrafterBlockEntity's ticks and disabled slots per cell (crafter.rs, unit DT2).
     pub crafters: HashMap<[i32; 3], crafter::Crafter>,
     /// Brewing stands, campfires, jukeboxes, lecterns (dt9.rs, unit DT9).
@@ -205,7 +207,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), keys: Default::default(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, crafters: HashMap::new(), dt9: Default::default() }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, w10: Default::default(), crafters: HashMap::new(), dt9: Default::default() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -252,6 +254,7 @@ impl Server {
     }
     /// One level's part of the tick; `first`: the level that runs the clock (tickTime) and sends its own time (dims.rs for the others).
     pub(super) fn tick_level(&mut self, first: bool) {
+        self.w10_tick();                                                        // unit W10: chunks beyond the window (wgen_w10.rs)
         if self.wgen.is_some() { self.gen_tick(); }                             // the missing chunks the level needs (wgen.rs)
         if first && self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
         if !self.frozen {
@@ -630,7 +633,7 @@ pub(crate) mod tests {
         let d = d();
         let stone = d.bid("stone");
         let chunks = (0..9).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|s| Section::Uniform(if (s as i32) * 16 + MINY < 64 { stone } else { 0 })).collect() })).collect();
-        let tile = Rc::new(Tile { name: "t".into(), site: [0, 64, 0], cx0: -1, cz0: -1, w: 3, h: 3, chunks });
+        let tile = Rc::new(Tile { extra: Default::default(), name: "t".into(), site: [0, 64, 0], cx0: -1, cz0: -1, w: 3, h: 3, chunks });
         let mut s = Sim::new(d.clone(), tile, 1);
         s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
         let mut srv = Server::new(d, s);

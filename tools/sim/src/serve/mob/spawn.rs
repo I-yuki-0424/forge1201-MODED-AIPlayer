@@ -62,12 +62,13 @@ pub enum Group { Zombie { baby: bool, jockey: bool }, Ageable { count: i32, baby
     Axolotl { vars: [i32; 2], count: i32 } }
 /// NaturalSpawner.SpawnState: the spawnable chunk count, the counts per category, the per-player counts.
 /// (Unit E3: Fx maps, only looked up, never iterated.)
-pub struct State { pub chunks: i32, pub counts: FxMap<Cat, i32>, pub per_player: FxMap<i32, FxMap<Cat, i32>>, near: FxMap<(i32, i32), std::rc::Rc<[i32]>> }
+pub struct State { pub chunks: i32, pub counts: FxMap<Cat, i32>, pub per_player: FxMap<i32, FxMap<Cat, i32>>, near: FxMap<(i32, i32), std::rc::Rc<[i32]>>,
+    /// Unit E5: the non-spectators of this tick (entity id, chunk x, chunk z, position) in player order, so `players_near` floors no position.
+    pl: Vec<(i32, i32, i32, [f64; 3])> }
 type FxMap<K, V> = crate::wg::fx::FxMap<K, V>;
 
 /// ChunkMap.playerIsCloseEnoughForSpawning: not a spectator, within chunk distance 8 and under 128 blocks of the chunk centre.
-fn close_for_spawning(p: [f64; 3], cx: i32, cz: i32) -> bool {
-    let (px, pz) = ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
+fn close_for_spawning(p: [f64; 3], (px, pz): (i32, i32), cx: i32, cz: i32) -> bool {
     let (dx, dz) = ((cx * 16 + 8) as f64 - p[0], (cz * 16 + 8) as f64 - p[2]);
     (cx - px).abs().max((cz - pz).abs()) <= 8 && dx * dx + dz * dz < 16384.0
 }
@@ -76,7 +77,7 @@ impl Server {
     /// (Unit E3: the cached list shared, not copied per call.)
     fn players_near(&self, st: &mut State, cx: i32, cz: i32) -> std::rc::Rc<[i32]> {
         if let Some(v) = st.near.get(&(cx, cz)) { return v.clone(); }
-        let v: std::rc::Rc<[i32]> = self.players.iter().filter(|p| p.gm != 3 && close_for_spawning(p.pos, cx, cz)).map(|p| p.eid).collect();
+        let v: std::rc::Rc<[i32]> = st.pl.iter().filter(|p| close_for_spawning(p.3, (p.1, p.2), cx, cz)).map(|p| p.0).collect();
         st.near.insert((cx, cz), v.clone());
         v
     }
@@ -94,7 +95,8 @@ impl Server {
             }
             _ => { let mut cells: crate::wg::fx::FxSet<(i32, i32)> = Default::default(); for &(px, pz) in &pc { for x in -8..=8 { for z in -8..=8 { cells.insert((px + x, pz + z)); } } } cells.len() }
         };
-        let mut st = State { chunks: chunks as i32, counts: Default::default(), per_player: Default::default(), near: Default::default() };
+        let mut st = State { chunks: chunks as i32, counts: Default::default(), per_player: Default::default(), near: Default::default(),
+            pl: self.players.iter().filter(|p| p.gm != 3).map(|p| (p.eid, (p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4, p.pos)).collect() };
         let mobs: Vec<(Cat, [f64; 3], bool)> = self.ents.live().map(|m| (m.kind.cat(), m.pos, m.persistent)).collect();
         for (cat, pos, persistent) in mobs {
             if persistent || cat == Cat::Misc { continue; }

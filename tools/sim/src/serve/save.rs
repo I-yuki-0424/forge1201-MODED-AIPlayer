@@ -119,10 +119,11 @@ impl Server {
         let src = if src_root.is_empty() { None } else { Some(level_dir(src_root, d)) };
         let same = src.as_ref().map_or(false, |s| same_dir(s, &out));
         let t = self.s.tile.clone();
-        let loaded: Vec<(i32, i32)> = (0..t.h).flat_map(|z| (0..t.w).map(move |x| (x, z))).filter(|&(x, z)| t.chunks[(z * t.w + x) as usize].is_some()).map(|(x, z)| (t.cx0 + x, t.cz0 + z)).collect();
+        let loaded: Vec<(i32, i32)> = t.loaded();                              // unit W10: with the chunks beyond the window
         // the chunks changed since they were read (LevelChunk.isUnsaved): an edited cell, a container, a waiting tick, a gateway
         let mut dirty: HashSet<(i32, i32)> = self.s.edits.keys().map(|&(x, _, z)| (x >> 4, z >> 4)).collect();
         dirty.extend(self.bes.keys().map(|c| (c[0] >> 4, c[2] >> 4)));
+        dirty.extend(self.w10.dirty.iter().copied());                          // unit W10: parked chunks whose edits were folded in
         dirty.extend(self.dims.gateways.keys().filter(|k| k.0 == d).map(|k| (k.1[0] >> 4, k.1[2] >> 4)));
         for &(cx, cz) in &loaded { if !self.s.rs.ticks.of_chunk(cx, cz).is_empty() || !self.s.fl.ticks.of_chunk(cx, cz).is_empty() { dirty.insert((cx, cz)); } }
         let loaded_set: HashSet<(i32, i32)> = loaded.iter().copied().collect();
@@ -449,13 +450,20 @@ impl Server {
             self.with_level(d, |s| { s.load_chunk_extra(&format!("{}/region", level_dir(&root, d))); s.load_poi_tickets(&format!("{}/poi", level_dir(&root, d))); });
         }
     }
-    fn load_chunk_extra(&mut self, dir: &str) {
-        let t = self.s.tile.clone();
+    /// Unit W10: ChunkMap.save of the active level before chunks beyond the window unload (wgen_w10.rs).
+    pub(super) fn w10_save_level(&mut self) -> Result<(), String> {
+        let out = self.save.dir.clone().ok_or("no save directory")?;
+        let (src, d) = (self.dims.root.clone(), self.dims.dim);
+        let stamp = self.save.stamp.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32));
+        self.save_level(&src, &out, d, stamp)
+    }
+    fn load_chunk_extra(&mut self, dir: &str) { let l = self.s.tile.loaded(); self.load_chunk_extra_of(dir, &l); }
+    /// The block entities' contents and the scheduled ticks of the chunks `list` from the region files in `dir` (unit W10: also one chunk
+    /// that came into the level later).
+    pub(super) fn load_chunk_extra_of(&mut self, dir: &str, list: &[(i32, i32)]) {
         let mut regs: HashMap<(i32, i32), Option<crate::anvil::Region>> = HashMap::new();
         let d = self.d.clone();
-        for z in 0..t.h { for x in 0..t.w {
-            if t.chunks[(z * t.w + x) as usize].is_none() { continue; }
-            let (cx, cz) = (t.cx0 + x, t.cz0 + z);
+        for &(cx, cz) in list {
             let reg = regs.entry(reg_of(cx, cz)).or_insert_with(|| crate::anvil::Region::open(&format!("{}/r.{}.{}.mca", dir, cx.div_euclid(32), cz.div_euclid(32))).ok());
             let Some(reg) = reg.as_mut() else { continue };
             let Ok(Some(root)) = reg.chunk_nbt(cx.rem_euclid(32) as usize, cz.rem_euclid(32) as usize) else { continue };
@@ -482,7 +490,7 @@ impl Server {
                 let sub = self.s.rs.next_sub();
                 self.s.fl.ticks.schedule(p, k as u8, now + e.get("t").map_or(0, |v| v.int()), e.get("p").map_or(0, |v| v.int() as i8), sub);
             }
-        } }
+        }
     }
 
     // ---- players ----

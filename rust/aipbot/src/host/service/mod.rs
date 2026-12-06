@@ -1668,7 +1668,9 @@ impl Service {
             Method::Save => self.save().map(|_| j::o(vec![("ok", j::b(true))])),
             Method::Restore => self.restore(),
             Method::Stop => {
-                self.stopping.store(true, Ordering::SeqCst);
+                // every bot told to quit BEFORE `stopping` is set: the simulated host runs its last ticks as soon as it sees `stopping`, and
+                // with the flag first the quits fell into one of them at a wall-time tick (unit SIMDET2: container_b's fingerprint
+                // differed run to run in those ticks)
                 let r = self.save();
                 let g = lock(&self.inner);
                 for r in g.bots.values() {
@@ -1681,6 +1683,7 @@ impl Service {
                     r.ctl.quit.store(true, Ordering::SeqCst);
                 }
                 drop(g);
+                self.stopping.store(true, Ordering::SeqCst);
                 r.map(|_| j::o(vec![("ok", j::b(true))]))
             }
             Method::CreateConstruct(spec) => self.create_construct(&spec),
