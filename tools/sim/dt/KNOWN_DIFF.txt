@@ -3,6 +3,5 @@
 # unit DT7 (blocks): 17 behaviour differences (docs/proposed/fabric-engine/unit-DT7.md) and 8 with block-entity keys only the real server writes (strict)
 # unit DT8 (entities and player actions): 23 behaviour differences (docs/proposed/fabric-engine/unit-DT8.md) and 17 with NBT keys only one side writes (strict)
 
-n2_place_hanging
 
 # unit DT11 (player movement): 1 behaviour difference (docs/proposed/fabric-engine/unit-DT11.md)

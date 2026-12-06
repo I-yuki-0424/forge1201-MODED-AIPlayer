@@ -1,0 +1,1 @@
+{"id": "n4_stand_fall", "doc": "A summoned armor stand falls and lands (LivingEntity.travel without AI).", "box": [0, -1, 0, 6, 8, 6], "setup": ["summon minecraft:armor_stand 3 6 3"], "steps": [{"ticks": 1}, {"ticks": 5}, {"ticks": 10}, {"ticks": 20}]}

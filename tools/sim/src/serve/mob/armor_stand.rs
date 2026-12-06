@@ -238,7 +238,7 @@ impl Server {
             ("OnGround", b(m.ground)), ("Invulnerable", b(false)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(m.uuid))];
         if st.no_gravity { v.push(("NoGravity", b(true))); }
         v.extend([("Health", N::Float(m.hp)), ("HurtTime", N::Short(m.hurt_time as i16)), ("HurtByTimestamp", N::Int(m.hurt_by_ts)), ("DeathTime", N::Short(m.death_time as i16)),
-            ("AbsorptionAmount", N::Float(m.fx.absorption)), ("attributes", self.mob_attrs_tag(m))]);
+            ("AbsorptionAmount", N::Float(m.fx.absorption)), ("attributes", living_only(self.mob_attrs_tag(m)))]);
         if !m.fx.list.is_empty() { v.push(("active_effects", N::List(m.fx.list.iter().map(effect_tag).collect()))); }
         v.push(("FallFlying", b(false)));
         v.push(("Brain", crate::serve::save_brain::brain_tag(None)));
@@ -280,7 +280,7 @@ impl Server {
         let rot = t.get("Rotation").map_or(&[][..], |l| l.list());
         let yaw = rot.first().map_or(0.0, |v| match v { N::Float(x) => *x, _ => 0.0 });
         let mut m = self.new_stand(pos, yaw);
-        m.fire = t.get("Fire").map_or(0, |v| v.int() as i32); m.air = t.get("Air").map_or(0, |v| v.int() as i32);
+        m.fire = t.get("Fire").map_or(0, |v| v.int() as i32); m.air = t.get("Air").map_or(300, |v| v.int() as i32);
         self.stand_read(&mut m, &t);
         let st = self.ents.hang.stands.remove(&m.id).unwrap_or_default();
         self.add_stand(m, st);
@@ -305,6 +305,11 @@ impl Server {
     pub fn stand_shared_flags(&self, id: i32) -> i32 { self.ents.hang.stands.get(&id).map_or(0, |s| if s.invisible { 0x20 } else { 0 }) }
 }
 
+/// LivingEntity.createLivingAttributes' attributes only: an item's modifier for another (a sword's attack damage) makes no instance.
+fn living_only(t: N) -> N {
+    const NOT: [&str; 6] = ["minecraft:generic.attack_damage", "minecraft:generic.attack_speed", "minecraft:generic.follow_range", "minecraft:generic.luck", "minecraft:generic.flying_speed", "minecraft:zombie.spawn_reinforcements"];
+    match t { N::List(v) => N::List(v.into_iter().filter(|a| !NOT.contains(&a.get("id").map_or("", |x| x.str()))).collect()), x => x }
+}
 /// ArmorStand.tickHeadTurn: the body follows the yaw.
 pub fn head_turn(m: &mut Mob) { m.body = m.yaw; m.head = m.yaw; }
 

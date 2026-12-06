@@ -309,7 +309,7 @@ impl Server {
         let dir = if kind.frame() { (int("Facing", 0).clamp(0, 5)) as usize } else { from_2d(int("facing", 0) as i32) };
         if let Some(a) = at { pos = [a[0].floor() as i32, a[1].floor() as i32, a[2].floor() as i32]; }
         let mut h = self.hang_new(kind, pos, dir);
-        h.air = int("Air", 0) as i32; h.fire = int("Fire", 0) as i32;
+        h.air = int("Air", 300) as i32; h.fire = int("Fire", 0) as i32;
         h.invisible = kind.frame() && int("Invisible", 0) != 0;
         if kind.frame() {
             let d = self.d.clone();
