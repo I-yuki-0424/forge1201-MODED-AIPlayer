@@ -9,7 +9,7 @@ pub(super) fn flat(n: i32) -> Server {
     let d = super::super::tests::d();
     let stone = d.bid("stone");
     let chunks = (0..n * n).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|s| Section::Uniform(if (s as i32) * 16 + MINY < 64 { stone } else { 0 })).collect() })).collect();
-    let tile = Rc::new(Tile { name: "t".into(), site: [0, 64, 0], cx0: -(n / 2), cz0: -(n / 2), w: n, h: n, chunks });
+    let tile = Rc::new(Tile { extra: Default::default(), name: "t".into(), site: [0, 64, 0], cx0: -(n / 2), cz0: -(n / 2), w: n, h: n, chunks });
     let mut s = Sim::new(d.clone(), tile, 1);
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);

@@ -78,7 +78,7 @@ impl Server {
         for &c in chunks { self.w8_take_bes(g, c); g.pending_ents.remove(&c); }
     }
     /// PoiManager.updateFromSection for the sections of chunk `c` that may hold a POI state (once the level's POI manager is built).
-    fn w8_poi(&mut self, c: (i32, i32)) {
+    pub(super) fn w8_poi(&mut self, c: (i32, i32)) {
         if !self.s.rt.poi.built { return; }
         let ty = |s: &Server, b: u16| s.s.rt.poi.type_of_state(b);
         for sy in crate::tile::MINY >> 4..(crate::tile::MINY + crate::tile::HEIGHT) >> 4 {

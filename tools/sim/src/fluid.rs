@@ -925,7 +925,7 @@ mod tests {
         let d = Rc::new(Data::from_file(concat!(env!("CARGO_MANIFEST_DIR"), "/data/data-1.21.1.json")).expect("tables"));
         let (stone, air) = (d.bid("stone"), d.air);
         let chunks = (0..9).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|i| Section::Uniform(if i < 8 { stone } else { air })).collect() })).collect();
-        let tile = Rc::new(Tile { name: "flat".into(), site: [24, 64, 24], cx0: 0, cz0: 0, w: 3, h: 3, chunks });
+        let tile = Rc::new(Tile { extra: Default::default(), name: "flat".into(), site: [24, 64, 24], cx0: 0, cz0: 0, w: 3, h: 3, chunks });
         let mut s = Sim::new(d, tile, 7);
         s.fluids = true; s.hostile_scale = 0.0;
         (s, 24)

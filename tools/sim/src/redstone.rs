@@ -1254,7 +1254,7 @@ mod tests {
         let (stone, air) = (d.bid("stone"), d.air);
         let n = 2 * w;
         let chunks = (0..n * n).map(|_| Some(Chunk { secs: (0..SECS).map(|i| Section::Uniform(if i < 4 { stone } else { air })).collect() })).collect();
-        let tile = Rc::new(Tile { name: "flat".into(), site: [0; 3], cx0: -w, cz0: -w, w: n, h: n, chunks });
+        let tile = Rc::new(Tile { extra: Default::default(), name: "flat".into(), site: [0; 3], cx0: -w, cz0: -w, w: n, h: n, chunks });
         let mut s = Sim::new(d, tile, 1);
         s.redstone = true; s.tick = 1000;
         s

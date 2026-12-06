@@ -392,8 +392,7 @@ impl Server {
         let air = self.d.air;
         let loaded = self.s.tile.get(cx * 16, 0, cz * 16).is_some();
         if loaded {
-            let (x0, z0) = (cx - self.s.tile.cx0, cz - self.s.tile.cz0);
-            if let Some(Some(ch)) = self.s.tile.chunks.get((z0 * self.s.tile.w + x0) as usize) { if ch.secs.iter().any(|s| !matches!(s, crate::tile::Section::Uniform(b) if *b == air)) { return false; } }
+            if let Some(ch) = self.s.tile.chunk(cx, cz) { if ch.secs.iter().any(|s| !matches!(s, crate::tile::Section::Uniform(b) if *b == air)) { return false; } }
         }
         !self.s.edits.iter().any(|(k, b)| k.0 >> 4 == cx && k.2 >> 4 == cz && *b != air)
     }

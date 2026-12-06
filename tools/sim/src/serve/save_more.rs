@@ -320,12 +320,11 @@ impl Server {
 
     // ---- POI ----
     /// SectionStorage's read of poi/*.mca for the loaded chunks of the level in `dir`: each stored record's free tickets.
-    pub fn load_poi_tickets(&mut self, dir: &str) {
-        let t = self.s.tile.clone();
+    pub fn load_poi_tickets(&mut self, dir: &str) { let l = self.s.tile.loaded(); self.load_poi_tickets_of(dir, &l); }
+    /// The free tickets of the chunks `list` (unit W10: also a chunk that came into the level later).
+    pub fn load_poi_tickets_of(&mut self, dir: &str, list: &[(i32, i32)]) {
         let mut regs: std::collections::HashMap<(i32, i32), Option<crate::anvil::Region>> = std::collections::HashMap::new();
-        for z in 0..t.h { for x in 0..t.w {
-            if t.chunks[(z * t.w + x) as usize].is_none() { continue; }
-            let (cx, cz) = (t.cx0 + x, t.cz0 + z);
+        for &(cx, cz) in list {
             let reg = regs.entry((cx.div_euclid(32), cz.div_euclid(32))).or_insert_with(|| crate::anvil::Region::open(&format!("{}/r.{}.{}.mca", dir, cx.div_euclid(32), cz.div_euclid(32))).ok());
             let Some(reg) = reg.as_mut() else { continue };
             let Ok(Some(root)) = reg.chunk_nbt(cx.rem_euclid(32) as usize, cz.rem_euclid(32) as usize) else { continue };
@@ -337,6 +336,6 @@ impl Server {
                     self.s.rt.poi.set_free_tickets([p[0], p[1], p[2]], ty.str(), n.int() as i32);
                 }
             }
-        } }
+        }
     }
 }
