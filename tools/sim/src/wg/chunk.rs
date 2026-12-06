@@ -437,6 +437,32 @@ impl<'a> NoiseChunk<'a> {
         NoiseChunk { rs, g, st, beard, router, final_fill, prelim: Default::default(), aq, palette, sea_level: s.sea_level, fluid, pt: None, post: vec![] }
     }
 
+    /// Unit E5: every Cache2D wrapper of this chunk's graph wraps a function that ignores y (no node below it reads the position's y). Then a
+    /// Cache2D's state left by a BIOMES fill (the value at the fill's last (x, z), whatever its y) equals what the NOISE stage would compute
+    /// there, so a recorded fill may stand in for the chunk's own (WorldGen::fill_biomes).
+    pub fn cache2d_y_free(&self) -> bool {
+        fn free(g: &Graph, id: Id, memo: &mut Vec<u8>) -> bool {
+            match memo[id as usize] { 1 => return true, 2 => return false, _ => {} }
+            let r = match g.nodes[id as usize] {
+                Node::Const(_) | Node::BlendAlpha | Node::BlendOffset | Node::Beardifier | Node::EndIslands(_) => true,
+                Node::Noise { y, .. } => f64::from_bits(y) == 0.0,
+                Node::Shifted { sx, sy, sz, y, .. } => f64::from_bits(y) == 0.0 && free(g, sx, memo) && free(g, sy, memo) && free(g, sz, memo),
+                Node::Shift(t, _) => !matches!(t, super::density::ShiftT::Xyz),
+                Node::Ap2(_, a, c) => free(g, a, memo) && free(g, c, memo),
+                Node::Range { input, a, b, .. } => free(g, input, memo) && free(g, a, memo) && free(g, b, memo),
+                Node::MulOrAdd { input: i, .. } | Node::Clamp(i, _, _) | Node::Mapped(_, i) | Node::BlendDensity(i) | Node::Marker(_, i) | Node::Holder(i) | Node::Chunk(_, _, i) => free(g, i, memo),
+                Node::Spline(k) => { let mut c = vec![]; coords(&g.splines[k as usize], &mut c); c.into_iter().all(|i| free(g, i, memo)) }
+                Node::YGrad { .. } | Node::OldBlended(_) | Node::Weird { .. } | Node::ChunkBeard => false,
+            };
+            memo[id as usize] = if r { 1 } else { 2 };
+            r
+        }
+        fn coords(s: &super::density::Spline, out: &mut Vec<Id>) {
+            if let super::density::Spline::M { coord, vals, .. } = s { out.push(*coord); for v in vals { coords(v, out); } }
+        }
+        let mut memo = vec![0u8; self.g.nodes.len()];
+        (0..self.g.nodes.len()).all(|i| match self.g.nodes[i] { Node::Chunk(Mark::Cache2D, _, w) => free(&self.g, w, &mut memo), _ => true })
+    }
     /// Evaluates a node of this chunk's graph at a single point (Climate.Sampler on cachedClimateSampler, the aquifer's point samples).
     pub fn point(&mut self, id: Id, x: i32, y: i32, z: i32) -> f64 { let ev = Ev { g: &self.g, beard: &self.beard }; ev.compute(&mut self.st, id, Some((x, y, z))) }
 

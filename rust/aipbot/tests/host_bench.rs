@@ -39,11 +39,19 @@ fn case(mode: &str, bots: usize, ticks: u64) {
         "--mode",
         mode,
         "--prof",
+        "--hash",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
     let r = run_scenario(&a).expect("scenario");
+    // unit E5: a digest of every client's downstream hash (the bytes the bots received: equal before and after a change of the front end)
+    let digest = format!("{}", r.get("hashes"))
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+        });
+    println!("BENCH host_sim_digest mode={mode} digest={digest:016x}");
     let p = r.get("prof");
     let f = |k: &str| p.get(k).num().unwrap_or(0.0);
     let all_ticks = r.get("ticks").int().unwrap_or(1).max(1) as f64;

@@ -143,6 +143,10 @@ impl WorldGen {
     }
     /// BIOMES of chunk (cx, cz) on its NoiseChunk (biome::fill_biomes), the fill recorded for the neighbours' surface (`grid_of`).
     pub fn fill_biomes(&self, nc: &mut NoiseChunk, cx: i32, cz: i32) -> Vec<String> {
+        // unit E5: a neighbour's surface already recorded this chunk's fill: replayed (the same names and RTree last result; exact while
+        // every Cache2D ignores y, see NoiseChunk::cache2d_y_free)
+        let rec = self.grids.borrow().get((cx, cz));
+        if let Some(r) = rec { if nc.cache2d_y_free() { let g = self.grids.borrow(); if let Some(b) = r.replay_names(&self.biomes, &g.index) { return b; } } }
         let mut rec = biome::Recorded::default();
         let b = biome::fill_biomes_rec(&self.biomes, nc, cx, cz, self.level_min_y, self.level_height, Some(&mut rec));
         self.grids.borrow_mut().put((cx, cz), rec);
