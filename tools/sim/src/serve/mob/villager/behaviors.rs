@@ -79,7 +79,7 @@ fn minimal_look(srv: &mut Server) -> (i32, Ctl) {
 fn shot(t: impl Trigger + 'static) -> Ctl { Ctl::shot(t) }
 /// TriggerGate.triggerOneShuffled.
 fn trigger_one_shuffled(srv: &mut Server, list: Vec<(Box<dyn Trigger>, i32)>) -> Ctl {
-    let mut l = Shuffling::new(srv.ents.rng());
+    let mut l = Shuffling::new(srv.ents.shuffle_rng());
     for (t, w) in list { l.add(t, w); }
     Ctl::shot(TriggerGate { list: l })
 }
@@ -121,7 +121,9 @@ fn play_package(srv: &mut Server, f: f32) -> Vec<(i32, Ctl)> {
 fn jump_on_bed(f: f32) -> Ctl { Ctl::beh(vec![(Mem::NearestBed, Present), (Mem::WalkTarget, Absent)], 60, 60, JumpOnBed { speed: f, bed: None, time: 0, jumps: 0, cooldown: 0 }) }
 /// VillagerGoalPackages.getRestPackage.
 fn rest_package(srv: &mut Server, f: f32) -> Vec<(i32, Ctl)> {
-    let rng = srv.ents.rng();
+    // InsideBrownianWalk's Collections.shuffle(list) draws from java.util.Collections' own static Random (clock-seeded, reached by no seed):
+    // a fixed stand-in that takes nothing from the mob counter (which vanilla's villager does not advance here)
+    let rng = crate::jrand::JRandom::new(0x0C01_1EC7);
     let ro = Ctl::run_one(srv, vec![(Mem::Home, Absent)], vec![(shot(SetClosestHomeAsWalkTarget { speed: f, cache: vec![], next: 0 }), 1),
         (shot(InsideBrownianWalk { speed: f, rng }), 4), (shot(GoToClosestVillage { speed: f, close: 4 }), 2), (Ctl::nothing(20, 40), 2)]);
     let ml = minimal_look(srv);
@@ -163,6 +165,9 @@ fn pre_raid_package(srv: &mut Server, f: f32) -> Vec<(i32, Ctl)> {
 }
 /// VillagerGoalPackages.getRaidPackage (both sequences start with a raid check that fails without raids).
 fn raid_package(srv: &mut Server) -> Vec<(i32, Ctl)> {
+    // the first sequence's TriggerGate.triggerOneShuffled(MoveToSkySeeingSpot 5, VillageBoundRandomStroll 2) makes its ShufflingList now
+    // (its random takes a value of the shuffle counter, so the later lists get vanilla's)
+    let _sky = srv.ents.shuffle_rng();
     let ml = minimal_look(srv);
     vec![(0, shot(Inert("sequence(raidExistsAndNotVictory, MoveToSkySeeingSpot | VillageBoundRandomStroll)"))), (0, Ctl::beh(vec![], 600, 600, Inert("CelebrateVillagersSurvivedRaid"))),
         (2, shot(Inert("sequence(raidExistsAndActive, LocateHidingPlace)"))), ml, (99, shot(ResetRaidStatus))]

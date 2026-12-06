@@ -23,6 +23,7 @@ impl Server {
         self.s.rt.difficulty = self.difficulty as i32;
         self.s.rt.day = self.day;
         self.s.rt.players = self.players.iter().filter(|p| p.gm != 3 && !p.dead).map(|p| p.pos).collect();
+        if let Some(p) = self.s.rt.phantom { self.s.rt.players.push(p); }
     }
     /// gravity.rs's falling-block events and ServerEntity.sendChanges for the live ones.
     pub(super) fn track_falling(&mut self) {

@@ -32,8 +32,13 @@ mod burn;
 mod commands;
 mod containers;
 mod craft;
+mod crafter;
+mod item_use;
 pub(crate) mod ctx;
 mod dig;
+mod dispense;
+#[cfg(test)]
+mod dt3_tests;
 pub mod effect;
 mod entities;
 mod falling;
@@ -49,9 +54,19 @@ pub mod mob;
 pub mod loot; pub mod saved; pub mod structs;
 pub mod dims; pub mod portal;
 pub mod save; pub mod save_ents; pub mod save_more;
+pub mod save_keys; pub mod save_brain; pub mod mth_tab;
+pub mod wgen;
+pub mod dt;
+mod dt7;
+mod dt8;
+#[cfg(test)]
+mod wgen_tests;
 #[cfg(test)] mod save_tests;
 #[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
+#[cfg(test)] mod dtr_tests;
+#[cfg(test)] mod e3_bench;
+#[cfg(test)] mod dtb_tests;
 pub use dig::break_progress;
 pub use place::placement;
 use crate::anvil::{chunk_sections, Region};
@@ -125,7 +140,7 @@ pub struct Server {
     /// Day time (ClientboundSetTimePacket.dayTime); the game time is `s.tick`.
     pub day: i64, pub daylight: bool,
     pub spawn: [f64; 3], pub difficulty: usize, pub seed: String,
-    pub rules: HashMap<String, String>,
+    pub rules: crate::wg::fx::FxMap<String, String>,
     /// Item and block tags (minecraft:logs -> names) from the front end's capture of the server's `tags` packet.
     pub item_tags: HashMap<String, Vec<String>>, pub block_tags: HashMap<String, Vec<String>>,
     pub objectives: HashMap<String, String>, pub scores: HashMap<(String, String), i64>, pub entity_tags: HashSet<(String, String)>,
@@ -138,6 +153,8 @@ pub struct Server {
     signals: Rc<RefCell<HashMap<[i32; 3], i32>>>, be_dirty: bool,
     /// Furnaces at work; hoppers' cooldown and tickedGameTime (HopperBlockEntity).
     furn: HashMap<[i32; 3], craft::Furn>, hop: HashMap<[i32; 3], hopper::Hop>,
+    /// Saved keys with no other home (save_keys.rs: furnaces' recipesUsed).
+    pub keys: save_keys::Keys,
     pub rng: u64,
     /// `tick freeze`: the level stops (no world clocks, no game time), the players keep ticking (TickRateManager).
     pub frozen: bool,
@@ -151,11 +168,15 @@ pub struct Server {
     pub saved: saved::Saved,
     /// Each player's entity section and entry stamp (EntitySectionStorage order of getEntities); the last position and motion sent of
     /// each arrow and primed TNT.
-    pub player_sections: HashMap<i32, ((i32, i32, i32), u64)>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
+    pub player_sections: crate::wg::fx::FxMap<i32, ((i32, i32, i32), u64, [f64; 3], usize)>, pub obj_sent: HashMap<i32, ([f64; 3], [f64; 3], i64)>,
     /// The other levels and the players' travel (dims.rs, unit U16).
     pub dims: dims::Dims,
     /// Saving (save.rs, unit SV): off unless a save directory is set.
     pub save: save::SaveCfg,
+    /// World generation of the level's missing chunks (wgen.rs, unit W6): None = never generates.
+    pub wgen: Option<Box<wgen::Gen>>,
+    /// CrafterBlockEntity's ticks and disabled slots per cell (crafter.rs, unit DT2).
+    pub crafters: HashMap<[i32; 3], crafter::Crafter>,
 }
 
 impl Server {
@@ -175,8 +196,8 @@ impl Server {
         let d2 = d.clone();
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
-            ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: HashMap::new(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default() }
+            ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), keys: Default::default(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, crafters: HashMap::new() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -205,7 +226,7 @@ impl Server {
         Some(v)
     }
     /// Clearable.tryClear / removeBlockEntity: the block at `c` is replaced.
-    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { self.be_dirty = true; self.furn.remove(&c); self.hop.remove(&c); self.bes.remove(&c).unwrap_or_default() }
+    pub fn drop_be(&mut self, c: [i32; 3]) -> Vec<Slot> { self.be_dirty = true; self.crafters.remove(&c); self.furn.remove(&c); self.hop.remove(&c); self.keys.rec_used.remove(&c); self.bes.remove(&c).unwrap_or_default() }
 
     // ---- the clock ----
     /// One game tick (MinecraftServer.tickServer -> tickChildren): the time to every player every 20 ticks (synchronizeTime, before the level
@@ -222,6 +243,7 @@ impl Server {
     }
     /// One level's part of the tick; `first`: the level that runs the clock (tickTime) and sends its own time (dims.rs for the others).
     pub(super) fn tick_level(&mut self, first: bool) {
+        if self.wgen.is_some() { self.gen_tick(); }                             // the missing chunks the level needs (wgen.rs)
         if first && self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
         if !self.frozen {
             let mut ev = vec![];
@@ -297,9 +319,12 @@ impl Server {
         for p in self.players.iter().filter(|p| p.gm != 3) { if let Some(o) = &p.open { for c in &o.cells { *v.entry(*c).or_default() += 1; } } }
         self.s.rs.viewers = v;
     }
+    /// Entity.ENTITY_COUNTER: one counter for every entity, so an item (ItemEntity.tick's `(tickCount + getId()) % 4`) gets the id after a
+    /// mob's or a player's as in vanilla; items and falling blocks count in Sim::next_id (fluid.rs, gravity.rs), the rest here: the next of both.
+    pub(crate) fn alloc_eid(&mut self) -> i32 { let id = self.next_eid.max(self.s.next_id as i32); self.next_eid = id + 1; self.s.next_id = (id + 1) as u32; id }
     fn join(&mut self, name: &str) -> usize {
         if let Some(pi) = self.pidx(name) { self.players.remove(pi); }
-        let eid = self.next_eid; self.next_eid += 1;
+        let eid = self.alloc_eid();
         self.players.push(Player::new(name, eid));
         let pi = self.players.len() - 1;
         // the player's saved data (save.rs, only with a save directory)
@@ -402,6 +427,7 @@ impl Server {
         match q.get("op").s() {
             "chunk" => {
                 let (cx, cz) = (i("cx"), i("cz"));
+                if self.s.blk(cx * 16, 0, cz * 16).is_none() { self.gen_chunks(&[(cx, cz)]); }
                 if self.s.blk(cx * 16, 0, cz * 16).is_none() { return J::o(vec![("cells", J::Null)]); }
                 let mut bytes = Vec::with_capacity(256 * HEIGHT as usize * 2);
                 for y in MINY..MINY + HEIGHT { for z in 0..16 { for x in 0..16 { let s = self.s.blk(cx * 16 + x, y, cz * 16 + z).unwrap_or(0); bytes.extend_from_slice(&s.to_le_bytes()); } } }
@@ -415,7 +441,7 @@ impl Server {
             "spawn" => { self.spawn = [q.get("x").f(), if q.get("y").is_null() { f64::NAN } else { q.get("y").f() }, q.get("z").f()]; if !q.get("seed").is_null() { self.seed = q.get("seed").s().to_string(); if let Ok(v) = self.seed.trim().parse::<i64>() { self.set_world_seed(v); } } }
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
             "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
-            "join" => { let p = self.join(q.get("p").s()); let e = self.players[p].eid; extra.push(("eid", J::n(e))); self.mech_join_dimension(e); }
+            "join" => { self.gen_join(); let p = self.join(q.get("p").s()); let e = self.players[p].eid; extra.push(("eid", J::n(e))); self.mech_join_dimension(e); }
             "leave" => if let Some(p) = pi { self.ride_leave(p); self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
             op => {
                 let Some(p) = pi else { return J::o(vec![("error", J::st(&format!("{}: no player {}", op, q.get("p").s())))]) };
@@ -553,6 +579,8 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
     srv.ents.biomes = biomes;
     srv.saved.structs = structs;
     if trace.is_empty() { srv.open_saved(regions, cx, cz, r); srv.dims_open(regions, cx, cz, r); }
+    // world generation of the chunks no region file holds (wgen.rs): only for a world opened from a folder
+    if trace.is_empty() && !srv.dims.root.is_empty() { let (root, d) = (srv.dims.root.clone(), srv.dims.dim); srv.gen_enable(&root, d); }
     // saving (save.rs): only with SIM_SAVE; then level.dat's times, rules, difficulty and spawn are read too
     srv.save = save::SaveCfg::from_env();
     if srv.save.dir.is_some() && !srv.dims.root.is_empty() { let root = srv.dims.root.clone(); srv.load_level_extra(&root); srv.load_saved_chunks(); }

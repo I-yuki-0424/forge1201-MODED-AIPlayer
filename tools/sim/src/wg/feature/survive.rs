@@ -15,27 +15,27 @@ fn bush_on(s: S) -> bool { let b = bs(); b.tag(s, "minecraft:dirt") || b.name(s)
 pub fn can_survive(w: &World, s: S, p: P) -> bool {
     let b = bs();
     let name = b.name(s);
-    let half_upper = || b.get(s, "half").as_deref() == Some("upper");
+    let half_upper = || b.get_str(s, "half") == Some("upper");
     let dn = w.get(below(p));
     match name {
         // DoublePlantBlock (tall flowers, tall grass, large fern): the upper half needs its lower half
         "tall_grass" | "large_fern" | "sunflower" | "lilac" | "rose_bush" | "peony" | "pitcher_plant" => {
-            if half_upper() { b.is(dn, s) && b.get(dn, "half").as_deref() == Some("lower") } else { bush_on(dn) }
+            if half_upper() { b.is(dn, s) && b.get_str(dn, "half") == Some("lower") } else { bush_on(dn) }
         }
         "tall_seagrass" => {
-            if half_upper() { b.is(dn, s) && b.get(dn, "half").as_deref() == Some("lower") } else {
+            if half_upper() { b.is(dn, s) && b.get_str(dn, "half") == Some("lower") } else {
                 let f = w.get(p);
                 b.sturdy(dn, Dir::Up) && b.name(dn) != "magma_block" && b.water(f) && b.source(f)
             }
         }
         "small_dripleaf" => {
-            if half_upper() { b.is(dn, s) && b.get(dn, "half").as_deref() == Some("lower") } else {
+            if half_upper() { b.is(dn, s) && b.get_str(dn, "half") == Some("lower") } else {
                 let f = w.get(p);
                 b.tag(dn, "minecraft:small_dripleaf_placeable") || (b.water(f) && b.has(f, F_SOURCE) && bush_on(dn))
             }
         }
         "azalea" | "flowering_azalea" | "mangrove_propagule" => {
-            if name == "mangrove_propagule" && b.get(s, "hanging").as_deref() == Some("true") { return b.name(w.get(above(p))) == "mangrove_leaves"; }
+            if name == "mangrove_propagule" && b.get_str(s, "hanging") == Some("true") { return b.name(w.get(above(p))) == "mangrove_leaves"; }
             b.name(dn) == "clay" || bush_on(dn)
         }
         "crimson_roots" | "warped_roots" | "nether_sprouts" => b.tag(dn, "minecraft:nylium") || b.name(dn) == "soul_soil" || bush_on(dn),

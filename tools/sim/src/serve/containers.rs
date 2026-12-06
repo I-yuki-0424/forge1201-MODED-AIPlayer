@@ -41,6 +41,7 @@ pub fn container_of(block: &str) -> Option<(Kind, usize)> {
         b if is_shulker(b) => (Kind::Shulker, 27),
         "hopper" => (Kind::Hopper, 5),
         "dispenser" | "dropper" => (Kind::Dispenser, 9),
+        "crafter" => (Kind::Dispenser, 9),                                           // CrafterBlockEntity (unit DT2: crafter.rs; its menu is open)
         "furnace" => (Kind::Furnace(0), 3), "blast_furnace" => (Kind::Furnace(1), 3), "smoker" => (Kind::Furnace(2), 3),
         _ => return None,
     })
@@ -591,6 +592,19 @@ impl Server {
     /// The same for the inventory menu whatever menu is open (handleSetCreativeModeSlot calls `inventoryMenu.broadcastChanges()`).
     pub fn sync_inventory(&mut self, pi: usize) { self.sync_menu(pi, true) }
     fn sync_menu(&mut self, pi: usize, inventory: bool) {
+        // unit E3: the player's own inventory (no menu open, or asked for) compared in place, an item copied only when it changed
+        if inventory || self.players[pi].open.is_none() {
+            let p = &mut self.players[pi];
+            let (state, remote, rc) = (&mut p.inv_state, &mut p.inv_remote, &mut p.inv_rcarried);
+            if remote.len() != p.inv.len() { *remote = vec![None; p.inv.len()]; }
+            let mut pk = vec![];
+            for (i, it) in p.inv.iter().enumerate() {
+                if remote[i] != *it { *state += 1; remote[i] = it.clone(); pk.push(J::o(vec![("windowId", J::n(0)), ("stateId", J::n(*state)), ("slot", J::n(i as f64)), ("item", slot_json(it))])); }
+            }
+            if *rc != p.carried { *state += 1; *rc = p.carried.clone(); pk.push(J::o(vec![("windowId", J::n(-1)), ("stateId", J::n(*state)), ("slot", J::n(-1)), ("item", slot_json(&p.carried))])); }
+            for p in pk { self.send(pi, "set_slot", p); }
+            return;
+        }
         let (items, carried) = if inventory { (self.players[pi].inv.clone(), self.players[pi].carried.clone()) } else { self.menu_items(pi) };
         let p = &mut self.players[pi];
         let (id, state, remote, rc) = match &mut p.open { Some(o) if !inventory => (o.id as i32, &mut o.state, &mut o.remote, &mut o.rcarried), _ => (0, &mut p.inv_state, &mut p.inv_remote, &mut p.inv_rcarried) };
@@ -783,7 +797,10 @@ impl Server {
         let Menu { items, carried, offhand, drops, qc, .. } = m;
         match &mut p.open { Some(o) => o.qc = qc, None => p.inv_qc = qc }
         if kind != Kind::Inventory { p.inv[45] = offhand; }
+        // FurnaceResultSlot.onTake -> checkTakeAchievements: a player took from the result slot (save_keys.rs)
+        let took = matches!(kind, Kind::Furnace(_)) && before.get(2).map_or(0, |s| s.as_ref().map_or(0, |x| x.n)) > items.get(2).map_or(0, |s| s.as_ref().map_or(0, |x| x.n));
         self.put_menu_items(pi, items, carried);
+        if took { if let Some(c) = self.players[pi].open.as_ref().and_then(|o| o.cells.first().copied()) { self.furnace_taken(pi, c); } }
         for it in drops { self.throw(pi, it); }
         let p = &mut self.players[pi];
         let (remote, rc) = match &mut p.open { Some(o) => (&mut o.remote, &mut o.rcarried), None => (&mut p.inv_remote, &mut p.inv_rcarried) };

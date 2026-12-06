@@ -5,7 +5,6 @@
 use super::bs::{bs, S, F_AIR, F_LEAVES, F_MOTION, F_WATER, F_LAVA};
 use crate::wg::surface::{biome_id, fiddled_distance, Proto};
 use crate::wg::WorldGen;
-use std::collections::{BTreeSet, HashMap};
 
 /// Heightmap.Types in their enum order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,8 +47,8 @@ pub struct FChunk {
     hm: [Option<Vec<i32>>; 6],
     /// the AIR carving mask of CARVERS (index ((y - min_y) * 16 + z) * 16 + x... as CarvingMask: x | z << 4 | (y - min) << 8)
     pub carving: Vec<bool>,
-    /// ProtoChunk.markPosForPostprocessing
-    pub post: BTreeSet<(i32, i32, i32)>,
+    /// ProtoChunk.markPosForPostprocessing, in call order with repeats (its ShortLists; unit W6 reads them per section in this order)
+    pub post: Vec<(i32, i32, i32)>,
     pub decorated: bool,
 }
 impl FChunk {
@@ -60,9 +59,14 @@ impl FChunk {
         let map: Vec<S> = p.palette.iter().map(|s| b.from_str(s).unwrap_or(b.air)).collect();
         let blocks = p.blocks.iter().map(|&i| map.get(i as usize).copied().unwrap_or(b.air)).collect();
         let mut c = FChunk { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, blocks, biomes: p.biomes.iter().map(|s| biome_id(s)).collect(),
-            hm: [None, None, None, None, None, None], carving, post: BTreeSet::new(), decorated: false };
+            hm: [None, None, None, None, None, None], carving, post: vec![], decorated: false };
         c.prime(&[Hm::WorldSurfaceWg, Hm::OceanFloorWg]);
         c
+    }
+    /// Unit DT2: a decorated chunk over the rows min_y .. min_y + height filled with `fill`, no heightmaps primed yet (a window of the live
+    /// level that a feature is placed into: grow.rs).
+    pub fn window(cx: i32, cz: i32, min_y: i32, height: i32, fill: S) -> FChunk {
+        FChunk { cx, cz, min_y, height, blocks: vec![fill; (height.max(0) * 256) as usize], biomes: vec![], hm: [None, None, None, None, None, None], carving: vec![], post: vec![], decorated: true }
     }
     fn idx(&self, x: i32, y: i32, z: i32) -> Option<usize> {
         if y < self.min_y || y >= self.min_y + self.height { return None; }
@@ -101,6 +105,9 @@ impl FChunk {
         if self.hm[t.slot()].is_none() { self.prime(&[t]); }
         self.hm[t.slot()].clone().unwrap_or_default()
     }
+    /// Unit W6 (saving a proto chunk): a heightmap as kept (None when not primed), and one read back.
+    pub fn hm_kept(&self, t: Hm) -> Option<&Vec<i32>> { self.hm[t.slot()].as_ref() }
+    pub fn set_hm(&mut self, t: Hm, v: Vec<i32>) { if v.len() == 256 { self.hm[t.slot()] = Some(v); } }
     /// LevelChunkSection.setBlockState only (BulkSectionAccess writers such as OreFeature): no heightmap update.
     pub fn set_raw(&mut self, x: i32, y: i32, z: i32, s: S) { if let Some(i) = self.idx(x, y, z) { self.blocks[i] = s; } }
     /// ProtoChunk.setBlockState at CARVERS or FEATURES (heightmapsAfter = the final heightmaps: primed when missing, then
@@ -132,22 +139,28 @@ impl FChunk {
             if let Some(h) = self.hm[t.slot()].as_mut() { h[hi] = v; }
         }
     }
-    pub fn mark_post(&mut self, x: i32, y: i32, z: i32) { self.post.insert((x, y, z)); }
+    pub fn mark_post(&mut self, x: i32, y: i32, z: i32) { if y >= self.min_y && y < self.min_y + self.height { self.post.push((x, y, z)); } }
 }
 
 /// The chunks of a world being decorated, and WorldGenRegion around `center`.
 pub struct World<'a> {
     pub wg: &'a WorldGen,
-    pub chunks: HashMap<(i32, i32), FChunk>,
+    pub chunks: crate::wg::fx::FxMap<(i32, i32), FChunk>,
     pub center: (i32, i32),
     biome_seed: i64,
-    src_cache: HashMap<(i32, i32, i32), u16>,
+    src_cache: crate::wg::fx::FxMap<(i32, i32, i32), u16>,
     /// writes refused by ensureCanWrite (vanilla logs them)
     pub refused: u64,
+    /// Unit DT2: every accepted write in order, when Some (a feature placed on the live level replays them: grow.rs).
+    pub log: Option<Vec<((i32, i32, i32), S)>>,
+    /// Unit DT2: the faces StructureTemplate.updateShapeAtEdge visits (cell, Direction index), when Some (tree.rs; grow.rs replays them).
+    pub faces: Option<Vec<((i32, i32, i32), usize)>>,
+    /// Unit W8: the block entities features set (RandomizableContainer.setBlockEntityLootTable, SpawnerBlockEntity.setEntityId), in order
+    pub bes: Vec<([i32; 3], crate::nbt::N)>,
 }
 impl<'a> World<'a> {
     pub fn new(wg: &'a WorldGen) -> World<'a> {
-        World { wg, chunks: HashMap::new(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: HashMap::new(), refused: 0 }
+        World { wg, chunks: Default::default(), center: (0, 0), biome_seed: crate::rsupport::obfuscate_seed(wg.rs.seed), src_cache: Default::default(), refused: 0, log: None, faces: None, bes: vec![] }
     }
     pub fn min_y(&self) -> i32 { self.wg.level_min_y }
     pub fn max_y(&self) -> i32 { self.wg.level_min_y + self.wg.level_height }
@@ -164,6 +177,7 @@ impl<'a> World<'a> {
         let pp = bs().post_process(s);
         let Some(c) = self.chunks.get_mut(&(p.0 >> 4, p.2 >> 4)) else { return false };
         c.set(p.0, p.1, p.2, s);
+        if let Some(l) = self.log.as_mut() { l.push((p, s)); }
         if pp && p.1 >= c.min_y && p.1 < c.min_y + c.height { c.mark_post(p.0, p.1, p.2); }
         true
     }

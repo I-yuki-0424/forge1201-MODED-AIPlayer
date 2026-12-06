@@ -20,6 +20,9 @@ import java.util.Set;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -38,6 +41,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -134,6 +138,28 @@ public final class WgOracle implements ModInitializer {
         for (ChunkPos p : order) cache.getChunk(p.x, p.z, ChunkStatus.FEATURES, true);
         for (ChunkPos p : chunks) writeChunk(level, cache.getChunk(p.x, p.z, ChunkStatus.FEATURES, true), "features", out);
         LOG.info("stage features done ({} chunks decorated)", order.size());
+        // the entities generation put into each requested chunk (structure pieces at FEATURES, spawnOriginalMobs at SPAWN), as the
+        // ProtoChunk holds them before FULL hands them to the level (unit W8)
+        JsonObject ents = new JsonObject();
+        for (ChunkPos p : chunks) {
+            ChunkAccess c = cache.getChunk(p.x, p.z, ChunkStatus.SPAWN, true);
+            JsonArray list = new JsonArray();
+            if (c instanceof ProtoChunk pc) for (CompoundTag t : pc.getEntities()) {
+                JsonObject e = new JsonObject();
+                e.addProperty("id", t.getString("id"));
+                ListTag pos = t.getList("Pos", Tag.TAG_DOUBLE);
+                JsonArray pa = new JsonArray(); for (int i = 0; i < pos.size(); i++) pa.add(pos.getDouble(i));
+                e.add("pos", pa);
+                ListTag rot = t.getList("Rotation", Tag.TAG_FLOAT);
+                JsonArray ra = new JsonArray(); for (int i = 0; i < rot.size(); i++) ra.add(rot.getFloat(i));
+                e.add("rot", ra);
+                e.addProperty("nbt", t.toString());
+                list.add(e);
+            }
+            ents.add(p.x + "_" + p.z, list);
+        }
+        Files.writeString(out.resolve("entities.json"), ents.toString() + "\n");
+        LOG.info("stage entities done");
         List<LevelChunk> full = new ArrayList<>();
         for (ChunkPos p : chunks) {
             LevelChunk c = (LevelChunk) cache.getChunk(p.x, p.z, ChunkStatus.FULL, true);

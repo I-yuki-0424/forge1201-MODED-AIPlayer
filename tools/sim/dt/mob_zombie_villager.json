@@ -1,0 +1,1 @@
+{"id": "mob_zombie_villager", "doc": "A zombie and a villager near each other: chase and attack.", "box": [-12, -1, -12, 20, 6, 20], "setup": [], "steps": [{"run": ["summon minecraft:villager 4.5 0 4.5", "summon minecraft:zombie 9.5 0 4.5"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 40}, {"ticks": 100}]}

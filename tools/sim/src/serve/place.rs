@@ -59,6 +59,10 @@ impl Server {
     /// Buckets have no useOn (PASS): the client follows with use_item (`use_item`). Anything else falls through to placement.
     fn item_use_on(&mut self, pi: usize, slot: usize, c: [i32; 3], face: usize, _cur: [f64; 3], it: &Item) -> bool {
         if self.minecart_use_on(pi, slot, c, it) { return true; }
+        // BoneMealItem.useOn, HoeItem.useOn (item_use.rs)
+        if self.dt2_use_on(pi, slot, c, face, it) { return true; }
+        // AxeItem / ShovelItem / HoneycombItem.useOn, rooted dirt, cauldrons, carving pumpkins (dt8.rs)
+        if self.dt8_use_on(pi, slot, c, face, it) { return true; }
         // EndCrystalItem.useOn (mob/boss/crystal.rs)
         if self.crystal_use_on(pi, slot, c, it) { return true; }
         // EnderEyeItem.useOn (portal.rs)
@@ -69,6 +73,7 @@ impl Server {
         let name = self.name_at(c);
         let lit = |s: &Server| s.prop(c, "lit") == "false" && s.prop(c, "waterlogged") != "true";
         if (name == "campfire" || name == "soul_campfire" || name.ends_with("candle") || name.ends_with("candle_cake")) && lit(self) {
+            self.s.rt.random.next_float();                                         // playSound's pitch: level.getRandom().nextFloat() (unit DT2)
             self.set_props(c, &[("lit", "true".into())]);
             // FlintAndSteelItem.useOn: BLOCK_CHANGE (mob/mech.rs)
             self.mech_player_event(pi, super::mob::boss::vibration::Ge::BlockChange, c);
@@ -78,9 +83,12 @@ impl Server {
             if !self.name_at(t).ends_with("air") { return true; }
             // BaseFireBlock.inPortalDimension: the overworld and the nether only (dims.rs)
             match if self.dims.dim == super::dims::END { None } else { portal_shape(self, t) } {
-                Some(cells) => { let st = self.d.state_of("nether_portal", &[("axis".into(), cells.0.into())]).unwrap_or(self.d.air); for q in cells.1 { self.s.set(q[0], q[1], q[2], st); } }
+                Some(cells) => { self.s.rt.random.next_float(); let st = self.d.state_of("nether_portal", &[("axis".into(), cells.0.into())]).unwrap_or(self.d.air); for q in cells.1 { self.s.set(q[0], q[1], q[2], st); }
+                    // FireBlock.onPlace after BaseFireBlock.onPlace made the portal: the fire's tick is still scheduled (unit DT8)
+                    let d = 30 + self.s.rt.random.next_int_b(10); let f = self.d.bid("fire"); crate::redstone::schedule_block(&mut self.s, t, f, d as i64); }
                 None if crate::fire::can_be_placed_at(&self.s, t) => {
                     // BaseFireBlock.getState: soul fire on soul sand / soul soil, else fire with its faces towards burnable blocks
+                    self.s.rt.random.next_float();                                 // playSound's pitch: level.getRandom().nextFloat() (unit DT2)
                     let st = crate::fire::fire_state(&self.s, t); self.s.set(t[0], t[1], t[2], st);
                 }
                 None => return true,
@@ -104,6 +112,8 @@ impl Server {
         if self.start_eating(pi, slot, &it) { return; }
         // MilkBucketItem and FoodOnAStickItem (mob/breed.rs)
         if self.fam_use_item(pi, slot, &it) { return; }
+        // SnowballItem.use (dt8.rs)
+        if self.dt8_use_item(pi, slot, &it) { return; }
         if self.boat_use(pi, slot, &it) { return; }
         // potions: drinking, throwing splash and lingering ones (mob/thrown.rs)
         if self.use_potion(pi, slot, &it) { return; }
@@ -516,8 +526,15 @@ pub fn is_bush(n: &str) -> bool {
 pub fn placement_attached(name: &str, clicked: &str, replacing: bool, yaw: f64, pitch: f64, sturdy: &dyn Fn(&str, bool) -> bool) -> Option<Option<(String, Vec<(String, String)>)>> {
     let lever = name == "lever" || name.ends_with("_button");
     let lantern = name == "lantern" || name == "soul_lantern";
-    if !lever && !lantern { return None; }
     let p = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    // TripWireHookBlock.getStateForPlacement: the first horizontal looking direction whose block carries it, facing away from that block
+    if name == "tripwire_hook" {
+        for d in nearest_looking(yaw, pitch, clicked, replacing) {
+            if axis(d) != 'y' && sturdy(d, false) { return Some(Some((name.to_string(), p(&[("attached", "false"), ("facing", opp(d)), ("powered", "false")])))); }
+        }
+        return Some(None);
+    }
+    if !lever && !lantern { return None; }
     let facing = dir_of_yrot(yaw);
     for d in nearest_looking(yaw, pitch, clicked, replacing) {
         if axis(d) == 'y' {
@@ -531,6 +548,10 @@ pub fn placement_attached(name: &str, clicked: &str, replacing: bool, yaw: f64, 
 /// Block.getStateForPlacement per family (orient.js model): (block name, properties) or None when the game refuses.
 pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid: &dyn Fn(&str) -> bool) -> Option<(String, Vec<(String, String)>)> {
     let facing = dir_of_yrot(yaw);
+    // SkullBlock.getStateForPlacement on a top face: RotationSegment.convertToSegment(the player's yaw) (unit DT8)
+    if (name.ends_with("_skull") || (name.ends_with("_head") && name != "piston_head")) && clicked == "up" {
+        return Some((name.to_string(), vec![("rotation".to_string(), ((yaw as f32 / 22.5 + 0.5).floor() as i64 & 15).to_string())]));
+    }
     // BlockPlaceContext.getNearestLookingDirection: Direction.orderedByNearest(player)[0]
     let look = ordered_by_nearest(yaw, pitch)[0];
     let top = clicked == "down" || (horiz(clicked) && hy > 0.5);

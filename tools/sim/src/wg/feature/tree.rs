@@ -14,11 +14,6 @@ use std::collections::HashSet;
 
 // ---------------------------------------------------------------- java.util.HashSet<BlockPos>
 
-fn jhash(p: &P) -> u32 {
-    // Vec3i.hashCode (y + z * 31) * 31 + x, spread by HashMap.hash
-    let k = (p.1.wrapping_add(p.2.wrapping_mul(31))).wrapping_mul(31).wrapping_add(p.0) as u32;
-    k ^ (k >> 16)
-}
 /// A java.util.HashSet<BlockPos> that is only added to: insertion order kept, iterated in the set's order (`hash_order`).
 #[derive(Default, Clone, Debug)]
 pub struct PSet { v: Vec<P>, s: HashSet<P> }
@@ -31,25 +26,14 @@ impl PSet {
     pub fn order(&self) -> Vec<P> { hash_order(self.v.clone()) }
     pub fn raw(&self) -> &[P] { &self.v }
 }
-/// A java.util.HashSet<BlockPos> with iterator().next() + remove(): the table grows by doubling when the size passes 0.75 of it and never
-/// shrinks; iteration runs by bucket, inside a bucket in insertion order.
-#[derive(Clone, Debug)]
-pub struct JSet { cap: usize, items: Vec<(P, u64)>, seq: u64 }
-impl Default for JSet { fn default() -> JSet { JSet { cap: 16, items: vec![], seq: 0 } } }
+/// A java.util.HashSet<BlockPos> with iterator().next() + remove() (feature::jhash).
+#[derive(Clone, Debug, Default)]
+pub struct JSet(super::jhash::JHashSet);
 impl JSet {
-    pub fn add(&mut self, p: P) {
-        if self.items.iter().any(|e| e.0 == p) { return; }
-        self.items.push((p, self.seq));
-        self.seq += 1;
-        if self.items.len() > self.cap * 3 / 4 { self.cap *= 2; }
-    }
-    pub fn is_empty(&self) -> bool { self.items.is_empty() }
+    pub fn add(&mut self, p: P) { self.0.add(p); }
+    pub fn is_empty(&self) -> bool { self.0.is_empty() }
     /// iterator().next() then iterator.remove().
-    pub fn pop_first(&mut self) -> Option<P> {
-        let m = self.cap - 1;
-        let i = (0..self.items.len()).min_by_key(|&i| ((jhash(&self.items[i].0) as usize) & m, self.items[i].1))?;
-        Some(self.items.remove(i).0)
-    }
+    pub fn pop_first(&mut self) -> Option<P> { self.0.pop_first() }
 }
 
 // ---------------------------------------------------------------- configuration
@@ -833,6 +817,7 @@ pub fn update_shape_at_edge(w: &mut World, sh: &Shape, bb: BBox) {
     }
 }
 fn face(w: &mut World, p: P, d: Dir) {
+    if let Some(f) = w.faces.as_mut() { f.push((p, d.idx())); }
     let p2 = rel(p, d);
     let s = w.get(p);
     let s2 = w.get(p2);
@@ -871,21 +856,21 @@ pub fn update_shape(w: &World, s: S, d: Dir, ns: S, p: P, _np: P) -> S {
         "vine" => {
             if d == Dir::Down { return s; }
             let s3 = vine_updated(w, s, p);
-            if !["up", "north", "east", "south", "west"].iter().any(|f| b.get(s3, f).as_deref() == Some("true")) { b.air } else { s3 }
+            if !["up", "north", "east", "south", "west"].iter().any(|f| b.get_str(s3, f) == Some("true")) { b.air } else { s3 }
         }
         "cocoa" => {
             let f = b.get(s, "facing").and_then(|v| Dir::from_name(&v));
             if Some(d) == f && !b.tag(w.get(rel(p, d)), "minecraft:jungle_logs") { b.air } else { s }
         }
         "glow_lichen" | "sculk_vein" => {
-            if !DIRS.iter().any(|f| b.get(s, f.name()).as_deref() == Some("true")) { return b.air; }
-            if b.get(s, d.name()).as_deref() == Some("true") && !can_attach_to(ns, d) {
+            if !DIRS.iter().any(|f| b.get_str(s, f.name()) == Some("true")) { return b.air; }
+            if b.get_str(s, d.name()) == Some("true") && !can_attach_to(ns, d) {
                 let t = b.set_bool(s, d.name(), false);
-                if !DIRS.iter().any(|f| b.get(t, f.name()).as_deref() == Some("true")) { b.air } else { t }
+                if !DIRS.iter().any(|f| b.get_str(t, f.name()) == Some("true")) { b.air } else { t }
             } else { s }
         }
         "tall_grass" | "large_fern" | "sunflower" | "lilac" | "rose_bush" | "peony" | "pitcher_plant" | "tall_seagrass" | "small_dripleaf" => {
-            let lower = b.get(s, "half").as_deref() == Some("lower");
+            let lower = b.get_str(s, "half") == Some("lower");
             let ax_y = !d.horizontal();
             if !ax_y || lower != (d == Dir::Up) || (b.is(ns, s) && b.get(ns, "half") != b.get(s, "half")) {
                 if lower && d == Dir::Down && !super::survive::can_survive(w, s, p) { return b.air; }
@@ -900,25 +885,25 @@ pub fn update_shape(w: &World, s: S, d: Dir, ns: S, p: P, _np: P) -> S {
     }
 }
 /// The blocks whose updateShape is BushBlock's (!canSurvive -> air).
-fn is_bush_like(n: &str) -> bool {
+pub fn is_bush_like(n: &str) -> bool {
     matches!(n, "short_grass" | "fern" | "dandelion" | "poppy" | "blue_orchid" | "allium" | "azure_bluet" | "red_tulip" | "orange_tulip" | "white_tulip"
         | "pink_tulip" | "oxeye_daisy" | "cornflower" | "lily_of_the_valley" | "torchflower" | "sweet_berry_bush" | "pink_petals" | "wither_rose"
         | "dead_bush" | "brown_mushroom" | "red_mushroom" | "crimson_roots" | "warped_roots" | "nether_sprouts" | "crimson_fungus" | "warped_fungus"
         | "azalea" | "flowering_azalea" | "mangrove_propagule" | "seagrass" | "lily_pad")
-        || n.ends_with("_sapling")
+        || (n.ends_with("_sapling") && !n.starts_with("potted_"))
 }
 /// VineBlock.getUpdatedState.
 fn vine_updated(w: &World, s: S, p: P) -> S {
     let b = bs();
     let mut s = s;
     let up = add(p, 0, 1, 0);
-    if b.get(s, "up").as_deref() == Some("true") { s = b.set_bool(s, "up", can_attach_to(w.get(up), Dir::Down)); }
+    if b.get_str(s, "up") == Some("true") { s = b.set_bool(s, "up", can_attach_to(w.get(up), Dir::Down)); }
     for d in HORIZ {
-        if b.get(s, d.name()).as_deref() != Some("true") { continue; }
+        if b.get_str(s, d.name()) != Some("true") { continue; }
         let mut bl = can_attach_to(w.get(rel(p, d)), d);
         if !bl {
             let a = w.get(up);
-            bl = b.name(a) == "vine" && b.get(a, d.name()).as_deref() == Some("true");
+            bl = b.name(a) == "vine" && b.get_str(a, d.name()) == Some("true");
         }
         s = b.set_bool(s, d.name(), bl);
     }

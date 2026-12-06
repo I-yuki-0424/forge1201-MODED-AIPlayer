@@ -1,0 +1,1 @@
+{"id": "it_item_water", "doc": "An item dropped into flowing water drifting down the flow.", "box": [0, -1, 0, 10, 3, 4], "setup": ["setblock 1 0 2 minecraft:water", "setblock 1 1 2 minecraft:oak_planks"], "steps": [{"ticks": 30}, {"run": ["setblock 1 1 2 minecraft:air destroy"]}, {"ticks": 5}, {"ticks": 20}, {"ticks": 40}]}

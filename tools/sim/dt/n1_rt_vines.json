@@ -1,0 +1,1 @@
+{"id": "n1_rt_vines", "doc": "Vines on a wall spreading.", "box": [0, -1, 0, 7, 6, 7], "setup": ["fill 3 0 2 3 4 2 minecraft:stone", "setblock 3 3 3 minecraft:vine[north=true]"], "steps": [{"ticks": 40}, {"ticks": 80}, {"ticks": 160}], "rules": {"randomTickSpeed": 300}}

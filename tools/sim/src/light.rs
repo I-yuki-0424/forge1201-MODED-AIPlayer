@@ -692,7 +692,8 @@ pub fn build(s: &mut Sim) {
     for &(c, cx, cz) in &cols { if !saved.contains(&c) { l.propagate_sources(s, cx, cz); } }
     // cells changed since the file was written
     if !saved.is_empty() {
-        let edits: Vec<P> = s.edits.keys().map(|&(x, y, z)| [x, y, z]).collect();
+        let mut edits: Vec<P> = s.edits.keys().map(|&(x, y, z)| [x, y, z]).collect();
+        edits.sort_unstable();                                                  // unit E3: the check queue in an order that does not depend on the hasher
         for p in edits {
             let Some(c) = l.col(p[0] >> 4, p[2] >> 4) else { continue };
             if !saved.contains(&c) { continue; }
@@ -702,6 +703,48 @@ pub fn build(s: &mut Sim) {
     l.run_updates(s);
     l.emits = vec![];
     l.built = true;
+    s.rt.light = l;
+}
+
+/// Unit W6 (serve/gen.rs): a chunk the server generated after the build, as ThreadedLevelLightEngine starts a chunk without saved light:
+/// its sections and sky sources, initializeLight's section statuses, setLightEnabled(false), then lightChunk (propagateLightSources).
+pub fn add_chunk(s: &mut Sim, cx: i32, cz: i32) {
+    if !s.rt.light.built { return; }
+    let mut l = std::mem::take(&mut s.rt.light);
+    let (x, z) = (cx - l.cx0, cz - l.cz0);
+    if x >= 0 && z >= 0 && x < l.w && z < l.h && !l.present[(z * l.w + x) as usize] {
+        let c = (z * l.w + x) as usize;
+        l.present[c] = true;
+        l.emits = vec![false; l.present.len() * SECS];
+        // unit E2: a chunk without edits counted from its sections' palettes (as `build` does), else cell by cell
+        let edited = s.edits.keys().any(|&(x, _, z)| x >> 4 == cx && z >> 4 == cz);
+        let ch = if edited { None } else { s.tile.chunks.get(c).and_then(|o| o.as_ref()) };
+        for si in 0..SECS {
+            let (mut cnt, mut em) = (0, false);
+            match ch.map(|ch| &ch.secs[si]) {
+                Some(crate::tile::Section::Uniform(b)) => { cnt = if is_air(s, *b) { 0 } else { 4096 }; em = emission_of(s, *b) > 0; }
+                Some(crate::tile::Section::Pal(pal, idx)) => {
+                    let solid: Vec<bool> = pal.iter().map(|&b| !is_air(s, b)).collect();
+                    cnt = idx.iter().filter(|&&k| solid[k as usize]).count() as u32;
+                    em = pal.iter().any(|&b| emission_of(s, b) > 0);
+                }
+                _ => {
+                    for y in 0..16 { for zz in 0..16 { for xx in 0..16 {
+                        if let Some(id) = s.blk(cx * 16 + xx, MINY + si as i32 * 16 + y, cz * 16 + zz) { if !is_air(s, id) { cnt += 1; } em |= emission_of(s, id) > 0; }
+                    } } }
+                }
+            }
+            l.non_air[c * SECS + si] = cnt;
+            l.emits[c * SECS + si] = em;
+        }
+        l.fill_sources(s, c, cx, cz);
+        for si in 0..SECS { if l.non_air[c * SECS + si] > 0 { l.section_status(cx, si as i32 + (MINY >> 4), cz, false); } }
+        l.run_updates(s);
+        l.set_light_enabled(c, false);
+        l.propagate_sources(s, cx, cz);
+        l.run_updates(s);
+        l.emits = vec![];
+    }
     s.rt.light = l;
 }
 

@@ -1,0 +1,1 @@
+{"id": "n2_pig_saddle", "doc": "A pig saddled by a player.", "box": [-1, -1, -1, 8, 3, 8], "setup": ["fill -1 -1 -1 8 3 8 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:pig 4 0 4"]}, {"ticks": 1}, {"interact": {"item": "minecraft:saddle", "target": "minecraft:pig", "player": [4, 0, 2]}}, {"ticks": 1}, {"ticks": 20}]}

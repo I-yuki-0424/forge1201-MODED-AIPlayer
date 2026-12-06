@@ -26,7 +26,7 @@ pub fn chunk_tracked(view: [i32; 2], dist: i32, chunk: [i32; 2]) -> bool {
 
 impl Server {
     /// The view distance in chunks (the front end sends SIM_VIEW chunks around each player).
-    fn view_chunks(&self) -> i32 { std::env::var("SIM_VIEW").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(4.0) as i32 }
+    fn view_chunks(&self) -> i32 { super::mob::track::sim_view() }
     fn spawn_player_to(&mut self, viewer: usize, q: usize) {
         let p = &self.players[q];
         let (eid, name, pos, yaw, pitch, sneak) = (p.eid, p.name.clone(), p.pos, p.yaw, p.pitch, p.sneak);
@@ -95,14 +95,16 @@ impl Server {
         let view = self.view_chunks();
         let r = view as f64 * 16.0;
         let n = self.players.len();
+        // unit E3: each player's position and chunk once (nothing in the loop moves a player)
+        let pc: Vec<([f64; 3], [i32; 2])> = self.players.iter().map(|p| (p.pos, [(p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4])).collect();
         for q in 0..n {
             let (eid, dead) = (self.players[q].eid, self.players[q].dead);
             for v in 0..n {
                 if v == q { continue; }
-                let (a, b) = (self.players[q].pos, self.players[v].pos);
+                let ((a, ca), (b, cb)) = (pc[q], pc[v]);
                 // TrackedEntity.updatePlayer: within min(range, view distance x 16) horizontally and the entity's chunk tracked by the viewer
                 let in_range = (a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2) <= r * r;
-                let near = !dead && in_range && chunk_tracked([(b[0].floor() as i32) >> 4, (b[2].floor() as i32) >> 4], view, [(a[0].floor() as i32) >> 4, (a[2].floor() as i32) >> 4]);
+                let near = !dead && in_range && chunk_tracked(cb, view, ca);
                 let has = self.players[v].tracking.contains(&eid);
                 if near && !has { self.spawn_player_to(v, q); } else if !near && has { self.destroy_to(v, eid); }
             }

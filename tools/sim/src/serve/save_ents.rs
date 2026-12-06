@@ -121,7 +121,7 @@ impl Server {
         put("attributes", self.mob_attrs_tag(m));
         if !m.fx.list.is_empty() { put("active_effects", N::List(m.fx.list.iter().map(effect_tag).collect())); }
         put("FallFlying", b(false));
-        put("Brain", comp(vec![("memories", N::Comp(vec![]))]));
+        put("Brain", super::save_brain::brain_tag(m.brain.as_deref()));    // Brain.serializeStart (save_brain.rs)
         // Mob
         put("CanPickUpLoot", b(m.can_pick_up)); put("PersistenceRequired", b(m.persistent));
         put("ArmorItems", N::List(m.equip[2..6].iter().map(slot_tag).collect())); put("HandItems", N::List(m.equip[0..2].iter().map(slot_tag).collect()));
@@ -140,7 +140,7 @@ impl Server {
         let o = &m.own;
         match m.kind.name() {
             "sheep" => { t.put("Color", N::Byte(o.color as i8)); t.put("Sheared", b(o.sheared)); }
-            "zombie" | "husk" | "drowned" | "zombie_villager" => { t.put("IsBaby", b(m.baby)); t.put("CanBreakDoors", b(o.break_doors)); t.put("InWaterTime", N::Int(o.in_water_time)); t.put("DrownedConversionTime", N::Int(if o.converting { o.conversion } else { -1 })); }
+            "zombie" | "husk" | "drowned" | "zombie_villager" => { t.put("IsBaby", b(m.baby)); t.put("CanBreakDoors", b(o.break_doors)); t.put("InWaterTime", N::Int(if m.in_water { o.in_water_time } else { -1 })); t.put("DrownedConversionTime", N::Int(if o.converting { o.conversion } else { -1 })); }
             "creeper" => { t.put("powered", b(o.powered)); t.put("ignited", b(o.ignited)); t.put("Fuse", N::Short(30)); t.put("ExplosionRadius", N::Byte(3)); }
             "chicken" => { t.put("EggLayTime", N::Int(o.egg_time)); t.put("IsChickenJockey", b(false)); }
             "iron_golem" => { t.put("PlayerCreated", b(o.player_created)); }
@@ -227,7 +227,7 @@ impl Server {
         }
         if let Some(h) = &m.hb {
             // AbstractHorse (and its kinds: mob/horse/)
-            t.put("EatingHaystack", b(h.flags & 16 != 0)); t.put("Bred", b(h.flags & 8 != 0)); t.put("Temper", N::Int(h.temper)); t.put("Tame", b(h.flags & 2 != 0));
+            t.put("EatingHaystack", b(h.flags & 16 != 0)); t.put("Bred", b(h.flags & 8 != 0)); t.put("Temper", N::Int(h.temper)); t.put("Tame", b(h.flags & 2 != 0 || m.kind == Kind::Camel));     // Camel.isTamed: always (unit DT8)
             if let Some(u) = h.owner.and_then(|e| self.uuid_of(e)) { t.put("Owner", nuuid(u)); }
             if let Some(sd) = h.inv.first().cloned().flatten() { t.put("SaddleItem", item_tag(&sd)); }
             if super::mob::horse::chested(m.kind) { t.put("ChestedHorse", b(h.chest)); }
@@ -257,11 +257,21 @@ impl Server {
     /// Villager.addAdditionalSaveData (AbstractVillager's Offers and Inventory).
     fn villager_tags(&self, v: &super::mob::villager::Vil, t: &mut N) {
         t.put("VillagerData", comp(vec![("level", N::Int(v.level)), ("profession", ns(v.prof.name())), ("type", ns(v.ty.name()))]));
-        if let Some(offers) = &v.offers {
+        // AbstractVillager.addAdditionalSaveData: only a non-empty list (getOffers made them before the save: Server::presave, save_keys.rs);
+        // MerchantOffer.CODEC's lenientOptionalFieldOf leaves out a field at its default (uses 0, maxUses 4, rewardExp true, specialPrice 0,
+        // demand 0, priceMultiplier 0, xp 1)
+        if let Some(offers) = v.offers.as_ref().filter(|o| !o.is_empty()) {
             let r = offers.iter().map(|o| {
-                let mut x = vec![("buy", item_tag(&Item::new(&o.a.item, o.a.n))), ("sell", item_tag(&o.result)), ("uses", N::Int(o.uses)), ("maxUses", N::Int(o.max_uses)), ("rewardExp", b(o.reward_exp)),
-                    ("specialPrice", N::Int(o.special)), ("demand", N::Int(o.demand)), ("priceMultiplier", N::Float(o.pm)), ("xp", N::Int(o.xp))];
+                let mut x = vec![("buy", item_tag(&Item::new(&o.a.item, o.a.n)))];
                 if let Some(bb) = &o.b { x.push(("buyB", item_tag(&Item::new(&bb.item, bb.n)))); }
+                x.push(("sell", item_tag(&o.result)));
+                if o.uses != 0 { x.push(("uses", N::Int(o.uses))); }
+                if o.max_uses != 4 { x.push(("maxUses", N::Int(o.max_uses))); }
+                if !o.reward_exp { x.push(("rewardExp", b(false))); }
+                if o.special != 0 { x.push(("specialPrice", N::Int(o.special))); }
+                if o.demand != 0 { x.push(("demand", N::Int(o.demand))); }
+                if o.pm != 0.0 { x.push(("priceMultiplier", N::Float(o.pm))); }
+                if o.xp != 1 { x.push(("xp", N::Int(o.xp))); }
                 comp(x)
             }).collect();
             t.put("Offers", comp(vec![("Recipes", N::List(r))]));
@@ -272,14 +282,14 @@ impl Server {
         let g: Vec<N> = v.gossips.map.iter().flat_map(|(u, l)| l.iter().map(move |(ty, val)| comp(vec![("Target", nuuid(*u)), ("Type", s(names[super::mob::villager::gossip::GossipType::ALL.iter().position(|x| x == ty).unwrap_or(0)])), ("Value", N::Int(*val))]))).collect();
         t.put("Gossips", N::List(g));
         t.put("Xp", N::Int(v.xp)); t.put("LastRestock", N::Long(v.last_restock)); t.put("LastGossipDecay", N::Long(v.last_gossip_decay)); t.put("RestocksToday", N::Int(v.restocks_today));
-        t.put("AssignProfessionWhenSpawned", b(v.assign_when_spawned));
+        if v.assign_when_spawned { t.put("AssignProfessionWhenSpawned", b(true)); }   // Villager.addAdditionalSaveData: written only when set
     }
     /// ItemEntity.addAdditionalSaveData of an item entity of fluid.rs (with Entity's fields): Health, Age, PickupDelay, Item.
     pub fn item_ent_tag(&self, e: &crate::fluid::ItemEnt) -> N {
         let it = self.ent_items.get(&e.id).cloned().unwrap_or_else(|| Item::new(&e.item, e.n));
         let it = Item { n: e.n, ..it };
-        comp(vec![("id", s("minecraft:item")), ("Pos", dl(&e.pos)), ("Motion", dl(&e.vel)), ("Rotation", fl(&[0.0, 0.0])), ("FallDistance", N::Float(0.0)), ("Fire", N::Short(-1)), ("Air", N::Short(300)),
+        comp(vec![("id", s("minecraft:item")), ("Pos", dl(&e.pos)), ("Motion", dl(&e.vel)), ("Rotation", fl(&[e.yrot, 0.0])), ("FallDistance", N::Float(e.fall)), ("Fire", N::Short(e.fire.clamp(-32768, 32767) as i16)), ("Air", N::Short(300)),
             ("OnGround", b(e.ground)), ("Invulnerable", b(false)), ("PortalCooldown", N::Int(0)), ("UUID", nuuid(e.key as u128 | (e.id as u128) << 64)),
-            ("Health", N::Short(5)), ("Age", N::Short(e.age as i16)), ("PickupDelay", N::Short(e.delay as i16)), ("Item", item_tag(&it))])
+            ("Health", N::Short(e.health())), ("Age", N::Short(e.age as i16)), ("PickupDelay", N::Short(e.delay as i16)), ("Item", item_tag(&it))])
     }
 }

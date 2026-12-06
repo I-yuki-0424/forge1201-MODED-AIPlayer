@@ -1,0 +1,1 @@
+{"id": "n2_throw_snowball", "doc": "A player throws a snowball at a wall.", "box": [0, -1, 0, 12, 6, 12], "setup": ["fill 0 0 10 12 5 10 minecraft:stone"], "steps": [{"use": {"item": "minecraft:snowball", "player": [6.5, 0, 2.5], "yaw": 0, "pitch": -10}}, {"ticks": 1}, {"ticks": 3}, {"ticks": 10}]}

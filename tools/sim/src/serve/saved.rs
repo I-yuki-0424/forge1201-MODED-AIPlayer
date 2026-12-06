@@ -152,6 +152,8 @@ impl Server {
             "villager" => self.read_villager(m, t),
             _ => {}
         }
+        // LivingEntity.readAdditionalSaveData: makeBrain from the saved Brain (save_brain.rs)
+        if let (Some(br), Some(bt)) = (m.brain.as_deref_mut(), t.get("Brain")) { super::save_brain::brain_read(br, bt); }
         // Animal's InLove, AgeableMob's ForcedAge, Pig's Saddle, AbstractHorse and its kinds (mob/breed.rs, mob/horse/)
         if m.kind.animal() { self.read_family(m, t); }
         // the raiders and the vex (mob/illager/raid.rs)

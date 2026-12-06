@@ -79,7 +79,7 @@ pub fn zombie_like(k: Kind) -> bool { matches!(k, Kind::Zombie | Kind::Husk | Ki
 /// The type's class extends AbstractSkeleton.
 pub fn skeleton_like(k: Kind) -> bool { matches!(k, Kind::Skeleton | Kind::Stray | Kind::WitherSkeleton | Kind::Bogged) }
 /// Zombie.isSunSensitive (Husk, ZombifiedPiglin: no; Drowned: yes) for the undead that burn in the sun (AbstractSkeleton: all).
-pub fn sun_sensitive(k: Kind) -> bool { !matches!(k, Kind::Husk | Kind::ZombifiedPiglin) }
+pub fn sun_sensitive(k: Kind) -> bool { !matches!(k, Kind::Husk | Kind::ZombifiedPiglin | Kind::Zoglin) }    // Zoglin has no isSunBurnTick (unit DT8)
 /// Zombie.supportsBreakDoorGoal (Drowned: no).
 pub fn supports_doors(k: Kind) -> bool { k != Kind::Drowned }
 /// HurtByTargetGoal.alertOthers: getEntitiesOfClass(the mob's class) takes the subclasses, less the classes the goal ignores (a zombie's
@@ -246,6 +246,7 @@ impl Server {
     /// Zombie.handleAttributes with the subclasses' randomizeReinforcementsChance (ZombifiedPiglin: 0, no draw) and setCanBreakDoors.
     pub fn u1_zombie_attributes(&mut self, m: &mut Mob, special: f32) {
         if m.kind == Kind::ZombifiedPiglin { m.a.reinforce.base = 0.0; } else { m.a.reinforce.base = m.rng.next_double() * 0.1f32 as f64; }
+        m.a.reinforce.touch();
         let v = m.rng.next_double() * 0.05f32 as f64;
         m.a.kb_res.set("random_spawn_bonus", Op::Add, v);
         let d = m.rng.next_double() * 1.5 * special as f64;
@@ -431,7 +432,7 @@ impl Server {
     /// Drowned.performRangedAttack: a ThrownTrident from the eyes - 0.1, shot at a third of the target's height (+ 0.2 x the distance) at 1.6
     /// with the difficulty's spread; the shoot sound's pitch on the drowned's random.
     pub fn drowned_throw(&mut self, m: &mut Mob, t: &Liv) {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let pos = [m.pos[0], m.eye_y() - 0.1f32 as f64, m.pos[2]];
         let (d, e, g) = (t.pos[0] - m.pos[0], t.pos[1] + t.h as f64 * 0.3333333333333333 - pos[1], t.pos[2] - m.pos[2]);
@@ -771,7 +772,7 @@ pub fn drowned_move_control(srv: &mut Server, m: &mut Mob) -> bool {
     let (d, mut e, f) = (m.mv.wanted[0] - m.pos[0], m.mv.wanted[1] - m.pos[1], m.mv.wanted[2] - m.pos[2]);
     let g = (d * d + e * e + f * f).sqrt();
     e /= g;
-    let h = (super::atan2(f, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+    let h = crate::deg::to_deg(super::atan2(f, d)) - 90.0;
     let r = super::wrap(h - m.yaw).clamp(-90.0, 90.0);
     let mut y = m.yaw + r; if y < 0.0 { y += 360.0; } else if y > 360.0 { y -= 360.0; }
     m.yaw = y; m.body = y;

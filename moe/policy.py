@@ -41,8 +41,22 @@ def forward(params, ctx, cand, mask):
     return jnp.where(mask, logits, NEG), v
 
 
+MIN_BATCH = 8
+
+
+def _padded(ctx, cand, mask):
+    """The batch with empty rows appended up to a power of two (at least MIN_BATCH): the number of live bots changes from call to call and every new size would
+    compile the policy again. An empty row changes nothing in the others, and the random draws of the first rows do not depend on how many follow (threefry)."""
+    n = len(ctx)
+    size = max(MIN_BATCH, 1 << (n - 1).bit_length())
+    if size == n:
+        return n, ctx, cand, mask
+    pad = lambda x: np.concatenate([np.asarray(x), np.zeros((size - n,) + x.shape[1:], dtype=x.dtype)])
+    return n, pad(ctx), pad(cand), pad(mask)
+
+
 @jax.jit
-def act_sample(params, ctx, cand, mask, key):
+def _sample(params, ctx, cand, mask, key):
     logits, v = forward(params, ctx, cand, mask)
     a = jnp.argmax(logits + jax.random.gumbel(key, logits.shape), axis=-1)
     logp = jax.nn.log_softmax(logits)[jnp.arange(logits.shape[0]), a]
@@ -50,9 +64,21 @@ def act_sample(params, ctx, cand, mask, key):
 
 
 @jax.jit
-def act_greedy(params, ctx, cand, mask):
+def _greedy(params, ctx, cand, mask):
     logits, v = forward(params, ctx, cand, mask)
     return jnp.argmax(logits, axis=-1), v
+
+
+def act_sample(params, ctx, cand, mask, key):
+    """(actions, their log probabilities, values) as numpy arrays, one per row."""
+    n, ctx, cand, mask = _padded(ctx, cand, mask)
+    return tuple(np.asarray(x)[:n] for x in _sample(params, ctx, cand, mask, key))
+
+
+def act_greedy(params, ctx, cand, mask):
+    """(actions, values) as numpy arrays, one per row."""
+    n, ctx, cand, mask = _padded(ctx, cand, mask)
+    return tuple(np.asarray(x)[:n] for x in _greedy(params, ctx, cand, mask))
 
 
 def trim(cand, mask):

@@ -105,6 +105,8 @@ struct St {
     interpolating: bool, filling_cell: bool, cell_start_x: i32, cell_start_y: i32, cell_start_z: i32, in_x: i32, in_y: i32, in_z: i32,
     interp_counter: i64, array_counter: i64, array_index: usize,
     slots: Vec<Slot>, interpolators: Vec<(u32, Id)>, cell_caches: Vec<(u32, Id)>,
+    /// Unit E2: spare arrays for fillArray's second operand (taken and given back, no allocation per cell).
+    spare: Vec<Vec<f64>>,
 }
 
 struct Ev<'a> { g: &'a Graph, beard: &'a Beard }
@@ -270,7 +272,14 @@ impl Ev<'_> {
             Node::Ap2(op, a, c) => {
                 self.fill(st, p, ds, a);
                 match op {
-                    Op::Add => { let mut es = vec![0.0; ds.len()]; self.fill(st, p, &mut es, c); for (d, e) in ds.iter_mut().zip(es) { *d += e; } }
+                    Op::Add => {
+                        let mut es = st.spare.pop().unwrap_or_default();
+                        es.clear();
+                        es.resize(ds.len(), 0.0);
+                        self.fill(st, p, &mut es, c);
+                        for (d, e) in ds.iter_mut().zip(es.iter()) { *d += *e; }
+                        st.spare.push(es);
+                    }
                     Op::Mul => for j in 0..ds.len() { let d = ds[j]; ds[j] = if d == 0.0 { 0.0 } else { Ev::for_index(st, p, j); d * self.compute(st, c, None) }; },
                     Op::Min => { let e = g.min[c as usize]; for k in 0..ds.len() { let f = ds[k]; ds[k] = if f < e { f } else { Ev::for_index(st, p, k); jmin(f, self.compute(st, c, None)) }; } }
                     Op::Max => { let e = g.max[c as usize]; for k in 0..ds.len() { let f = ds[k]; ds[k] = if f > e { f } else { Ev::for_index(st, p, k); jmax(f, self.compute(st, c, None)) }; } }
@@ -339,13 +348,19 @@ impl NoiseOut {
 
 /// NoiseChunk.
 pub struct NoiseChunk<'a> {
-    rs: &'a RandomState, g: Graph, st: St, beard: Beard, pub router: Router, final_fill: Id, prelim: HashMap<(i32, i32), i32>,
+    rs: &'a RandomState, g: Graph, st: St, beard: Beard, pub router: Router, final_fill: Id, prelim: crate::wg::fx::FxMap<(i32, i32), i32>,
     aq: Option<Aq>, palette: Vec<String>, sea_level: i32,
+    /// Unit E2: per palette index, 1 = lava, 2 = water (the palette's names tested once).
+    fluid: Vec<u8>,
     /// The context the aquifer samples the barrier noise in: None = this NoiseChunk, Some = a SinglePointContext (the carvers, unit W2).
     pt: Ctx,
+    /// Unit W6: ChunkAccess.markPosForPostprocessing of NOISE (doFill) and CARVERS (WorldCarver.carveBlock), in call order (block positions).
+    pub post: Vec<(i32, i32, i32)>,
 }
 
 impl<'a> NoiseChunk<'a> {
+    /// Aquifer.shouldScheduleFluidUpdate (false for a disabled aquifer).
+    pub fn should_schedule(&self) -> bool { self.aq.as_ref().map_or(false, |a| a.schedule) }
     /// new NoiseChunk(cellCountXZ, randomState, blockX, blockZ, noiseSettings, beardifier, settings, fluidPicker, Blender.empty()).
     pub fn new(cell_count_xz: i32, rs: &'a RandomState, block_x: i32, block_z: i32, beard: Beard) -> NoiseChunk<'a> {
         let s = &rs.settings;
@@ -355,6 +370,7 @@ impl<'a> NoiseChunk<'a> {
             first_cell_x: block_x.div_euclid(w), first_cell_z: block_z.div_euclid(w), first_noise_x: block_x >> 2, first_noise_z: block_z >> 2,
             noise_size_xz: (cell_count_xz * w) >> 2, interpolating: false, filling_cell: false, cell_start_x: 0, cell_start_y: 0, cell_start_z: 0,
             in_x: 0, in_y: 0, in_z: 0, interp_counter: 0, array_counter: 0, array_index: 0, slots: vec![], interpolators: vec![], cell_caches: vec![],
+            spare: vec![],
         };
         let mut g = Graph { noises: rs.g.noises.clone(), blended: rs.g.blended.clone(), islands: rs.g.islands.clone(), ..Default::default() };
         let mut memo = HashMap::new();
@@ -417,7 +433,8 @@ impl<'a> NoiseChunk<'a> {
             let o = (size_x * m * size_z) as usize;
             Some(Aq { pos: rs.aquifer_random, cache: vec![None; o], loc: vec![None; o], min_gx, min_gy, min_gz, size_x, size_z, schedule: false })
         } else { None };
-        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: HashMap::new(), aq, palette, sea_level: s.sea_level, pt: None }
+        let fluid = palette.iter().map(|n| if n.starts_with("minecraft:lava") { 1 } else if n.starts_with("minecraft:water") { 2 } else { 0 }).collect();
+        NoiseChunk { rs, g, st, beard, router, final_fill, prelim: Default::default(), aq, palette, sea_level: s.sea_level, fluid, pt: None, post: vec![] }
     }
 
     /// Evaluates a node of this chunk's graph at a single point (Climate.Sampler on cachedClimateSampler, the aquifer's point samples).
@@ -436,7 +453,10 @@ impl<'a> NoiseChunk<'a> {
             for ii in 0..st.interpolators.len() {
                 let (slot, w) = st.interpolators[ii];
                 let slot = slot as usize;
-                let mut ds = vec![0.0; st.cell_count_y as usize + 1];
+                let n = st.cell_count_y as usize + 1;
+                // the column's previous array, refilled (fillArray writes every entry)
+                let old = if let Slot::Interp { slice0, slice1, .. } = &mut st.slots[slot] { std::mem::take(if first { &mut slice0[j] } else { &mut slice1[j] }) } else { vec![] };
+                let mut ds = if old.len() == n { old } else { vec![0.0; n] };
                 // NoiseInterpolator.fillArray: not filling a cell, so the wrapped function fills
                 ev.fill(st, Prov::Slice, &mut ds, w);
                 if let Slot::Interp { slice0, slice1, .. } = &mut st.slots[slot] { if first { slice0[j] = ds; } else { slice1[j] = ds; } }
@@ -470,7 +490,9 @@ impl<'a> NoiseChunk<'a> {
         let ev = Ev { g: &self.g, beard: &self.beard };
         for c in 0..st.cell_caches.len() {
             let (slot, w) = st.cell_caches[c];
-            let mut vals = vec![0.0; (st.cell_width * st.cell_width * st.cell_height) as usize];
+            let n = (st.cell_width * st.cell_width * st.cell_height) as usize;
+            // the previous cell's array, refilled (fillArray writes every entry)
+            let mut vals = match std::mem::replace(&mut st.slots[slot as usize], Slot::Cell(vec![])) { Slot::Cell(v) if v.len() == n => v, _ => vec![0.0; n] };
             ev.fill(st, Prov::Chunk, &mut vals, w);
             st.slots[slot as usize] = Slot::Cell(vals);
         }
@@ -533,8 +555,8 @@ impl<'a> NoiseChunk<'a> {
     fn global_fluid(&self, _x: i32, y: i32, _z: i32) -> Fluid {
         if y < (-54).min(self.sea_level) { Fluid { level: -54, block: LAVA } } else { Fluid { level: self.sea_level, block: DEFAULT_FLUID } }
     }
-    fn is_lava(&self, b: u8) -> bool { self.palette[b as usize].starts_with("minecraft:lava") }
-    fn is_water(&self, b: u8) -> bool { self.palette[b as usize].starts_with("minecraft:water") }
+    fn is_lava(&self, b: u8) -> bool { self.fluid[b as usize] == 1 }
+    fn is_water(&self, b: u8) -> bool { self.fluid[b as usize] == 2 }
 
     /// The block rule list: the aquifer over the final density, then the ore veins. None = the default block.
     fn interpolated_state(&mut self) -> Option<u8> {
@@ -560,18 +582,18 @@ impl<'a> NoiseChunk<'a> {
         let n = (k - 5).div_euclid(16);
         let (mut o, mut p, mut q) = (i32::MAX, i32::MAX, i32::MAX);
         let (mut r, mut s, mut t) = ((0, 0, 0), (0, 0, 0), (0, 0, 0));
+        let a = self.aq.as_mut()?;
         for u in 0..=1 {
             for v in -1..=1 {
                 for w in 0..=1 {
                     let (x, y, z) = (l + u, m + v, n + w);
-                    let aq = self.aq.as_mut().map(|a| (a.idx(x, y, z), a.pos));
-                    let Some((aa, pos)) = aq else { return None };
-                    let ac = match self.aq.as_ref().and_then(|a| a.loc[aa]) {
+                    let aa = a.idx(x, y, z);
+                    let ac = match a.loc[aa] {
                         Some(c) => c,
                         None => {
-                            let mut rs = pos.at(x, y, z);
+                            let mut rs = a.pos.at(x, y, z);
                             let c = (x * 16 + rs.next_int_b(10), y * 12 + rs.next_int_b(9), z * 16 + rs.next_int_b(10));
-                            if let Some(a) = self.aq.as_mut() { a.loc[aa] = Some(c); }
+                            a.loc[aa] = Some(c);
                             c
                         }
                     };
@@ -760,6 +782,8 @@ impl<'a> NoiseChunk<'a> {
                                 let b = self.interpolated_state().unwrap_or(DEFAULT_BLOCK);
                                 if b != AIR && v >= level_min_y && v < level_min_y + level_height {
                                     out.blocks[(((v - level_min_y) * 16 + (ac & 15)) * 16 + (z & 15)) as usize] = b;
+                                    // unit W6: doFill marks a fluid the aquifer wants updated
+                                    if self.should_schedule() && self.fluid.get(b as usize).map_or(false, |&f| f != 0) { self.post.push((z, v, ac)); }
                                 }
                             }
                         }

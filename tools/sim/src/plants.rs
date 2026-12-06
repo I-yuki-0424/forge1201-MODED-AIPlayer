@@ -11,9 +11,9 @@
 //! top, spreading to dirt 4 tries a tick), SnowyDirtBlock's snowy flag, the corals (CoralBlock, CoralPlantBlock, CoralFanBlock,
 //! CoralWallFanBlock: the 60-99 tick death check without water).
 //!
-//! Open: tree growth (TreeGrower.growTree: feature placement, a later unit; a sapling at stage 1 stays), mangrove propagules, azaleas,
+//! Tree growth and bone meal: grow.rs and bonemeal.rs (unit DT2). Open: mangrove propagules, azaleas,
 //! pitcher crops, chorus, vines and glow lichen spreading, mushrooms, nylium, budding amethyst, copper weathering, dripstone, snow and ice
-//! from weather, bone meal. Leaf, crop and cocoa drops are the server's table drop (no loot tables yet). LightEngine.getLightBlockInto's
+//! from weather. Leaf, crop and cocoa drops are the server's table drop (no loot tables yet). LightEngine.getLightBlockInto's
 //! face occlusion for grass reads the game's occlusion shapes (light.rs).
 use crate::redstone::{self as rs, Effect, P};
 use crate::sim::{Sim, FACES};
@@ -245,6 +245,12 @@ fn coral_survives(s: &Sim, p: P, st: u16, kind: usize) -> bool {
 pub fn random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
     match n {
         "beetroots" | "torchflower_crop" => if s.rt.random.next_int_b(3) != 0 { crop_random_tick(s, p, st, n) },
+        "pitcher_crop" => pitcher_random_tick(s, p, st),                       // unit DT7
+        "budding_amethyst" => amethyst_random_tick(s, p),                      // unit DT7
+        "red_mushroom" | "brown_mushroom" => mushroom_random_tick(s, p, st, n),   // unit DT7
+        "chorus_flower" => chorus_flower_random_tick(s, p, st),                // unit DT7
+        "vine" => vine_random_tick(s, p, st),                                  // unit DT7
+        _ if copper_age(n).is_some() => copper_random_tick(s, p, st, n),        // unit DT7
         _ if crop(n) => crop_random_tick(s, p, st, n),
         _ if stem(n) => stem_random_tick(s, p, st, n),
         "nether_wart" => { let i = int(s, st, "age"); if i < 3 && s.rt.random.next_int_b(10) == 0 { let u = set_int(s, st, "age", i + 1); set(s, p, u, 2); } }
@@ -262,12 +268,14 @@ pub fn random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
             let b = rs::state(&s.d, "bamboo", &[("leaves", "small")]); set(s, add(p, UP), b, 3);
         },
         _ if sapling(n) => if local_brightness(s, add(p, UP)) >= 9 && s.rt.random.next_int_b(7) == 0 {
-            // SaplingBlock.advanceTree: stage 0 -> 1 (flags 4); stage 1: TreeGrower.growTree (open: no feature placement yet)
-            if int(s, st, "stage") == 0 { let u = set_int(s, st, "stage", 1); set(s, p, u, 4); }
+            // SaplingBlock.advanceTree: stage 0 -> 1 (flags 4); stage 1: TreeGrower.growTree (grow.rs, unit DT2)
+            crate::grow::advance_tree(s, p, st);
         },
         _ if n.ends_with("_leaves") => if rs::pr(&s.d, st, "persistent") != "true" && int(s, st, "distance") == 7 {
             s.rs.out.push(Effect::Drop(p, st)); rs::remove(s, p);                // dropResources, removeBlock
         },
+        // SnowLayerBlock.randomTick: block light above 11 melts it (dropResources: no snowball without a shovel, removeBlock)
+        "snow" => if block_light(s, p) > 11 { s.rs.out.push(Effect::Drop(p, st)); rs::remove(s, p); },
         "ice" => {
             let lb = s.d.fact(st).light_block as i32;
             if block_light(s, p) > 11 - lb {
@@ -353,6 +361,8 @@ pub fn update_shape(s: &mut Sim, p: P, st: u16, n: &str, dir: usize, nst: u16) -
         let f = ["down", "up", "north", "south", "west", "east"].iter().position(|x| *x == rs::pr(&s.d, st, "facing")).unwrap_or(2);
         if nm(s, nst) != fruit && dir == f { let stem = if fruit == "pumpkin" { "pumpkin_stem" } else { "melon_stem" }; return Some(set_int(s, s.d.bid(stem), "age", 7)); }
     }
+    // DoublePlantBlock.updateShape (tall grass, large fern, tall flowers: bonemeal.rs, unit DT2)
+    if let Some(x) = crate::bonemeal::double_plant_shape(s, p, st, n, dir, nst) { return Some(x); }
     if bush(n) { return Some(if bush_survives(s, p, n) { st } else { s.d.air }); }
     match n {
         "sugar_cane" => { if !cane_survives(s, p) { let id = s.d.bid(n); rs::schedule_block(s, p, id, 1); } Some(st) }
@@ -407,6 +417,201 @@ pub fn update_shape(s: &mut Sim, p: P, st: u16, n: &str, dir: usize, nst: u16) -
 /// Block.onPlace of the blocks here (the coral plants and fans check for water).
 pub fn on_place(s: &mut Sim, p: P, st: u16, n: &str) {
     if let Some(k) = coral(n) { if k > 0 { coral_die_check(s, p, st, k); } }
+}
+
+
+/// PitcherCropBlock.randomTick (lower half, not at age 4): grow by one with chance 1 / ((int) (25 / growthSpeed) + 1); grow: age + 1 when
+/// the light is 8 or more and, from age 3 on (isDouble), the cell above is air or pitcher crop; the lower half with flags 2, the upper with 3.
+fn pitcher_random_tick(s: &mut Sim, p: P, st: u16) {
+    if rs::pr(&s.d, st, "half") != "lower" { return; }
+    let f = growth_speed(s, p, "pitcher_crop");
+    if s.rt.random.next_int_b((25.0f32 / f) as i32 + 1) != 0 { return; }
+    let age = int(s, st, "age");
+    let j = (age + 1).min(4);
+    let up = add(p, UP);
+    let double = j >= 3;
+    let ok = age < 4 && raw_brightness(s, p, 0) >= 8 && (!double || { let u = get(s, up); is_air(s, u) || nm(s, u) == "pitcher_crop" });
+    if !ok { return; }
+    let st2 = set_int(s, st, "age", j);
+    set(s, p, st2, 2);
+    if double { let u = rs::with(&s.d, st2, "half", "upper"); set(s, up, u, 3); }
+}
+/// BuddingAmethystBlock.randomTick: 1 in 5, a random Direction: air or a full water source becomes a small bud, a bud facing that way grows
+/// one stage (setBlockAndUpdate, waterlogged from the cell's water).
+fn amethyst_random_tick(s: &mut Sim, p: P) {
+    if s.rt.random.next_int_b(5) != 0 { return; }
+    let dir = s.rt.random.next_int_b(6) as usize;
+    let q = add(p, dir);
+    let qs = get(s, q);
+    let n = nm(s, qs).to_string();
+    let facing = rs::pr(&s.d, qs, "facing") == ["down", "up", "north", "south", "west", "east"][dir];
+    let water = n == "water" && rs::pr(&s.d, qs, "level") == "0";
+    let next = if is_air(s, qs) || water { "small_amethyst_bud" } else if !facing { return } else {
+        match n.as_str() { "small_amethyst_bud" => "medium_amethyst_bud", "medium_amethyst_bud" => "large_amethyst_bud", "large_amethyst_bud" => "amethyst_cluster", _ => return }
+    };
+    let wl = crate::fluid::fluid_at(s, q).map_or(false, |x| x.f == crate::fluid::Fl::Water);
+    let b = rs::state(&s.d, next, &[("facing", ["down", "up", "north", "south", "west", "east"][dir]), ("waterlogged", if wl { "true" } else { "false" })]);
+    set(s, q, b, 3);
+}
+
+
+/// MushroomBlock.canSurvive: on BlockTags.MUSHROOM_GROW_BLOCK, else raw brightness under 13 on a solid-render block.
+fn mushroom_survives(s: &mut Sim, q: P) -> bool {
+    let b = get(s, add(q, DOWN));
+    if matches!(nm(s, b), "mycelium" | "podzol" | "crimson_nylium" | "warped_nylium") { return true; }
+    raw_brightness(s, q, 0) < 13 && s.d.fact(b).can_occlude && crate::fluid::full_cube(&s.d, b)
+}
+/// MushroomBlock.randomTick: 1 in 25; at most 4 of the same mushroom within (4, 1, 4); a random walk of 4 steps over empty cells it
+/// survives in, then a copy at the last offset (flags 2).
+fn mushroom_random_tick(s: &mut Sim, mut p: P, st: u16, n: &str) {
+    if s.rt.random.next_int_b(25) != 0 { return; }
+    let mut i = 5;
+    for z in -4..=4 { for y in -1..=1 { for x in -4..=4 {
+        if name_at(s, [p[0] + x, p[1] + y, p[2] + z]) == n { i -= 1; if i <= 0 { return; } }
+    } } }
+    let step = |s: &mut Sim, p: P| { let r = &mut s.rt.random; let x = r.next_int_b(3) - 1; let y = r.next_int_b(2) - r.next_int_b(2); let z = r.next_int_b(3) - 1; [p[0] + x, p[1] + y, p[2] + z] };
+    let mut q = step(s, p);
+    for _ in 0..4 {
+        if is_air(s, get(s, q)) && mushroom_survives(s, q) { p = q; }
+        q = step(s, p);
+    }
+    if is_air(s, get(s, q)) && mushroom_survives(s, q) { set(s, q, st, 2); }
+}
+/// WeatheringCopper's age (WeatherState ordinal) of an unwaxed copper block, and its stem (the name without the age prefix).
+fn copper_age(n: &str) -> Option<(usize, &str)> {
+    if n.starts_with("waxed_") || !n.contains("copper") || n.ends_with("_ore") || n.starts_with("raw_") { return None; }
+    for (k, pre) in ["exposed_", "weathered_", "oxidized_"].iter().enumerate() { if let Some(r) = n.strip_prefix(pre) { return Some((k + 1, r)); } }
+    let ok = matches!(n, "copper_block" | "cut_copper" | "cut_copper_slab" | "cut_copper_stairs" | "chiseled_copper" | "copper_door" | "copper_trapdoor" | "copper_grate" | "copper_bulb");
+    if ok { Some((0, if n == "copper_block" { "copper" } else { n })) } else { None }
+}
+/// ChangeOverTimeBlock.changeOverTime / getNextState of the copper family: chance 0.05688889, then none if a neighbour within Manhattan 4
+/// is younger; (older + 1) / (all + 1) squared, times 0.75 when unaffected; the next age with the same properties (setBlockAndUpdate).
+fn copper_random_tick(s: &mut Sim, p: P, st: u16, n: &str) {
+    let Some((age, stem)) = copper_age(n) else { return };
+    if age >= 3 || s.rt.random.next_float() >= 0.05688889f32 { return; }
+    let (mut j, mut k) = (0, 0);
+    for dz in -4i32..=4 { for dy in -4i32..=4 { for dx in -4i32..=4 {
+        if dx.abs() + dy.abs() + dz.abs() > 4 || (dx, dy, dz) == (0, 0, 0) { continue; }
+        let Some((m, _)) = copper_age(name_at(s, [p[0] + dx, p[1] + dy, p[2] + dz])) else { continue };
+        if m < age { return; }
+        if m > age { k += 1; } else { j += 1; }
+    } } }
+    let f = (k + 1) as f32 / (k + j + 1) as f32;
+    let g = f * f * if age == 0 { 0.75f32 } else { 1.0 };
+    if s.rt.random.next_float() >= g { return; }
+    let next = format!("{}{}", ["", "exposed_", "weathered_", "oxidized_"][age + 1], stem);
+    let mut id = s.d.bid(&next);
+    for (key, v) in s.d.props_of_state(st) { id = rs::with(&s.d, id, &key, &v); }
+    set(s, p, id, 3);
+}
+
+
+fn air_at(s: &Sim, q: P) -> bool { is_air(s, get(s, q)) }
+/// ChorusPlantBlock.getStateWithConnections of a chorus plant at q.
+fn chorus_plant_at(s: &Sim, q: P) -> u16 {
+    let link = |d: usize| matches!(name_at(s, add(q, d)), "chorus_plant" | "chorus_flower") || (d == DOWN && name_at(s, add(q, d)) == "end_stone");
+    let mut st = s.d.bid("chorus_plant");
+    for (d, k) in [(DOWN, "down"), (UP, "up"), (2, "north"), (5, "east"), (3, "south"), (4, "west")] { st = rs::with(&s.d, st, k, if link(d) { "true" } else { "false" }); }
+    st
+}
+/// ChorusFlowerBlock.allNeighborsEmpty.
+fn chorus_neighbors_empty(s: &Sim, q: P, except: Option<usize>) -> bool { [2usize, 5, 3, 4].iter().all(|&d| Some(d) == except || air_at(s, add(q, d))) }
+/// ChorusFlowerBlock.randomTick: grow up (a plant below of height j: grows if j < 2 or j <= nextInt(4, 5 on end stone)), else branch out
+/// nextInt(4) (+1) times in random horizontal directions (age + 1), else die (age 5).
+fn chorus_flower_random_tick(s: &mut Sim, p: P, st: u16) {
+    let up = add(p, UP);
+    if !air_at(s, up) { return; }
+    let i = int(s, st, "age");
+    if i >= 5 { return; }
+    let flower = |s: &Sim, age: i32| set_int(s, s.d.bid("chorus_flower"), "age", age);
+    let (mut bl, mut bl2) = (false, false);
+    let below = name_at(s, add(p, DOWN)).to_string();
+    if below == "end_stone" { bl = true; }
+    else if below == "chorus_plant" {
+        let mut j = 1;
+        for _ in 0..4 {
+            let b = name_at(s, [p[0], p[1] - (j + 1), p[2]]).to_string();
+            if b != "chorus_plant" { if b == "end_stone" { bl2 = true; } break; }
+            j += 1;
+        }
+        if j < 2 || j <= s.rt.random.next_int_b(if bl2 { 5 } else { 4 }) { bl = true; }
+    } else if is_air(s, get(s, add(p, DOWN))) { bl = true; }
+    if bl && chorus_neighbors_empty(s, up, None) && air_at(s, add(up, UP)) {
+        let pl = chorus_plant_at(s, p); set(s, p, pl, 2);
+        let f = flower(s, i); set(s, up, f, 2);
+    } else if i < 4 {
+        let mut j = s.rt.random.next_int_b(4);
+        if bl2 { j += 1; }
+        let mut bl3 = false;
+        for _ in 0..j {
+            let d = [2usize, 5, 3, 4][s.rt.random.next_int_b(4) as usize];
+            let q = add(p, d);
+            if air_at(s, q) && air_at(s, add(q, DOWN)) && chorus_neighbors_empty(s, q, Some(d ^ 1)) { let f = flower(s, i + 1); set(s, q, f, 2); bl3 = true; }
+        }
+        if bl3 { let pl = chorus_plant_at(s, p); set(s, p, pl, 2); } else { let f = flower(s, 5); set(s, p, f, 2); }
+    } else { let f = flower(s, 5); set(s, p, f, 2); }
+}
+
+
+const FACE: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+fn cw6(d: usize) -> usize { match d { 2 => 5, 5 => 3, 3 => 4, 4 => 2, x => x } }
+fn ccw6(d: usize) -> usize { match d { 2 => 4, 4 => 3, 3 => 5, 5 => 2, x => x } }
+/// VineBlock.isAcceptableNeighbour (MultifaceBlock.canAttachTo: the face toward the vine full).
+fn vine_neighbour(s: &Sim, q: P, d: usize) -> bool { s.d.sturdy(get(s, q), d ^ 1) }
+fn vine_on(s: &Sim, st: u16, d: usize) -> bool { rs::pr(&s.d, st, FACE[d]) == "true" }
+fn vine_with(s: &Sim, st: u16, d: usize, v: bool) -> u16 { rs::with(&s.d, st, FACE[d], if v { "true" } else { "false" }) }
+fn vine_horizontal(s: &Sim, st: u16) -> bool { [2usize, 5, 3, 4].iter().any(|&d| vine_on(s, st, d)) }
+/// VineBlock.canSpread: fewer than 5 vines in the box (-4, -1, -4)..(4, 1, 4).
+fn vine_can_spread(s: &Sim, p: P) -> bool {
+    let mut j = 5;
+    for z in -4..=4 { for y in -1..=1 { for x in -4..=4 { if name_at(s, [p[0] + x, p[1] + y, p[2] + z]) == "vine" { j -= 1; if j <= 0 { return false; } } } } }
+    true
+}
+/// VineBlock.randomTick (doVinesSpread on): 1 in 4, a random Direction: sideways onto a wall, around a corner or up a ceiling; up (the face
+/// above, or a copy of random faces into the air above); down (random faces copied into the air or vine below). Flags 2.
+fn vine_random_tick(s: &mut Sim, p: P, st: u16) {
+    if s.rt.random.next_int_b(4) != 0 { return; }
+    let dir = s.rt.random.next_int_b(6) as usize;
+    let up = add(p, UP);
+    let vine = s.d.bid("vine");
+    if dir >= 2 && !vine_on(s, st, dir) {
+        if !vine_can_spread(s, p) { return; }
+        let q = add(p, dir);
+        if air_at(s, q) {
+            let (d2, d3) = (cw6(dir), ccw6(dir));
+            let (bl, bl2) = (vine_on(s, st, d2), vine_on(s, st, d3));
+            let (q4, q5) = (add(q, d2), add(q, d3));
+            if bl && vine_neighbour(s, q4, d2) { let v = vine_with(s, vine, d2, true); set(s, q, v, 2); }
+            else if bl2 && vine_neighbour(s, q5, d3) { let v = vine_with(s, vine, d3, true); set(s, q, v, 2); }
+            else {
+                let d4 = dir ^ 1;
+                if bl && air_at(s, q4) && vine_neighbour(s, add(p, d2), d4) { let v = vine_with(s, vine, d4, true); set(s, q4, v, 2); }
+                else if bl2 && air_at(s, q5) && vine_neighbour(s, add(p, d3), d4) { let v = vine_with(s, vine, d4, true); set(s, q5, v, 2); }
+                else if (s.rt.random.next_float() as f64) < 0.05 && vine_neighbour(s, add(q, UP), UP) { let v = vine_with(s, vine, UP, true); set(s, q, v, 2); }
+            }
+        } else if vine_neighbour(s, q, dir) { let v = vine_with(s, st, dir, true); set(s, p, v, 2); }
+        return;
+    }
+    if dir == UP && p[1] < crate::tile::MINY + crate::tile::HEIGHT - 1 {
+        if vine_neighbour(s, up, UP) { let v = vine_with(s, st, UP, true); set(s, p, v, 2); return; }
+        if air_at(s, up) {
+            if !vine_can_spread(s, p) { return; }
+            let mut b = st;
+            for d in [2usize, 5, 3, 4] { if s.rt.random.next_bool() || !vine_neighbour(s, add(up, d), d) { b = vine_with(s, b, d, false); } }
+            if vine_horizontal(s, b) { set(s, up, b, 2); }
+            return;
+        }
+    }
+    if p[1] > crate::tile::MINY {
+        let q = add(p, DOWN);
+        let b2 = get(s, q);
+        if is_air(s, b2) || nm(s, b2) == "vine" {
+            let b4 = if is_air(s, b2) { vine } else { b2 };
+            let mut b5 = b4;
+            for d in [2usize, 5, 3, 4] { if s.rt.random.next_bool() && vine_on(s, st, d) { b5 = vine_with(s, b5, d, true); } }
+            if b4 != b5 && vine_horizontal(s, b5) { set(s, q, b5, 2); }
+        }
+    }
 }
 
 #[cfg(test)]

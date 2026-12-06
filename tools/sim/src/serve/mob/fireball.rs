@@ -27,7 +27,7 @@ impl Server {
     /// new SmallFireball / LargeFireball(level, owner, direction[, power]): at the owner's feet with its rotation, the direction normalised
     /// x 0.1, then setPos to `at`. Joins the level (addFreshEntity): ticked after the entity list, as the llamas' spit.
     pub fn shoot_ball(&mut self, m: &Mob, dir: [f64; 3], at: [f64; 3], small: bool, power: i32) -> i32 {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let rng = self.ents.rng();
         let n = super::cave::normalize(dir);
         let vel = [n[0] * 0.1, n[1] * 0.1, n[2] * 0.1];

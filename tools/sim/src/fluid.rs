@@ -25,6 +25,7 @@ use crate::data::{Data, Kind, NO_SHAPE};
 use crate::level::LevelTicks;
 use crate::sim::{Sim, FACES};
 use std::rc::Rc;
+use crate::serve::ctx::Ctx;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fl { Water, Lava }
@@ -51,8 +52,12 @@ const WALL: St = St { fs: None, solid: true, motion: true, hold: Hold::Wall, liq
 /// `key` stands for its stack's components (0: none; the server sets it, items merge only with equal keys); `fire` remainingFireTicks,
 /// `first` firstTick, `water` wasTouchingWater, `fh` the fluid heights of the last push (water, lava).
 #[derive(Clone, Debug)]
-pub struct ItemEnt { pub id: u32, pub item: String, pub n: u32, pub pos: [f64; 3], pub vel: [f64; 3], pub ground: bool, pub delay: i32, pub age: i32, pub ticks: i64, hp: f64,
-    pub key: u64, fire: i32, first: bool, water: bool, fh: [f64; 2] }
+pub struct ItemEnt { pub id: u32, pub item: String, pub n: u32, pub pos: [f64; 3], pub vel: [f64; 3], pub ground: bool, pub delay: i32, pub age: i32, pub ticks: i64, pub hp: f64,
+    pub key: u64, pub fire: i32, first: bool, water: bool, fh: [f64; 2],
+    /// Entity.random (Rt::item_rng) and the yRot the constructor drew from it (saved as Rotation).
+    pub rng: crate::jrand::JRandom, pub yrot: f32,
+    /// Entity.fallDistance (checkFallDamage: grows by each downward move, reset on landing and in water, halved in lava).
+    pub fall: f32 }
 /// What the server must tell the clients: an item entity appeared, went (picked up whole, merged away, burnt, despawned), or its count changed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ItemEv { Spawn(u32), Gone(u32), Count(u32, u32) }
@@ -327,8 +332,21 @@ pub(crate) fn tick_scheduled(s: &mut Sim, p: [i32; 3], ty: u8) {
     let Some(fs) = r.fs(s, p) else { return };
     if fs.ty() == ty { r.tick(s, p, fs); }
 }
+/// FluidState.tick of the cell's fluid, whatever its type (LevelChunk.postProcessGeneration, unit W6 serve/gen.rs).
+pub(crate) fn tick_at(s: &mut Sim, p: [i32; 3]) { let r = R::of(s); if let Some(fs) = r.fs(s, p) { r.tick(s, p, fs); } }
 /// The item entities' part of the level's entity phase (ItemEntity.tick of each, in the order they were added).
 
+impl ItemEnt {
+    /// ItemEntity.health as saved (a short).
+    pub fn health(&self) -> i16 { self.hp as i16 }
+}
+/// Explosion.explode's hit on the item entity `i`: ItemEntity.hurt (`dmg`; health = (int)((float)health - dmg), gone at 0; a nether star
+/// is not hurt by explosions), then the knockback added to its motion.
+pub fn explosion_hit(s: &mut Sim, i: usize, dmg: Option<f32>, kb: [f64; 3]) {
+    let Some(e) = s.fl.items.get_mut(i) else { return };
+    if let Some(f) = dmg { if e.item != "nether_star" { e.hp = ((e.hp as f32 - f) as i32) as f64; if e.hp <= 0.0 { e.n = 0; } } }
+    e.vel = [e.vel[0] + kb[0], e.vel[1] + kb[1], e.vel[2] + kb[2]];
+}
 /// Block.dropResources of a block a fluid washes away: its table drop as an item entity (Block.popResource).
 fn drop_block(s: &mut Sim, p: [i32; 3]) {
     let Some(id) = s.blk(p[0], p[1], p[2]) else { return };
@@ -342,8 +360,7 @@ pub fn fluid_at(s: &mut Sim, p: [i32; 3]) -> Option<FS> { let r = R::of(s); r.fs
 
 /// The look vector of a yaw / pitch in degrees, Minecraft's convention (Entity.calculateViewVector: yaw 0 = +z, pitch 90 = down).
 pub fn look(yaw: f64, pitch: f64) -> [f64; 3] {
-    let (y, p) = (yaw.to_radians(), pitch.to_radians());
-    [-y.sin() * p.cos(), -p.sin(), y.cos() * p.cos()]
+    crate::deg::view_vector(pitch as f32, yaw as f32)
 }
 /// Entry distance and face of a ray into a box (the face is the protocol face index of the side entered).
 fn ray_face(o: [f64; 3], d: [f64; 3], b: &[f64; 6]) -> Option<(f64, usize)> {
@@ -467,25 +484,34 @@ pub fn meets(a: &[f64; 6], b: &[f64; 6]) -> bool { (0..3).all(|i| a[i] < b[i + 3
 /// An item entity with the given motion and pickup delay; returns its id (from `Sim::next_id`, shared with the mobs).
 pub fn spawn(s: &mut Sim, item: &str, n: u32, pos: [f64; 3], vel: [f64; 3], delay: i32) -> u32 {
     let id = s.next_id; s.next_id += 1;
-    s.fl.items.push(ItemEnt { id, item: item.to_string(), n, pos, vel, ground: false, delay, age: 0, ticks: 0, hp: 5.0, key: 0, fire: 0, first: true, water: false, fh: [0.0; 2] });
+    // new ItemEntity(EntityType, Level): Entity.<init> (remainingFireTicks = -getFireImmuneTicks()), bobOffs = random.nextFloat() * PI * 2,
+    // yRot = random.nextFloat() * 360 from the item's own random
+    let mut rng = s.rt.item_rng();
+    let _bob = rng.next_float();
+    let yrot = rng.next_float() * 360.0f32;
+    s.fl.items.push(ItemEnt { id, item: item.to_string(), n, pos, vel, ground: false, delay, age: 0, ticks: 0, hp: 5.0, key: 0, fire: -1, first: true, water: false, fh: [0.0; 2], fall: 0.0, rng, yrot });
     s.fl.ev.push(ItemEv::Spawn(id));
     id
 }
 /// Block.popResource: a block's drop at a random point within 0.25 of the cell centre (lowered by half the item's height), the ItemEntity
 /// constructor's motion (+-0.1, 0.2, +-0.1) and the default pickup delay 10.
 pub fn pop_resource(s: &mut Sim, cell: [i32; 3], item: &str, n: u32) -> u32 {
-    let mut o = || s.rng.f() * 0.5 - 0.25;
+    // Mth.nextDouble(level.random, -0.25, 0.25) per axis, then new ItemEntity(level, x, y, z, stack)'s motion from level.random
+    let r = &mut s.rt.random;
+    let mut o = || r.next_double() * 0.5 - 0.25;
     let pos = [cell[0] as f64 + 0.5 + o(), cell[1] as f64 + 0.5 + o() - TALL / 2.0, cell[2] as f64 + 0.5 + o()];
-    let vel = [s.rng.f() * 0.2 - 0.1, 0.2, s.rng.f() * 0.2 - 0.1];
+    let vel = item_ctor_motion(&mut s.rt.random);
     spawn(s, item, n, pos, vel, 10)
 }
 /// Player.drop(stack, false, true) (the Q key, `toss`): from 0.3 under the eye, 0.3 along the look plus up 0.1 with the vanilla spread,
 /// pickup delay 40. `eye` = the player's eye, yaw / pitch in degrees.
 pub fn toss(s: &mut Sim, eye: [f64; 3], yaw: f64, pitch: f64, item: &str, n: u32) -> u32 {
-    let (sp, cp, sy, cy) = (pitch.to_radians().sin(), pitch.to_radians().cos(), yaw.to_radians().sin(), yaw.to_radians().cos());
+    // Mth.sin / cos of (float) angle x 0.017453292F, the look's part of the velocity in float
+    let (x, y) = (pitch as f32 * 0.017453292f32, yaw as f32 * 0.017453292f32);
+    let (sp, cp, sy, cy) = (crate::jrand::mth_sin(x), crate::jrand::mth_cos(x), crate::jrand::mth_sin(y), crate::jrand::mth_cos(y));
     let (a, m) = (s.rng.f() * std::f64::consts::TAU, 0.02 * s.rng.f());
     let up = (s.rng.f() - s.rng.f()) * 0.1;
-    let vel = [-sy * cp * 0.3 + a.cos() * m, -sp * 0.3 + 0.1 + up, cy * cp * 0.3 + a.sin() * m];
+    let vel = [(-sy * cp * 0.3f32) as f64 + a.cos() * m, (-sp * 0.3f32 + 0.1f32 + up as f32) as f64, (cy * cp * 0.3f32) as f64 + a.sin() * m];
     spawn(s, item, n, [eye[0], eye[1] - 0.3, eye[2]], vel, 40)
 }
 /// Inventory.dropAll on death: Player.drop(stack, true, false) per stack: a random direction at up to 0.5 horizontally, 0.2 up, delay 40.
@@ -592,20 +618,30 @@ pub(crate) fn fluid_height(s: &mut Sim, p: [i32; 3], lava: bool) -> f64 {
 /// Entity.updateInWaterStateAndDoFluidPushing: water (0.014; touching it puts a fire out, clearFire), then lava (0.0023333, 0.007 ultraWarm).
 fn fluids(r: &R, s: &Sim, e: &mut ItemEnt) {
     e.fh = [0.0; 2];
+    let was = e.water;
     e.water = push(r, s, e, Fl::Water, 0.014);
-    if e.water { e.fire = 0; }
+    if e.water && !was && !e.first { splash(e); }
+    if e.water { e.fire = 0; e.fall = 0.0; }                                  // updateInWaterStateAndDoFluidPushing: resetFallDistance, clearFire
     push(r, s, e, Fl::Lava, if s.fl.nether { 0.007 } else { 0.0023333333333333335 });
+}
+
+/// Entity.doWaterSplashEffect for an item (width 0.25): the sound's pitch (two nextFloat) and the particles' offsets (ServerLevel.addParticle
+/// does nothing, its arguments are still drawn): 6 bubbles (three nextDouble each) and 6 splashes (two each), all from the item's random.
+fn splash(e: &mut ItemEnt) {
+    e.rng.next_float(); e.rng.next_float();
+    for _ in 0..6 { e.rng.next_double(); e.rng.next_double(); e.rng.next_double(); }
+    for _ in 0..6 { e.rng.next_double(); e.rng.next_double(); }
 }
 
 // ---- the item's tick (ItemEntity.tick, Entity.baseTick, Entity.move) ----
 
 /// Entity.move for an item (no step-up): the box against the block collision boxes, y first, then the larger of x / z last
 /// (Direction.axisStepOrder). Returns the clipped motion.
-fn collide(r: &R, s: &Sim, b: &[f64; 6], v: [f64; 3]) -> [f64; 3] {
+fn collide(r: &R, s: &Sim, b: &[f64; 6], v: [f64; 3], ctx: &Ctx) -> [f64; 3] {
     let lo = |i: usize| (b[i] + v[i].min(0.0)).floor() as i32 - 1; let hi = |i: usize| (b[i + 3] + v[i].max(0.0)).floor() as i32 + 1;
     let mut boxes = vec![];
     for x in lo(0)..=hi(0) { for y in lo(1)..=hi(1) { for z in lo(2)..=hi(2) {
-        for c in coll(&r.d, r.id(s, [x, y, z])) { boxes.push([x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]); }
+        for c in coll_ctx(r, r.id(s, [x, y, z]), y, ctx).iter() { boxes.push([x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]); }
     } } }
     let mut bb = *b; let mut out = [0.0; 3];
     let order = if v[0].abs() < v[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
@@ -620,10 +656,17 @@ fn collide(r: &R, s: &Sim, b: &[f64; 6], v: [f64; 3]) -> [f64; 3] {
     }
     out
 }
+/// The collision boxes of state `id` at height `y` for the item's EntityCollisionContext (scaffolding and powder snow depend on it: serve/ctx.rs).
+fn coll_ctx<'a>(r: &'a R, id: u16, y: i32, ctx: &Ctx) -> std::borrow::Cow<'a, [[f64; 6]]> {
+    let st = std::borrow::Cow::Borrowed(coll(&r.d, id));
+    if Ctx::dynamic(&r.d, id) { ctx.shapes(&r.d, id, y, st) } else { st }
+}
+/// new EntityCollisionContext(item): its y, never descending (an item does not sneak), its fallDistance, no powder-snow walking.
+fn item_ctx(e: &ItemEnt) -> Ctx { Ctx { bottom: e.pos[1], descending: false, fall: e.fall, walks_on_powder: false } }
 /// !Level.noCollision for blocks: a block collision box meets `b`.
-fn blocked(r: &R, s: &Sim, b: &[f64; 6]) -> bool {
+fn blocked(r: &R, s: &Sim, b: &[f64; 6], ctx: &Ctx) -> bool {
     for x in b[0].floor() as i32 - 1..=b[3].floor() as i32 + 1 { for y in b[1].floor() as i32 - 1..=b[4].floor() as i32 + 1 { for z in b[2].floor() as i32 - 1..=b[5].floor() as i32 + 1 {
-        for c in coll(&r.d, r.id(s, [x, y, z])) { if meets(b, &[x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]) { return true; } }
+        for c in coll_ctx(r, r.id(s, [x, y, z]), y, ctx).iter() { if meets(b, &[x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]]) { return true; } }
     } } }
     false
 }
@@ -643,7 +686,7 @@ fn to_space(r: &R, s: &mut Sim, e: &mut ItemEnt) {
         let i = if FACES[d][axis(d)] > 0 { 1.0 - h } else { h };
         if i < g { g = i; dir = d; }
     }
-    let j = s.rng.f() as f32 * 0.2 + 0.1;
+    let j = e.rng.next_float() * 0.2 + 0.1;
     let mut v = v_scale(e.vel, 0.75);
     v[axis(dir)] = (FACES[dir][axis(dir)] as f32 * j) as f64;
     e.vel = v;
@@ -696,7 +739,9 @@ fn tick_a(r: &R, s: &mut Sim, i: usize) -> bool {
     if e.fire > 0 {
         if immune { e.fire = (e.fire - 4).max(0); } else { if e.fire % 20 == 0 && !in_lava(&e) { hurt(&mut e, 1.0); } e.fire -= 1; }
     }
-    if in_lava(&e) && !immune { e.fire = e.fire.max(300); hurt(&mut e, 4.0); }
+    // Entity.lavaHurt: igniteForSeconds(15), then hurt(lava, 4) which succeeds while the item is not removed: the burn sound's pitch draws
+    if in_lava(&e) && !immune { e.fire = e.fire.max(300); if e.n > 0 { hurt(&mut e, 4.0); e.rng.next_float(); } }
+    if in_lava(&e) { e.fall *= 0.5; }                                         // Entity.baseTick: lavaHurt, fallDistance *= 0.5F
     if e.pos[1] < (crate::tile::MINY - 64) as f64 { e.n = 0; }
     e.first = false;
     s.fl.mid = None; s.fl.inside.clear();
@@ -708,21 +753,27 @@ fn tick_a(r: &R, s: &mut Sim, i: usize) -> bool {
     else if in_lava(&e) && e.fh[1] > 0.1f32 as f64 { let l = 0.95f32 as f64; e.vel = [e.vel[0] * l, up(e.vel[1]), e.vel[2] * l]; }
     else { e.vel[1] -= 0.04; }
     let b = bbox(e.pos);
-    let noph = blocked(r, s, &[b[0] + 1e-7, b[1] + 1e-7, b[2] + 1e-7, b[3] - 1e-7, b[4] - 1e-7, b[5] - 1e-7]);
+    let noph = blocked(r, s, &[b[0] + 1e-7, b[1] + 1e-7, b[2] + 1e-7, b[3] - 1e-7, b[4] - 1e-7, b[5] - 1e-7], &item_ctx(&e));
     if noph { to_space(r, s, &mut e); }
     let go = !e.ground || e.vel[0] * e.vel[0] + e.vel[2] * e.vel[2] > 1.0e-5f32 as f64 || (e.ticks + e.id as i64) % 4 == 0;
     let mut cells = vec![];
+    let on_fire = !immune && e.fire > 0;                                      // Entity.move: wasOnFire = isOnFire()
     if go && noph { for k in 0..3 { e.pos[k] += e.vel[k]; } }
     else if go {
         let v = e.vel;
-        let m = collide(r, s, &bbox(e.pos), v);
+        let m = collide(r, s, &bbox(e.pos), v, &item_ctx(&e));
         if m[0] * m[0] + m[1] * m[1] + m[2] * m[2] > 1e-7 { for k in 0..3 { e.pos[k] += m[k]; } }
         let eq = |a: f64, b: f64| (b - a).abs() < 1.0e-5f32 as f64;
         e.ground = v[1] != m[1] && v[1] < 0.0;
         if !eq(v[0], m[0]) { e.vel[0] = 0.0; }
         if !eq(v[2], m[2]) { e.vel[2] = 0.0; }
         if v[1] != m[1] { e.vel[1] = 0.0; }
+        // Entity.checkFallDamage(collided y, onGround): a landing with fallDistance > 0 calls fallOn of the block under it (getOnPosLegacy);
+        // FarmBlock.fallOn draws level.random.nextFloat() before it asks whether the entity is a LivingEntity (an item never tramples)
+        if e.ground && e.fall > 0.0 && s.name(e.pos[0].floor() as i32, (e.pos[1] - 0.2f32 as f64).floor() as i32, e.pos[2].floor() as i32) == "farmland" { s.rt.random.next_float(); }
+        if e.ground { e.fall = 0.0; } else if m[1] < 0.0 { e.fall -= m[1] as f32; }
         let b = bbox(e.pos);
+        burn_end(s, &mut e, &b, on_fire);
         for x in (b[0] + 1e-7).floor() as i32..=(b[3] - 1e-7).floor() as i32 { for y in (b[1] + 1e-7).floor() as i32..=(b[4] - 1e-7).floor() as i32 { for z in (b[2] + 1e-7).floor() as i32..=(b[5] - 1e-7).floor() as i32 {
             let n = s.name(x, y, z);
             if n == "hopper" || crate::redstone::triggers(n) { cells.push([x, y, z]); }
@@ -732,6 +783,23 @@ fn tick_a(r: &R, s: &mut Sim, i: usize) -> bool {
     s.fl.mid = Some((old, go));
     s.fl.inside = cells;
     !s.fl.inside.is_empty()
+}
+/// The end of Entity.move (not noPhysics): no fire or lava cell in the box deflated by 1e-6 -> remainingFireTicks at most 0 becomes
+/// -getFireImmuneTicks() (-1), and an item that was on fire in water or a bubble column draws the extinguish sound's pitch (two nextFloat);
+/// still on fire there -> -1 (rain is not modelled: the runner's weather is clear).
+fn burn_end(s: &Sim, e: &mut ItemEnt, b: &[f64; 6], was_on_fire: bool) {
+    let wet = e.water || s.name(e.pos[0].floor() as i32, e.pos[1].floor() as i32, e.pos[2].floor() as i32) == "bubble_column";
+    let d = 1.0e-6;
+    let mut hot = false;
+    // BlockGetter.getBlockStatesIfLoaded: floor(min) .. ceil(max) - 1 per axis
+    for x in (b[0] + d).floor() as i32..(b[3] - d).ceil() as i32 { for y in (b[1] + d).floor() as i32..(b[4] - d).ceil() as i32 { for z in (b[2] + d).floor() as i32..(b[5] - d).ceil() as i32 {
+        if matches!(s.name(x, y, z), "fire" | "soul_fire" | "lava") { hot = true; }
+    } } }
+    if !hot {
+        if e.fire <= 0 { e.fire = -1; }
+        if was_on_fire && wet { e.rng.next_float(); e.rng.next_float(); }
+    }
+    if e.fire > 0 && !fire_immune(&e.item) && wet { e.fire = -1; }
 }
 /// ItemEntity.tick after the move: drag 0.98 and, on the ground, the block's friction x 0.98F sideways and a bounce (vy x -0.5) when it
 /// moved; the merge with neighbours (every 2 ticks after a cell change, else every 40); age + 1; the fluids push again; despawn at 6000.
@@ -776,15 +844,19 @@ fn merge_near(s: &mut Sim, i: usize, max: u32) {
 /// Containers.dropItemStack at the cell of `at`: one random point in it (0.125..0.875 sideways, 0..0.75 up), the stack split into item
 /// entities of 10..30 (nextInt(21) + 10), each with the motion triangle(0, 0.11485) / triangle(0.2, ...) and no pickup delay. Returns the
 /// (entity, count) made.
+/// new ItemEntity(level, x, y, z, stack): the motion (nextDouble * 0.2 - 0.1, 0.2, nextDouble * 0.2 - 0.1) drawn from level.random.
+pub fn item_ctor_motion(r: &mut crate::jrand::JRandom) -> [f64; 3] { let a = r.next_double() * 0.2 - 0.1; let b = r.next_double() * 0.2 - 0.1; [a, 0.2, b] }
 pub fn drop_item_stack(s: &mut Sim, at: [f64; 3], item: &str, mut n: u32) -> Vec<(u32, u32)> {
     let (h, w) = (0.75, 0.125);
-    let pos = [at[0].floor() + s.rng.f() * h + w, at[1].floor() + s.rng.f() * h, at[2].floor() + s.rng.f() * h + w];
+    let r = &mut s.rt.random;
+    let pos = [at[0].floor() + r.next_double() * h + w, at[1].floor() + r.next_double() * h, at[2].floor() + r.next_double() * h + w];
     let mut out = vec![];
     while n > 0 {
-        let k = (s.rng.below(21) as u32 + 10).min(n);
+        let r = &mut s.rt.random;
+        let k = (r.next_int_b(21) as u32 + 10).min(n);
         n -= k;
-        let mut tri = |a: f64| a + 0.11485000171139836 * (s.rng.f() - s.rng.f());
-        let vel = [tri(0.0), tri(0.2), tri(0.0)];
+        item_ctor_motion(r);                                                      // the constructor's motion, replaced below
+        let vel = [r.triangle(0.0, 0.11485000171139836), r.triangle(0.2, 0.11485000171139836), r.triangle(0.0, 0.11485000171139836)];
         out.push((spawn(s, item, k, pos, vel, 0), k));
     }
     out

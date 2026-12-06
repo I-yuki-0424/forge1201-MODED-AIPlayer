@@ -57,7 +57,7 @@ pub fn move_control(m: &mut Mob) -> bool {
         let sp = cv(m).ph_speed;
         let sp = if deg_diff(j, m.yaw).abs() < 3.0 { approach(sp, 1.8, 0.005 * (1.8 / sp)) } else { approach(sp, 0.2, 0.025) };
         st(m).ph_speed = sp;
-        let n = (-(atan2(-e, g) * 180.0f32 as f64 / std::f32::consts::PI as f64)) as f32;
+        let n = -crate::deg::to_deg(atan2(-e, g));
         m.pitch = n;
         let o = m.yaw + 90.0;
         let p = (sp * mth_cos(o * DEG)) as f64 * (d / i).abs();

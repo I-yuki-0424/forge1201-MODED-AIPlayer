@@ -423,7 +423,7 @@ fn water_source(s: S) -> bool { let b = bs(); b.has(s, F_WATER) && b.has(s, F_SO
 /// SimpleWaterloggedBlock.placeLiquid: waterlogged when the fluid is a water source.
 fn place_liquid(w: &mut World, p: (i32, i32, i32), s: S, fluid_state: S) -> bool {
     let b = bs();
-    if b.get(s, "waterlogged").as_deref() == Some("false") && water_source(fluid_state) { w.set(p, b.set_bool(s, "waterlogged", true)); return true; }
+    if b.get_str(s, "waterlogged") == Some("false") && water_source(fluid_state) { w.set(p, b.set_bool(s, "waterlogged", true)); return true; }
     false
 }
 fn liquid_container(s: S) -> bool { let b = bs(); b.has_prop(s, "waterlogged") || matches!(b.name(s), "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass") }
@@ -549,11 +549,12 @@ fn is_exception(s: S) -> bool {
     let b = bs();
     b.tag(s, "minecraft:leaves") || b.tag(s, "minecraft:shulker_boxes") || matches!(b.name(s), "barrier" | "carved_pumpkin" | "jack_o_lantern" | "melon" | "pumpkin")
 }
-/// updateShape for fences, iron bars and panes (connections) and stairs (shape); other blocks keep their state here (walls, plants that
-/// cannot survive and the rest are not modelled: see unit-W5.md).
+/// updateShape for fences, iron bars and panes (connections), stairs (shape), walls (unit W7), and feature::tree's blocks (unit W7).
 pub fn update_shape(w: &World, s: S, d: D, ns: S, p: (i32, i32, i32)) -> S {
     let b = bs();
-    if !d.horizontal() { return s; }
+    if b.tag(s, "minecraft:walls") { return wall_update(w, s, d, ns, p); }
+    // unit W7: the blocks feature::tree models (snowy dirt, vines, cocoa, multifaces, double plants, bushes that cannot survive)
+    if !d.horizontal() { return crate::wg::feature::tree::update_shape(w, s, d, ns, p, p); }
     let n = b.name(s);
     let key = d.name();
     if b.tag(s, "minecraft:fences") {
@@ -568,7 +569,58 @@ pub fn update_shape(w: &World, s: S, d: D, ns: S, p: (i32, i32, i32)) -> S {
         return b.set_bool(s, key, !is_exception(ns) && sturdy || bars || b.tag(ns, "minecraft:walls"));
     }
     if b.tag(s, "minecraft:stairs") { return b.set(s, "shape", stairs_shape(w, s, p)); }
-    s
+    crate::wg::feature::tree::update_shape(w, s, d, ns, p, p)
+}
+/// WallBlock.updateShape (unit W7): DOWN keeps the state, UP is topUpdate with the new block above, a side is sideUpdate (connectsTo with the
+/// neighbour's sturdy face, the block above this wall read from the level).
+fn wall_update(w: &World, s: S, d: D, ns: S, p: (i32, i32, i32)) -> S {
+    let b = bs();
+    if d == D::Down { return s; }
+    let con = |f: &str| b.get(s, f).map_or(false, |v| v != "none");
+    let (mut n, mut e, mut so, mut we) = (con("north"), con("east"), con("south"), con("west"));
+    let above = if d == D::Up { ns } else {
+        let d2 = d.opp();
+        let gate = b.tag(ns, "minecraft:fence_gates") && b.get(ns, "facing").map_or(false, |f| {
+            let x = |v: &str| matches!(v, "east" | "west");
+            x(&f) == x(d2.cw().name())
+        });
+        let m = b.name(ns);
+        let c = b.tag(ns, "minecraft:walls") || (!is_exception(ns) && b.sturdy(ns, d2)) || m == "iron_bars" || m.ends_with("glass_pane") || gate;
+        match d { D::North => n = c, D::East => e = c, D::South => so = c, _ => we = c }
+        w.get((p.0, p.1 + 1, p.2))
+    };
+    // the above block's collision shape, its face toward DOWN: the boxes touching its bottom, as x-z rectangles
+    let face: Vec<[f64; 4]> = {
+        let blk = b.d.block(above);
+        if blk.coll == crate::data::NO_SHAPE { vec![] } else {
+            b.d.shapes.get(blk.coll as usize).map_or(vec![], |l| l.iter().filter(|c| c[1] <= 1e-7).map(|c| [c[0], c[2], c[3], c[5]]).collect())
+        }
+    };
+    let covered = |t: [f64; 4]| -> bool {
+        // isCovered: nothing of the test rectangle outside the face's union (checked on the grid of every box edge)
+        let mut xs = vec![t[0], t[2]]; let mut zs = vec![t[1], t[3]];
+        for f in &face { xs.extend([f[0], f[2]]); zs.extend([f[1], f[3]]); }
+        xs.sort_by(|a, b| a.total_cmp(b)); zs.sort_by(|a, b| a.total_cmp(b));
+        for i in 0..xs.len() - 1 { for j in 0..zs.len() - 1 {
+            let (cx, cz) = ((xs[i] + xs[i + 1]) / 2.0, (zs[j] + zs[j + 1]) / 2.0);
+            if xs[i + 1] - xs[i] < 1e-9 || zs[j + 1] - zs[j] < 1e-9 || cx < t[0] || cx > t[2] || cz < t[1] || cz > t[3] { continue; }
+            if !face.iter().any(|f| cx >= f[0] && cx <= f[2] && cz >= f[1] && cz <= f[3]) { return false; }
+        } }
+        true
+    };
+    let q = |v: f64| v / 16.0;
+    let side = |c: bool, t: [f64; 4]| if !c { "none" } else if covered(t) { "tall" } else { "low" };
+    let (sn, se, ss, sw) = (side(n, [q(7.0), q(0.0), q(9.0), q(9.0)]), side(e, [q(7.0), q(7.0), q(16.0), q(9.0)]),
+        side(so, [q(7.0), q(7.0), q(9.0), q(16.0)]), side(we, [q(0.0), q(7.0), q(9.0), q(9.0)]));
+    let s3 = b.set(b.set(b.set(b.set(s, "north", sn), "east", se), "south", ss), "west", sw);
+    // shouldRaisePost
+    let up = if b.tag(above, "minecraft:walls") && b.get_str(above, "up") == Some("true") { true } else {
+        let (bl2, bl3, bl4, bl5) = (ss == "none", sw == "none", se == "none", sn == "none");
+        if (bl5 && bl2 && bl3 && bl4) || bl5 != bl2 || bl3 != bl4 { true }
+        else if (sn == "tall" && ss == "tall") || (se == "tall" && sw == "tall") { false }
+        else { b.tag(above, "minecraft:wall_post_override") || covered([q(7.0), q(7.0), q(9.0), q(9.0)]) }
+    };
+    b.set_bool(s3, "up", up)
 }
 fn stairs_shape(w: &World, s: S, p: (i32, i32, i32)) -> &'static str {
     let b = bs();

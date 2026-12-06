@@ -18,7 +18,9 @@ impl Section {
         Section::Pal(pal, idx)
     }
 }
+#[derive(Clone)]
 pub struct Chunk { pub secs: Vec<Section> }
+#[derive(Clone)]
 pub struct Tile { pub name: String, pub site: [i32; 3], pub cx0: i32, pub cz0: i32, pub w: i32, pub h: i32, pub chunks: Vec<Option<Chunk>> }
 impl Tile {
     #[inline] pub fn get(&self, x: i32, y: i32, z: i32) -> Option<u16> {

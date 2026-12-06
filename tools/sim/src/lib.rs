@@ -3,12 +3,15 @@
 //! one process, in lockstep). The binary's commands and their behaviour are unchanged.
 pub mod anvil;
 pub mod anvil_save;
+pub mod bonemeal;
 pub mod data;
+pub mod deg;
 pub mod deflate;
 pub mod export;
 pub mod fire;
 pub mod fluid;
 pub mod gravity;
+pub mod grow;
 pub mod inflate;
 pub mod jrand;
 pub mod json;

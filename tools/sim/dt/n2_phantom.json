@@ -1,0 +1,1 @@
+{"id": "n2_phantom", "doc": "A phantom in a large room (circling).", "box": [-1, -1, -1, 12, 7, 12], "setup": ["fill -1 -1 -1 12 7 12 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:phantom 6 0 6"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 60}, {"ticks": 120}]}

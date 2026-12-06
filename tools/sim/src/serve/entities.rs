@@ -24,7 +24,7 @@ fn vel_json(v: [f64; 3]) -> J { let q = |x: f64| J::n((x.clamp(-3.9, 3.9) * 8000
 impl Server {
     // ---- spawning (each names the vanilla call it stands for) ----
     /// The entity's stack with its components; fluid.rs merges items only with the same components (`key`).
-    fn keep(&mut self, id: u32, it: Item) {
+    pub(super) fn keep(&mut self, id: u32, it: Item) {
         if it.c != Default::default() {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -47,10 +47,16 @@ impl Server {
         self.keep(id, it);
     }
     /// Containers.dropContents(level, pos, container): every slot's stack through Containers.dropItemStack at the cell (10..30 a piece, no
-    /// pickup delay).
-    pub fn drop_contents(&mut self, c: [i32; 3], items: Vec<super::items::Slot>) {
-        for it in items.into_iter().flatten() {
-            for (id, n) in fluid::drop_item_stack(&mut self.s, [c[0] as f64, c[1] as f64, c[2] as f64], &it.id, it.n) { self.keep(id, it.with(n)); }
+    /// pickup delay); an empty slot of the container's `size` draws its position too (dropItemStack draws it before its loop).
+    pub fn drop_contents(&mut self, c: [i32; 3], items: Vec<super::items::Slot>, size: usize) {
+        let n = items.len().max(size);
+        let mut items = items.into_iter();
+        for _ in 0..n {
+            let at = [c[0] as f64, c[1] as f64, c[2] as f64];
+            match items.next().flatten() {
+                Some(it) => for (id, n) in fluid::drop_item_stack(&mut self.s, at, &it.id, it.n) { self.keep(id, it.with(n)); },
+                None => { fluid::drop_item_stack(&mut self.s, at, "air", 0); }
+            }
         }
     }
     /// The give command's rest that did not fit (GiveCommand: an item entity at the player, no pickup delay).
@@ -147,6 +153,7 @@ impl Server {
     /// lerpDiscrete(f, 0, 15) = floor(f * 14) + (f > 0). A blocked chest (ChestBlock.isChestBlockedAt) reads 0: redstone.rs checks that when
     /// the comparator reads.
     pub fn signal_of(&self, c: [i32; 3]) -> i32 {
+        if self.name_at(c) == "crafter" { return self.crafter_signal(c); }                // CrafterBlock.getAnalogOutputSignal (crafter.rs)
         let mut cells = vec![c];
         if let Some(o) = self.chest_partner(c) { if self.prop(c, "type") == "right" { cells.push(o); } else { cells.insert(0, o); } }
         let (mut f, mut size) = (0.0f32, 0usize);
@@ -180,10 +187,15 @@ impl Server {
     /// BlockEntity.setChanged of the container at `c` -> Level.updateNeighbourForOutputSignal, at once: the readings of it and of its
     /// double-chest partner brought up to date, then its comparators told (FullNeighborUpdate, whether or not the reading changed).
     pub fn container_touched(&mut self, c: [i32; 3]) {
+        self.container_silent(c);
+        redstone::container_changed(&mut self.s, c);
+    }
+    /// Container.setItem without setChanged (ItemCommands.setBlockItem): the readings brought up to date, no comparator told, so one reads
+    /// the new contents only when something else updates it (as vanilla's comparators read the live container then).
+    pub fn container_silent(&mut self, c: [i32; 3]) {
         let mut cells = vec![c];
         if let Some(o) = self.chest_partner(c) { cells.push(o); }
         for k in cells { let v = self.signal_of(k); if v == 0 { self.signals.borrow_mut().remove(&k); } else { self.signals.borrow_mut().insert(k, v); } }
-        redstone::container_changed(&mut self.s, c);
     }
     /// redstone.rs's effects: blocks destroyed with drops (a container's Items spill too: Containers.dropContents), droppers and dispensers firing.
     pub fn effects(&mut self) {
@@ -192,12 +204,12 @@ impl Server {
                 // Level.destroyBlock: Block.dropResources first, then setBlock -> onRemove -> Containers.dropContentsOnDestroy
                 Effect::Drop(c, st) => {
                     let name = self.d.block(st).name.clone();
-                    if let Some(dr) = self.d.block(st).drops.first().cloned() { if self.d.item_ix.contains_key(dr.as_str()) { self.pop(c, Item::new(&dr, 1)); } }
-                    if container_of(&name).is_some() || self.bes.contains_key(&c) { let v = self.drop_be(c); self.drop_contents(c, v); }
+                    self.drop_resources(c, st);   // the loot table (unit DT7)
+                    if container_of(&name).is_some() || self.bes.contains_key(&c) { let v = self.drop_be(c); let n = container_of(&name).filter(|_| !super::containers::is_shulker(&name)).map_or(0, |k| k.1); self.drop_contents(c, v, n); }
                 }
                 Effect::Fire(c) => self.dispense(c),
-                // CrafterBlock.dispenseFrom: no crafter Items in serve yet, so no recipe matches and nothing comes out (levelEvent 1050)
-                Effect::Craft(_) => {}
+                // CrafterBlock.dispenseFrom (crafter.rs)
+                Effect::Craft(c) => self.crafter_dispense(c),
                 Effect::LevelEvent(ty, c, data) => self.level_event(ty, c, data as i32),
                 Effect::Golem(c) => { self.spawn_player_golem(c); }
                 // the snow golem's pattern (mob/illager/snow.rs)
@@ -207,6 +219,7 @@ impl Server {
                 Effect::Shriek(c) => { self.shrieker_respond(c); }
                 // turtle eggs, frogspawn, sniffer eggs (mob/hatch.rs)
                 Effect::Hatch { kind, pos, yaw, home } => self.hatch_spawn(kind, pos, yaw, home),
+                Effect::Draw => { let _ = self.s.rt.random.next_float(); }
                 Effect::Note(c) => { self.game_event(super::mob::boss::vibration::Ge::NoteBlockPlay, super::mob::boss::vibration::center(c), None, None); }
             }
         }
@@ -222,7 +235,9 @@ impl Server {
         let front = [c[0] + f[0], c[1] + f[1], c[2] + f[2]];
         let slots: Vec<usize> = self.be(c).map_or(vec![], |v| (0..v.len()).filter(|&k| v[k].is_some()).collect());
         if slots.is_empty() { return; }                                                    // level event 1001: the click, nothing else
-        let k = slots[(self.s.rng.below(slots.len() as u64)) as usize];
+        // DispenserBlockEntity.getRandomSlot(level.random): every filled slot replaces the pick with chance 1 / (filled so far)
+        let mut k = slots[0];
+        for (j, &sl) in slots.iter().enumerate() { if self.s.rt.random.next_int_b(j as i32 + 1) == 0 { k = sl; } }
         let Some(it) = self.be(c).and_then(|v| v[k].clone()) else { return };
         let one = it.with(1);
         let take = |s: &mut Server| { if let Some(v) = s.be(c) { if let Some(x) = v[k].as_mut() { x.n -= 1; if x.n == 0 { v[k] = None; } } } };
@@ -236,13 +251,36 @@ impl Server {
                 return;
             }
         }
+        // ProjectileDispenseBehavior, ShulkerBoxDispenseBehavior (dispense.rs)
+        if name == "dispenser" && self.dispense_more(c, f, k, &one) { self.container_touched(c); return; }
         // BoatDispenseItemBehavior, MinecartItem's DISPENSE_ITEM_BEHAVIOR (mob/ride)
         if name == "dispenser" && self.dispense_vehicle(c, f, &one.id) { take(self); self.container_touched(c); return; }
-        if name == "dispenser" && matches!(one.id.as_str(), "water_bucket" | "lava_bucket" | "bucket") {
+        // DispenseItemBehavior.bootStrap: TNT primes in front (PrimedTnt at the cell's bottom centre); flint and steel lights fire where
+        // BaseFireBlock.canBePlacedAt, else primes a TNT block, else fails (the item stays, no throw); shears with nothing to shear fail
+        if name == "dispenser" && matches!(one.id.as_str(), "tnt" | "flint_and_steel" | "shears") {
+            match one.id.as_str() {
+                "tnt" => { take(self); self.prime_tnt(front, None, None); }
+                "flint_and_steel" => {
+                    let ok = if crate::fire::can_be_placed_at(&self.s, front) { let st = crate::fire::fire_state(&self.s, front); redstone::level_set(&mut self.s, front, st, 3); true }
+                        else if self.light_block(front) { true }   // CampfireBlock / CandleBlock / CandleCakeBlock.canLight (unit DT7)
+                        else if self.name_at(front) == "tnt" { self.prime_tnt(front, None, None); let a = self.d.air; redstone::level_set(&mut self.s, front, a, 3); true } else { false };
+                    if ok { if let Some(v) = self.be(c) { if let Some(x) = v[k].as_mut() { x.c.damage += 1; if x.c.damage >= 64 { v[k] = None; } } } }
+                }
+                // ShearsDispenseItemBehavior.tryShearBeehive (unit DT7)
+                _ => if self.shear_hive(front) { if let Some(v) = self.be(c) { if let Some(x) = v[k].as_mut() { x.c.damage += 1; if x.c.damage >= 238 { v[k] = None; } } } },
+            }
+            self.container_touched(c);
+            return;
+        }
+        // the bone meal behaviour (OptionalDispenseItemBehavior): growCrop, else growWaterPlant in front; one used on success (bonemeal.rs)
+        if name == "dispenser" && one.id == "bone_meal" { if crate::bonemeal::dispense(&mut self.s, front) { take(self); } self.container_touched(c); return; }
+        // the glass bottle and honeycomb behaviours (unit DT7: dt7.rs)
+        if name == "dispenser" && self.dispense_dt7(c, f, k, &it) { self.container_touched(c); return; }
+        if name == "dispenser" && matches!(one.id.as_str(), "water_bucket" | "lava_bucket" | "bucket" | "powder_snow_bucket") {
             // DispenseItemBehavior of the buckets: BucketItem.emptyContents / BucketPickup.pickupBlock at the cell in front, the stack
             // consumed with the remainder (consumeWithRemainder: the slot itself when it held one, else the dispenser's first free or
             // matching slot, else thrown); nothing to empty into or pick up: thrown like any item (DefaultDispenseItemBehavior)
-            let got = if one.id == "bucket" { crate::fluid::fill_bucket(&mut self.s, front) } else if crate::fluid::empty_bucket(&mut self.s, front, &one.id) { Some("bucket") } else { None };
+            let got = if one.id == "bucket" { crate::fluid::fill_bucket(&mut self.s, front) } else if one.id == "powder_snow_bucket" { self.place_powder_snow(front) } else if crate::fluid::empty_bucket(&mut self.s, front, &one.id) { Some("bucket") } else { None };
             if let Some(o) = got {
                 let rem = Item::new(o, 1);
                 if it.n <= 1 { if let Some(v) = self.be(c) { v[k] = Some(rem); } }
@@ -263,18 +301,19 @@ impl Server {
     }
     /// DefaultDispenseItemBehavior.spawnItem: from DispenserBlock.getDispensePosition (0.7 out of the centre along the facing, lowered), speed 6
     /// with a triangle spread, pickup delay 0.
-    fn throw_from(&mut self, c: [i32; 3], f: [i32; 3], one: Item) {
+    pub(super) fn throw_from(&mut self, c: [i32; 3], f: [i32; 3], one: Item) {
         // DispenserBlock.getDispensePosition: 0.7 out of the centre along the facing; spawnItem lowers it and throws with a triangle spread
         let mut pos = [c[0] as f64 + 0.5 + 0.7 * f[0] as f64, c[1] as f64 + 0.5 + 0.7 * f[1] as f64, c[2] as f64 + 0.5 + 0.7 * f[2] as f64];
         pos[1] -= if f[1] != 0 { 0.125 } else { 0.15625 };
-        let r = &mut self.s.rng;
-        let g = r.f() * 0.1 + 0.2;
-        let mut tri = |a: f64| a + 0.0172275 * 6.0 * (r.f() - r.f());
-        let vel = [tri(f[0] as f64 * g), tri(0.2), tri(f[2] as f64 * g)];
+        // new ItemEntity(level, x, y, z, stack) draws its motion from level.random first; then spawnItem's speed and triangles
+        let r = &mut self.s.rt.random;
+        fluid::item_ctor_motion(r);
+        let g = r.next_double() * 0.1 + 0.2;
+        let vel = [r.triangle(f[0] as f64 * g, 0.0172275 * 6.0), r.triangle(0.2, 0.0172275 * 6.0), r.triangle(f[2] as f64 * g, 0.0172275 * 6.0)];
         let id = fluid::spawn(&mut self.s, &one.id, 1, pos, vel, 0);
         self.keep(id, one);
     }
-    fn prop_at(&self, c: [i32; 3], k: &str) -> String { self.s.blk(c[0], c[1], c[2]).and_then(|b| self.d.prop_any(b, k)).unwrap_or_default() }
+    pub(super) fn prop_at(&self, c: [i32; 3], k: &str) -> String { self.s.blk(c[0], c[1], c[2]).and_then(|b| self.d.prop_any(b, k)).unwrap_or_default() }
 }
 
 /// spawn_entity (ClientboundAddEntityPacket: the item's position and motion; the front end adds the uuid and the entity type) and its stack
@@ -390,6 +429,8 @@ mod tests {
         cmd(&mut s, "setblock 5 64 0 minecraft:chest");
         cmd(&mut s, "setblock 6 64 0 minecraft:comparator[facing=west]");
         q(&mut s, r#"{"op":"cmd","line":"item replace block 5 64 0 container.0 with minecraft:dirt 64"}"#);
+        // the item command tells no comparator (ItemCommands.setBlockItem: no setChanged; the real server, scripts/dt): a block beside it does
+        cmd(&mut s, "setblock 6 64 1 minecraft:stone");
         for _ in 0..4 { q(&mut s, r#"{"op":"tick"}"#); }
         assert_eq!(cmd(&mut s, "execute if block 6 64 0 minecraft:comparator[powered=true]"), "Test passed");
         cmd(&mut s, "setblock 3 64 3 minecraft:dropper[facing=up]");

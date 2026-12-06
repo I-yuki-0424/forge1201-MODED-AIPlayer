@@ -37,13 +37,13 @@ pub fn segment_enters(b: &[f64; 6], from: [f64; 3], to: [f64; 3]) -> Option<f64>
 fn lerp_rot(mut f: f32, g: f32) -> f32 { while g - f < -180.0 { f -= 360.0; } while g - f >= 180.0 { f += 360.0; } f + 0.2 * (g - f) }
 fn rot_of(v: [f64; 3]) -> (f32, f32) {
     let h = (v[0] * v[0] + v[2] * v[2]).sqrt();
-    ((super::atan2(v[0], v[2]) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32, (super::atan2(v[1], h) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32)
+    (crate::deg::to_deg(super::atan2(v[0], v[2])), crate::deg::to_deg(super::atan2(v[1], h)))
 }
 
 impl Server {
     /// AbstractSkeleton.performRangedAttack(target, power).
     pub fn perform_ranged_attack(&mut self, m: &mut Mob, t: &Liv, power: f32) {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let pos = [m.pos[0], m.eye_y() - 0.1f32 as f64, m.pos[2]];
         let damage = (power * 2.0) as f64 + rng.triangle(self.difficulty as f64 * 0.11, 0.57425);
@@ -78,6 +78,7 @@ impl Server {
     pub fn arrow_tick(&mut self, id: i32) {
         let Some(i) = self.ents.arrows.iter().position(|a| a.id == id) else { return };
         if self.ents.arrows[i].removed { return; }
+        if !self.keys.owners.is_empty() { self.arrow_owner_resolve(i); }          // Projectile.getOwner by UUID (save_keys.rs)
         let mut a = self.ents.arrows[i].clone();
         // Projectile.tick: PROJECTILE_SHOOT once (u15.rs), checkLeftOwner, then Entity.baseTick (the fluids)
         self.projectile_shot(a.id, a.pos, a.owner);
@@ -108,6 +109,7 @@ impl Server {
                 a.vel = [a.vel[0] * x as f64, a.vel[1] * y as f64, a.vel[2] * z as f64]; a.life = 0;
             } else { a.life += 1; if a.life >= 1200 { a.removed = true; } }
             self.ents.arrows[i] = a;
+            self.arrow_in_ground(i);                                            // Arrow.tick (save_keys.rs)
             return;
         }
         let from = a.pos;
@@ -135,6 +137,8 @@ impl Server {
             self.arrow_hit_entity(&mut a, &l);
         } else if let Some((hp, c)) = block_hit {
             a.last_state = self.s.blk(c[0], c[1], c[2]);
+            // Projectile.onHitBlock: BlockState.onProjectileHit (TargetBlock: unit DT7, the face from the hit point)
+            if self.name_at(c) == "target" { crate::redstone::target_hit(&mut self.s, c, hp, super::super::dt7::hit_face(hp, c), true); }
             let d = [hp[0] - a.pos[0], hp[1] - a.pos[1], hp[2] - a.pos[2]];
             a.vel = d;
             let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();

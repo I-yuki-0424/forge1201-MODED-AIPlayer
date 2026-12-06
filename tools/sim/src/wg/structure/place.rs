@@ -82,8 +82,9 @@ pub fn place_step(pl: &Placer, w: &mut crate::wg::feature::region::World, r: &mu
                 super::post::post_process(w, &mut start.pieces[i], r, &mut ctx);
                 if start.pieces[i] != before { st.update_piece((s.cx, s.cz), id, i, start.pieces[i].clone()); }
             }
-            // Structure.afterPlace: the desert pyramid's suspicious sand (the woodland mansion's is not ported)
+            // Structure.afterPlace: the desert pyramid's suspicious sand and the woodland mansion's cobblestone (unit W7)
             if id == "minecraft:desert_pyramid" { let b = ctx.bb; super::pieces::desert_after(w, &start.pieces, &b); }
+            if id == "minecraft:mansion" { let b = ctx.bb; super::mansion::after_place(w, &start.pieces, &b); }
         }
     }
 }

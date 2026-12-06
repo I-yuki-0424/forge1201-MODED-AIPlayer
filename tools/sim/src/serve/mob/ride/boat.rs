@@ -28,6 +28,17 @@ impl Server {
         if v.removed { return; }
         if v.hcoll { v.vel = [if bx { 0.0 } else { v.vel[0] }, v.vel[1], if bz { 0.0 } else { v.vel[2] }]; }
         if d[1] != m[1] { v.vel[1] = 0.0; }
+        // Entity.move's end: no fire or lava in the box deflated by 1.0E-6 -> remainingFireTicks <= 0 becomes -getFireImmuneTicks()
+        // (vehicles do not burn here: a vehicle in fire or lava keeps its value)
+        if v.fire <= 0 && v.fire != -1 {
+            let b = v.bb();
+            let q = [b[0] + 1e-6, b[1] + 1e-6, b[2] + 1e-6, b[3] - 1e-6, b[4] - 1e-6, b[5] - 1e-6];
+            let mut burning = false;
+            for x in q[0].floor() as i32..=q[3].floor() as i32 { for y in q[1].floor() as i32..=q[4].floor() as i32 { for z in q[2].floor() as i32..=q[5].floor() as i32 {
+                if matches!(self.s.name(x, y, z), "fire" | "soul_fire" | "lava") { burning = true; }
+            } } }
+            if !burning { v.fire = -1; }
+        }
         if player { return; }
         // getBlockSpeedFactor: the block at the position (water and bubble columns count as theirs), else the one below
         let c = v.cell();

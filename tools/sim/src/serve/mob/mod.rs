@@ -76,7 +76,7 @@ use attr::{Attrs, Op};
 use blocks::Table;
 use goals::Sel;
 use path::Nav;
-use std::collections::HashMap;
+#[allow(unused_imports)] use std::collections::HashMap;          // unit E3: its maps went to wg::fx; kept for the tests and other units
 use std::rc::Rc;
 
 pub const DEG: f32 = 0.017453292f32;
@@ -591,15 +591,17 @@ pub enum Ent { Mob(i32), Arrow(i32), Tnt(i32), Vehicle(i32), Thrown(i32) }
 
 /// The level's entity world for mobs: the mobs, arrows and primed TNT, the block table, the section index, the spawner's tables.
 pub struct Ents {
-    pub mobs: Vec<Option<Box<Mob>>>, pub ix: HashMap<i32, usize>, pub order: Vec<Ent>,
+    pub mobs: Vec<Option<Box<Mob>>>, pub ix: crate::wg::fx::FxMap<i32, usize>, pub order: Vec<Ent>,
     pub arrows: Vec<arrow::Arrow>, pub tnt: Vec<boom::Tnt>,
     pub table: Rc<Table>, pub data: Rc<spawn::Tables>, pub biomes: spawn::Biomes,
-    pub sections: HashMap<(i32, i32, i32), Vec<(u64, i32)>>, pub stamp: u64,
+    pub sections: crate::wg::fx::FxMap<(i32, i32, i32), Vec<(u64, i32)>>, pub stamp: u64,
     pub seed: i64, pub on: bool, pub spawning: Option<spawn::State>,
     /// Packets the phase made for the clients: (kind, payload) in order (track.rs turns them into packets).
     pub ev: Vec<track::Ev>,
     /// Sensor.RANDOM: the one random all sensors draw their initial offset from (vanilla: a static thread-safe RandomSource).
     pub sensor_rng: JRandom,
+    /// The counter each new ShufflingList's random is made from (vanilla: RandomSource.create(); the DT mod's fourth counter, seed + 4000).
+    pub shuffle_seed: i64,
     /// Vehicles and who rides what (ride/).
     pub ride: ride::Rides,
     /// Thrown potions, clouds, experience orbs and the players' experience (thrown.rs, xp.rs).
@@ -629,18 +631,22 @@ pub struct Ents {
     pub sculk: sculk::Store,
     /// Unit U15's leftovers: shulker box openers, the knots the clients have (u15.rs).
     pub u15: u15::Store,
+    /// The arrows a dispenser shot (pickup, item: serve/dispense.rs).
+    pub disp: crate::serve::dispense::Store,
     /// Unit M's per-entity state (mech.rs).
     pub mech: mech::Store,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
-        Ents { mobs: vec![], ix: HashMap::new(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: HashMap::new(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default() }
+        Ents { mobs: vec![], ix: Default::default(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
+            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
     pub fn live(&self) -> impl Iterator<Item = &Mob> { self.mobs.iter().filter_map(|m| m.as_deref()).filter(|m| !m.removed) }
     pub fn count(&self) -> usize { self.live().count() }
+    /// A new ShufflingList's random (brain/behavior.rs Shuffling::new): the next value of the shuffle counter.
+    pub fn shuffle_rng(&mut self) -> JRandom { self.shuffle_seed = self.shuffle_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.shuffle_seed) }
     /// A fresh entity random (Entity.random = RandomSource.create(): vanilla seeds from the clock; here a fixed sequence).
     pub fn rng(&mut self) -> JRandom { self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); JRandom::new(self.seed) }
     fn file(&mut self, id: i32, sec: (i32, i32, i32)) -> u64 { self.stamp += 1; let st = self.stamp; self.sections.entry(sec).or_default().push((st, id)); st }
@@ -659,7 +665,7 @@ pub fn rotate_if_necessary(f: f32, g: f32, h: f32) -> f32 { let i = wrap(g - f);
 /// Mth.atan2 (the table approximation, exact to vanilla).
 pub fn atan2(mut d: f64, mut e: f64) -> f64 {
     static T: std::sync::OnceLock<(Vec<f64>, Vec<f64>)> = std::sync::OnceLock::new();
-    let (asin, cos) = T.get_or_init(|| { let a: Vec<f64> = (0..257).map(|i| (i as f64 / 256.0).asin()).collect(); let c = a.iter().map(|x| x.cos()).collect(); (a, c) });
+    let (asin, cos) = T.get_or_init(|| (crate::serve::mth_tab::MTH_ASIN_COS.iter().map(|x| f64::from_bits(x.0)).collect(), crate::serve::mth_tab::MTH_ASIN_COS.iter().map(|x| f64::from_bits(x.1)).collect()));
     let f = e * e + d * d;
     if f.is_nan() { return f64::NAN; }
     let neg_d = d < 0.0; if neg_d { d = -d; }
@@ -699,6 +705,19 @@ pub fn collides(s: &Sim, b: &[f64; 6]) -> bool { !colliders(s, b).is_empty() }
 /// !Level.noCollision(entity, b) for the blocks, with the entity's collision context.
 pub fn collides_for(s: &Sim, b: &[f64; 6], ctx: &crate::serve::ctx::Ctx) -> bool { !colliders_for(s, b, Some(ctx)).is_empty() }
 
+/// AABB.getDirection with clipPoint for each axis the ray moves along (|d| > 1e-7): the entering face (min for a positive step, max for a
+/// negative one) at 0 < t < ds with the hit point inside the face's bounds widened by 1e-7; true (and ds = t) when one is closer.
+fn aabb_direction(b: &[f64; 6], from: [f64; 3], dv: [f64; 3], ds: &mut f64) -> bool {
+    let mut hit = false;
+    for a in 0..3 {
+        let (u, w) = ((a + 1) % 3, (a + 2) % 3);
+        let face = if dv[a] > 1.0E-7 { b[a] } else if dv[a] < -1.0E-7 { b[a + 3] } else { continue };
+        let o = (face - from[a]) / dv[a];
+        let p = from[u] + o * dv[u]; let q = from[w] + o * dv[w];
+        if 0.0 < o && o < *ds && b[u] - 1.0E-7 < p && p < b[u + 3] + 1.0E-7 && b[w] - 1.0E-7 < q && q < b[w + 3] + 1.0E-7 { *ds = o; hit = true; }
+    }
+    hit
+}
 /// BlockGetter.clip with ClipContext.Block.COLLIDER and Fluid.NONE (traverseBlocks, VoxelShape.clip, AABB.clip): the hit point and cell.
 pub fn clip(s: &Sim, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3])> {
     if from == to { return None; }
@@ -715,12 +734,14 @@ pub fn clip(s: &Sim, from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], [i32; 3]
         let p = [from[0] + dv[0] * 0.001, from[1] + dv[1] * 0.001, from[2] + dv[2] * 0.001];
         let inside = sh.iter().any(|b| (0..3).all(|k| p[k] - (c[k] as f64) >= b[k] && p[k] - (c[k] as f64) < b[k + 3]));
         if inside { return Some((p, c)); }
-        let mut best: Option<f64> = None;
+        // AABB.clip(boxes, from, to, pos): only a face the ray enters, at 0 < t < the nearest so far (a start on or inside a box's face
+        // does not hit it: a ray from the top of a block upwards misses it)
+        let mut ds = 1.0f64; let mut found = false;
         for b in sh {
             let bb = [b[0] + c[0] as f64, b[1] + c[1] as f64, b[2] + c[2] as f64, b[3] + c[0] as f64, b[4] + c[1] as f64, b[5] + c[2] as f64];
-            if let Some(t) = crate::sim::ray_box(from, dv, &bb) { if t <= 1.0 && best.map_or(true, |x| t < x) { best = Some(t); } }
+            found |= aabb_direction(&bb, from, dv, &mut ds);
         }
-        best.map(|t| ([from[0] + dv[0] * t, from[1] + dv[1] * t, from[2] + dv[2] * t], c))
+        if found { Some(([from[0] + dv[0] * ds, from[1] + dv[1] * ds, from[2] + dv[2] * ds], c)) } else { None }
     };
     if let Some(r) = hit([j, k, l]) { return Some(r); }
     let (m, n, o) = (d - g, e - h, f - i);
@@ -825,27 +846,45 @@ impl Server {
     pub fn entities_in(&mut self, b: [f64; 6], except: Option<i32>) -> Vec<Liv> {
         // players are filed by their current section (their entry stamp: when they were first seen there)
         for pi in 0..self.players.len() {
-            let (eid, sec) = (self.players[pi].eid, section_of(self.players[pi].pos));
+            let (eid, pos) = (self.players[pi].eid, self.players[pi].pos);
+            // unit E3: a player at the position of the last look stays in its section (the position kept with the entry)
+            // (and its index in `players` for this call)
+            if let Some(c) = self.player_sections.get_mut(&eid) { c.3 = pi; if c.2 == pos { continue; } c.2 = pos; }
+            let sec = section_of(pos);
             let cur = self.player_sections.get(&eid).copied();
             if cur.map(|c| c.0) != Some(sec) {
-                if let Some((old, _)) = cur { self.ents.unfile(eid, old); }
+                if let Some((old, _, _, _)) = cur { self.ents.unfile(eid, old); }
                 let st = self.ents.file(eid, sec);
-                self.player_sections.insert(eid, (sec, st));
+                self.player_sections.insert(eid, (sec, st, pos, pi));
             }
         }
         let (x0, x1) = (((b[0] - 2.0).floor() as i32) >> 4, ((b[3] + 2.0).floor() as i32) >> 4);
         let (y0, y1) = (((b[1] - 4.0).floor() as i32) >> 4, ((b[4] + 0.0).floor() as i32) >> 4);
         let (z0, z1) = (((b[2] - 2.0).floor() as i32) >> 4, ((b[5] + 2.0).floor() as i32) >> 4);
-        let mut secs: Vec<(i32, i32, i32)> = self.ents.sections.keys().copied().filter(|s| (x0..=x1).contains(&s.0) && (y0..=y1).contains(&s.1) && (z0..=z1).contains(&s.2)).collect();
+        // unit E3: a small box looks its sections up, a large one filters the filed sections (the same set, sorted below)
+        let n = (x1 - x0 + 1) as i64 * (y1 - y0 + 1) as i64 * (z1 - z0 + 1) as i64;
+        let mut secs: Vec<(i32, i32, i32)> = if n <= self.ents.sections.len() as i64 {
+            let mut v = Vec::with_capacity(n.max(0) as usize);
+            for x in x0..=x1 { for y in y0..=y1 { for z in z0..=z1 { if self.ents.sections.contains_key(&(x, y, z)) { v.push((x, y, z)); } } } }
+            v
+        } else { self.ents.sections.keys().copied().filter(|s| (x0..=x1).contains(&s.0) && (y0..=y1).contains(&s.1) && (z0..=z1).contains(&s.2)).collect() };
         // SectionPos.asLong order within a column of x: z (22 bits, unsigned), then y (20 bits, unsigned)
         secs.sort_by_key(|s| (s.0, (s.2 as i64) & 0x3FFFFF, (s.1 as i64) & 0xFFFFF));
         let mut out = vec![];
         for s in secs {
-            let mut v = self.ents.sections[&s].clone();
-            v.sort_by_key(|e| e.0);
-            for (_, id) in v {
+            // unit E3: a section's entries are filed with rising stamps, so already in order (copied and sorted only if not); every current
+            // player was filed above with its index, so an id is looked up there instead of `liv`'s scan of the players
+            let Some(v) = self.ents.sections.get(&s) else { continue };
+            let sorted;
+            let v = if v.is_sorted_by_key(|e| e.0) { v } else { let mut w = v.clone(); w.sort_by_key(|e| e.0); sorted = w; &sorted };
+            for &(_, id) in v {
                 if Some(id) == except { continue; }
-                if let Some(l) = self.liv(id) { if meets(&l.bb(), &b) { out.push(l); } }
+                let l = match self.player_sections.get(&id) {
+                    Some(c) if self.players.get(c.3).is_some_and(|p| p.eid == id) => Some(self.player_liv(c.3)),
+                    Some(_) => self.liv(id),
+                    None => self.ents.get(id).map(|m| m.liv()),
+                };
+                if let Some(l) = l { if meets(&l.bb(), &b) { out.push(l); } }
             }
         }
         out
@@ -891,7 +930,7 @@ impl Server {
     // ---- making mobs ----
     /// EntityType.create + the Mob constructor (registerGoals) at a position (Entity.moveTo with yaw and pitch).
     pub fn new_mob(&mut self, kind: Kind, pos: [f64; 3], yaw: f32) -> Mob {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let (w, h, eye) = kind.dims();
         let rng = self.ents.rng();
         let a = kind.attrs();
@@ -904,7 +943,7 @@ impl Server {
             hurt_by: None, hurt_by_ts: 0, hurt_by_player: None, hurt_by_player_time: 0, last_hurt_mob: None, last_damage: None, last_damage_stamp: 0,
             xxa: 0.0, yya: 0.0, zza: 0.0, speed: 0.0, jumping: false, no_jump_delay: 0, no_action: 0, ambient: 0,
             in_water: false, fh_water: 0.0, fh_lava: 0.0, eye_water: false, was_eye_water: false, stuck: [0.0; 3], move_dist: 0.0, next_step: 1.0, walk_dist: 0.0,
-            persistent: false, baby: false, left_handed: false, aggressive: false, can_pick_up: false,
+            persistent: false, baby: false, left_handed: false, aggressive: false, can_pick_up: super::dt8::ctor_can_pick_up(kind),
             equip: Default::default(), drop_chance: [0.085; 6],
             goals: Sel::default(), targets: Sel::default(), look: goals::Look::default(), mv: goals::Move::default(), jump_ctl: false, body_ctl: (0, yaw), nav: Nav::new(follow),
             seen: vec![], target: None, malus: [None; blocks::PT_N], swinging: false, swing_time: 0, using: None, using_ticks: 0,
@@ -1060,7 +1099,7 @@ impl Server {
     }
     /// Zombie.handleAttributes.
     fn zombie_attributes(&mut self, m: &mut Mob, special: f32) {
-        m.a.reinforce.base = m.rng.next_double() * 0.1f32 as f64;
+        m.a.reinforce.base = m.rng.next_double() * 0.1f32 as f64; m.a.reinforce.touch();
         let v = m.rng.next_double() * 0.05f32 as f64;
         m.a.kb_res.set("random_spawn_bonus", Op::Add, v);
         let d = m.rng.next_double() * 1.5 * special as f64;
@@ -1234,6 +1273,8 @@ impl Server {
         // Camel.CamelBodyRotationControl: none while it refuses to move
         if !(m.kind == Kind::Camel && horse::camel::refuse_to_move(m)) { self.body_rotation(m); }
         m.yaw_o = norm_o(m.yaw, m.yaw_o); m.body_o = norm_o(m.body, m.body_o); m.pitch_o = norm_o(m.pitch, m.pitch_o); m.head_o = norm_o(m.head, m.head_o);
+        // LivingEntity.tick's refreshDirtyAttributes: a health above a lowered max health is cut (unit DT8)
+        if m.hp > m.max_hp() { let f = m.max_hp(); m.set_hp(f); }
         // Mob.tick: updateControlFlags every 5 ticks (nobody rides: every flag stays on); Spider.tick: climbing while blocked sideways
         if matches!(m.kind, Kind::Spider | Kind::CaveSpider) && m.own.climbing != m.hcoll { m.own.climbing = m.hcoll; m.dirty.own = true; }
         // Villager.tick after super.tick
@@ -1444,6 +1485,8 @@ impl Server {
         let input = [m.xxa as f64, m.yya as f64, m.zza as f64];
         // LivingEntity.aiStep: travelRidden when a player controls it (mob/breed.rs)
         if !self.travel_ridden(m, input) { if !horse::refuse_travel(m) { self.travel(m, input); } else { m.vel = [0.0, m.vel[1], 0.0]; self.travel(m, [0.0, input[1], 0.0]); } }
+        // LivingEntity.aiStep's removeFrost: getAttribute(MOVEMENT_SPEED) creates the instance (saved from then on)
+        m.a.speed.touch();
         if m.kind != Kind::Bat { self.push_entities(m); }
         if cave::mine(m.kind) { self.cave_ai_step_post(m); }
         if water::mine(m.kind) { self.water_ai_step_post(m); }
@@ -1557,7 +1600,13 @@ impl Server {
         // Allay.travel (mob/boss/allay.rs)
         if self.boss_travel(m, input) { return; }
         // Shulker: getDeltaMovement is always zero (shulker.rs)
-        if m.kind == Kind::Shulker { m.vel = [0.0; 3]; return; }
+        if m.kind == Kind::Shulker {
+            m.vel = [0.0; 3];
+            // Entity.move of the zero motion still ends with the fire check: no fire or lava inside, fire ticks <= 0 become -1 (unit DT8)
+            let b = m.bb(); let c = [(b[0] + 1e-6).floor() as i32, (b[1] + 1e-6).floor() as i32, (b[2] + 1e-6).floor() as i32];
+            if m.fire <= 0 && !matches!(self.s.name(c[0], c[1], c[2]), "fire" | "soul_fire" | "lava") { m.fire = -1; }
+            return;
+        }
         // Entity.isNoGravity: the flying parrot (pet/parrot.rs)
         let d = if pet::no_gravity(m) || boss::no_gravity(m) { 0.0 } else { m.a.gravity.value() };
         let bl = m.vel[1] <= 0.0;
@@ -1600,7 +1649,7 @@ impl Server {
             if (m.hcoll || m.jumping) && self.on_climbable(m) { v[1] = 0.2; }
             let q = v[1] - d;
             // LivingEntity.shouldDiscardFriction (the breeze's long jump: mob/boss/; pet::discard_friction)
-            m.vel = if boss::discard_friction(m) || pet::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, q * 0.98f32 as f64, v[2] * f as f64] };
+            m.vel = if boss::discard_friction(m) || pet::discard_friction(m) { [v[0], q, v[2]] } else { [v[0] * f as f64, if matches!(m.kind, Kind::Bee | Kind::Parrot) { q * f as f64 } else { q * 0.98f32 as f64 }, v[2] * f as f64] };   // FlyingAnimal: q * f (unit DT8)
         }
     }
     /// LivingEntity.onClimbable (ladders, vines ...; spiders climb walls through Spider.onClimbable).
@@ -1684,11 +1733,13 @@ impl Server {
         let bp = self.on_pos(m, 0.2);
         let st = self.s.blk(bp[0], bp[1], bp[2]).unwrap_or(self.d.air);
         // LivingEntity.checkFallDamage: out of water the water push runs again
-        if !m.in_water {
+        // FlyingMob, Bat, Bee, Parrot, Allay: checkFallDamage does nothing (unit DT8)
+        let nf = super::dt8::no_fall_check(m.kind);
+        if !m.in_water && !nf {
             let (w, hw) = crate::fluid::entity_push(&mut self.s, m.bb(), &mut m.vel, false, 0.014);
             if w { if !m.in_water && !m.first_tick { self.splash(m); } m.fall = 0.0; m.in_water = true; m.fh_water = hw; if m.fire > 0 { m.fire = 0; m.dirty.flags = true; } } else { m.in_water = false; }
         }
-        if m.ground {
+        if nf {} else if m.ground {
             // Entity.checkFallDamage: fallOn, then GameEvent.HIT_GROUND with the supporting block (boss/vibration.rs)
             if m.fall > 0.0 { self.mech_mob_changed_block(m, true); self.fall_on(m, st, bp); let l = m.liv(); self.game_event(boss::vibration::Ge::HitGround, m.pos, Some(&l), Some(st)); }
             m.fall = 0.0;
@@ -1806,7 +1857,7 @@ impl Server {
                 "cactus" => { self.mob_hurt(m, 1.0, Src::env("cactus")); }
                 // NetherPortalBlock / EndPortalBlock.entityInside (serve/portal.rs)
                 "nether_portal" | "end_portal" => self.mob_portal_inside(m, [x, y, z], b),
-                "fire" | "soul_fire" => { if !m.kind.fire_immune() { if m.fire < 0 { m.fire += 1; } else if m.fire == 0 { m.fire = 160; m.dirty.flags = true; } } self.mob_hurt(m, if n == "fire" { 1.0 } else { 2.0 }, Src::env("in_fire")); }
+                "fire" | "soul_fire" => { if !m.kind.fire_immune() { m.fire += 1; if m.fire == 0 { m.fire = 160; m.dirty.flags = true; } } self.mob_hurt(m, if n == "fire" { 1.0 } else { 2.0 }, Src::env("in_fire")); }
                 _ => {}
             }
         } } }
@@ -1888,7 +1939,7 @@ impl Server {
                 let (mut d, mut e) = (0.0, 0.0);
                 if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
                 else if let Some(p) = src.pos { d = p[0] - m.pos[0]; e = p[2] - m.pos[2]; }
-                knockback(m, 0.4, d, e);
+                knockback(m, 0.4f32 as f64, d, e);                         // LivingEntity.hurt: knockback(0.4F, ...) (unit DT8)
             }
         }
         if m.hp <= 0.0 {
@@ -2053,7 +2104,7 @@ impl Server {
                 let (mut d, mut e) = (0.0, 0.0);
                 if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
                 else if let Some(q) = src.pos { d = q[0] - self.players[pi].pos[0]; e = q[2] - self.players[pi].pos[2]; }
-                self.player_knockback(pi, 0.4, d, e);
+                self.player_knockback(pi, 0.4f32 as f64, d, e);
             }
         }
         // the owner goals' memory and Player.hurt's removeEntitiesOnShoulder (pet/)

@@ -112,7 +112,7 @@ impl Server {
             if p[1] < f.floor() as i32 - 1 { break; }
         }
         if !found { return; }
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         self.ents.ill.fangs.push(Fangs { id, pos: [d, p[1] as f64 + j, e], yaw: h * (180.0 / std::f32::consts::PI), warmup: i, life: 22, sent: false, owner: Some(m.id), removed: false });
         self.ents.order.push(Ent::Thrown(id));
     }
@@ -157,7 +157,7 @@ impl Server {
     pub fn crossbow_attack(&mut self, m: &mut Mob, t: &Liv) {
         let charged = m.equip[0].as_ref().map_or(false, |i| i.id == "crossbow" && i.c.extra.iter().any(|e| e.0 == "charged_projectiles"));
         if charged {
-            let id = self.next_eid; self.next_eid += 1;
+            let id = self.alloc_eid();
             let mut rng = self.ents.rng();
             let pos = [m.pos[0], m.eye_y() - 0.1f32 as f64, m.pos[2]];
             let (d, e) = (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]);
@@ -253,7 +253,7 @@ impl Server {
     /// SnowGolem.performRangedAttack: a snowball from the eyes - 0.1 at the target's eyes - 1.1 with 0.2 x the distance up, at 1.6 with
     /// inaccuracy 12; the throw sound's pitch.
     pub fn snow_golem_throw(&mut self, m: &mut Mob, t: &Liv) {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let mut rng = self.ents.rng();
         let pos = [m.pos[0], m.eye_y() - 0.1f32 as f64, m.pos[2]];
         let d = t.eye_y() - 1.1f32 as f64;
@@ -298,6 +298,8 @@ impl Server {
             self.ents.ill.statuses.push((s.id, 3)); s.removed = true;
         } else if block.is_some() { self.ents.ill.statuses.push((s.id, 3)); s.removed = true; }
         if !s.removed {
+            // Projectile.updateRotation (serve/dt8.rs, unit DT8)
+            (s.yaw, s.pitch) = super::super::super::dt8::update_rotation(s.yaw, s.pitch, s.vel);
             let w = crate::fluid::entity_push(&mut self.s, bb_of(s.pos, 0.25, 0.25), &mut [0.0; 3], false, 0.0).0;
             let k = if w { 0.8 } else { 0.99f32 as f64 };
             s.pos = [s.pos[0] + s.vel[0], s.pos[1] + s.vel[1], s.pos[2] + s.vel[2]];

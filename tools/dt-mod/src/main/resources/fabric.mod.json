@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "dtmod",
+  "version": "${version}",
+  "name": "dtmod",
+  "description": "Differential test runner (docs/proposed/fabric-engine/dt.md): with -Ddt.request=FILE it runs scenarios with seeded randoms, dumps the box after every step and stops the server. Server-only.",
+  "license": "MIT",
+  "environment": "server",
+  "entrypoints": { "main": ["ai.forgeaip.dt.DtMod"] },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.1", "fabric-lifecycle-events-v1": "*", "fabric-events-interaction-v0": "*" },
+  "mixins": ["dtmod.mixins.json"]
+}

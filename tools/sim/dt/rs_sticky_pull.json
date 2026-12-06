@@ -1,0 +1,1 @@
+{"id": "rs_sticky_pull", "doc": "A sticky piston pushing and pulling a block back.", "box": [0, -1, 0, 6, 2, 2], "setup": ["setblock 1 0 1 minecraft:sticky_piston[facing=east]", "setblock 2 0 1 minecraft:oak_planks"], "steps": [{"run": ["setblock 0 0 1 minecraft:redstone_block"]}, {"ticks": 1}, {"ticks": 2}, {"run": ["setblock 0 0 1 minecraft:air"]}, {"ticks": 1}, {"ticks": 2}]}

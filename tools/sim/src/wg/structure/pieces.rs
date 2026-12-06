@@ -122,7 +122,7 @@ pub fn post_process(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
         "minecraft:tesh" => swamp_hut(w, p, c),
         "minecraft:btp" => buried_treasure(w, p, r, c),
         "minecraft:tedp" => desert_pyramid(w, p, r, c),
-        // UNIT W5 (not ported): JungleTemplePiece (unit-W5.md)
+        "minecraft:tejp" => super::jungle::post_process(w, p, r, c),
         _ => {}
     }
 }
@@ -266,7 +266,7 @@ pub fn ruined_portal_after(w: &mut World, p: &Piece, r: &mut Rng) {
                     let d = [D::North, D::East, D::South, D::West][r.next_int_b(4) as usize];
                     let o = d.off();
                     let q2 = (x + o.0, y + o.1, z + o.2);
-                    if b.air(w.get(q2)) && b.sturdy(s, d) { w.set(q2, b.set_bool(b.id("vine"), d.opp().name(), true)); }
+                    if b.air(w.get(q2)) && crate::wg::feature::tree::coll_face_full(s, d) { w.set(q2, b.set_bool(b.id("vine"), d.opp().name(), true)); }
                 }
             }
             if *overgrown { leaves(w, r, q); }

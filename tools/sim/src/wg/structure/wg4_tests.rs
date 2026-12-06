@@ -201,7 +201,7 @@ fn wg4_oracle_starts() {
         compare_dir(&format!("{root}/{d}"), label);
     }
     // the extra sets made for unit W4 (w4/<name>: villages, outposts, monuments, strongholds, fortresses, bastions, end cities)
-    for set in ["w4", "w4b"] {
+    for set in ["w4", "w4b", "w7m", "w7j", "w7s", "w7v"] {
         let Ok(rd) = std::fs::read_dir(format!("{root}/{set}")) else { continue };
         let mut names: Vec<String> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
         names.sort();

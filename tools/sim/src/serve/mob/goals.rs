@@ -842,8 +842,8 @@ pub(crate) fn mob_look_at(m: &mut Mob, t: &Liv, f: f32, g: f32) {
     let d = t.pos[0] - m.pos[0]; let e = t.pos[2] - m.pos[2];
     let h = t.eye_y() - m.eye_y();
     let i = (d * d + e * e).sqrt();
-    let j = (atan2(e, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
-    let k = -((atan2(h, i) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32);
+    let j = crate::deg::to_deg(atan2(e, d)) - 90.0;
+    let k = -(crate::deg::to_deg(atan2(h, i)));
     let rl = |a: f32, b: f32, h: f32| a + wrap(b - a).clamp(-h, h);
     m.pitch = rl(m.pitch, k, g); m.yaw = rl(m.yaw, j, f);
 }
@@ -860,12 +860,12 @@ pub fn look_control(_srv: &mut Server, m: &mut Mob) {
         let (d, f) = (m.look.wanted[0] - m.pos[0], m.look.wanted[2] - m.pos[2]);
         let e = m.look.wanted[1] - m.eye_y();
         if f.abs() > 1.0E-5f32 as f64 || d.abs() > 1.0E-5f32 as f64 {
-            let y = (atan2(f, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+            let y = crate::deg::to_deg(atan2(f, d)) - 90.0;
             m.head = rot_towards(m.head, y, m.look.y_max);
         }
         let g = (d * d + f * f).sqrt();
         if e.abs() > 1.0E-5f32 as f64 || g.abs() > 1.0E-5f32 as f64 {
-            let x = -((atan2(e, g) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32);
+            let x = -(crate::deg::to_deg(atan2(e, g)));
             m.pitch = rot_towards(m.pitch, x, m.look.x_max);
         }
     } else { m.head = rot_towards(m.head, m.body, 10.0); }
@@ -900,7 +900,7 @@ pub fn move_control(srv: &mut Server, m: &mut Mob) {
             let (d, e, o) = (m.mv.wanted[0] - m.pos[0], m.mv.wanted[2] - m.pos[2], m.mv.wanted[1] - m.pos[1]);
             let p = d * d + o * o + e * e;
             if p < 2.5000003E-7f32 as f64 { m.zza = 0.0; return; }
-            let n = (atan2(e, d) * 180.0f32 as f64 / std::f32::consts::PI as f64) as f32 - 90.0;
+            let n = crate::deg::to_deg(atan2(e, d)) - 90.0;
             m.yaw = rotlerp(m.yaw, n, 90.0);
             let sp = (m.mv.speed * m.a.speed.value()) as f32;
             m.speed = sp; m.zza = sp;

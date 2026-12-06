@@ -217,7 +217,7 @@ impl Server {
     }
     /// new ShulkerBullet(level, shulker, target, axis) joined to the level.
     pub fn shoot_bullet(&mut self, m: &Mob, target: i32) {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let b = m.bb();
         let pos = [(b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0, (b[2] + b[5]) / 2.0];
         let mut bl = Bullet { id, owner: Some(m.id), target: Some(target), pos, vel: [0.0; 3], dir: Some(1), steps: 0, td: [0.0; 3], left_owner: false, removed: false, rng: self.ents.rng() };

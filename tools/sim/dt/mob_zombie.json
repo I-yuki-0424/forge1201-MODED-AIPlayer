@@ -1,0 +1,1 @@
+{"id": "mob_zombie", "doc": "A zombie summoned on flat stone: idle wandering with seeded randoms.", "box": [-12, -1, -12, 20, 6, 20], "setup": [], "steps": [{"run": ["summon minecraft:zombie 4.5 0 4.5"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 40}, {"ticks": 100}]}

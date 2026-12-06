@@ -57,7 +57,7 @@ fn chunk_ix(cx: i32, cz: i32) -> usize { (cz.rem_euclid(32) * 32 + cx.rem_euclid
 fn reg_of(cx: i32, cz: i32) -> (i32, i32) { (cx.div_euclid(32), cz.div_euclid(32)) }
 /// The block entity type of a container block of the server.
 fn be_id(name: &str) -> &'static str {
-    match name { "trapped_chest" => "minecraft:trapped_chest", "barrel" => "minecraft:barrel", "hopper" => "minecraft:hopper", "dispenser" => "minecraft:dispenser", "dropper" => "minecraft:dropper",
+    match name { "trapped_chest" => "minecraft:trapped_chest", "barrel" => "minecraft:barrel", "hopper" => "minecraft:hopper", "dispenser" => "minecraft:dispenser", "dropper" => "minecraft:dropper", "crafter" => "minecraft:crafter",
         "furnace" => "minecraft:furnace", "blast_furnace" => "minecraft:blast_furnace", "smoker" => "minecraft:smoker", n if n.ends_with("shulker_box") => "minecraft:shulker_box", _ => "minecraft:chest" }
 }
 fn pos_of(t: &N) -> Option<[i32; 3]> { Some([t.get("x")?.int() as i32, t.get("y")?.int() as i32, t.get("z")?.int() as i32]) }
@@ -114,6 +114,7 @@ impl Server {
     // ---- one level ----
     /// ServerLevel.save: the chunks (region), the entities, the POI and the level's saved data, from the active level's fields.
     fn save_level(&mut self, src_root: &str, out_root: &str, d: u8, stamp: u32) -> Result<(), String> {
+        self.presave();                                                         // getOffers of the level's villagers (save_keys.rs)
         let out = level_dir(out_root, d);
         let src = if src_root.is_empty() { None } else { Some(level_dir(src_root, d)) };
         let same = src.as_ref().map_or(false, |s| same_dir(s, &out));
@@ -132,6 +133,8 @@ impl Server {
             let src = old.and_then(|r| av::decompress(&r.0));
             Some(Some(s.chunk_tag(cx, cz, d, src)))
         })?;
+        // unit W6: the generated proto chunks that are not FULL yet (wgen.rs)
+        if self.wgen.is_some() { self.save_protos(&format!("{}/region", out), stamp)?; }
         // entities/: the loaded chunks and every chunk holding a modelled entity
         let mut ent_chunks: HashMap<(i32, i32), Vec<N>> = loaded.iter().map(|&c| (c, vec![])).collect();
         // the mobs and vehicles with their passengers, arrows, primed TNT, falling blocks, knots (save_more.rs)
@@ -211,6 +214,7 @@ impl Server {
         let def_biome = match d { super::dims::NETHER => "nether_wastes", super::dims::END => "the_end", _ => "plains" };
         let mut secs = vec![];
         let mut any_light = !fresh && !lit;
+        let mut be_cells: Vec<[i32; 3]> = vec![];                               // the section scan's block-entity cells (unit SV2)
         for y in min_s - 1..max_s + 1 {
             let o = old.get(&y);
             // the stored section's other keys (a light mod's state) stay
@@ -218,6 +222,7 @@ impl Server {
             if (min_s..max_s).contains(&y) {
                 let mut blocks = vec![0u16; 4096];
                 for (i, b) in blocks.iter_mut().enumerate() { *b = self.s.blk(cx * 16 + (i & 15) as i32, y * 16 + (i >> 8) as i32, cz * 16 + ((i >> 4) & 15) as i32).unwrap_or(self.d.air); }
+                for (i, b) in blocks.iter().enumerate() { if self.d.fact(*b).be { be_cells.push([cx * 16 + (i & 15) as i32, y * 16 + (i >> 8) as i32, cz * 16 + ((i >> 4) & 15) as i32]); } }
                 v.push(("block_states".into(), av::states_tag(&self.d, &blocks)));
                 let si = y + 4;
                 let b = match bio.and_then(|b| b.get(si as usize)) { Some(cells) => av::biomes_tag(&self.ents.biomes.names, cells), None => o.and_then(|o| o.get("biomes").cloned()).unwrap_or_else(|| comp(vec![("palette", N::List(vec![N::Str(av::ns(def_biome))]))])) };
@@ -235,7 +240,16 @@ impl Server {
         t.put("sections", N::List(secs));
         // isLightOn: set with the engine's light; a stored chunk keeps its flag (and its layers) when the engine has not run
         if lit { t.put("isLightOn", N::Byte(1)); } else if fresh || !any_light { t.remove("isLightOn"); }
-        t.put("block_entities", N::List(self.block_entities(cx, cz, d, t.get("block_entities"))));
+        // unit W8: a chunk generated here (no region held it) carries the block entities its features and structure pieces made
+        // (and the ones a new chunk's decoration left in a saved neighbour, at cells the stored list does not hold)
+        // whose cell still holds a block with a block entity, where the list holds none
+        let mut be = self.block_entities(cx, cz, d, t.get("block_entities"), &be_cells);
+        for e in self.wgen.as_ref().and_then(|g| g.be_tags(cx, cz)).map_or(&[][..], |v| &v[..]) {
+            let Some(p) = pos_of(e) else { continue };
+            if be.iter().any(|o| pos_of(o) == Some(p)) || super::wgen::be_type(&self.name_at(p)).is_none() { continue; }
+            be.push(e.clone());
+        }
+        t.put("block_entities", N::List(be));
         // LevelChunkTicks.save: delay from the game time, priority
         let now = self.s.rs.time.max(self.s.tick);
         let tick = |i: String, p: [i32; 3], at: i64, pr: i8| comp(vec![("i", N::Str(i)), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("t", N::Int((at - now) as i32)), ("p", N::Int(pr as i32))]);
@@ -243,7 +257,7 @@ impl Server {
         t.put("fluid_ticks", N::List(self.s.fl.ticks.of_chunk(cx, cz).into_iter().map(|(at, pr, p, k)| tick(FLUIDS[(k as usize).min(3)].to_string(), p, at, pr)).collect()));
         if fresh { t.put("PostProcessing", N::List((min_s..max_s).map(|_| N::List(vec![])).collect())); }
         t.put("Heightmaps", self.heightmaps(cx, cz, dt.min_y, dt.height));
-        if fresh { t.put("structures", comp(vec![("References", N::Comp(vec![])), ("starts", N::Comp(vec![]))])); }
+        if fresh { t.put("structures", match self.wgen.as_ref().filter(|g| g.is_generated((cx, cz))) { Some(g) => g.structures_tag(cx, cz), None => comp(vec![("References", N::Comp(vec![])), ("starts", N::Comp(vec![]))]) }); }
         t
     }
     /// Heightmap.Types kept after FULL: WORLD_SURFACE (not air), OCEAN_FLOOR (blocksMotion), MOTION_BLOCKING (blocksMotion or a fluid),
@@ -271,7 +285,8 @@ impl Server {
     }
     /// The chunk's block entities: the stored ones whose block is unchanged, the server's containers (over the stored tag when there is
     /// one: Items, a furnace's times, a hopper's cooldown) and end gateways (Age, ExactTeleport, exit_portal).
-    fn block_entities(&self, cx: i32, cz: i32, d: u8, old: Option<&N>) -> Vec<N> {
+    /// `cells`: the chunk's block-entity blocks; a container among them with neither state nor stored tag saves vanilla's new block entity.
+    fn block_entities(&self, cx: i32, cz: i32, d: u8, old: Option<&N>, cells_be: &[[i32; 3]]) -> Vec<N> {
         let mine = |p: [i32; 3]| p[0] >> 4 == cx && p[2] >> 4 == cz;
         let mut stored: Vec<N> = old.map_or(vec![], |l| l.list().to_vec());
         stored.retain(|e| pos_of(e).map_or(false, |p| { let now = self.s.blk(p[0], p[1], p[2]); now == self.s.tile.get(p[0], p[1], p[2]) && !self.bes.contains_key(&p) }));
@@ -282,10 +297,33 @@ impl Server {
             if super::containers::container_of(&name).is_none() { continue; }
             let base = old.and_then(|l| l.list().iter().find(|e| pos_of(e) == Some(p) && self.s.tile.get(p[0], p[1], p[2]) == self.s.blk(p[0], p[1], p[2])).cloned());
             let mut e = base.unwrap_or_else(|| comp(vec![("id", N::Str(be_id(&name).into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2]))]));
-            e.put("Items", super::save_ents::items_list(&self.bes[&p]));
-            if let Some(f) = self.furn.get(&p) { e.put("BurnTime", N::Short(f.lit as i16)); e.put("CookTime", N::Short(f.cook as i16)); e.put("CookTimeTotal", N::Short(f.total as i16)); }
-            if let Some(h) = self.hop.get(&p) { e.put("TransferCooldown", N::Int(h.cooldown)); }
+            self.container_keys(p, &name, Some(&self.bes[&p]), &mut e);
+            if name == "crafter" { self.crafter_save(p, &mut e); }
             stored.push(e);
+        }
+        // a container block entity the server holds no Items for (placed, never filled): its saveAdditional with every field new (unit SV2)
+        // (not where the generator left a tag for the cell: a structure's chest keeps its LootTable, chunk_tag adds it: unit W8)
+        let made: Vec<[i32; 3]> = self.wgen.as_ref().and_then(|g| g.be_tags(cx, cz)).map_or(vec![], |v| v.iter().filter_map(pos_of).collect());
+        for &p in cells_be {
+            if self.bes.contains_key(&p) || made.contains(&p) || stored.iter().any(|e| pos_of(e) == Some(p)) { continue; }
+            let name = self.name_at(p);
+            if super::containers::container_of(&name).is_none() { continue; }
+            let mut e = self.container_tag(p, &name, be_id(&name), None);
+            if name == "crafter" { self.crafter_save(p, &mut e); }
+            stored.push(e);
+        }
+        // PistonMovingBlockEntity and ComparatorBlockEntity (saveAdditional)
+        let mut mv: Vec<[i32; 3]> = self.s.rs.movers.keys().filter(|p| mine(**p)).copied().collect();
+        mv.sort();
+        for p in mv {
+            let Some((moved, dir, prog, ext, src)) = crate::redstone::mover_save(&self.s, p) else { continue };
+            if stored.iter().any(|e| pos_of(e) == Some(p)) { continue; }
+            stored.push(comp(vec![("id", N::Str("minecraft:piston".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("blockState", av::state_tag(&self.d, moved)),
+                ("facing", N::Int(dir as i32)), ("progress", N::Float(prog)), ("extending", N::Byte(ext as i8)), ("source", N::Byte(src as i8))]));
+        }
+        for (p, o) in crate::redstone::comparator_outputs(&self.s, cx, cz) {
+            if stored.iter().any(|e| pos_of(e) == Some(p)) || self.name_at(p) != "comparator" { continue; }
+            stored.push(comp(vec![("id", N::Str("minecraft:comparator".into())), ("x", N::Int(p[0])), ("y", N::Int(p[1])), ("z", N::Int(p[2])), ("OutputSignal", N::Int(o))]));
         }
         let mut gw: Vec<(&[i32; 3], &super::portal::Gateway)> = self.dims.gateways.iter().filter(|(k, _)| k.0 == d && mine(k.1)).map(|(k, g)| (&k.1, g)).collect();
         gw.sort_by_key(|x| *x.0);
@@ -297,6 +335,8 @@ impl Server {
             if let Some(x) = g.exit { e.put("exit_portal", N::Ints(x.to_vec())); }
             stored.push(e);
         }
+        // LevelChunk.getBlockEntityNbtForSaving: keepPacked false on every block entity it writes
+        for e in stored.iter_mut() { if e.get("keepPacked").is_none() { e.put("keepPacked", N::Byte(0)); } }
         stored
     }
     /// PoiManager's column of (cx, cz) as SectionStorage writes it; None without any section.
@@ -419,6 +459,7 @@ impl Server {
                 for (k, it) in list { if k < slots.len() { slots[k] = Some(it); } }
                 if let Some(b) = e.get("BurnTime") { let mut f = super::craft::Furn::default(); f.lit = b.int() as i32; f.dur = f.lit; f.cook = e.get("CookTime").map_or(0, |v| v.int() as i32); f.total = e.get("CookTimeTotal").map_or(0, |v| v.int() as i32); self.furn.insert(p, f); }
                 if let Some(c) = e.get("TransferCooldown") { self.hop.entry(p).or_default().cooldown = c.int() as i32; }
+                self.load_recipes_used(p, e);
             }
             let now = self.s.rs.time.max(self.s.tick);
             for e in root.get("block_ticks").map_or(&[][..], |l| l.list()) {

@@ -1,0 +1,1 @@
+{"id": "n2_throw_xp_bottle", "doc": "A player throws a bottle o' enchanting: experience orbs that merge.", "box": [0, -1, 0, 12, 6, 12], "setup": [], "steps": [{"use": {"item": "minecraft:experience_bottle", "player": [6.5, 0, 2.5], "yaw": 0, "pitch": 0}}, {"ticks": 1}, {"ticks": 10}, {"ticks": 20}, {"ticks": 40}]}

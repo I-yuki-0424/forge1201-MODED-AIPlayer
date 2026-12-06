@@ -62,7 +62,8 @@ fn mobs_round_trip_through_entity_storage_svsave() {
     for (i, k) in kinds.iter().enumerate() {
         let Some(kind) = Kind::of(k) else { bad.push(format!("{}: no kind", k)); continue };
         let id = super::mob::spawn::summon(&mut s, kind, [0.5 + (i % 6) as f64, 64.0, 0.5 + (i / 6) as f64]);
-        let Some(m) = s.ents.get(id).cloned() else { bad.push(format!("{}: not summoned", k)); continue };
+        let Some(mut m) = s.ents.get(id).cloned() else { bad.push(format!("{}: not summoned", k)); continue };
+        if m.hp > m.max_hp() { m.hp = m.max_hp(); }                            // the first tick's refreshDirtyAttributes (horses, llamas: unit DT8)
         let t = s.mob_tag(&m);
         let back = nbt::parse(&nbt::write(&t)).expect("bytes");
         let mut s2 = world();

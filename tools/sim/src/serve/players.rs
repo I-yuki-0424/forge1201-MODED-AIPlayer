@@ -29,7 +29,7 @@ pub struct Player {
     pub exh: f64, pub food_timer: i32, pub sprint: bool, pub using: Option<(usize, i64)>,
     /// Tracking (tracking.rs): the players' entity ids this client has spawned; what was last sent of this player (position as the clients
     /// have it, yaw, pitch, head yaw as angle bytes) and its ServerEntity tick count.
-    pub tracking: std::collections::HashSet<i32>, pub sent: Option<([f64; 3], f64, f64, f64)>, pub track_ticks: i64,
+    pub tracking: crate::wg::fx::FxSet<i32>, pub sent: Option<([f64; 3], f64, f64, f64)>, pub track_ticks: i64,
     pub inv: Vec<Slot>, pub carried: Slot, pub held: usize,
     /// The inventory menu's state id and the client's copy of its slots.
     pub inv_state: i32, pub inv_remote: Vec<Slot>, pub inv_rcarried: Slot, pub inv_qc: (u8, u8, Vec<usize>),
@@ -325,9 +325,11 @@ impl Server {
             let b = self.s.blk(c[0], c[1], c[2])?;
             let facing = self.d.prop_any(b, "facing").unwrap_or_else(|| "north".to_string());
             let v = self.bed_stand_up(c, &facing, angle)?;
-            // Mth.atan2(dz, dx) * 180 / pi - 90 toward the bed's bottom centre, wrapped
-            let (dx, dz) = (c[0] as f64 + 0.5 - v[0], c[2] as f64 + 0.5 - v[2]);
-            let yaw = (dz.atan2(dx) * 180.0 / std::f64::consts::PI - 90.0 + 180.0).rem_euclid(360.0) - 180.0;
+            // ServerPlayer.RespawnPosAngle.calculateLookAtYaw: toward the bed's bottom centre (normalised), Mth.atan2, wrapped, a float
+            let d = [c[0] as f64 + 0.5 - v[0], c[1] as f64 - v[1], c[2] as f64 + 0.5 - v[2]];
+            let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let (dx, dz) = if l < 1.0E-4 { (0.0, 0.0) } else { (d[0] / l, d[2] / l) };
+            let yaw = crate::deg::wrap_degrees(crate::deg::to_deg_d(super::mob::atan2(dz, dx)) - 90.0) as f32 as f64;
             return Some((v, yaw));
         }
         if !forced { return None; }

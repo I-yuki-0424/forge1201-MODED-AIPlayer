@@ -53,8 +53,8 @@ pub fn shoot(rng: &mut JRandom, d: [f64; 3], v: f32, inacc: f32) -> ([f64; 3], f
     let w = [n[0] + rng.triangle(0.0, s), n[1] + rng.triangle(0.0, s), n[2] + rng.triangle(0.0, s)];
     let w = [w[0] * v as f64, w[1] * v as f64, w[2] * v as f64];
     let h = (w[0] * w[0] + w[2] * w[2]).sqrt();
-    let yaw = (super::atan2(w[0], w[2]) * 57.2957763671875) as f32;
-    let pitch = (super::atan2(w[1], h) * 57.2957763671875) as f32;
+    let yaw = crate::deg::to_deg(super::atan2(w[0], w[2]));
+    let pitch = crate::deg::to_deg(super::atan2(w[1], h));
     (w, yaw, pitch)
 }
 
@@ -76,7 +76,7 @@ impl Server {
     }
     /// new ThrownPotion(level, owner) with its item: at the owner's (x, eye y - 0.1, z).
     pub fn new_thrown(&mut self, owner: Option<i32>, at: [f64; 3], potion: &'static str, lingering: bool) -> Thrown {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let rng = self.ents.rng();
         Thrown { id, pos: at, vel: [0.0; 3], yaw: 0.0, pitch: 0.0, owner, left_owner: false, potion, lingering, rng, removed: false, in_water: false }
     }
@@ -124,8 +124,8 @@ impl Server {
         // Projectile.updateRotation: lerp 0.2 towards the motion's angles
         let h = (v[0] * v[0] + v[2] * v[2]).sqrt();
         let lr = |o: f32, n: f32| { let mut o = o; while n - o < -180.0 { o -= 360.0; } while n - o >= 180.0 { o += 360.0; } o + 0.2 * (n - o) };
-        t.pitch = lr(t.pitch, (super::atan2(v[1], h) * 57.2957763671875) as f32);
-        t.yaw = lr(t.yaw, (super::atan2(v[0], v[2]) * 57.2957763671875) as f32);
+        t.pitch = lr(t.pitch, crate::deg::to_deg(super::atan2(v[1], h)));
+        t.yaw = lr(t.yaw, crate::deg::to_deg(super::atan2(v[0], v[2])));
         let k = if t.in_water { 0.8f32 } else { 0.99 } as f64;
         t.vel = [v[0] * k, v[1] * k - 0.05, v[2] * k];
         t.pos = np;
@@ -192,7 +192,7 @@ impl Server {
     }
     /// ThrownPotion.makeAreaOfEffectCloud.
     fn make_cloud(&mut self, t: &Thrown, p: &'static Potion) {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let c = Cloud { id, pos: t.pos, owner: t.owner, potion: p.name, radius: 3.0, radius_on_use: -0.5, radius_per_tick: -3.0 / 600.0, wait: 10, duration: 600,
             duration_on_use: 0, reapply: 20, tick_count: 0, waiting: false, victims: vec![], removed: false, sent_radius: 3.0, fx: vec![] };
         self.ents.thrown.clouds.push(c);

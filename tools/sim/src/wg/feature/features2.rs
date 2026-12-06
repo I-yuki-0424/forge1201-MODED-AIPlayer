@@ -76,6 +76,7 @@ pub fn place2(c: &Cfg2, kind: &str, j: &J, w: &mut World, r: &mut Rng, p: P) -> 
         (_, "minecraft:iceberg") => iceberg(j, w, r, p),
         (_, "minecraft:ice_spike") => ice_spike(w, r, p),
         (_, "minecraft:desert_well") => desert_well(w, r, p),
+        (_, "minecraft:fossil") => super::fossil::fossil(j, w, r, p),
         _ => false,
     }
 }
@@ -195,14 +196,17 @@ fn monster_room(w: &mut World, r: &mut Rng, p: P) -> bool {
                 let st = reorient(w, p3, chest);
                 safe_set(w, p3, st, cr);
                 // RandomizableContainer.setBlockEntityLootTable: the loot seed when the chest (its block entity) is there
-                if b.is(w.get(p3), chest) { r.next_long(); }
+                if b.is(w.get(p3), chest) { let seed = r.next_long(); w.bes.push(([p3.0, p3.1, p3.2], crate::nbt::comp(vec![("LootTable", crate::nbt::N::Str("minecraft:chests/simple_dungeon".into())), ("LootTableSeed", crate::nbt::N::Long(seed))]))); }
                 break;
             }
         }
     }
     safe_set(w, p, spawner, cr);
     // SpawnerBlockEntity.setEntityId(Util.getRandom(MOBS, random))
-    if b.is(w.get(p), spawner) { r.next_int_b(4); }
+    if b.is(w.get(p), spawner) {
+        let mob = ["skeleton", "zombie", "zombie", "spider"][r.next_int_b(4) as usize & 3];
+        w.bes.push(([p.0, p.1, p.2], crate::nbt::comp(vec![("SpawnData", crate::nbt::comp(vec![("entity", crate::nbt::comp(vec![("id", crate::nbt::N::Str(format!("minecraft:{mob}")))]))]))])));
+    }
     true
 }
 /// StructurePiece.reorient for a chest.
@@ -227,7 +231,7 @@ fn reorient(w: &World, p: P, st: S) -> S {
 
 fn empty_or_water(s: S) -> bool { let b = bs(); b.air(s) || b.is(s, b.water) }
 fn empty_water_lava(s: S) -> bool { let b = bs(); b.air(s) || b.is(s, b.water) || b.is(s, b.lava) }
-fn drip_base(s: S) -> bool { let b = bs(); b.name(s) == "dripstone_block" || b.tag(s, "minecraft:dripstone_replaceable") }
+fn drip_base(s: S) -> bool { let b = bs(); b.name(s) == "dripstone_block" || b.tag(s, "minecraft:dripstone_replaceable_blocks") }
 /// Column.scan: (floor, ceiling).
 fn column_scan(w: &World, p: P, range: i32, inside: &dyn Fn(S) -> bool, edge: &dyn Fn(S) -> bool) -> Option<(Option<i32>, Option<i32>)> {
     if !inside(w.get(p)) { return None; }
@@ -242,7 +246,7 @@ fn column_scan(w: &World, p: P, range: i32, inside: &dyn Fn(S) -> bool, edge: &d
     Some((f, c))
 }
 fn place_dripstone_block(w: &mut World, p: P) -> bool {
-    if bs().tag(w.get(p), "minecraft:dripstone_replaceable") { w.set(p, bs().id("dripstone_block")); true } else { false }
+    if bs().tag(w.get(p), "minecraft:dripstone_replaceable_blocks") { w.set(p, bs().id("dripstone_block")); true } else { false }
 }
 fn pointed(d: Dir, thick: &str) -> S { let b = bs(); b.set(b.set(b.id("pointed_dripstone"), "vertical_direction", d.name()), "thickness", thick) }
 /// DripstoneUtils.growPointedDripstone.

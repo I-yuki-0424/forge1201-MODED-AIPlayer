@@ -1,0 +1,1 @@
+{"id": "n2_slime", "doc": "A slime (random size) killed: it splits into smaller slimes.", "box": [-1, -1, -1, 8, 3, 8], "setup": ["fill -1 -1 -1 8 3 8 minecraft:glass hollow"], "steps": [{"run": ["summon minecraft:slime 4 0 4"]}, {"ticks": 20}, {"run": ["kill @e[type=minecraft:slime,limit=1]"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 60}]}

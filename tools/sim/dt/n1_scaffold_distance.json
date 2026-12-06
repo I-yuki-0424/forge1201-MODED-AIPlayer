@@ -1,0 +1,1 @@
+{"id": "n1_scaffold_distance", "doc": "Scaffolding set by commands: a pillar and an arm of eight; the scaffolding past distance 7 falls.", "box": [0, -1, 0, 11, 4, 2], "setup": [], "steps": [{"run": ["fill 1 0 1 1 2 1 minecraft:scaffolding"]}, {"ticks": 2}, {"run": ["fill 2 2 1 10 2 1 minecraft:scaffolding"]}, {"ticks": 1}, {"ticks": 2}, {"ticks": 10}, {"ticks": 20}]}

@@ -6,6 +6,7 @@ and leaving nothing behind (a leftover costs a repair pass later)."""
 from typing import NamedTuple
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 N = 16                      # a chunk
 H = 6                       # cells high: y 0..1 the band to dig, y 2..5 open space with leftovers
@@ -46,43 +47,96 @@ def standable_cols(m):
     return f, ok
 
 
+WALK_STEPS = 40             # the longest walk looked at
+_XS, _ZS = np.arange(N)[:, None], np.arange(N)[None, :]
+_MOVES = ((1, 0), (-1, 0), (0, 1), (0, -1))
+_INSIDE = np.stack([(_XS - dx >= 0) & (_XS - dx < N) & (_ZS - dz >= 0) & (_ZS - dz < N) for dx, dz in _MOVES])      # wrap-around guards of jnp.roll
+
+
+def walk_steps(f, ok):
+    """[4, N, N]: whether the bot can walk into (x, z) from its neighbour (x - dx, z - dz) of each of the four moves: step up 1, drop up to 3, on standable columns."""
+    out = []
+    for i, (dx, dz) in enumerate(_MOVES):
+        fn = jnp.roll(f, (dx, dz), (0, 1)); okn = jnp.roll(ok, (dx, dz), (0, 1))
+        out.append((f - fn <= 1) & (fn - f <= 3) & ok & okn & _INSIDE[i])
+    return jnp.stack(out)
+
+
 def reach(f, ok, bot):
-    """Walking distance (blocks) from the bot's column over the heightfield: step up 1, drop up to 3, on standable columns."""
+    """Walking distance (blocks) from the bot's column over the heightfield (INF: more than WALK_STEPS or no way)."""
     d = jnp.full((N, N), INF).at[bot[0], bot[1]].set(0.0)
+    step = walk_steps(f, ok)                    # the same in every iteration
     def body(_, d):
         best = d
-        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            nb = jnp.roll(d, (dx, dz), (0, 1))
-            fn = jnp.roll(f, (dx, dz), (0, 1)); okn = jnp.roll(ok, (dx, dz), (0, 1))
-            # wrap-around guards
-            xs = jnp.arange(N)[:, None]; zs = jnp.arange(N)[None, :]
-            inside = ((xs - dx >= 0) & (xs - dx < N) & (zs - dz >= 0) & (zs - dz < N))
-            step = (f - fn <= 1) & (fn - f <= 3) & ok & okn & inside
-            best = jnp.minimum(best, jnp.where(step, nb + 1.0, INF))
+        for i, move in enumerate(_MOVES):
+            best = jnp.minimum(best, jnp.where(step[i], jnp.roll(d, move, (0, 1)) + 1.0, INF))
         return best
-    return jax.lax.fori_loop(0, 40, body, d)
+    return jax.lax.fori_loop(0, WALK_STEPS, body, d)
+
+
+_BITS = np.arange(N, dtype=np.uint32)
+
+
+def reachable(f, ok, bot):
+    """`reach(f, ok, bot) < INF / 2` without the distances: one bit per column (a row of z is one word), WALK_STEPS rounds."""
+    px, mx, pz, mz = jnp.sum(walk_steps(f, ok).astype(jnp.uint32) << _BITS, axis=2, dtype=jnp.uint32)         # [N] words per move
+    start = jnp.zeros(N, jnp.uint32).at[bot[0]].set(jnp.uint32(1) << bot[1].astype(jnp.uint32))
+    def body(_, r):
+        return r | (px & jnp.roll(r, 1)) | (mx & jnp.roll(r, -1)) | (pz & (r << 1)) | (mz & (r >> 1))
+    r = jax.lax.fori_loop(0, WALK_STEPS, body, start)
+    return ((r[:, None] >> _BITS) & 1).astype(bool)
 
 
 XX, ZZ, YY = jnp.meshgrid(jnp.arange(N), jnp.arange(N), jnp.arange(H), indexing='ij')
 
 
-def dig_mask(m, x, z, f, depth):
-    """Cells the arm digs from column (x, z) (feet level f): inside the sphere of reach, in the band or above (leftovers), not deeper than `depth` layers below the surface, never the block under the feet."""
+def arm_shape(x, z, f, depth):
+    """The cells the arm covers from column (x, z) at feet level f: inside the sphere of reach, not deeper than `depth` layers below the surface, never the block under the feet."""
     dy = YY - f - 1.0 - 0.12 + 0.0          # centre of the cell (y + 0.5) minus the eye (f + 1.62)
     d2 = (XX - x) ** 2 + (ZZ - z) ** 2 + dy ** 2
     floor = (XX == x) & (ZZ == z) & (YY == f - 1)
-    return (d2 <= R2) & ((m == SOLID) | (m == WATER)) & (YY >= f - depth) & ~floor
+    return (d2 <= R2) & (YY >= f - depth) & ~floor
+
+
+# The arm's shape does not depend on the chunk: for every feet level and depth, `arm_shape` relative to the station (a window of ARM columns each way).
+ARM = int(R2 ** 0.5)
+_W = 2 * ARM + 1
+
+
+def _kernels():
+    """bool [H + 1 feet levels, ND depths, _W, _W, H]."""
+    c = N // 2
+    one = lambda f, depth: arm_shape(c, c, f, depth)[c - ARM:c + ARM + 1, c - ARM:c + ARM + 1]
+    return np.asarray(jax.vmap(lambda f: jax.vmap(lambda d: one(f, d))(jnp.arange(1, ND + 1)))(jnp.arange(H + 1)))
+
+
+_KERNELS = _kernels()
+_KDX, _KDZ = np.nonzero(_KERNELS.any(axis=(0, 1, 4)))                              # the window columns the arm ever covers
+_KERNEL_BITS = (_KERNELS[:, :, _KDX, _KDZ] << np.arange(H)).sum(-1).astype(np.uint32)   # [H + 1, ND, columns]: a column of the kernel as one word (bit y)
+_WIN_X = np.arange(N)[:, None, None] + _KDX[None, None, :]                         # [N, 1, columns] into the padded chunk
+_WIN_Z = np.arange(N)[None, :, None] + _KDZ[None, None, :]                         # [1, N, columns]
+
+
+def dig_mask(m, x, z, f, depth):
+    """Cells the arm digs from column (x, z) (feet level f): `arm_shape`, in the band or above (leftovers), solid or water."""
+    shape = jnp.zeros((N + 2 * ARM, N + 2 * ARM, H), bool)
+    shape = jax.lax.dynamic_update_slice(shape, jnp.asarray(_KERNELS)[f, depth - 1], (x, z, 0))[ARM:ARM + N, ARM:ARM + N]
+    return shape & ((m == SOLID) | (m == WATER))
+
+
+def dig_counts(cells, f):
+    """For every column (x, z) at its feet level f[x, z] and both depths: how many cells of each of `cells` (bool [C, N, N, H]) the arm covers. int32 [C, N, N, ND].
+    A column of cells is one word, so a station is one `and` and bit count per window column."""
+    bits = jnp.sum(cells.astype(jnp.uint32) << jnp.arange(H, dtype=jnp.uint32), axis=-1, dtype=jnp.uint32)
+    win = jnp.pad(bits, ((0, 0), (ARM, ARM), (ARM, ARM)))[:, _WIN_X, _WIN_Z]        # [C, N, N, columns]
+    return jnp.sum(jnp.bitwise_count(win[:, :, :, None] & jnp.asarray(_KERNEL_BITS)[f]), axis=-1, dtype=jnp.int32)
 
 
 def candidate_table(m, bot):
     """For every column and depth: dig count, water count, walking distance. Returns dict of [N, N, ND] arrays (+ f, ok, dist)."""
     f, ok = standable_cols(m)
     dist = reach(f, ok, bot)
-    def one(x, z, depth):
-        mk = dig_mask(m, x, z, f[x, z], depth)
-        return jnp.sum(mk & (m == SOLID)), jnp.sum(mk & (m == WATER))
-    xs, zs, ds = jnp.meshgrid(jnp.arange(N), jnp.arange(N), jnp.arange(1, ND + 1), indexing='ij')
-    nd, nw = jax.vmap(jax.vmap(jax.vmap(one)))(xs, zs, ds)
+    nd, nw = dig_counts(jnp.stack([m == SOLID, m == WATER]), f)
     return dict(f=f, ok=ok, dist=dist, nd=nd, nw=nw)
 
 
@@ -116,8 +170,7 @@ def observe(s):
         mk = dig_mask(m, xk, zk, f[xk, zk], ddk + 1)
         m2 = jnp.where(mk, jnp.int8(AIR), m)
         f2, ok2 = standable_cols(m2)
-        d2 = reach(f2, ok2, jnp.stack([xk, zk]))
-        return jnp.sum((d2 < INF / 2) & ok2).astype(jnp.float32), band_left(m2).astype(jnp.float32)
+        return jnp.sum(reachable(f2, ok2, jnp.stack([xk, zk])) & ok2).astype(jnp.float32), band_left(m2).astype(jnp.float32)
     reach_after, left_after = jax.vmap(after)(x, z, dd)
     cols = jnp.stack([
         nd_k / 48.0, nw_k / 8.0, jnp.minimum(dist_k, 40.0) / 40.0, (fk - fb) / 3.0, nd_k / maxnd, dd.astype(jnp.float32),
@@ -153,12 +206,11 @@ def step(s, a, idx):
     t_cost = T_DIG * n_solid + T_WATER * n_water + T_STATION + jnp.where(moved, T_WALK * d + T_MOVE, 0.0)
     # after digging: can the bot walk on? stuck = cells remain but no column with work is reachable from where it stands
     nb = jnp.stack([x, z])
-    tb = candidate_table(m2, nb)
-    work = (tb['nd'] + tb['nw'] > 0) & (tb['dist'] < INF / 2)[:, :, None] & tb['ok'][:, :, None]
+    f2, ok2 = standable_cols(m2)
+    work = (dig_counts(((m2 == SOLID) | (m2 == WATER))[None], f2)[0] > 0) & (reachable(f2, ok2, nb) & ok2)[:, :, None]
     left = band_left(m2)
     stuck = (left > 0) & ~jnp.any(work)
     # the escape: pillar up (T_STUCK), the bot is put on the highest standable column with work (or anywhere)
-    f2, ok2 = standable_cols(m2)
     nbot = jnp.where(stuck, jnp.stack([jnp.argmax(jnp.max(f2, axis=1)), jnp.argmax(jnp.max(f2, axis=0))]).astype(jnp.int32), nb.astype(jnp.int32))
     t_cost = t_cost + jnp.where(stuck, T_STUCK, 0.0)
     t = s.t + 1

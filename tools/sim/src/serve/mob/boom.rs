@@ -10,7 +10,9 @@ use super::{bb_of, clip, meets, Ent, Kind, Mob, Server, Src};
 use crate::jrand::JRandom;
 
 #[derive(Clone, Debug)]
-pub struct Tnt { pub id: i32, pub pos: [f64; 3], pub vel: [f64; 3], pub fuse: i32, pub ground: bool, pub removed: bool, pub owner: Option<i32>, pub rng: JRandom, pub first: bool, pub in_water: bool, pub sent: bool }
+pub struct Tnt { pub id: i32, pub pos: [f64; 3], pub vel: [f64; 3], pub fuse: i32, pub ground: bool, pub removed: bool, pub owner: Option<i32>, pub rng: JRandom, pub first: bool, pub in_water: bool, pub sent: bool,
+    /// Entity.fallDistance (checkFallDamage: the downward moves summed, reset on the ground and in water; unit DT2).
+    pub fall: f32 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Interaction { Keep, Destroy, DestroyWithDecay,
@@ -20,10 +22,10 @@ pub enum Interaction { Keep, Destroy, DestroyWithDecay,
 impl Server {
     /// PrimedTnt(level, x, y, z, owner): Level.random's direction for the little hop, fuse 80.
     pub fn prime_tnt(&mut self, p: [i32; 3], owner: Option<i32>, fuse: Option<i32>) -> i32 {
-        let id = self.next_eid; self.next_eid += 1;
+        let id = self.alloc_eid();
         let g = self.s.rt.random.next_double() * (std::f32::consts::PI * 2.0) as f64;
         let vel = [-g.sin() * 0.02, 0.2f32 as f64, -g.cos() * 0.02];
-        let mut t = Tnt { id, pos: [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], vel, fuse: 80, ground: false, removed: false, owner, rng: self.ents.rng(), first: true, in_water: false, sent: false };
+        let mut t = Tnt { id, pos: [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5], vel, fuse: 80, ground: false, removed: false, owner, rng: self.ents.rng(), first: true, in_water: false, sent: false, fall: 0.0 };
         if let Some(f) = fuse { t.fuse = f; }
         self.ents.tnt.push(t);
         self.ents.order.push(Ent::Tnt(id));
@@ -39,6 +41,9 @@ impl Server {
         let mut t = self.ents.tnt[i].clone();
         t.vel[1] -= 0.04;
         let (p, v, ground) = self.move_plain(t.pos, t.vel, 0.98, 0.98);
+        // Entity.checkFallDamage: on the ground the distance is reset, else a downward move adds to it
+        let dy = p[1] - t.pos[1];
+        if ground { t.fall = 0.0; } else if dy < 0.0 { t.fall -= dy as f32; }
         t.pos = p; t.vel = v; t.ground = ground;
         t.vel = [t.vel[0] * 0.98, t.vel[1] * 0.98, t.vel[2] * 0.98];
         if t.ground { t.vel = [t.vel[0] * 0.7, t.vel[1] * -0.5, t.vel[2] * 0.7]; }
@@ -47,13 +52,14 @@ impl Server {
             t.removed = true;
             self.ents.tnt[i] = t.clone();
             // Level.explode(this, x, y(0.0625), z, 4, TNT)
-            let c = [t.pos[0], t.pos[1] + 0.98 * 0.0625, t.pos[2]];
+            let c = [t.pos[0], t.pos[1] + 0.98f32 as f64 * 0.0625, t.pos[2]];       // getBbHeight() is the float 0.98F
             self.explode(Some(t.id), c, 4.0, Interaction::Destroy, t.owner);
             return;
         }
         let b = bb_of(t.pos, 0.98, 0.98);
         let (w, _) = crate::fluid::entity_push(&mut self.s, b, &mut t.vel, false, 0.014);
         t.in_water = w;
+        if w { t.fall = 0.0; }                                                  // updateInWaterStateAndDoFluidPushing: resetFallDistance
         crate::fluid::entity_push(&mut self.s, b, &mut t.vel, true, 0.0023333333333333335);
         t.first = false;
         if let Some(x) = self.ents.tnt.iter_mut().find(|x| x.id == id) { *x = t; }
@@ -104,6 +110,7 @@ impl Server {
     pub fn explode_with(&mut self, source: Option<i32>, c: [f64; 3], radius: f32, inter: Interaction, owner: Option<i32>, calc: &super::boss::Calc) -> Vec<[i32; 3]> {
         // Explosion.explode: GameEvent.EXPLODE from the source (mob/boss/vibration.rs)
         self.game_event_by(super::boss::vibration::Ge::Explode, c, source);
+        if self.s.rt.random.traced() { crate::jrand::trace_line(format!("X {} {} {}", c[0], c[1], c[2])); }
         // explode(): the rays
         let mut set: std::collections::HashSet<[i32; 3]> = Default::default();
         let mut order: Vec<[i32; 3]> = vec![];
@@ -167,10 +174,25 @@ impl Server {
             let aa = (1.0 - dist) * self.seen_percent(c, bb_of(tp, 0.98, 0.98)) as f64;
             if let Some(t) = self.ents.tnt.iter_mut().find(|t| t.id == tid) { t.vel = [t.vel[0] + w * aa, t.vel[1] + x * aa, t.vel[2] + y * aa]; }
         }
+        // item entities (getEntities takes them too): ItemEntity.hurt by getEntityDamageAmount, then the knockback (eye height 0.2125F)
+        let items: Vec<(usize, [f64; 3])> = self.s.fl.items.iter().enumerate().filter(|(_, e)| e.n > 0 && meets(&crate::fluid::bbox(e.pos), &bx)).map(|(i, e)| (i, e.pos)).collect();
+        for (i, ip) in items {
+            let dist = ((ip[0] - c[0]).powi(2) + (ip[1] - c[1]).powi(2) + (ip[2] - c[2]).powi(2)).sqrt() / q as f64;
+            if dist > 1.0 { continue; }
+            let (mut w, mut x, mut y) = (ip[0] - c[0], ip[1] + 0.2125f32 as f64 - c[1], ip[2] - c[2]);
+            let z = (w * w + x * x + y * y).sqrt();
+            if z == 0.0 { continue; }
+            w /= z; x /= z; y /= z;
+            let b = crate::fluid::bbox(ip);
+            let dmg = if calc.damages { let e = (1.0 - dist) * self.seen_percent(c, b) as f64; Some(((e * e + e) / 2.0 * 7.0 * q as f64 + 1.0) as f32) } else { None };
+            let aa = (1.0 - dist) * self.seen_percent(c, b) as f64 * calc.kb.unwrap_or(1.0) as f64;
+            crate::fluid::explosion_hit(&mut self.s, i, dmg, [w * aa, x * aa, y * aa]);
+        }
         self.explode_vehicles(c, q, source, src, bx);
         if !self.ents.boss.dragon.crystals.is_empty() { self.explode_crystals(c, q, source, src, bx); }
         // toBlow.addAll(set): the HashSet<BlockPos>'s iteration order (Vec3i.hashCode spread by HashMap.hash into the final table size,
         // insertion order within a bucket), then finalizeExplosion(false)
+        if self.s.rt.random.traced() { crate::jrand::trace_line(format!("B {}", order.len())); }
         let mut cap = 16usize; while order.len() > cap * 3 / 4 { cap *= 2; }
         let bucket = |p: &[i32; 3]| { let h = (p[1].wrapping_add(p[2].wrapping_mul(31))).wrapping_mul(31).wrapping_add(p[0]); ((h ^ ((h as u32) >> 16) as i32) as u32 as usize) & (cap - 1) };
         let mut idx: Vec<(usize, usize, [i32; 3])> = order.iter().enumerate().map(|(i, p)| (bucket(p), i, *p)).collect();
@@ -213,7 +235,8 @@ impl Server {
                     }
                 }
                 crate::redstone::level_set(&mut self.s, p, self.d.air, 3);
-                for it in items.into_iter().flatten() { self.pop(p, it); }
+                // setBlock -> onRemove: a container spills through Containers.dropContentsOnDestroy (dropItemStack)
+                match super::super::containers::container_of(&name) { Some((_, n)) if !shulker => self.drop_contents(p, items, n), _ => for it in items.into_iter().flatten() { self.pop(p, it); } }
             }
             for (it, p) in drops { self.pop(p, it); }
         } else { blow.clear(); }

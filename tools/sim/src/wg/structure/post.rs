@@ -22,13 +22,13 @@ fn encapsulate(a: &mut BB, b: &BB) { for i in 0..3 { a[i] = a[i].min(b[i]); a[i 
 /// StructurePiece.postProcess for any piece. `p` is updated in place when the piece changes its fields (vanilla mutates the piece).
 pub fn post_process(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
     match p.id {
-        "minecraft:iglu" | "minecraft:shipwreck" | "minecraft:orp" | "minecraft:rupo" | "minecraft:nefos" | "minecraft:ecp" => template_piece(w, p, r, c),
+        "minecraft:iglu" | "minecraft:shipwreck" | "minecraft:orp" | "minecraft:rupo" | "minecraft:nefos" | "minecraft:ecp" | "minecraft:wmp" => template_piece(w, p, r, c),
         "minecraft:jigsaw" => pool_piece(w, p, r, c),
         "minecraft:tesh" | "minecraft:tedp" | "minecraft:tejp" | "minecraft:btp" => super::pieces::post_process(w, p, r, c),
         id if id.starts_with("minecraft:ms") => super::mspieces::post_process(w, p, r, c),
         id if id.starts_with("minecraft:ne") => super::nfpieces::post_process(w, p, r, c),
         id if id.starts_with("minecraft:sh") => super::shpieces::post_process(w, p, r, c),
-        // UNIT W5 (not ported): ocean monument and woodland mansion pieces, the jungle temple (unit-W5.md)
+        "minecraft:omb" => if let (super::K::Om(m), Some(o)) = (&p.k, p.o) { super::monument::post_process(w, &p.bb, o, m, r, &c.bb, c.sink) },
         _ => {}
     }
 }
@@ -39,6 +39,8 @@ fn settings(p: &Piece) -> Settings {
     let mut s = Settings { rot: *rot, mirror: *mirror, pivot: *pivot, ..Settings::default() };
     match (p.id, x) {
         ("minecraft:iglu", _) => { s.procs = vec![ignore(&["structure_block"])]; s.waterlog = false; }
+        // WoodlandMansionPiece.makeSettings (unit W7)
+        ("minecraft:wmp", _) => { s.ignore_entities = true; s.procs = vec![ignore(&["structure_block"])]; }
         ("minecraft:ecp", Tx::EndCity { ow }) => {
             s.ignore_entities = true;
             s.procs = vec![if *ow { ignore(&["structure_block"]) } else { ignore(&["air", "structure_block"]) }];
@@ -145,6 +147,14 @@ fn template_piece(w: &mut World, p: &mut Piece, r: &mut Rng, c: &mut Ctx) {
             let tb = t_box(p, &t);
             encapsulate(&mut c.bb, &tb);
             place_template(w, p, &t, &mut st, r, c, &mut |_, _, _, _, _| {});
+        }
+        "minecraft:wmp" => {
+            // the markers in their order after placeInWorld (the closure cannot reach the sink place_template holds)
+            let rot = st.rot;
+            let mut ms: Vec<(String, [i32; 3])> = vec![];
+            place_template(w, p, &t, &mut st, r, c, &mut |_, m, q, _, _| ms.push((m.to_string(), q)));
+            let bb = c.bb;
+            for (m, q) in ms { super::mansion::marker(w, &m, q, r, &bb, rot, c.sink); }
         }
         _ => {
             // EndCityPiece

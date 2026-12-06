@@ -102,6 +102,8 @@ pub fn monument<'b>(ctx: &mut Ctx) -> Option<Stub<'b>> {
     let pos = ctx.top_of_center(Hm::OceanFloorWg);
     Some(Stub { pos, build: Box::new(|ctx: &mut Ctx| {
         let d = Dir::random(&mut ctx.rng);
-        vec![Piece { id: "minecraft:omb", bb: make_box((ctx.cx << 4) - 29, 39, (ctx.cz << 4) - 29, d, 58, 23, 58), o: Some(d), depth: 0, k: K::None }]
+        // unit W7: the constructor's room graph and children (they draw from the same random after the direction)
+        let (bb, m) = super::monument::building_new(&mut ctx.rng, (ctx.cx << 4) - 29, (ctx.cz << 4) - 29, d);
+        vec![Piece { id: "minecraft:omb", bb, o: Some(d), depth: 0, k: K::Om(Box::new(m)) }]
     }) })
 }

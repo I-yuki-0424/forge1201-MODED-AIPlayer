@@ -1,0 +1,1 @@
+{"id": "rt_sapling", "doc": "Oak and birch saplings at randomTickSpeed 200 growing into trees.", "box": [0, -1, 0, 12, 12, 12], "setup": ["setblock 3 -1 3 minecraft:dirt", "setblock 3 0 3 minecraft:oak_sapling", "setblock 9 -1 9 minecraft:dirt", "setblock 9 0 9 minecraft:birch_sapling"], "steps": [{"ticks": 20}, {"ticks": 60}, {"ticks": 120}], "rules": {"randomTickSpeed": 200}}

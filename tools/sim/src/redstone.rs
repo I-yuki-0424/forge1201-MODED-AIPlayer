@@ -43,6 +43,8 @@ use std::collections::{HashMap, VecDeque};
 
 #[path = "components.rs"]
 mod components;
+#[path = "support.rs"]
+mod support;
 pub use components::{inside_cell, lightning_strike, lectern_page, openers, sky_darken, target_hit, triggers};
 
 pub type P = [i32; 3];
@@ -73,7 +75,9 @@ pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Gole
     /// NoteBlock.playNote's GameEvent.NOTE_BLOCK_PLAY (serve/mob/boss/vibration.rs).
     Note(P),
     /// A mob out of a hatching block (serve/mob/hatch.rs): its kind code, position, yaw and the block's cell.
-    Hatch { kind: u8, pos: [f64; 3], yaw: f32, home: P } }
+    Hatch { kind: u8, pos: [f64; 3], yaw: f32, home: P },
+    /// A Level.random.nextFloat (a sound's pitch) made while drops wait in `out`: drawn after them, in the order vanilla draws (components.rs).
+    Draw }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]
@@ -474,6 +478,8 @@ pub(crate) fn set_flags(s: &mut Sim, p: P, st: u16, flags: u32) -> bool { set_bl
 pub(crate) fn destroy(s: &mut Sim, p: P, drop: bool) -> bool { destroy_block(s, p, drop, REC) }
 /// The flags of Level.setBlock for callers outside.
 pub const FLAG_NEIGHBORS: u32 = NEIGHBORS; pub const FLAG_CLIENTS: u32 = 2; pub const FLAG_KNOWN_SHAPE: u32 = KNOWN_SHAPE;
+/// BlockState.updateShape(dir, neighbour) from outside (StructureTemplate.updateShapeAtEdge of a grown tree: grow.rs).
+pub(crate) fn shape_update(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, np: P) -> u16 { update_shape(s, p, st, dir, nst, np) }
 /// Block.updateFromNeighbourShapes.
 fn from_neighbour_shapes(s: &mut Sim, mut st: u16, p: P) -> u16 { for dir in SHAPE_ORDER { let q = off(p, dir); let qs = get(s, q); st = update_shape(s, p, st, dir, qs, q); } st }
 
@@ -771,6 +777,13 @@ fn add_mover(s: &mut Sim, pos: P, moved: u16, dir: usize, extending: bool, sourc
     s.rs.movers.insert(pos, Mover { pos, moved, dir, extending, source, progress: 0.0, progress_o: 0.0, last_ticked: 0 });
     bind_ticker(s, pos, Bound::Mover);
 }
+/// PistonMovingBlockEntity.saveAdditional's fields of the moving piston at a cell: moved state, direction, progressO, extending, source.
+pub fn mover_save(s: &Sim, p: P) -> Option<(u16, usize, f32, bool, bool)> { s.rs.movers.get(&p).map(|m| (m.moved, m.dir, m.progress_o, m.extending, m.source)) }
+/// The comparators' block entities (ComparatorBlockEntity.output) of a chunk, sorted by cell.
+pub fn comparator_outputs(s: &Sim, cx: i32, cz: i32) -> Vec<(P, i32)> {
+    let mut v: Vec<(P, i32)> = s.rs.output.iter().filter(|(p, _)| p[0] >> 4 == cx && p[2] >> 4 == cz).map(|(p, o)| (*p, *o)).collect();
+    v.sort(); v
+}
 /// Level.removeBlockEntity of a moving piston (its ticker to NULL).
 fn remove_mover(s: &mut Sim, p: P) { s.rs.movers.remove(&p); unbind_ticker(s, p); }
 fn moving_state(d: &Data, f: usize, sticky: bool) -> u16 { state(d, "moving_piston", &[("facing", DIR[f]), ("type", if sticky { "sticky" } else { "normal" })]) }
@@ -803,27 +816,89 @@ fn pushable(s: &Sim, st: u16, q: P, mv: usize, allow_destroy: bool, piston_facin
     if d.block(st).hard < 0.0 { return false; }                                                   // getDestroySpeed == -1
     match reaction(d, st) { Push::Block => false, Push::Destroy => allow_destroy, Push::PushOnly => mv == piston_facing, Push::Normal => !d.fact(st).be }
 }
-/// PistonStructureResolver.resolve (no slime or honey): the line of blocks that moves and the ones it destroys, or None.
+/// PistonStructureResolver.isSticky.
+fn sticky_block(d: &Data, st: u16) -> bool { matches!(nm(d, st), "slime_block" | "honey_block") }
+/// PistonStructureResolver.canStickToEachOther: slime and honey never, else either one sticky.
+fn stick_together(d: &Data, a: u16, b: u16) -> bool {
+    let (x, y) = (nm(d, a), nm(d, b));
+    if (x == "honey_block" && y == "slime_block") || (x == "slime_block" && y == "honey_block") { return false; }
+    sticky_block(d, a) || sticky_block(d, b)
+}
+/// PistonStructureResolver: toPush / toDestroy built by addBlockLine and addBranchingBlocks (slime and honey drag their neighbours).
+struct Resolver<'a> { s: &'a Sim, piston: P, mv: usize, push: Vec<P>, destroy: Vec<P> }
+impl Resolver<'_> {
+    /// PistonStructureResolver.addBlockLine.
+    fn line(&mut self, bp: P, dir: usize) -> bool {
+        let (s, mv) = (self.s, self.mv);
+        let mut st = get(s, bp);
+        if air(&s.d, st) || !pushable(s, st, bp, mv, false, dir) || bp == self.piston || self.push.contains(&bp) { return true; }
+        let mut i = 1;
+        if i + self.push.len() > 12 { return false; }
+        while sticky_block(&s.d, st) {
+            let b2 = off_n(bp, opp(mv), i as i32);
+            let st2 = st;
+            st = get(s, b2);
+            if air(&s.d, st) || !stick_together(&s.d, st2, st) || !pushable(s, st, b2, mv, false, opp(mv)) || b2 == self.piston { break; }
+            i += 1;
+            if i + self.push.len() > 12 { return false; }
+        }
+        let mut j = 0;
+        for k in (0..i).rev() { self.push.push(off_n(bp, opp(mv), k as i32)); j += 1; }
+        let mut k = 1;
+        loop {
+            let b3 = off_n(bp, mv, k);
+            if let Some(l) = self.push.iter().position(|&q| q == b3) {
+                self.reorder(j, l);
+                for m in 0..=l + j {
+                    let b4 = self.push[m];
+                    if sticky_block(&s.d, get(s, b4)) && !self.branch(b4) { return false; }
+                }
+                return true;
+            }
+            st = get(s, b3);
+            if air(&s.d, st) { return true; }
+            if !pushable(s, st, b3, mv, true, mv) || b3 == self.piston { return false; }
+            if reaction(&s.d, st) == Push::Destroy { self.destroy.push(b3); return true; }
+            if self.push.len() >= 12 { return false; }
+            self.push.push(b3);
+            j += 1; k += 1;
+        }
+    }
+    /// PistonStructureResolver.reorderListAtCollision.
+    fn reorder(&mut self, i: usize, j: usize) {
+        let n = self.push.len();
+        let mut v: Vec<P> = self.push[..j].to_vec();
+        v.extend_from_slice(&self.push[n - i..]);
+        v.extend_from_slice(&self.push[j..n - i]);
+        self.push = v;
+    }
+    /// PistonStructureResolver.addBranchingBlocks: the sides off the push axis.
+    fn branch(&mut self, bp: P) -> bool {
+        let st = get(self.s, bp);
+        for &d in &ALL {
+            if d >> 1 == self.mv >> 1 { continue; }
+            let b2 = off(bp, d);
+            if stick_together(&self.s.d, get(self.s, b2), st) && !self.line(b2, d) { return false; }
+        }
+        true
+    }
+}
+/// PistonStructureResolver.resolve: the blocks that move (in toPush order) and the ones it destroys, or None.
 fn resolve(s: &Sim, p: P, f: usize, extending: bool) -> Option<(Vec<P>, Vec<P>)> {
     let (mv, start) = if extending { (f, off(p, f)) } else { (opp(f), off_n(p, f, 2)) };
-    let (mut push, mut destroy) = (vec![], vec![]);
     let st = get(s, start);
     if !pushable(s, st, start, mv, false, f) {
-        return if extending && reaction(&s.d, st) == Push::Destroy { destroy.push(start); Some((push, destroy)) } else { None };
+        return if extending && reaction(&s.d, st) == Push::Destroy { Some((vec![], vec![start])) } else { None };
     }
-    // addBlockLine(startPos, pushDirection)
-    if air(&s.d, st) || start == p { return Some((push, destroy)); }
-    push.push(start);
-    for j in 1.. {
-        let q = off_n(start, mv, j);
-        let qs = get(s, q);
-        if air(&s.d, qs) { break; }
-        if !pushable(s, qs, q, mv, true, mv) || q == p { return None; }
-        if reaction(&s.d, qs) == Push::Destroy { destroy.push(q); break; }
-        if push.len() >= 12 { return None; }
-        push.push(q);
+    let mut r = Resolver { s, piston: p, mv, push: vec![], destroy: vec![] };
+    if !r.line(start, mv) { return None; }
+    let mut i = 0;
+    while i < r.push.len() {
+        let q = r.push[i];
+        if sticky_block(&s.d, get(s, q)) && !r.branch(q) { return None; }
+        i += 1;
     }
-    Some((push, destroy))
+    Some((r.push, r.destroy))
 }
 /// PistonBaseBlock.moveBlocks.
 fn move_blocks(s: &mut Sim, p: P, f: usize, extending: bool, sticky: bool) -> bool {
@@ -868,6 +943,7 @@ fn trigger_event(s: &mut Sim, p: P, st: u16, id: u8, param: u8) -> bool {
     if id == 0 {
         if !move_blocks(s, p, f, true, sticky) { return false; }
         set_block(s, p, ext, 67, REC);
+        support::pitch_draw(s);   // playSound(PISTON_EXTEND, level.random pitch) (unit DT7)
         return true;
     }
     let front = off(p, f);
@@ -878,13 +954,15 @@ fn trigger_event(s: &mut Sim, p: P, st: u16, id: u8, param: u8) -> bool {
     add_mover(s, p, base, f, false, true);
     update_neighbors_at(s, p, ty(&d, mp));
     neighbour_shapes(s, mp, p, 2, REC);
-    if !sticky { remove_block(s, front, false); return true; }
+    // playSound(PISTON_CONTRACT, level.random pitch) after every retract branch (unit DT7)
+    if !sticky { remove_block(s, front, false); support::pitch_draw(s); return true; }
     let b2 = off_n(p, f, 2); let s2 = get(s, b2);
     if nm(&d, s2) == "moving_piston" {
-        if let Some(m) = s.rs.movers.get(&b2).copied() { if m.dir == f && m.extending { final_tick(s, b2); return true; } }
+        if let Some(m) = s.rs.movers.get(&b2).copied() { if m.dir == f && m.extending { final_tick(s, b2); support::pitch_draw(s); return true; } }
     }
     let pull = id == 1 && !air(&d, s2) && pushable(s, s2, b2, opp(f), false, f) && (reaction(&d, s2) == Push::Normal || piston(nm(&d, s2)));
     if pull { move_blocks(s, p, f, false, sticky); } else { remove_block(s, front, false); }
+    support::pitch_draw(s);
     true
 }
 /// PistonMovingBlockEntity.finalTick of the moving piston at `p`: the move ends now (a retract cuts an extension short): the block entity
@@ -955,7 +1033,7 @@ fn neighbor_changed_state(s: &mut Sim, p: P, st: u16, src: u16) {
             let lit = on(&d, st, "lit");
             if lit != has_neighbor_signal(s, p) { if lit { schedule(s, p, st, 4, NORMAL); } else { set_block(s, p, with(&d, st, "lit", "true"), 2, REC); } }
         }
-        _ => components::neighbor_changed(s, p, st, src),
+        _ => if !support::neighbor_changed(s, p, st) { components::neighbor_changed(s, p, st, src) },   // unit DT7: the sponge
     }
 }
 /// PistonHeadBlock.canSurvive: the fitting base behind it (isFittingBase), or a moving piston of the same facing.
@@ -988,7 +1066,7 @@ fn update_shape(s: &mut Sim, p: P, st: u16, dir: usize, nst: u16, _np: P) -> u16
             st
         }
         _ if n == "lever" || button(n) => { let a = attached_dir(&d, st); if dir == opp(a) && !sturdy(&d, nst, a, false) { d.air } else { st } }
-        _ => components::update_shape(s, p, st, dir, nst, _np),
+        _ => match support::update_shape(s, p, st, dir, nst) { Some(x) => x, None => components::update_shape(s, p, st, dir, nst, _np) },   // unit DT7
     }
 }
 /// onPlace of the new block.
@@ -1005,7 +1083,7 @@ fn on_place(s: &mut Sim, p: P, st: u16, old: u16, moving: bool) {
         "piston" | "sticky_piston" => if !same && !s.rs.movers.contains_key(&p) { check_extend(s, p, st); },
         "observer" => if !same && on(&d, st, "powered") && !has_scheduled(s, p, st) { let u = with(&d, st, "powered", "false"); set_block(s, p, u, 18, REC); front_update(s, p, u); },
         "hopper" => if !same { neighbor_changed(s, p, ty(&d, st)); },
-        _ => components::on_place(s, p, st, old, moving),
+        _ => if !support::on_place(s, p, st, old) { components::on_place(s, p, st, old, moving) },   // unit DT7
     }
 }
 /// onRemove of the old block; BlockBehaviour.onRemove's default (and every override that calls it): a block entity goes when the block
@@ -1058,7 +1136,7 @@ fn tick_block(s: &mut Sim, p: P, st: u16) {
         "dropper" | "dispenser" => s.rs.out.push(Effect::Fire(p)),
         "redstone_lamp" => if on(&d, st, "lit") && !has_neighbor_signal(s, p) { set_block(s, p, with(&d, st, "lit", "false"), 2, REC); },
         n if button(n) => if on(&d, st, "powered") { let u = with(&d, st, "powered", "false"); set_block(s, p, u, 3, REC); attached_update(s, p, u); },
-        _ => components::tick(s, p, st),
+        _ => if !support::tick(s, p, st) { components::tick(s, p, st) },   // unit DT7
     }
 }
 

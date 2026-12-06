@@ -1,0 +1,1 @@
+{"id": "n2_tnt_cart", "doc": "A TNT minecart on a powered activator rail: primed, exploding.", "box": [-4, -4, -4, 10, 4, 6], "setup": ["setblock 3 0 1 minecraft:activator_rail[shape=east_west]", "setblock 3 -1 1 minecraft:redstone_block"], "steps": [{"run": ["summon minecraft:tnt_minecart 3.5 0 1.5"]}, {"ticks": 1}, {"ticks": 20}, {"ticks": 60}, {"ticks": 10}]}
