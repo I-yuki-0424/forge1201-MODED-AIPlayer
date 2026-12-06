@@ -688,6 +688,7 @@ fn head(s: &str) -> String {
 }
 
 #[test]
+#[ignore = "retired 2026-12-07: the JS claim loop is the oracle here, and the TASK-090/092 builder changes the claims on purpose (JS frozen, CLAUDE.md)"]
 fn crew_claims_on_the_corpus() {
     let root = std::env::var("AIPBOT_CORPUS").unwrap_or_default();
     if root.is_empty() || !Path::new(&root).is_dir() {
