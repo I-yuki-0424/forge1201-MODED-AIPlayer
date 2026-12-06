@@ -1326,16 +1326,36 @@ impl BuildJob {
             }
         }
         let sec = self.sector_of(name);
-        // (TASK-092, A1) with tours the bill of the bot's tour area
-        let tour = self.tour_area(name);
+        // (TASK-092, A1) with tours the bill of one tour in the bot's area: its lowest cells, as many as a tour carries
+        if let Some(a) = self.tour_area(name) {
+            let mut need = Counts::new();
+            let cells: Vec<Cell> = self
+                .tasks
+                .values()
+                .filter_map(|t| {
+                    let tk = t.get();
+                    (tk.kind == Kind::Place && a.has(tk.x, tk.y, tk.z))
+                        .then_some((tk.x, tk.y, tk.z))
+                })
+                .collect();
+            for c in super::tour::tour_take(cells, super::tour::tour_cells()) {
+                if let Some(tr) = self.task(&key(c.0, c.1, c.2)) {
+                    let tk = tr.snap();
+                    self.add_needs(&mut need, &tk, &|_| false);
+                }
+            }
+            self.sn.set(name.to_string(), (now, need.clone()));
+            return need;
+        }
         let mut need = Counts::new();
         let list: Vec<Task> = self.tasks.values().map(|t| t.snap()).collect();
         for tk in list {
-            let out = match &tour {
-                Some(a) => !a.has(tk.x, tk.y, tk.z),
-                None => tk.x < sec.x0 || tk.x > sec.x1 || tk.z < sec.z0 || tk.z > sec.z1,
-            };
-            if tk.kind != Kind::Place || out {
+            if tk.kind != Kind::Place
+                || tk.x < sec.x0
+                || tk.x > sec.x1
+                || tk.z < sec.z0
+                || tk.z > sec.z1
+            {
                 continue;
             }
             self.add_needs(&mut need, &tk, &|_| false);

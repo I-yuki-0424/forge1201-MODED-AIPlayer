@@ -57,6 +57,26 @@ pub struct Tours {
     pub n: usize,
     /// bot -> when its area was last checked for work left
     checked: OrdMap<String, f64>,
+    /// bot -> when it was last sent for its area's supply (one trip per tour: not again within `TOUR_NEED_MS`)
+    pub need_at: OrdMap<String, f64>,
+}
+
+/// A bot is sent for its area's supply at most this often.
+pub const TOUR_NEED_MS: f64 = 60000.0;
+
+/// The cells one tour carries for: the area's lowest place tasks first (`TOUR_CELLS`, default 64).
+pub fn tour_cells() -> usize {
+    std::env::var("TOUR_CELLS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(64)
+}
+
+/// The tour's cells out of an area's place cells: the lowest `n` (then x, z), the order the layers are built in.
+pub fn tour_take(mut cells: Vec<Cell>, n: usize) -> Vec<Cell> {
+    cells.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)).then(a.2.cmp(&b.2)));
+    cells.truncate(n);
+    cells
 }
 
 /// The work a task stands for when areas are cut (as `plan_sectors`).
@@ -308,6 +328,7 @@ impl BuildJob {
             of: OrdMap::new(),
             n,
             checked: OrdMap::new(),
+            need_at: OrdMap::new(),
         };
     }
 
@@ -468,6 +489,12 @@ mod tests {
         assert_eq!(a.iter().filter(|r| r.y1 == i32::MAX).count(), 3);
         // a cell below every band belongs to the lowest area
         assert!(a.iter().any(|r| r.has(0, -5, 0)));
+    }
+
+    #[test]
+    fn tour_take_lowest_first() {
+        let c = vec![(1, 5, 0), (0, 2, 0), (3, 2, 1), (0, 9, 0)];
+        assert_eq!(tour_take(c, 2), vec![(0, 2, 0), (3, 2, 1)]);
     }
 
     #[test]

@@ -648,7 +648,12 @@ impl BuildJob {
             let tk = t.get();
             tour.as_ref().is_none_or(|a| a.has(tk.x, tk.y, tk.z))
         };
-        if tour.is_some() && !doable.iter().any(in_tour) {
+        let need_due = self
+            .tour
+            .need_at
+            .get(&name.to_string())
+            .is_none_or(|t| now - t >= super::tour::TOUR_NEED_MS);
+        if tour.is_some() && need_due && !doable.iter().any(in_tour) {
             // (A1) nothing in its area can be done with what it carries: one supply trip for the area's ready work (the trip adds the
             // area's whole bill, `sector_needs`) before it helps elsewhere
             let mut need = Counts::new();
@@ -661,6 +666,7 @@ impl BuildJob {
             }
             if !need.is_empty() {
                 self.inc("tourNeed");
+                self.tour.need_at.set(name.to_string(), now);
                 return Some(Claim::Need(need));
             }
         }
