@@ -25,7 +25,13 @@ pub struct Column {
     pub z: i32,
     pub y0: i32,
     pub y1: i32,
+    /// an access column of the plan (TASK-092): not the target's; its foot is placed here too, its cells are the crew's temporary blocks
+    /// (owner [`ACCESS_BY`], kept until the build wraps up)
+    pub temp: bool,
 }
+
+/// The ledger owner of the access columns' cells: no bot's step releases them; wrap-up does.
+pub const ACCESS_BY: &str = "crew:access";
 
 fn column_cell(t: &Target, x: i32, y: i32, z: i32) -> bool {
     t.at(x, y, z).is_some_and(|s| {
@@ -56,6 +62,7 @@ pub fn columns(t: &Target) -> Vec<Column> {
                         z,
                         y0,
                         y1: y - 1,
+                        temp: false,
                     });
                 }
             }
@@ -91,8 +98,19 @@ pub fn due(dx: &Dx) -> Option<Column> {
             return None;
         }
         if ds.columns.is_none() {
-            let t = dx.crew.job().t.clone();
-            ds.columns = Some(columns(&t));
+            let job = dx.crew.job();
+            let mut v = columns(&job.t);
+            // the plan's access columns after the target's own, their foot on the box's floor layer
+            if let Some(p) = job.plan.as_ref() {
+                v.extend(p.columns.iter().map(|&(x, z, top)| Column {
+                    x,
+                    z,
+                    y0: job.t.bx[1],
+                    y1: top,
+                    temp: true,
+                }));
+            }
+            ds.columns = Some(v);
         }
         ds.columns.clone().unwrap_or_default()
     };
@@ -109,8 +127,10 @@ pub fn due(dx: &Dx) -> Option<Column> {
         {
             continue;
         }
-        if top_now(dx, &c).is_some_and(|t| t < c.y1) {
-            return Some(c);
+        match top_now(dx, &c) {
+            Some(t) if t < c.y1 => return Some(c),
+            None if c.temp => return Some(c),
+            _ => {}
         }
     }
     None
@@ -135,6 +155,9 @@ pub async fn raise(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok)
 
 async fn raise_in(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok) -> usize {
     let name = dx.name.clone();
+    if c.temp && top_now(dx, &c).is_none() && !place_foot(dx, mv, c, cancel).await {
+        return 0;
+    }
     let Some(mut top) = top_now(dx, &c) else {
         return 0;
     };
@@ -201,6 +224,9 @@ async fn raise_in(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok) 
             f64::from(n[1]) + off[1],
             f64::from(n[2]) + off[2],
         ];
+        if c.temp {
+            access_intend(dx, (c.x, top + 1, c.z));
+        }
         mv.click(
             n,
             face,
@@ -257,4 +283,80 @@ async fn raise_in(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok) 
         ));
     }
     added
+}
+
+/// A cell of an access column into the ledger before its click: the crew's, kept until wrap-up (`job::stage` lifts the keep).
+fn access_intend(dx: &Dx, c: (i32, i32, i32)) {
+    let mut job = dx.crew.job();
+    job.f.ledger.intend(c, "scaffolding", "access", ACCESS_BY);
+    job.f.ledger.keep(c, "access column");
+}
+
+/// An access column's foot: scaffolding on the top face of the block under it, from a stance beside it. False when it could not.
+async fn place_foot(dx: &Dx, mv: &mut Mover<DriveHooks>, c: Column, cancel: &Tok) -> bool {
+    let name = dx.name.clone();
+    if get_count(&dx.hands.carried(), "scaffolding") < 1.0 {
+        let mut need = Counts::new();
+        crate::work::ordmap::bump(
+            &mut need,
+            "scaffolding",
+            f64::from((c.y1 - c.y0 + 1).min(128)),
+        );
+        let t = dx.within(cancel, 180000.0);
+        if !supply_trip(dx, mv, &need, &t).await {
+            dx.say(&format!(
+                "{name}: access column {},{}: no scaffolding",
+                c.x, c.z
+            ));
+            return false;
+        }
+    }
+    let (cx, y0, cz) = (c.x, c.y0, c.z);
+    let mut g = Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
+        (x - cx).abs() + (z - cz).abs() == 1 && (y - y0).abs() <= 1
+    });
+    let r = mv
+        .goto(
+            [c.x + 1, c.y0, c.z],
+            GotoOpts {
+                goal: Some(&mut *g),
+                cancel: cancel.c.clone(),
+                max_nodes: 20000.0,
+                ..GotoOpts::default()
+            },
+        )
+        .await;
+    if !r.ok || !mv.hold("scaffolding").await {
+        dx.say(&format!(
+            "{name}: access column {},{}: no way to its foot",
+            c.x, c.z
+        ));
+        return false;
+    }
+    access_intend(dx, (c.x, c.y0, c.z));
+    let under = [c.x, c.y0 - 1, c.z];
+    let hit = [f64::from(c.x) + 0.5, f64::from(c.y0), f64::from(c.z) + 0.5];
+    mv.click(
+        under,
+        "up",
+        hit,
+        ClickOpts {
+            sneak: false,
+            keep_sneak: false,
+            aim: None,
+        },
+    )
+    .await;
+    for _ in 0..6 {
+        if top_now(dx, &c).is_some() {
+            stat_add(&mut dx.crew.job(), "accessColumns", 1.0);
+            return true;
+        }
+        dx.sleep(50.0, "work: column").await;
+    }
+    dx.say(&format!(
+        "{name}: access column {},{}: the foot did not take",
+        c.x, c.z
+    ));
+    false
 }

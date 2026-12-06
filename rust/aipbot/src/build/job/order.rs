@@ -10,6 +10,8 @@ use super::*;
 pub struct Plan {
     /// world cell -> the world cells that must stand before it
     pub after: HashMap<Cell, Vec<Cell>>,
+    /// the access columns (`sequence/access.rs`): world x, z and the top layer a bot stands in; the foot is at the box's floor layer
+    pub columns: Vec<(i32, i32, i32)>,
 }
 
 impl Plan {
@@ -26,6 +28,7 @@ impl Plan {
 
     pub fn parse(text: &str, bx: [i32; 3]) -> Result<Plan, String> {
         let mut after: HashMap<Cell, Vec<Cell>> = HashMap::new();
+        let mut columns = Vec::new();
         let w = |c: &crate::proto::json::Json| -> Option<Cell> {
             Some((
                 bx[0] + c.at(0).num()? as i32,
@@ -36,6 +39,13 @@ impl Plan {
         for (i, l) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
             let j = crate::proto::json::Json::parse(l)
                 .map_err(|e| format!("order line {}: {e:?}", i + 1))?;
+            let col = j.get("column");
+            if let (Some(x), Some(z), Some(top)) =
+                (col.at(0).num(), col.at(1).num(), col.at(2).num())
+            {
+                columns.push((bx[0] + x as i32, bx[2] + z as i32, bx[1] + top as i32));
+                continue;
+            }
             let Some(cell) = w(j.get("cell")) else {
                 continue;
             };
@@ -49,7 +59,7 @@ impl Plan {
                 }
             }
         }
-        Ok(Plan { after })
+        Ok(Plan { after, columns })
     }
 }
 
@@ -82,9 +92,10 @@ mod tests {
 
     #[test]
     fn the_order_file_gives_each_cell_its_predecessors_in_world_cells() {
-        let text = "{\"i\":0,\"cell\":[0,0,0],\"after\":[]}\n{\"i\":1,\"cell\":[0,1,0],\"after\":[[0,0,0]]}\n";
+        let text = "{\"i\":0,\"cell\":[0,0,0],\"after\":[]}\n{\"i\":1,\"cell\":[0,1,0],\"after\":[[0,0,0]]}\n{\"column\":[-2,1,9]}\n{\"no_temp\":[]}\n";
         let p = Plan::parse(text, [10, 64, -5]).unwrap();
         assert_eq!(p.after.get(&(10, 65, -5)), Some(&vec![(10, 64, -5)]));
         assert!(!p.after.contains_key(&(10, 64, -5)));
+        assert_eq!(p.columns, vec![(8, -4, 73)]);
     }
 }

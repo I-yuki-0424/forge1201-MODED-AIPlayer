@@ -6,6 +6,7 @@
 //! aipbot sequence plan <blueprint.litematic> [--data data.json] [--out order.jsonl] [--rounds N] [--show N]
 //! aipbot sequence eval <file|dir>... [--max-cells N] [--threads N] [--rounds N]
 
+pub mod access;
 pub mod dry;
 pub mod graph;
 pub mod plan;
@@ -110,6 +111,37 @@ fn run_plan(args: &[String]) -> Result<(), String> {
                 st.cell[0], st.cell[1], st.cell[2], st.stance[0], st.stance[1], st.stance[2], st.pillar, pre.join(",")
             ));
         }
+        // the access columns (climbed instead of pillared) and the cells no temporary block may take
+        let dry = dry::Dry::new(
+            Rc::new(forgeaip_sim::data::Data::from_file(&data_path(args))?),
+            &bp,
+        );
+        let nt = graph::no_temp(&dry.want);
+        let cells: std::collections::HashSet<graph::Cell> = dry.want.keys().copied().collect();
+        let raised: std::collections::HashSet<graph::Cell> = dry
+            .want
+            .iter()
+            .filter(|(_, w)| w.name == "scaffolding")
+            .map(|(c, _)| *c)
+            .collect();
+        let cols = access::columns(&cells, bp.size, &nt, &raised);
+        let blocks: i32 = cols.iter().map(|a| a.top + 1).sum();
+        eprintln!("sequence plan: access columns take about {blocks} scaffolding");
+        for a in &cols {
+            s.push_str(&format!("{{\"column\":[{},{},{}]}}\n", a.x, a.z, a.top));
+        }
+        let mut ntv: Vec<&graph::Cell> = nt.iter().collect();
+        ntv.sort();
+        let ntl: Vec<String> = ntv
+            .iter()
+            .map(|c| format!("[{},{},{}]", c[0], c[1], c[2]))
+            .collect();
+        s.push_str(&format!("{{\"no_temp\":[{}]}}\n", ntl.join(",")));
+        eprintln!(
+            "sequence plan: {} access columns, {} no-temp cells",
+            cols.len(),
+            nt.len()
+        );
         std::fs::write(out, s).map_err(|e| format!("{out}: {e}"))?;
     }
     let mut kinds = std::collections::BTreeMap::new();

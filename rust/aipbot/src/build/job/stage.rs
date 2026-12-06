@@ -659,6 +659,11 @@ impl BuildJob {
             return;
         }
         self.wrapping = true;
+        // the crew's access columns (TASK-092) go now: their keep lifted, their owner gone
+        let by = crate::build::drive::column::ACCESS_BY;
+        if self.f.ledger.unkeep(|e| &*e.by == by) > 0 {
+            self.f.ledger.orphan(by, "wrap-up: access columns");
+        }
         if self.pit_phase.as_ref().is_some_and(|p| !p.done) {
             if let Some(p) = self.pit_impl.as_mut() {
                 p.wrap_up();

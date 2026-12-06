@@ -108,6 +108,34 @@ pub fn preds(want: &HashMap<Cell, Want>) -> Preds {
     p
 }
 
+/// Cells outside the blueprint a temporary block may not take (Fable, 2026-12-06): an observer's watched cell (a block there fires it) and
+/// the free neighbours of redstone components (a temporary block is a full, conducting cube: it powers or cuts what touches it).
+pub fn no_temp(want: &HashMap<Cell, Want>) -> std::collections::HashSet<Cell> {
+    let mut out = std::collections::HashSet::new();
+    for (&c, w) in want {
+        let n = w.name.as_str();
+        if n == "observer" {
+            if let Some(f) = prop(w, "facing").and_then(dir) {
+                out.insert(add(c, f));
+            }
+        }
+        if super::plan::redstone(n) {
+            for d in [
+                [0, -1, 0],
+                [0, 1, 0],
+                [0, 0, -1],
+                [0, 0, 1],
+                [-1, 0, 0],
+                [1, 0, 0],
+            ] {
+                out.insert(add(c, d));
+            }
+        }
+    }
+    out.retain(|c| !want.contains_key(c));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -490,6 +490,18 @@ impl TempLedger {
         self.map.get(&c)
     }
 
+    /// Lift the keep rule of the entries `pred` selects (TASK-092: the crew's access columns, kept until the build wraps up). The count.
+    pub fn unkeep(&mut self, pred: impl Fn(&Entry) -> bool) -> usize {
+        let mut k = 0;
+        for (_, e) in self.map.iter_mut() {
+            if e.keep.is_some() && pred(e) {
+                e.keep = None;
+                k += 1;
+            }
+        }
+        k
+    }
+
     /// `due(e)`: its step is over or its placer is gone, and no rule keeps it.
     pub fn due(e: &Entry) -> bool {
         (e.released.is_some() || e.orphan.is_some()) && e.keep.is_none()
