@@ -91,8 +91,8 @@ instead of 2400. Two traced runs diffed show the first tick and the first packet
 | 10 | the server's bytes for that client and the host's clock event come on two sockets in either order | Sh0 read its share's answer before or after the clock moved to that tick, so its `sleep(1500)` (and the `request_download` after it) came a tick apart (t692 / t693) | follow.js holds the client's TCP data until the clock event that counts it has been applied (the same order as the host's own bots: a packet is read at the tick it was sent in) |
 | 11 | `crypto.randomUUID()` in the harness: the Syncmatica placement id (src/transport/syncmatica.js `share`) travels in register_metadata, send_litematic, request_download | a new id, so new packet bytes, every run | scripts/bot/sim_clock.js: with SIM_EPOCH_MS set, `crypto.randomUUID` is a version-4-shaped hash of the epoch, SIM_SEED and a counter (harness only; the frozen JS bot body is untouched) |
 
-Not wall-clock by nature, and not excluded: no packet field was left out of the fingerprint. Checked and not a source: the server side's
-keep-alive and teleport ids (counters in tools/sim and the front end), the order of several clients in one tick (exchange runs clients in
+Not wall-clock by nature, and not excluded: no packet field was left out of the fingerprint. Checked and not a source: keep-alive ids (the
+simulated front end sends no keep_alive) and teleport ids (fixed values from the game state), the order of several clients in one tick (exchange runs clients in
 connection order, the outside client's connection now joins at a fixed tick).
 
 Three runs, commit b521604a (`REF=origin/simdet2-ci TESTS="container_b place_c tags build_t" JOBS=3 scripts/sim/ci.sh`, labels sd2r1-3):
