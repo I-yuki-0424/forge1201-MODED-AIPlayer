@@ -707,6 +707,8 @@ pub fn adopt_work_temps(dx: &Dx, reg: Vec<(Cell, String)>, remove: &mut dyn FnMu
 const SWEEP_FAR: i32 = 24;
 /// (A2) Gotos one sweep tries before it gives up (each one a target out of reach).
 const SWEEP_GOTOS: usize = 12;
+/// (A2) The time a sweep keeps to take down the column it stands on after its own time is out (ms).
+const SWEEP_LAST_MS: f64 = 8000.0;
 
 /// (TASK-092, A2) May the sweep of `me` take `e` away: a placed block nothing keeps that is not a fill, its own (when `own`: the bot is
 /// wrapping up or leaving) or the crew's (released, or orphaned by a bot that left: the bot that placed it is no longer there to take it),
@@ -753,16 +755,8 @@ pub async fn sweep(
                 .ledger
                 .map
                 .values()
-                .filter(|e| {
-                    !tried.contains(&e.c)
-                        && (e.c.0 - me.0).abs().max((e.c.2 - me.2).abs()) <= SWEEP_FAR
-                        && (e.c.1 - me.1).abs() <= SWEEP_FAR
-                        && sweepable(&job, e, &name, own)
-                })
-                .map(|e| {
-                    let d = [e.c.0 - me.0, e.c.1 - me.1, e.c.2 - me.2];
-                    (i64::from(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), e.c)
-                })
+                .filter(|e| !tried.contains(&e.c) && sweepable(&job, e, &name, own))
+                .filter_map(|e| sweep_rank(me, e.c).map(|d| (d, e.c)))
                 .collect();
             l.sort();
             l.into_iter().map(|x| x.1).collect::<Vec<Cell>>()
@@ -805,9 +799,9 @@ pub async fn sweep(
                 GotoOpts {
                     goal: Some(&mut *g),
                     cancel: cancel.c.clone(),
-                    max_nodes: 4000.0,
-                    tries: 1,
-                    budget_ms: 1500.0,
+                    max_nodes: 20000.0,
+                    tries: 2,
+                    budget_ms: 4000.0,
                     ..GotoOpts::default()
                 },
             )
@@ -817,6 +811,9 @@ pub async fn sweep(
             }
             if !ok_from(dx) {
                 ledger_fail(dx, c, "sweep: no stance reaches it");
+                // (the walk may have raised a column toward it: down again, so the sweep leaves no new block)
+                let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
+                n += mv.unpillar(None, &mut never, &cancel.c, true).await;
                 continue;
             }
         }
@@ -834,8 +831,36 @@ pub async fn sweep(
             ledger_fail(dx, c, "sweep: the dig failed");
         }
     }
+    // the column it stands on goes last, also when the sweep's time is out (a short time of its own)
+    let never_t = Tok::of(&Default::default());
+    let fin = dx.within(&never_t, SWEEP_LAST_MS);
+    let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
+    n += mv.unpillar(None, &mut never, &fin.c, true).await;
     let t2 = dx.now();
     let mut job = dx.crew.job();
     time_add(&mut job, "untemp", t2 - t0);
     n
+}
+
+/// (TASK-092, A2) The sweep's order: the squared distance from the bot's feet, None beyond `SWEEP_FAR`.
+pub fn sweep_rank(me: Cell, c: Cell) -> Option<i64> {
+    let d = [c.0 - me.0, c.1 - me.1, c.2 - me.2];
+    if d[0].abs().max(d[2].abs()) > SWEEP_FAR || d[1].abs() > SWEEP_FAR {
+        return None;
+    }
+    Some(d.iter().map(|v| i64::from(*v) * i64::from(*v)).sum())
+}
+
+#[cfg(test)]
+mod a2_tests {
+    use super::sweep_rank;
+
+    #[test]
+    fn temps_sweep_nearest_first_within_reach_of_a_walk() {
+        let me = (0, 0, 0);
+        assert_eq!(sweep_rank(me, (0, -1, 0)), Some(1));
+        assert!(sweep_rank(me, (2, 0, 0)) < sweep_rank(me, (0, 3, 0)));
+        assert_eq!(sweep_rank(me, (25, 0, 0)), None);
+        assert_eq!(sweep_rank(me, (0, -25, 0)), None);
+    }
 }
