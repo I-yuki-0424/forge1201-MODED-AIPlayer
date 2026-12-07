@@ -1,8 +1,9 @@
-//! Unit B2FIGHT (docs/proposed/bot-rust/unit-b2fight.md): a bot walks 62 blocks across a flat stone floor on the in-process simulator
-//! (Normal, day, a roof against the sun so the skeleton does not burn, no natural spawns) past a skeleton 9 blocks to the side of its (12 from the start, where the bot stands for ten seconds first)
-//! way and a drowned holding a trident in a water channel 4 blocks beside it. The walk is the operator's `move_to` over the work env
-//! (travel: nav/go, which gives way to the reflex and replans after it), the reflex watcher the host's own. The bot must arrive alive.
-//! Measured on real worlds before the unit: the fight reflex chased archers across open ground ("was shot by Skeleton").
+//! Unit B2FIGHT (docs/proposed/bot-rust/unit-b2fight.md): a bot walks 62 blocks across a walled flat stone floor on the in-process simulator
+//! (Normal, day, a roof against the sun so the skeleton does not burn, no natural spawns, three wall pieces as cover) past a skeleton 9
+//! blocks to the side of its way (12 from the start, where the bot stands for ten seconds first) and a drowned holding a trident in a water
+//! channel 4 blocks beside it. The walk is the operator's `move_to` over the work env (travel: nav/go, which gives way to the reflex and
+//! replans after it), the reflex watcher the host's own. The bot must arrive alive. Measured on real worlds before the unit: the fight reflex
+//! chased archers across open ground ("was shot by Skeleton"). `B2_TRACE=1` prints the bot's health and position every 10 ticks.
 //! Skipped without AIPBOT_SIM_WORLD / AIPBOT_SIM_CAPTURE (scripts/pc/rust.sh and scripts/bot/test.sh set them when present).
 
 use aipbot::bot::{Bot, Kit, Link, Options};
@@ -91,7 +92,7 @@ fn b2fight_walk_past_an_archer_and_a_trident_on_the_simulator() {
         settle += 1;
     }
     assert_eq!(ls.front.players(), 1, "the bot joined");
-    // the arena: a floor in the air 25 over the spawn (x bx-3..bx+66, z bz-17..bz+17), a roof six over it
+    // the arena: a floor in the air 25 over the spawn (x bx-3..bx+66, z bz-17..bz+17), walled, a roof six over it
     let (bx, bz) = (spawn[0].floor() as i32, spawn[2].floor() as i32);
     let y = spawn[1].floor() as i32 + 25;
     let (x0, x1, z0, z1) = (bx - 3, bx + 66, bz - 17, bz + 17);
@@ -110,6 +111,36 @@ fn b2fight_walk_past_an_archer_and_a_trident_on_the_simulator() {
             "fill {x0} {} {z0} {x1} {} {z1} minecraft:stone",
             y + 6,
             y + 6
+        ),
+        // a wall round the floor, up to the roof (the ground is 25 below)
+        format!("fill {x0} {y} {z0} {x1} {} {z0} minecraft:stone", y + 5),
+        format!("fill {x0} {y} {z1} {x1} {} {z1} minecraft:stone", y + 5),
+        format!("fill {x0} {y} {z0} {x0} {} {z1} minecraft:stone", y + 5),
+        format!("fill {x1} {y} {z0} {x1} {} {z1} minecraft:stone", y + 5),
+        // cover: three wall pieces, two high, three blocks off the way on the side away from the archers
+        format!(
+            "fill {} {y} {} {} {} {} minecraft:stone",
+            bx + 10,
+            bz - 3,
+            bx + 12,
+            y + 1,
+            bz - 3
+        ),
+        format!(
+            "fill {} {y} {} {} {} {} minecraft:stone",
+            bx + 30,
+            bz - 3,
+            bx + 32,
+            y + 1,
+            bz - 3
+        ),
+        format!(
+            "fill {} {y} {} {} {} {} minecraft:stone",
+            bx + 46,
+            bz - 3,
+            bx + 48,
+            y + 1,
+            bz - 3
         ),
         // the channel: water three deep, x bx+15..bx+25, z bz-5..bz-4, in a stone box
         format!(
@@ -181,8 +212,12 @@ fn b2fight_walk_past_an_archer_and_a_trident_on_the_simulator() {
     while done.is_none() && t < 3600 {
         ls.step();
         t += 1;
-        if let Some(h) = ctl.snap().health {
+        let sn = ctl.snap();
+        if let Some(h) = sn.health {
             low = low.min(h);
+        }
+        if std::env::var("B2_TRACE").is_ok() && t % 10 == 0 {
+            eprintln!("b2fight_sim: t {t} hp {:?} at {:?}", sn.health, sn.pos);
         }
         if let Some((_, o)) = ctl.take_done().into_iter().next() {
             done = Some(o);

@@ -12,6 +12,8 @@
 //! - drowned with a trident in its main hand: `DrownedTridentAttackGoal(this, 1.0, 40, 10.0F)` (a RangedAttackGoal: 40 ticks, 8 damage); its
 //!   target goal takes a player by day only when the player is in water (`Drowned.okTarget`: `!isDay() || target.isInWater()`).
 
+use crate::skills::world::K;
+
 /// A mob that attacks from afar: its attack radius (blocks) and the ticks between shots on Normal.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shooter {
@@ -25,7 +27,9 @@ pub struct Shooter {
 pub const DASH: f64 = 4.0;
 /// At or below this health a bot that is being shot leaves the shooter's sight instead of walking on (vanilla regenerates only on a nearly
 /// full food bar, slower than a skeleton's two hits in four seconds).
-pub const LOW_HP: f64 = 10.0;
+pub const LOW_HP: f64 = 12.0;
+/// After a flee from a shooter the bot stays out of its sight until its health is above this (or the fight's time is up).
+pub const HOLD_HP: f64 = 16.0;
 /// A shooter farther than its range plus this is no concern of the reflex.
 pub const MARGIN: f64 = 2.0;
 
@@ -95,6 +99,74 @@ pub fn answer(s: Option<Shooter>, l: Look) -> Answer {
         return Answer::Away;
     }
     Answer::Walk
+}
+
+/// No solid or partial cell on the line from `a` to `b` (three samples per block, as the reflex's `seeLine`).
+pub fn clear(kind: &mut dyn FnMut(i32, i32, i32) -> K, a: [f64; 3], b: [f64; 3]) -> bool {
+    let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+    let n = (d * 3.0).ceil() as i64;
+    for i in 1..n {
+        let t = i as f64 / n as f64;
+        let k = kind(
+            (a[0] + (b[0] - a[0]) * t).floor() as i32,
+            (a[1] + (b[1] - a[1]) * t).floor() as i32,
+            (a[2] + (b[2] - a[2]) * t).floor() as i32,
+        );
+        if k == K::Solid || k == K::Partial {
+            return false;
+        }
+    }
+    true
+}
+
+/// A bot standing in cell `c` is hidden from a shooter whose eye is at `eye`: its body and its head both behind a block.
+pub fn hidden(kind: &mut dyn FnMut(i32, i32, i32) -> K, c: [i32; 3], eye: [f64; 3]) -> bool {
+    let (x, y, z) = (
+        f64::from(c[0]) + 0.5,
+        f64::from(c[1]),
+        f64::from(c[2]) + 0.5,
+    );
+    !clear(kind, eye, [x, y + 0.6, z]) && !clear(kind, eye, [x, y + 1.5, z])
+}
+
+/// Cover from a shooter: the nearest standable cell (air, air, a solid floor; one up to two down) within `r` of the feet cell `f` that the
+/// shooter at `eye` cannot see ([`hidden`]), at most 3 blocks closer to it and never within a dash of it; the first of equal distance in loop order. None on
+/// open ground: then the walk goes on (a flee in the open only keeps the bot in range longer).
+pub fn cover_cell(
+    kind: &mut dyn FnMut(i32, i32, i32) -> K,
+    f: [i32; 3],
+    eye: [f64; 3],
+    r: i32,
+) -> Option<[i32; 3]> {
+    let here = (f64::from(f[0]) + 0.5 - eye[0]).hypot(f64::from(f[2]) + 0.5 - eye[2]);
+    let mut best: Option<([i32; 3], f64)> = None;
+    for dx in -r..=r {
+        for dz in -r..=r {
+            let flat = f64::from(dx).hypot(f64::from(dz));
+            if flat > f64::from(r) {
+                continue;
+            }
+            for dy in [0, -1, 1, -2] {
+                let c = [f[0] + dx, f[1] + dy, f[2] + dz];
+                let d = flat + f64::from(dy.abs());
+                if best.is_some_and(|b| d >= b.1) {
+                    continue;
+                }
+                if kind(c[0], c[1], c[2]) != K::Air
+                    || kind(c[0], c[1] + 1, c[2]) != K::Air
+                    || kind(c[0], c[1] - 1, c[2]) != K::Solid
+                {
+                    continue;
+                }
+                let there = (f64::from(c[0]) + 0.5 - eye[0]).hypot(f64::from(c[2]) + 0.5 - eye[2]);
+                if there + 3.0 < here || there <= DASH + 1.0 || !hidden(kind, c, eye) {
+                    continue;
+                }
+                best = Some((c, d));
+            }
+        }
+    }
+    best.map(|b| b.0)
 }
 
 #[cfg(test)]
@@ -185,6 +257,47 @@ mod tests {
         );
         // within a dash even low: the sword (running would take every arrow in the back)
         assert_eq!(answer(sk, Look { d: 3.0, ..low }), Answer::Fight);
+    }
+
+    #[test]
+    fn b2fight_cover_behind_a_block_or_a_step_down() {
+        let eye = [12.5, 2.5, 0.5];
+        // open ground: none
+        let mut open = |_x: i32, y: i32, _z: i32| if y <= 0 { K::Solid } else { K::Air };
+        assert_eq!(cover_cell(&mut open, [0, 1, 0], eye, 8), None);
+        // a wall piece at x 3, z 3..5, two high: the cell behind it
+        let mut wall = |x: i32, y: i32, z: i32| {
+            if y <= 0 || (x == 3 && (3..=5).contains(&z) && y <= 2) {
+                K::Solid
+            } else {
+                K::Air
+            }
+        };
+        let c = cover_cell(&mut wall, [0, 1, 0], eye, 8).expect("behind the wall");
+        assert!(
+            hidden(&mut wall, c, eye) && c[0] <= 2 && (3..=5).contains(&c[2]),
+            "{c:?}"
+        );
+        assert!(!hidden(&mut wall, [0, 1, 0], eye));
+        // a ditch two deep beside the bot (x -3..-1): a step down behind the terrain
+        let mut ditch = |x: i32, y: i32, _z: i32| {
+            if y <= -2 || (y <= 0 && !(-3..=-1).contains(&x)) {
+                K::Solid
+            } else {
+                K::Air
+            }
+        };
+        let c = cover_cell(&mut ditch, [0, 1, 0], eye, 8).expect("in the ditch");
+        assert_eq!(c[1], -1, "{c:?}");
+        // never towards the shooter: cover only past it is none
+        let mut far = |x: i32, y: i32, z: i32| {
+            if y <= 0 || (x == 14 && z == 0 && y <= 3) {
+                K::Solid
+            } else {
+                K::Air
+            }
+        };
+        assert_eq!(cover_cell(&mut far, [0, 1, 0], eye, 8), None);
     }
 
     #[test]

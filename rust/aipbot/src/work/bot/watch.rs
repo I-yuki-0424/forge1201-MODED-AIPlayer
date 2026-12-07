@@ -1048,8 +1048,12 @@ pub struct Fight {
     /// meals started in this fight, and the current one's start and food level (unit SIMDET)
     meals: u32,
     meal: (f64, i64),
-    /// away from a shooter with no free way (unit B2FIGHT): the watcher leaves shooters to the walk for a moment
+    /// away from a shooter with no cover near (unit B2FIGHT): the watcher leaves shooters to the walk for a moment
     cornered: bool,
+    /// ran from a shooter in this fight (unit B2FIGHT): out of its sight the bot heals before the walk goes on
+    fled: bool,
+    /// the cover it runs to (unit B2FIGHT)
+    cover: Option<[i32; 3]>,
 }
 
 /// The best sword: netherite first, then diamond, else the first one (a stable sort).
@@ -1097,11 +1101,35 @@ impl Fight {
                 }
                 // the loop's head
                 1 => {
-                    if cx.now - self.t0 >= 12000.0 {
+                    if cx.now - self.t0 >= if self.fled { 20000.0 } else { 12000.0 } {
                         self.pc = 4;
                         continue;
                     }
                     let Some(f) = foe(cx, cx.now - self.hurt_at < 2500.0, true) else {
+                        // out of a shooter's sight after a flee and still low (unit B2FIGHT): the bot stays there (and eats when it can)
+                        // while it heals, else the walk took it straight back into the arrows (three skeletons on the simulator: 2 health)
+                        let hp = cx.bot.session.state.health.map_or(20.0, f64::from);
+                        if self.fled && hp <= ranged::HOLD_HP {
+                            for k in [Key::Forward, Key::Sprint, Key::Jump] {
+                                cx.ctl(k, false);
+                            }
+                            let food = cx.bot.session.state.food.map_or(20, i64::from);
+                            if self.meals < 3 && food < 20 {
+                                if let Some((s, _)) =
+                                    cx.item(|n, _| crate::work::values::is_food(n))
+                                {
+                                    let _ = cx.equip(s);
+                                    self.meals += 1;
+                                    self.meal = (cx.now, food);
+                                    self.pc = 5;
+                                    return Wait::Micro;
+                                }
+                            }
+                            return Wait::Sleep {
+                                ms: 250.0,
+                                at: cx.now,
+                            };
+                        }
                         self.pc = 4;
                         continue;
                     };
@@ -1128,20 +1156,48 @@ impl Fight {
                     // (cornered) the sword: running against the wall let the creeper come and blow up (unit DT13)
                     let mut run = (f.name == "creeper" && f.d > 2.6) || f.away;
                     let mut yaw = atan2(-(p[0] - f.pos[0]), -(p[2] - f.pos[2]));
-                    // a shooter (unit B2FIGHT): away by the same free ways until it is out of sight or range, in the water straight away
-                    // (swimming up); with no free way the reflex lets go and the walk goes on: a shooter is never chased
-                    if run && !(f.away && cx.bot.act.body.entity.in_water) {
+                    // a shooter (unit B2FIGHT): to the nearest cover from it (a block between, a step down behind terrain), in the water
+                    // straight away (swimming up); with no cover near the reflex lets go and the walk goes on, which takes the bot out of
+                    // range soonest: a shooter is never chased, and a flee across open ground only kept the bot in its range
+                    if f.away && !cx.bot.act.body.entity.in_water {
+                        let h = if f.height != 0.0 { f.height } else { 1.8 };
+                        let eye = [f.pos[0], f.pos[1] + h * 0.85, f.pos[2]];
+                        if !self
+                            .cover
+                            .is_some_and(|c| ranged::hidden(&mut cx.kinds(), c, eye))
+                        {
+                            self.cover = ranged::cover_cell(&mut cx.kinds(), cx.feet(), eye, 8);
+                        }
+                        match self.cover {
+                            // there (and seen all the same, a sample apart): it stays until the shooter is out of its sight or range
+                            Some(c) if c == cx.feet() => {
+                                for k in [Key::Forward, Key::Sprint, Key::Jump] {
+                                    cx.ctl(k, false);
+                                }
+                                return Wait::Sleep {
+                                    ms: 250.0,
+                                    at: cx.now,
+                                };
+                            }
+                            Some(c) => {
+                                yaw = atan2(
+                                    -(f64::from(c[0]) + 0.5 - p[0]),
+                                    -(f64::from(c[2]) + 0.5 - p[2]),
+                                )
+                            }
+                            None => {
+                                self.cornered = true;
+                                self.pc = 4;
+                                continue;
+                            }
+                        }
+                    } else if run && !f.away {
                         let (ax, az) = (p[0] - f.pos[0], p[2] - f.pos[2]);
                         let n = (ax * ax + az * az).sqrt();
                         if n > 1e-6 && !way_free(&mut cx.kinds(), p, ax / n, az / n) {
                             let others = hostiles_near(cx, f.id, 10.0);
                             match flee_yaw(&mut cx.kinds(), p, f.pos, &others) {
                                 Some(w) => yaw = w,
-                                None if f.away => {
-                                    self.cornered = true;
-                                    self.pc = 4;
-                                    continue;
-                                }
                                 None => run = false,
                             }
                         }
@@ -1166,6 +1222,7 @@ impl Fight {
                     cx.ctl(Key::Forward, true);
                     cx.ctl(Key::Sprint, !e.in_water);
                     cx.ctl(Key::Jump, e.collided_h || (away && e.in_water));
+                    self.fled |= away;
                     if !away && d > 8.0 {
                         self.pc = 4;
                         continue;
@@ -1354,11 +1411,11 @@ pub struct Watcher {
     pub enabled: bool,
     /// the kind of the last reflex that fired
     pub last_fired: Option<&'static str>,
-    /// until then no flee from a shooter fires (the last one found no free way, unit B2FIGHT)
+    /// until then no flee from a shooter fires (the last one found no cover, unit B2FIGHT)
     pub quiet_until: f64,
 }
 
-/// How long a flee from a shooter that found no free way keeps the reflex out of the walk's way (unit B2FIGHT).
+/// How long a flee from a shooter that found no cover keeps the reflex out of the walk's way (unit B2FIGHT).
 const QUIET_MS: f64 = 3000.0;
 
 impl Watcher {
@@ -1552,6 +1609,8 @@ impl Watcher {
                         meals: 0,
                         meal: (0.0, 20),
                         cornered: false,
+                        fled: false,
+                        cover: None,
                     }),
                 );
                 return true;
@@ -2030,13 +2089,16 @@ mod tests {
         hp: f32,
         wet: bool,
         mobs: &[(&str, [f64; 3], Option<&str>)],
-        wall_x: Option<i32>,
+        wall: Option<([i32; 2], [i32; 2])>,
         n: u32,
     ) -> (Watcher, Bot) {
         let k = kit();
         let (stone, air, water) = (sid(&k, "stone"), sid(&k, "air"), sid(&k, "water"));
-        let v = world(move |x, y, _| {
-            Some(if y <= 0 || (wall_x == Some(x) && y <= 3) {
+        let v = world(move |x, y, z| {
+            let in_wall = wall.is_some_and(|(wx, wz)| {
+                (wx[0]..=wx[1]).contains(&x) && (wz[0]..=wz[1]).contains(&z) && y <= 3
+            });
+            Some(if y <= 0 || in_wall {
                 stone
             } else if wet && y <= 3 {
                 water
@@ -2107,9 +2169,28 @@ mod tests {
         assert!(b2_ahead(&b)[0] > 0.9, "towards it: {:?}", b2_ahead(&b));
     }
 
-    /// Unit B2FIGHT: low and being shot, the bot runs out of the archer's sight (away from it, never towards); behind a wall it walks on.
+    /// Unit B2FIGHT: low and being shot, the bot runs to cover from the archer (a wall piece beside it); on open ground there is none and the
+    /// walk goes on (no flee in the open, no chase); behind a wall it walks on.
     #[test]
     fn b2fight_low_and_shot_runs_out_of_sight() {
+        let (w, b) = b2_run(
+            8.0,
+            false,
+            &[("skeleton", [12.5, 1.0, 0.5], Some("bow"))],
+            Some(([3, 3], [3, 5])),
+            8,
+        );
+        assert_eq!(w.kind(), Some("fight"));
+        assert!(b.act.body.controls.get(Key::Forward));
+        let a = b2_ahead(&b);
+        assert!(
+            a[1] > 0.5 && a[0] < 0.8,
+            "to the cover behind the wall piece: {a:?}"
+        );
+        assert!(
+            b.inv.held().is_none_or(|i| &*i.name != "bread"),
+            "no meal in its sight"
+        );
         let (w, b) = b2_run(
             8.0,
             false,
@@ -2117,18 +2198,13 @@ mod tests {
             None,
             8,
         );
-        assert_eq!(w.kind(), Some("fight"));
-        assert!(b.act.body.controls.get(Key::Forward));
-        assert!(b2_ahead(&b)[0] < -0.9, "away from it: {:?}", b2_ahead(&b));
-        assert!(
-            b.inv.held().is_none_or(|i| &*i.name != "bread"),
-            "no meal in its sight"
-        );
+        assert!(!w.active(), "open ground: no cover, the walk goes on");
+        assert!(!b.act.body.controls.get(Key::Forward));
         let (w, _) = b2_run(
             8.0,
             false,
             &[("skeleton", [12.5, 1.0, 0.5], Some("bow"))],
-            Some(6),
+            Some(([6, 6], [-100, 100])),
             8,
         );
         assert!(!w.active(), "a wall between: nothing to run from");
