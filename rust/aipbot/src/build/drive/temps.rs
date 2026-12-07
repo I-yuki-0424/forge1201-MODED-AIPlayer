@@ -801,8 +801,13 @@ pub async fn sweep(
             }
             gotos += 1;
             let r2 = rch - 0.5;
+            // (a block on solid ground may be dug from on top of it: the bot drops one block; 43,-59,15, a pillar's foot with no
+            // stance beside it, stood to the end)
+            let on_top =
+                B::block_at(&dx.io.bot(), (c.0, c.1 - 1, c.2)).is_some_and(|b| b.block_box);
             let mut g = Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
-                !(x == c.0 && z == c.2 && y > c.1)
+                (!(x == c.0 && z == c.2 && y > c.1)
+                    || (on_top && x == c.0 && z == c.2 && y == c.1 + 1))
                     && box_dist(
                         eye_of(
                             [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
