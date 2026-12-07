@@ -290,26 +290,7 @@ async fn supply_trip_in(
         pure::set_count(&mut all, k, aipcore::jsmath::max(cur, *n));
     }
     let wants = needs_for(dx, &all);
-    // (TASK-092, A1) on a tour every trip puts back the build items the crew is out of and its own tour does not want: a tour's
-    // first trip takes whole stacks for 128 cells, and what it kept was missing in the chest for the other areas (run ddfe841c:
-    // 1 037 of 1 076 idle bot-seconds "the ready work needs items other bots carry": sticky pistons, droppers, chests marked out).
-    // (Run f3ba2ea2 put back everything not still to fetch, also what the tour wanted and carried: 15 more trips.)
-    let full = dx.hands.free_slots() < 6.0;
-    let now = dx.now();
-    let short: Vec<String> = {
-        let job = dx.crew.job();
-        let ds = dx.crew.ds();
-        if crate::build::job::tour::tours_on() && job.tour.of.get(&name).is_some() {
-            ds.out_of
-                .iter()
-                .filter(|(_, t)| **t > now)
-                .map(|(k, _)| k.clone())
-                .collect()
-        } else {
-            Vec::new()
-        }
-    };
-    if full || !short.is_empty() {
+    if dx.hands.free_slots() < 6.0 {
         let kinds = dx.crew.temp_kinds();
         let mut names: Vec<String> = Vec::new();
         for st in dx.hands.pack() {
@@ -319,11 +300,7 @@ async fn supply_trip_in(
         }
         names.retain(|n| {
             dx.crew.builds_with(n)
-                && if full {
-                    !pure::counts_has(&wants, n)
-                } else {
-                    short.contains(n) && !pure::counts_has(&all, n)
-                }
+                && !pure::counts_has(&wants, n)
                 && !supply::is_tool(n)
                 && !supply::is_shulker(n)
                 && !kinds.contains(n)
@@ -359,7 +336,7 @@ async fn supply_trip_in(
             if l.get(&lkk).is_some_and(|h| h.0 == name) {
                 l.remove(&lkk);
             }
-        } else if full {
+        } else {
             let log = {
                 let mut ds = dx.crew.ds();
                 if now - ds.full_log > 60000.0 {
