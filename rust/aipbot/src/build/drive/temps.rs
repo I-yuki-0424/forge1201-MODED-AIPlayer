@@ -705,6 +705,8 @@ pub fn adopt_work_temps(dx: &Dx, reg: Vec<(Cell, String)>, remove: &mut dyn FnMu
 
 /// (TASK-092, A2) How far a sweep looks for the crew's temporary blocks (columns and height apart, blocks).
 const SWEEP_FAR: i32 = 24;
+/// (A2) And how far up or down: a scaffold released high up while the crew works below is still the sweep's (the crew climbs to it).
+const SWEEP_FAR_Y: i32 = 64;
 /// (A2) Gotos one sweep tries before it gives up (each one a target out of reach).
 const SWEEP_GOTOS: usize = 12;
 /// (A2) The time a sweep keeps to take down the column it stands on after its own time is out (ms).
@@ -842,10 +844,10 @@ pub async fn sweep(
     n
 }
 
-/// (TASK-092, A2) The sweep's order: the squared distance from the bot's feet, None beyond `SWEEP_FAR`.
+/// (TASK-092, A2) The sweep's order: the squared distance from the bot's feet, None beyond `SWEEP_FAR` (`SWEEP_FAR_Y` up or down).
 pub fn sweep_rank(me: Cell, c: Cell) -> Option<i64> {
     let d = [c.0 - me.0, c.1 - me.1, c.2 - me.2];
-    if d[0].abs().max(d[2].abs()) > SWEEP_FAR || d[1].abs() > SWEEP_FAR {
+    if d[0].abs().max(d[2].abs()) > SWEEP_FAR || d[1].abs() > SWEEP_FAR_Y {
         return None;
     }
     Some(d.iter().map(|v| i64::from(*v) * i64::from(*v)).sum())
@@ -861,6 +863,7 @@ mod a2_tests {
         assert_eq!(sweep_rank(me, (0, -1, 0)), Some(1));
         assert!(sweep_rank(me, (2, 0, 0)) < sweep_rank(me, (0, 3, 0)));
         assert_eq!(sweep_rank(me, (25, 0, 0)), None);
-        assert_eq!(sweep_rank(me, (0, -25, 0)), None);
+        assert_eq!(sweep_rank(me, (0, -65, 0)), None);
+        assert!(sweep_rank(me, (0, 30, 0)).is_some());
     }
 }
