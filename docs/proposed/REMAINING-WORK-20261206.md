@@ -155,6 +155,12 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Priority:** P1, the largest single step towards the goal.
 - **Failures today:** `build_ci` and `place_c` fail; 835 to 929 of the wrong cells are high machinery never placed in time.
 - **Dependencies:** A0. Blocks A2, A4, A5.
+- **Done 2026-12-07, first version** (main `727fbf4b`; design, every commit's number and the time split: `docs/proposed/BUILD-ORDER-v1.md`
+  section 8): per-area tours in the claim loop (areas from height bands x the plan, a bot kept in its area, help outside only near its
+  height, a tour carries for its area's lowest 128 cells). `build_ci` 912 -> 739 wrong cells; simulated CI 8/10, nothing worse
+  (`1207-1057-727fbf4b-a1-int`; `build_t` passes but takes 187 s instead of 127 s); aipbot suite green. Not finished: climbing is still a
+  third of bot time (a trip from height digs the pillar down and rebuilds it), tours hoard whole stacks so other areas wait for items
+  (1 037 of 1 076 idle bot-seconds), and the access columns are still not used as the way down.
 
 ### A2 Temporary blocks left, broken cells not repaired, no clean finish
 
