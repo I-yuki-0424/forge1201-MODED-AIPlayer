@@ -2,7 +2,7 @@
 //! cells under an opened cell), column-complete, from standing places that reach the most cells, the farthest cell first. The walk to a
 //! fill station is the caller's ([`StationGo`]: the unit's goToStation, or a plain move_to at the job's end).
 
-use super::pit::{is_fluid, PitBox, PitWorld, C3, SEAL_ITEMS};
+use super::pit::{is_fluid, PitBox, PitWorld, C3, SEAL_ITEMS, SEAL_MORE};
 use super::pit_env::{fatal, ok_of, reason_of, wv, ExecOpt, Obj, PitEnv};
 use crate::nav::env::Step;
 use crate::proto::json::Json;
@@ -184,18 +184,26 @@ pub fn choose_station(
     best
 }
 
-/// pit.js `sealItem(env, n)`: the usual blocks first, else (when the operator's temporary block is not set) any low-value block.
+/// pit.js `sealItem(env, n)`: the usual blocks first, then the other blocks a dig brings (`SEAL_MORE`), then the temporary block.
+///
+/// B2 (unit b2pit): the JS gave nothing when the operator's temporary block is set (`only` mode), so a bot with two stacks of pumpkins
+/// and no cobblestone yet (the first layers of a box with a pond, T26 mine_b w5) failed every seal and every water rescue with
+/// `missing_item`; `temp_item` in `only` mode already offers nothing but the operator's block, so it is asked in both modes.
 pub fn seal_item(env: &mut dyn PitEnv, n: f64) -> Option<String> {
-    if let Some(x) = SEAL_ITEMS
-        .iter()
-        .find(|x| env.have(x) - env.reserved(x) >= n)
-    {
-        return Some((*x).to_string());
-    }
-    if env.temp_only() {
-        return None;
+    let free = |x: &str| env.have(x) - env.reserved(x);
+    if let Some(x) = seal_pick(&free, n) {
+        return Some(x.to_string());
     }
     env.temp_item(n as u32)
+}
+
+/// The block a dig brought that seals (`free` = held less reserved): `SEAL_ITEMS` in order, then `SEAL_MORE`; None = the temporary block.
+pub fn seal_pick(free: &dyn Fn(&str) -> f64, n: f64) -> Option<&'static str> {
+    SEAL_ITEMS
+        .iter()
+        .chain(SEAL_MORE.iter())
+        .find(|x| free(x) >= n)
+        .copied()
 }
 
 /// The walk to a fill station: None when the bot stands there (or cannot be brought closer), else the failure.
@@ -576,4 +584,35 @@ pub fn placed_of(r: &Json) -> Vec<C3> {
             ]
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn b2pit_seal_pick_takes_what_the_dig_brought_first() {
+        let pack = |v: Vec<(&'static str, f64)>| {
+            move |x: &str| v.iter().find(|e| e.0 == x).map_or(0.0, |e| e.1)
+        };
+        // cobblestone before dirt, dirt before deepslate
+        let f = pack(vec![
+            ("deepslate", 9.0),
+            ("dirt", 3.0),
+            ("cobblestone", 1.0),
+        ]);
+        assert_eq!(seal_pick(&f, 1.0), Some("cobblestone"));
+        let f = pack(vec![("deepslate", 9.0), ("dirt", 3.0)]);
+        assert_eq!(seal_pick(&f, 1.0), Some("dirt"));
+        // the blocks beyond the harvest's list seal too
+        let f = pack(vec![("calcite", 2.0), ("pumpkin", 128.0)]);
+        assert_eq!(seal_pick(&f, 1.0), Some("calcite"));
+        // only pumpkins (the test worlds' temporary block): none of the dug blocks, the caller asks temp_item (in `only` mode too)
+        let f = pack(vec![("pumpkin", 128.0)]);
+        assert_eq!(seal_pick(&f, 1.0), None);
+        // reserved blocks do not count (free = held - reserved)
+        let f = pack(vec![("cobblestone", 0.0), ("dirt", 4.0)]);
+        assert_eq!(seal_pick(&f, 5.0), None);
+        assert_eq!(seal_pick(&f, 4.0), Some("dirt"));
+    }
 }

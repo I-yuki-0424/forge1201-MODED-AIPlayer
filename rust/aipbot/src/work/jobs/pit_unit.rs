@@ -5,9 +5,9 @@
 //! order the JS assigns its fields).
 
 use super::pit::{
-    bare, exposed, is_fluid, is_solid, line_cells, not_air, passable, seal_plan, unbreakable,
-    unit_cells, Cells, Method, PitState, PitWorld, Plan, Region, TreeMark, C3, SEAL_ITEMS,
-    STATION_TICKS,
+    bare, exposed, is_fluid, is_solid, line_cells, not_air, passable, seal_list, seal_plan,
+    unbreakable, unit_cells, Cells, Method, PitState, PitWorld, Plan, Region, TreeMark, C3,
+    SEAL_BRIDGE, SEAL_ITEMS, STATION_TICKS,
 };
 use super::pit_env::{
     c3, cut, detail_with, failed, fatal, ok_of, or_undef, reason_of, tmpl, undef, wv, xyz, ExecOpt,
@@ -939,7 +939,7 @@ impl<'p> UnitRun<'p> {
     fn seal<'a>(&'a mut self, env: &'a mut dyn PitEnv, c: C3, before: bool) -> Step<'a, Json> {
         Box::pin(async move {
             let sp = seal_plan(wv(env), &[c]);
-            let list: Vec<C3> = if before {
+            let mut list: Vec<C3> = if before {
                 sp.fill
                     .iter()
                     .copied()
@@ -958,16 +958,36 @@ impl<'p> UnitRun<'p> {
                 sp.unsupported.clone()
             };
             if !hidden.is_empty() {
-                return failed(
-                    "invalid_target",
-                    j::o(vec![
-                        ("why", j::s("fluid with nothing to seal it against")),
-                        (
-                            "cells",
-                            j::a(hidden.iter().take(4).map(|&q| xyz(q)).collect()),
-                        ),
-                    ]),
-                );
+                // B2 (unit b2pit): a fluid cell with no solid face is reached by a chain of fills from the nearest one (pit::seal_bridge),
+                // not parked; only a cell no chain reaches is a failure. Never into the dug cell or where the bot stands.
+                let h = env.here();
+                let avoid = [c, h, [h[0], h[1] + 1, h[2]]];
+                let part = super::pit::Fill {
+                    fill: Vec::new(),
+                    unsupported: hidden,
+                };
+                match seal_list(wv(env), &part, &avoid, SEAL_BRIDGE) {
+                    Ok(chains) => {
+                        self.r.add("bridged", chains.len() as f64);
+                        for q in chains {
+                            if !list.contains(&q) {
+                                list.push(q);
+                            }
+                        }
+                    }
+                    Err(lost) => {
+                        return failed(
+                            "invalid_target",
+                            j::o(vec![
+                                ("why", j::s("fluid with nothing to seal it against")),
+                                (
+                                    "cells",
+                                    j::a(lost.iter().take(4).map(|&q| xyz(q)).collect()),
+                                ),
+                            ]),
+                        );
+                    }
+                }
             }
             for &f in &list {
                 let mut item = seal_item(env, 1.0);

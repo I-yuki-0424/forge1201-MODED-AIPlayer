@@ -8,9 +8,11 @@ use super::env::{out_json, BotEnv};
 use crate::proto::json::Json;
 use crate::skills::runner::j;
 use crate::skills::world::K;
-use crate::work::jobs::pit::{is_fluid, order_fill, Fill, PitBox, PitWorld, C3, SEAL_ITEMS};
+use crate::work::jobs::pit::{
+    is_fluid, order_fill, seal_list, Fill, PitBox, PitWorld, C3, SEAL_BRIDGE, SEAL_ITEMS,
+};
 use crate::work::jobs::pit_env::{ok_of, reason_of, Obj};
-use crate::work::jobs::pit_lake::seal_item;
+use crate::work::jobs::pit_lake::{seal_item, truthy};
 use std::collections::{HashSet, VecDeque};
 
 const D6: [C3; 6] = [
@@ -161,11 +163,29 @@ fn fatal3(r: &Json) -> bool {
 async fn fill(env: &mut BotEnv, b: &PitBox, f: C3, max: usize, out: &mut Obj) -> Option<Json> {
     for _round in 0..3 {
         let (plan, _, _) = flood_plan(env, b, f, 8, max);
-        if plan.fill.is_empty() {
+        // B2 (unit b2pit): the inflow's cells with no solid face are reached by a chain of fills from the nearest one (pit::seal_bridge)
+        let h = env.feet();
+        let avoid = [h, [h[0], h[1] + 1, h[2]]];
+        let cells = match seal_list(env, &plan, &avoid, SEAL_BRIDGE) {
+            Ok(v) => v,
+            Err(_) => plan.fill.clone(),
+        };
+        if cells.is_empty() {
             break;
         }
-        for c in &plan.fill {
-            let Some(item) = seal_item(env, 1.0) else {
+        for c in &cells {
+            let mut item = seal_item(env, 1.0);
+            // B2 (unit b2pit): nothing to fill with is not the end of the rescue: a block from the undug part of the pit beside the bot,
+            // as the seal takes one (pit.js `harvest`), before `missing_item`
+            if item.is_none() && env.within.is_some() {
+                let items = j::a(SEAL_ITEMS.iter().map(|s| j::s(s)).collect());
+                let hv = out_json(&env.run_o("harvest", j::o(vec![("items", items)])).await);
+                if ok_of(&hv) && truthy(hv.get("detail").get("got")) {
+                    out.add("harvested", 1.0);
+                    item = seal_item(env, 1.0);
+                }
+            }
+            let Some(item) = item else {
                 let mut o = out.clone();
                 o.set("ok", j::b(false));
                 o.set("reason", j::s("missing_item"));
