@@ -51,3 +51,11 @@ The Rust bots' fight reflex no longer chases mobs that shoot: it fights one only
 - In move_a/move_b logs: `reflex` events with `kind fight` against `skeleton`/`drowned` should be rare and short; deaths "shot by Skeleton"
   / "impaled by Drowned" should not recur; look for long holds (a bot standing behind cover up to 20 s while low) and for "segments without
   progress" right after a fight (a walk that returns into the same archer).
+
+## Harness
+
+- `scripts/sim/ci.sh` writes the history to `CI_HOME` (the same line as unit b2nav), so the acceptance script finds `simci-b2fight/history.jsonl`.
+  The first acceptance run (de3f6f47) appended its line to the main simulated CI history (`t26/out/simci/history.jsonl`, line
+  `1207-2001-de3f6f47-b2fight-de3f6f47`), as b2nav's and b2pit's first runs did; left there.
+- Acceptance `b2test.sh b2fight b2fight 3 "move_a move_b"` on 7f9a199d: fmt, clippy, lib 264/264, 9 tests named b2fight pass; simulated CI
+  move_a 4/4, move_b 1/1 (was 0/1 in the history it was compared with).
