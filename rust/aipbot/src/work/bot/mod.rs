@@ -24,6 +24,7 @@ pub mod l4_work;
 pub mod moves;
 pub mod problems;
 pub mod queue;
+pub mod ranged;
 pub mod reach;
 pub mod reflex;
 pub mod route;
