@@ -1,5 +1,5 @@
-# docker/compose.yaml — CUDA 開発環境 (Node.js + GPU)
-# 実験用フルスタック (Forge サーバー + Bot) は docker/forge-server/compose.yaml を使用。
+# docker/compose.yaml — CUDA development environment (Node.js + GPU)
+# The full experiment stack (Forge server + bot) is docker/forge-server/compose.yaml.
 services:
   dev:
     build:
