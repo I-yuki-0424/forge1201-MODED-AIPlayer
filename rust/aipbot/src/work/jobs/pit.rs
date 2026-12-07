@@ -867,6 +867,40 @@ pub struct TreeMark {
     pub error: Option<String>,
 }
 
+/// B2 (unit b2pittwo): the cells of unit `u` the box's grader still counts (mine_b `layerClean`: every block that is not air, the cells the
+/// unit left on purpose (`accepted`: floaters, supports) and fluids included); unloaded and unbreakable cells are not counted. A unit, and so
+/// the box, is finished only when this is empty: the cells `cell_state` forgives were the dirty layers no check reported (T26 mine_b w4
+/// y 11 / 29 / 43, 2026-12-07).
+pub fn unit_left(plan: &Plan, region: &Region, u: i64, w: &dyn PitWorld) -> Vec<C3> {
+    unit_cells(plan, region, u)
+        .cells
+        .into_iter()
+        .filter(|c| cell_left(w, *c))
+        .collect()
+}
+
+/// One cell of [`unit_left`]: loaded, not air and breakable.
+pub fn cell_left(w: &dyn PitWorld, c: C3) -> bool {
+    w.kind(c[0], c[1], c[2]) != K::Unknown
+        && not_air(w, c)
+        && !unbreakable(w.name(c[0], c[1], c[2]).as_deref())
+}
+
+/// B2 (unit b2pittwo): the cells the leftover pass goes after for a unit: what the checks see (`wrong`) and the cells left on purpose that
+/// are still there, in that order, no fluid (the seal and the lake fill deal with those).
+pub fn leftover_targets(st: &PitState, wrong: &[C3], left: &[C3], w: &dyn PitWorld) -> Vec<C3> {
+    let mut out: Vec<C3> = Vec::new();
+    for &c in wrong
+        .iter()
+        .chain(left.iter().filter(|c| st.accepted.contains(*c)))
+    {
+        if !out.contains(&c) && !is_fluid(w, c[0], c[1], c[2]) {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// pit.js `cellState(plan, region, u, w)`.
 pub fn cell_state(
     plan: &Plan,
@@ -1188,6 +1222,63 @@ mod tests {
     fn b2pit_layer_gate_leaves_a_parked_unit_to_the_repair_pass() {
         assert_eq!(layer_rounds(STUCK), 1);
         assert_eq!(layer_rounds(DONE), 3);
+    }
+
+    /// B2 (unit b2pittwo): the finish condition is the grader's: a cell left on purpose still counts, a fluid counts, air does not.
+    #[test]
+    fn b2pittwo_a_unit_is_finished_only_when_every_cell_is_air() {
+        let b = PitBox {
+            x0: 0,
+            z0: 0,
+            x1: 3,
+            z1: 3,
+            top: 70,
+            bottom: 67,
+        };
+        let o = PlanOpts {
+            road: false,
+            ..PlanOpts::default()
+        };
+        let plan = plan_pit(&b, "expert", &o).expect("plan");
+        let region = plan.regions[0].clone();
+        let mut m = HashMap::new();
+        m.insert([1, 70, 1], 's');
+        m.insert([2, 69, 2], 's');
+        m.insert([3, 70, 0], 'w');
+        let w = Cells(m);
+        let mut st = PitState {
+            clear_plants: true,
+            ..PitState::default()
+        };
+        // the unit's band holds a stone, a stone the unit left (a support) and water
+        st.accepted.insert([2, 69, 2]);
+        let (wrong, _) = cell_state(&plan, &st, &region, 0, &w);
+        assert!(wrong.contains(&[1, 70, 1]) && !wrong.contains(&[2, 69, 2]));
+        let left = unit_left(&plan, &region, 0, &w);
+        assert_eq!(left.len(), 3, "{left:?}");
+        assert!(left.contains(&[2, 69, 2]) && left.contains(&[3, 70, 0]));
+        // the leftover pass goes after the stone and the support, not the water
+        let t = leftover_targets(&st, &wrong, &left, &w);
+        assert_eq!(t, vec![[1, 70, 1], [2, 69, 2]]);
+        // the next band is all air: finished
+        assert!(unit_left(&plan, &region, 1, &w).is_empty());
+        // an unloaded or unbreakable cell is not counted
+        struct Odd;
+        impl PitWorld for Odd {
+            fn kind(&self, x: i32, _y: i32, _z: i32) -> K {
+                if x == 0 {
+                    K::Unknown
+                } else {
+                    K::Solid
+                }
+            }
+            fn name(&self, x: i32, _y: i32, _z: i32) -> Option<String> {
+                Some(if x == 1 { "bedrock" } else { "stone" }.to_string())
+            }
+        }
+        assert!(!cell_left(&Odd, [0, 70, 0]));
+        assert!(!cell_left(&Odd, [1, 70, 0]));
+        assert!(cell_left(&Odd, [2, 70, 0]));
     }
 
     #[test]

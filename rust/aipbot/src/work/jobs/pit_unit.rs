@@ -14,7 +14,9 @@ use super::pit_env::{
     Obj, PitEnv,
 };
 use super::pit_expert::{self as PE, Pick};
-use super::pit_lake::{fill_lake, placed_of, seal_item, truthy, LakeOpts, Slab, StationGo};
+use super::pit_lake::{
+    fill_lake, in_pit_box, placed_of, seal_item, seal_item_at, truthy, LakeOpts, Slab, StationGo,
+};
 use super::pit_trees::{self as trees, is_tree, TreeOpts, Trees};
 use crate::experts::pit::model as M;
 use crate::nav::env::Step;
@@ -989,15 +991,22 @@ impl<'p> UnitRun<'p> {
                     }
                 }
             }
+            // B2 (unit b2pittwo): a seal outside the box stays, so it is a dug block where one can be had (pit_lake::seal_choice)
+            let mut harvest_failed = false;
             for &f in &list {
-                let mut item = seal_item(env, 1.0);
+                let inb = in_pit_box(&self.plan.box_, f);
+                let mut item = seal_item_at(env, 1.0, inb, harvest_failed);
                 if item.is_none() && env.has_run() && env.within().is_some() {
                     let items = j::a(SEAL_ITEMS.iter().map(|s| j::s(s)).collect());
                     let hv = env.run("harvest", j::o(vec![("items", items)])).await;
                     if ok_of(&hv) && truthy(hv.get("detail").get("got")) {
                         self.r.add("harvested", 1.0);
-                        item = seal_item(env, 1.0);
+                    } else {
+                        harvest_failed = true;
                     }
+                    item = seal_item_at(env, 1.0, inb, true);
+                } else if item.is_none() {
+                    item = seal_item_at(env, 1.0, inb, true);
                 }
                 let Some(item) = item else {
                     return failed(
@@ -1034,10 +1043,12 @@ impl<'p> UnitRun<'p> {
             j::o(v)
         };
         let mut p = env.exec("place", args(false), ExecOpt::default()).await;
+        // B2 (unit b2pittwo): `not_confirmed` too: three aimed clicks at a face beside lava the server did not take parked two units at the
+        // seal (T26 mine_b w6, 2026-12-07); the blind click names the support's cell and face itself (no crosshair, no entity on the ray)
         if !ok_of(&p)
             && matches!(
                 reason_of(&p),
-                Some("unreachable" | "not_visible" | "stuck" | "precondition_failed")
+                Some("unreachable" | "not_visible" | "stuck" | "precondition_failed" | "not_confirmed")
             )
         {
             let b = env.exec("place", args(true), ExecOpt::default()).await;

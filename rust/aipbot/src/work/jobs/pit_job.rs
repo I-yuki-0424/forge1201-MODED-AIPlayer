@@ -4,8 +4,9 @@
 //! answers the pit's reads ([`PitLedger`]); several bots share one job through the `Arc`s inside it.
 
 use super::pit::{
-    audit, cell_state, cells_json, is_fluid, layer_rounds, plan_pit, AuditState, Method, PitBox,
-    PitLedger, PitState, Plan, PlanOpts, C3, DONE, LAYER_HOLD_MS, SEAL_ITEMS, STUCK,
+    audit, cell_left, cell_state, cells_json, is_fluid, layer_rounds, leftover_targets, plan_pit,
+    unit_left, AuditState, Method, PitBox, PitLedger, PitState, Plan, PlanOpts, C3, DONE,
+    LAYER_HOLD_MS, SEAL_ITEMS, STUCK,
 };
 use super::pit_env::{ok_of, reason_of, ExecOpt, PitEnv};
 use super::pit_lake::{fill_lake, placed_of, LakeOpts, MoveTo};
@@ -26,6 +27,9 @@ use std::sync::{Arc, Mutex};
 
 pub const SWEEP_ROUNDS: u32 = 5;
 pub const SWEEP_REOPEN_MAX: u32 = 5;
+/// B2 (unit b2pittwo): the leftover pass's bounds per unit (a unit's band is 512 cells; what is left after its rounds is a few)
+pub const LEFTOVER_MS: f64 = 90_000.0;
+pub const LEFTOVER_CELLS: f64 = 64.0;
 
 /// The crew ledger as the pit job needs it: the worker's calls and the pit's reads.
 pub trait PitCrew: Ledger + PitLedger {}
@@ -274,7 +278,12 @@ impl<L: PitCrew + 'static> PitJob<L> {
             return j::o(vec![("region", j::s(region_id)), ("reopened", j::i(0))]);
         };
         let m = &region.meta;
-        let y = i64::from(m.top) - layer;
+        // B2 (unit b2pittwo): an expert unit is a band of `band` layers: its top (the note said y 42 for w4's band at y -9 / -10)
+        let y = if m.method == Method::Expert {
+            i64::from(m.top) - i64::from(m.band) * layer
+        } else {
+            i64::from(m.top) - layer
+        };
         let mut res = super::pit_env::Obj::new(vec![
             ("region", j::s(region_id)),
             ("layer", j::i(layer)),
@@ -315,7 +324,14 @@ impl<L: PitCrew + 'static> PitJob<L> {
                 cell_state(&self.plan, &st, &region, u, super::pit_env::wv(env))
             };
             res.add("unknown", unknown as f64);
-            if wrong.is_empty() {
+            // B2 (unit b2pittwo): a finished unit's cells left on purpose (floaters, supports) count here too: the floor under them is
+            // still there now, never again once the next layer is dug
+            let hang = if s == DONE {
+                self.hanging(env, &region, u)
+            } else {
+                Vec::new()
+            };
+            if wrong.is_empty() && hang.is_empty() {
                 continue;
             }
             let key = format!("{region_id}:{u}");
@@ -324,6 +340,23 @@ impl<L: PitCrew + 'static> PitJob<L> {
                 .get(&key)
                 .copied()
                 .unwrap_or(0);
+            // B2 (unit b2pittwo): out of rounds (or only cells left on purpose), a finished unit gets the leftover pass once, from any
+            // stance the pass finds (the tree pass's columns), before its cells are given up: the given-up units were the dirty layers of
+            // T26 mine_b w4 / w5 (2026-12-07: y -10 of w4's layer 51, y 39 and 35 of w5's layers 12 and 14)
+            if s == DONE && (wrong.is_empty() || n >= layer_rounds(s)) {
+                let cleared = self.leftover_once(env, &region, u, &wrong, "left").await;
+                res.add("cleared", cleared);
+                let still = {
+                    let st = lk(&self.st);
+                    cell_state(&self.plan, &st, &region, u, super::pit_env::wv(env)).0
+                };
+                if still.is_empty() {
+                    continue;
+                }
+            }
+            if wrong.is_empty() {
+                continue;
+            }
             // B2 (unit b2pit): a parked (STUCK) unit goes back once here; after that it waits for the repair pass, which requeues it when
             // the rest of the range is done (its neighbours open, a way in from beside): three rounds of the same failure in front of the
             // next layer held a box with a pond 80 minutes on its first five layers (T26 mine_b w5, 2026-12-07)
@@ -473,15 +506,32 @@ impl<L: PitCrew + 'static> PitJob<L> {
                 cell_state(&self.plan, &st, region, u, super::pit_env::wv(env))
             };
             res.add("unknown", unknown as f64);
-            if wrong.is_empty() {
-                continue;
-            }
+            // B2 (unit b2pittwo): the cells left on purpose, and a unit about to be given up, get the leftover pass once more at the end
             let key = format!("{}:{u}", region.id);
             let c = lock(&self.audit_state)
                 .counts
                 .get(&key)
                 .copied()
                 .unwrap_or(0);
+            if wrong.is_empty() || c == SWEEP_REOPEN_MAX {
+                let hang = self.hanging(env, region, u);
+                if !hang.is_empty() || !wrong.is_empty() {
+                    let cleared = self.leftover_once(env, region, u, &wrong, "end").await;
+                    res.add("cleared", cleared);
+                }
+                if !wrong.is_empty() {
+                    let still = {
+                        let st = lk(&self.st);
+                        cell_state(&self.plan, &st, region, u, super::pit_env::wv(env)).0
+                    };
+                    if still.is_empty() {
+                        continue;
+                    }
+                }
+            }
+            if wrong.is_empty() {
+                continue;
+            }
             if c >= SWEEP_REOPEN_MAX {
                 if c == SWEEP_REOPEN_MAX {
                     lock(&self.audit_state).counts.insert(key, c + 1);
@@ -508,6 +558,51 @@ impl<L: PitCrew + 'static> PitJob<L> {
             res.set("first", f);
         }
         res
+    }
+
+    /// B2 (unit b2pittwo): the cells of a unit left on purpose (`accepted`) that the grader still counts.
+    fn hanging(&self, env: &dyn PitEnv, region: &super::pit::Region, u: i64) -> Vec<C3> {
+        let left = unit_left(&self.plan, region, u, super::pit_env::wv(env));
+        let st = lk(&self.st);
+        left.into_iter()
+            .filter(|c| st.accepted.contains(c))
+            .collect()
+    }
+
+    /// B2 (unit b2pittwo): the leftover pass of a unit, once per unit and `tag` (the layer gate's, the end's): the cells the checks see and
+    /// the ones left on purpose, mined from wherever [`leftover_at`] finds a stance; mined cells leave `accepted`. The count mined.
+    async fn leftover_once(
+        &self,
+        env: &mut dyn PitEnv,
+        region: &super::pit::Region,
+        u: i64,
+        wrong: &[C3],
+        tag: &str,
+    ) -> f64 {
+        let key = format!("{}:{u}:{tag}", region.id);
+        {
+            let mut a = lock(&self.audit_state);
+            if a.layer.contains_key(&key) {
+                return 0.0;
+            }
+            a.layer.insert(key, 1);
+        }
+        let cells = {
+            let w = super::pit_env::wv(env);
+            let left = unit_left(&self.plan, region, u, w);
+            leftover_targets(&lk(&self.st), wrong, &left, w)
+        };
+        if cells.is_empty() {
+            return 0.0;
+        }
+        let r = leftover_at(env, &self.plan.box_, &cells).await;
+        let mut st = lk(&self.st);
+        for c in &cells {
+            if !cell_left(super::pit_env::wv(env), *c) {
+                st.accepted.remove(c);
+            }
+        }
+        r.get("mined").num().unwrap_or(0.0)
     }
 
     /// The end of a finished (or wrapped) pit (createPitJob's `cleanup`).
@@ -562,6 +657,14 @@ impl<L: PitCrew + 'static> PitJob<L> {
             },
         )
         .await;
+        // B2 (unit b2pittwo): the box's own scan by the grader's rule, and what it finds goes to the leftover pass before the end reports
+        let left0 = box_left(&self.plan, super::pit_env::wv(env), 256);
+        let leftover = if left0.is_empty() {
+            Json::Null
+        } else {
+            leftover_at(env, &b, &left0).await
+        };
+        let box_n = box_left(&self.plan, super::pit_env::wv(env), 256).len();
         let terrain = to_terrain(env, &b, 120000.0).await;
         let mut st = lk(&self.st);
         st.end_report = j::o(vec![
@@ -569,6 +672,8 @@ impl<L: PitCrew + 'static> PitJob<L> {
             ("temps", t.clone()),
             ("hanging", hanging),
             ("seals", seals),
+            ("leftover", leftover),
+            ("boxLeft", j::i(box_n as i64)),
             ("terrain", terrain),
         ]);
         Some(t)
@@ -1206,6 +1311,80 @@ impl Look for Hanging<'_> {
     }
 }
 
+/// B2 (unit b2pittwo): the leftover pass's targets: the given cells while the grader still counts them (no fluid), with the ground under
+/// each; never the block the bot stands on.
+pub struct Leftover {
+    pub cells: Vec<C3>,
+}
+impl Look for Leftover {
+    fn find(&mut self, env: &mut dyn PitEnv, skip: &HashSet<C3>) -> Vec<Tgt> {
+        let h = env.here();
+        let mut out = Vec::new();
+        for &c in &self.cells {
+            let w = super::pit_env::wv(env);
+            if skip.contains(&c)
+                || !cell_left(w, c)
+                || is_fluid(w, c[0], c[1], c[2])
+                || c == [h[0], h[1] - 1, h[2]]
+            {
+                continue;
+            }
+            let mut gy = c[1] - 1;
+            let ground = loop {
+                if gy < c[1] - 64 {
+                    break None;
+                }
+                match env.kind(c[0], gy, c[2]) {
+                    K::Solid | K::Partial => break Some(gy),
+                    K::Unknown => break None,
+                    _ if self.cells.contains(&[c[0], gy, c[2]]) => break Some(gy),
+                    _ => gy -= 1,
+                }
+            };
+            out.push(Tgt {
+                c,
+                gy: ground.map_or(f64::NEG_INFINITY, f64::from),
+            });
+        }
+        out
+    }
+    fn gone(&self, env: &dyn PitEnv, c: C3) -> bool {
+        let w = super::pit_env::wv(env);
+        !cell_left(w, c) || is_fluid(w, c[0], c[1], c[2])
+    }
+}
+
+/// B2 (unit b2pittwo): mine `cells` with the tree pass's machinery (a cell low over its ground directly, else from a column beside it,
+/// pillaring up), bounded by [`LEFTOVER_MS`] / [`LEFTOVER_CELLS`]: the tree pass's result.
+pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3]) -> Json {
+    let mut look = Leftover {
+        cells: cells.to_vec(),
+    };
+    let o = TreeOpts {
+        max_ms: LEFTOVER_MS,
+        max_cells: LEFTOVER_CELLS,
+    };
+    clear_trees(env, b, &mut look, &o).await
+}
+
+/// B2 (unit b2pittwo): the box's own scan, the grader's rule (every block not air, the cells left on purpose included): the cells left, at
+/// most `max`. The job's end reports it (`boxLeft`).
+pub fn box_left(plan: &Plan, w: &dyn super::pit::PitWorld, max: usize) -> Vec<C3> {
+    let mut out = Vec::new();
+    for region in &plan.regions {
+        let n = region.rows.max(1) * region.layers;
+        for u in 0..n {
+            for c in unit_left(plan, region, u, w) {
+                if out.len() >= max {
+                    return out;
+                }
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
 /// pit.js `cleanHanging(plan, env)`.
 pub async fn clean_hanging(plan: &Plan, st: &Shared, env: &mut dyn PitEnv) -> Json {
     let b = plan.box_;
@@ -1454,6 +1633,49 @@ pub fn within_json(b: &PitBox) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B2 (unit b2pittwo): the end's own scan of the box finds what the grader would, in every band, and nothing outside the box.
+    #[test]
+    fn b2pittwo_box_scan_finds_every_block_left() {
+        struct W(Vec<(C3, &'static str)>);
+        impl super::super::pit::PitWorld for W {
+            fn kind(&self, x: i32, y: i32, z: i32) -> K {
+                match self.0.iter().find(|e| e.0 == [x, y, z]) {
+                    Some((_, "pumpkin" | "stone")) => K::Solid,
+                    Some((_, "water")) => K::Water,
+                    _ => K::Air,
+                }
+            }
+            fn name(&self, x: i32, y: i32, z: i32) -> Option<String> {
+                Some(self.0.iter().find(|e| e.0 == [x, y, z]).map_or("air", |e| e.1).to_string())
+            }
+        }
+        let b = PitBox {
+            x0: 0,
+            z0: 0,
+            x1: 7,
+            z1: 7,
+            top: 70,
+            bottom: 61,
+        };
+        let o = PlanOpts {
+            road: false,
+            ..PlanOpts::default()
+        };
+        let plan = plan_pit(&b, "expert", &o).expect("plan");
+        assert!(box_left(&plan, &W(vec![]), 16).is_empty());
+        let w = W(vec![
+            ([3, 70, 3], "stone"),
+            ([0, 61, 7], "pumpkin"),
+            ([4, 65, 2], "water"),
+            ([-1, 62, 3], "pumpkin"),
+            ([3, 60, 3], "stone"),
+        ]);
+        let mut left = box_left(&plan, &w, 16);
+        left.sort();
+        assert_eq!(left, vec![[0, 61, 7], [3, 70, 3], [4, 65, 2]]);
+        assert_eq!(box_left(&plan, &w, 2).len(), 2);
+    }
 
     /// The pit over the real crew ledger: the plan's regions in order with their meta; the worker's claim hands the meta out; the pit's
     /// reads (rows, n, doneN, state) and writes (reopen, requeueUnit) move the same ledger.

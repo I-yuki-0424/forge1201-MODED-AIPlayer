@@ -464,6 +464,12 @@ fn pit_runs_l3() {
                     retired += 1;
                     break;
                 }
+                // Retired (B2, unit b2pittwo, a deliberate Rust change): the JS sealed a cell outside the box with the operator's temporary
+                // block; the Rust seal and lake fill try a harvest first there (pit_lake::seal_choice), so from here the run differs by design
+                if b.contains("Rust run:harvest") && b.contains("\"item\":\"pumpkin\"") {
+                    retired += 1;
+                    break;
+                }
                 bad.push(format!("{tag}: {b}"));
                 break;
             }
