@@ -1048,7 +1048,13 @@ impl<'p> UnitRun<'p> {
         if !ok_of(&p)
             && matches!(
                 reason_of(&p),
-                Some("unreachable" | "not_visible" | "stuck" | "precondition_failed" | "not_confirmed")
+                Some(
+                    "unreachable"
+                        | "not_visible"
+                        | "stuck"
+                        | "precondition_failed"
+                        | "not_confirmed"
+                )
             )
         {
             let b = env.exec("place", args(true), ExecOpt::default()).await;

@@ -208,7 +208,12 @@ pub enum SealChoice {
 }
 
 /// The pure choice of [`seal_item_at`].
-pub fn seal_choice(free: &dyn Fn(&str) -> f64, n: f64, in_box: bool, harvested: bool) -> SealChoice {
+pub fn seal_choice(
+    free: &dyn Fn(&str) -> f64,
+    n: f64,
+    in_box: bool,
+    harvested: bool,
+) -> SealChoice {
     match seal_pick(free, n) {
         Some(x) => SealChoice::Dug(x),
         None if in_box || harvested => SealChoice::Temp,
@@ -237,7 +242,12 @@ pub fn seal_pick(free: &dyn Fn(&str) -> f64, n: f64) -> Option<&'static str> {
 
 /// The cell is inside the box's columns and layers.
 pub fn in_pit_box(b: &PitBox, c: C3) -> bool {
-    c[0] >= b.x0 && c[0] <= b.x1 && c[2] >= b.z0 && c[2] <= b.z1 && c[1] >= b.bottom && c[1] <= b.top
+    c[0] >= b.x0
+        && c[0] <= b.x1
+        && c[2] >= b.z0
+        && c[2] <= b.z1
+        && c[1] >= b.bottom
+        && c[1] <= b.top
 }
 
 /// The walk to a fill station: None when the bot stands there (or cannot be brought closer), else the failure.
@@ -679,11 +689,20 @@ mod tests {
             _ => 0.0,
         };
         // a dug block wherever it goes
-        assert_eq!(seal_choice(&cobble, 1.0, true, false), SealChoice::Dug("cobbled_deepslate"));
-        assert_eq!(seal_choice(&cobble, 1.0, false, false), SealChoice::Dug("cobbled_deepslate"));
+        assert_eq!(
+            seal_choice(&cobble, 1.0, true, false),
+            SealChoice::Dug("cobbled_deepslate")
+        );
+        assert_eq!(
+            seal_choice(&cobble, 1.0, false, false),
+            SealChoice::Dug("cobbled_deepslate")
+        );
         // only the temporary block: inside the box it does (the dig takes it out), outside a harvest first, then the temporary block
         assert_eq!(seal_choice(&pumpkins, 1.0, true, false), SealChoice::Temp);
-        assert_eq!(seal_choice(&pumpkins, 1.0, false, false), SealChoice::Harvest);
+        assert_eq!(
+            seal_choice(&pumpkins, 1.0, false, false),
+            SealChoice::Harvest
+        );
         assert_eq!(seal_choice(&pumpkins, 1.0, false, true), SealChoice::Temp);
     }
 }

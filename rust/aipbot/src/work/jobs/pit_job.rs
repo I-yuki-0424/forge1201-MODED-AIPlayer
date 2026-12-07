@@ -1647,7 +1647,13 @@ mod tests {
                 }
             }
             fn name(&self, x: i32, y: i32, z: i32) -> Option<String> {
-                Some(self.0.iter().find(|e| e.0 == [x, y, z]).map_or("air", |e| e.1).to_string())
+                Some(
+                    self.0
+                        .iter()
+                        .find(|e| e.0 == [x, y, z])
+                        .map_or("air", |e| e.1)
+                        .to_string(),
+                )
             }
         }
         let b = PitBox {
