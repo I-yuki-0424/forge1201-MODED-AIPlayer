@@ -24,6 +24,7 @@
 //! at once and settles at the next checkpoint (the native inventory); the fall's block goes in through the body (NATIVE_INPUTS on Fabric
 //! 1.21.1), mineflayer's `placeBlock` path is not ported.
 
+use super::ranged;
 use super::reflex::{
     air_near, ceiling_above, drop_below, escape_cell, FALL_MIN, LAVA_MS, WATER_AT,
 };
@@ -273,7 +274,7 @@ fn round2(v: f64) -> f64 {
     crate::skills::runner::js_round(v * 100.0) / 100.0
 }
 
-/// A foe of the fight reflex: (entity id, name, position, height, distance).
+/// A foe of the fight reflex: (entity id, name, position, height, distance; `away`: a shooter to leave the sight of, unit B2FIGHT).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Foe {
     pub id: i32,
@@ -281,6 +282,7 @@ pub struct Foe {
     pub pos: [f64; 3],
     pub height: f64,
     pub d: f64,
+    pub away: bool,
 }
 
 /// reflex.js `seeLine(a, b)`: no solid or partial cell on the line (three samples per block).
@@ -301,12 +303,26 @@ fn see_line(cx: &Cx<'_>, a: [f64; 3], b: [f64; 3]) -> bool {
     true
 }
 
-/// reflex.js `foe()`: the nearest hostile in sight (a neutral one when the bot was hurt a moment ago), `bot.entities` in JS order.
-fn foe(cx: &Cx<'_>, hurt: bool) -> Option<Foe> {
+/// The item in an entity's main hand (`heldItem`), by name.
+fn held_of<'a>(
+    e: &crate::client::state::Entity,
+    reg: &'a crate::data::Registry,
+) -> Option<&'a str> {
+    let id = e.held_item()?.anon1.as_ref()?.item_id;
+    reg.item(u32::try_from(id).ok()?).map(|i| i.name.as_str())
+}
+
+/// reflex.js `foe()`: the nearest hostile in sight (a neutral one when the bot was hurt a moment ago), `bot.entities` in JS order. A shooter
+/// (skeleton, stray, bogged, pillager, a drowned with a trident) is a foe to fight only within a dash, and one to get away from when the bot
+/// is low and being shot, or in the water by a trident ([`ranged::answer`]); else none (unit B2FIGHT: the chase across open ground was the
+/// death). `away_ok`: false while a flee found no way a moment ago.
+fn foe(cx: &Cx<'_>, hurt: bool, away_ok: bool) -> Option<Foe> {
     let p = cx.pos();
     let eye = [p[0], p[1] + 1.62, p[2]];
     let st = &cx.bot.session.state;
     let reg = &cx.bot.kit.reg;
+    let hp = st.health.map_or(20.0, f64::from);
+    let wet = cx.bot.act.body.entity.in_water;
     let mut best: Option<Foe> = None;
     for e in st.entities() {
         if Some(e.id) == st.me {
@@ -317,14 +333,14 @@ fn foe(cx: &Cx<'_>, hurt: bool) -> Option<Foe> {
             continue;
         }
         let d = dist(e.position, p);
-        let r = if hurt {
-            12.0
-        } else if nm == "creeper" {
-            7.0
-        } else {
-            3.5
+        let shot = ranged::shooter(nm, held_of(e, reg));
+        let (r, up) = match shot {
+            Some(s) => (s.range + ranged::MARGIN, 6.0),
+            None if hurt => (12.0, 6.0),
+            None if nm == "creeper" => (7.0, 2.5),
+            None => (3.5, 2.5),
         };
-        if d > r || (e.position[1] - p[1]).abs() > if hurt { 6.0 } else { 2.5 } {
+        if d > r || (e.position[1] - p[1]).abs() > up {
             continue;
         }
         let h = if e.height != 0.0 { e.height } else { 1.8 };
@@ -332,6 +348,25 @@ fn foe(cx: &Cx<'_>, hurt: bool) -> Option<Foe> {
         if !see_line(cx, eye, aim) {
             continue;
         }
+        let look = ranged::Look {
+            d,
+            sight: true,
+            hurt,
+            hp,
+            in_water: wet,
+        };
+        let away = match ranged::answer(shot, look) {
+            ranged::Answer::Walk => continue,
+            ranged::Answer::Away if !away_ok => continue,
+            ranged::Answer::Away => true,
+            // a shooter within a dash: the sword, at the melee radius when not hurt
+            ranged::Answer::Fight => {
+                if shot.is_some() && !hurt && d > 3.5 {
+                    continue;
+                }
+                false
+            }
+        };
         if best.as_ref().is_none_or(|b| d < b.d) {
             best = Some(Foe {
                 id: e.id,
@@ -339,6 +374,7 @@ fn foe(cx: &Cx<'_>, hurt: bool) -> Option<Foe> {
                 pos: e.position,
                 height: e.height,
                 d,
+                away,
             });
         }
     }
@@ -1012,6 +1048,12 @@ pub struct Fight {
     /// meals started in this fight, and the current one's start and food level (unit SIMDET)
     meals: u32,
     meal: (f64, i64),
+    /// away from a shooter with no cover near (unit B2FIGHT): the watcher leaves shooters to the walk for a moment
+    cornered: bool,
+    /// ran from a shooter in this fight (unit B2FIGHT): out of its sight the bot heals before the walk goes on
+    fled: bool,
+    /// the cover it runs to (unit B2FIGHT)
+    cover: Option<[i32; 3]>,
 }
 
 /// The best sword: netherite first, then diamond, else the first one (a stable sort).
@@ -1059,11 +1101,35 @@ impl Fight {
                 }
                 // the loop's head
                 1 => {
-                    if cx.now - self.t0 >= 12000.0 {
+                    if cx.now - self.t0 >= if self.fled { 20000.0 } else { 12000.0 } {
                         self.pc = 4;
                         continue;
                     }
-                    let Some(f) = foe(cx, cx.now - self.hurt_at < 2500.0) else {
+                    let Some(f) = foe(cx, cx.now - self.hurt_at < 2500.0, true) else {
+                        // out of a shooter's sight after a flee and still low (unit B2FIGHT): the bot stays there (and eats when it can)
+                        // while it heals, else the walk took it straight back into the arrows (three skeletons on the simulator: 2 health)
+                        let hp = cx.bot.session.state.health.map_or(20.0, f64::from);
+                        if self.fled && hp <= ranged::HOLD_HP {
+                            for k in [Key::Forward, Key::Sprint, Key::Jump] {
+                                cx.ctl(k, false);
+                            }
+                            let food = cx.bot.session.state.food.map_or(20, i64::from);
+                            if self.meals < 3 && food < 20 {
+                                if let Some((s, _)) =
+                                    cx.item(|n, _| crate::work::values::is_food(n))
+                                {
+                                    let _ = cx.equip(s);
+                                    self.meals += 1;
+                                    self.meal = (cx.now, food);
+                                    self.pc = 5;
+                                    return Wait::Micro;
+                                }
+                            }
+                            return Wait::Sleep {
+                                ms: 250.0,
+                                at: cx.now,
+                            };
+                        }
                         self.pc = 4;
                         continue;
                     };
@@ -1072,7 +1138,8 @@ impl Fight {
                     // with its food unused (move_b, unit SIMDET). At most three meals a fight.
                     let hp = cx.bot.session.state.health.map_or(20.0, f64::from);
                     let food = cx.bot.session.state.food.map_or(20, i64::from);
-                    if self.meals < 3 && f.d > 3.0 && hp <= 10.0 && food < 20 {
+                    // (not in a shooter's sight: the meal stood still for its arrows; the walk feeds the bot behind cover, unit B2FIGHT)
+                    if !f.away && self.meals < 3 && f.d > 3.0 && hp <= 10.0 && food < 20 {
                         if let Some((s, _)) = cx.item(|n, _| crate::work::values::is_food(n)) {
                             for k in [Key::Forward, Key::Sprint, Key::Jump] {
                                 cx.ctl(k, false);
@@ -1087,9 +1154,44 @@ impl Fight {
                     let p = cx.pos();
                     // a creeper: straight away; when that is blocked (a wall, a drop), a free way that still gains distance; with none
                     // (cornered) the sword: running against the wall let the creeper come and blow up (unit DT13)
-                    let mut run = f.name == "creeper" && f.d > 2.6;
+                    let mut run = (f.name == "creeper" && f.d > 2.6) || f.away;
                     let mut yaw = atan2(-(p[0] - f.pos[0]), -(p[2] - f.pos[2]));
-                    if run {
+                    // a shooter (unit B2FIGHT): to the nearest cover from it (a block between, a step down behind terrain), in the water
+                    // straight away (swimming up); with no cover near the reflex lets go and the walk goes on, which takes the bot out of
+                    // range soonest: a shooter is never chased, and a flee across open ground only kept the bot in its range
+                    if f.away && !cx.bot.act.body.entity.in_water {
+                        let h = if f.height != 0.0 { f.height } else { 1.8 };
+                        let eye = [f.pos[0], f.pos[1] + h * 0.85, f.pos[2]];
+                        if !self
+                            .cover
+                            .is_some_and(|c| ranged::hidden(&mut cx.kinds(), c, eye))
+                        {
+                            self.cover = ranged::cover_cell(&mut cx.kinds(), cx.feet(), eye, 8);
+                        }
+                        match self.cover {
+                            // there (and seen all the same, a sample apart): it stays until the shooter is out of its sight or range
+                            Some(c) if c == cx.feet() => {
+                                for k in [Key::Forward, Key::Sprint, Key::Jump] {
+                                    cx.ctl(k, false);
+                                }
+                                return Wait::Sleep {
+                                    ms: 250.0,
+                                    at: cx.now,
+                                };
+                            }
+                            Some(c) => {
+                                yaw = atan2(
+                                    -(f64::from(c[0]) + 0.5 - p[0]),
+                                    -(f64::from(c[2]) + 0.5 - p[2]),
+                                )
+                            }
+                            None => {
+                                self.cornered = true;
+                                self.pc = 4;
+                                continue;
+                            }
+                        }
+                    } else if run && !f.away {
                         let (ax, az) = (p[0] - f.pos[0], p[2] - f.pos[2]);
                         let n = (ax * ax + az * az).sqrt();
                         if n > 1e-6 && !way_free(&mut cx.kinds(), p, ax / n, az / n) {
@@ -1113,14 +1215,15 @@ impl Fight {
                     self.pc = 3;
                     return Wait::Micro;
                 }
-                // a creeper not yet at arm's length: away from it
+                // a creeper not yet at arm's length, or a shooter in sight (unit B2FIGHT): away from it
                 2 => {
-                    let d = self.cur.as_ref().map_or(0.0, |f| f.d);
+                    let (d, away) = self.cur.as_ref().map_or((0.0, false), |f| (f.d, f.away));
                     let e = cx.bot.act.body.entity;
                     cx.ctl(Key::Forward, true);
                     cx.ctl(Key::Sprint, !e.in_water);
-                    cx.ctl(Key::Jump, e.collided_h);
-                    if d > 8.0 {
+                    cx.ctl(Key::Jump, e.collided_h || (away && e.in_water));
+                    self.fled |= away;
+                    if !away && d > 8.0 {
                         self.pc = 4;
                         continue;
                     }
@@ -1166,7 +1269,7 @@ impl Fight {
                 }
                 6 => {
                     let food = cx.bot.session.state.food.map_or(20, i64::from);
-                    let near = foe(cx, true).is_some_and(|f| f.d <= 2.5);
+                    let near = foe(cx, true, true).is_some_and(|f| f.d <= 2.5);
                     if food > self.meal.1 || cx.now - self.meal.0 > 2400.0 || near {
                         if food <= self.meal.1 {
                             cx.bot.deactivate_item();
@@ -1308,7 +1411,12 @@ pub struct Watcher {
     pub enabled: bool,
     /// the kind of the last reflex that fired
     pub last_fired: Option<&'static str>,
+    /// until then no flee from a shooter fires (the last one found no cover, unit B2FIGHT)
+    pub quiet_until: f64,
 }
+
+/// How long a flee from a shooter that found no cover keeps the reflex out of the walk's way (unit B2FIGHT).
+const QUIET_MS: f64 = 3000.0;
 
 impl Watcher {
     /// `attach` before the bot is logged in (bots.js addBot: `hpLast` undefined).
@@ -1327,6 +1435,7 @@ impl Watcher {
             no_reflex_until: 0.0,
             enabled: true,
             last_fired: None,
+            quiet_until: 0.0,
         }
     }
 
@@ -1347,6 +1456,7 @@ impl Watcher {
             no_reflex_until: 0.0,
             enabled: true,
             last_fired: None,
+            quiet_until: 0.0,
         }
     }
 
@@ -1388,6 +1498,9 @@ impl Watcher {
     /// After a step: done lets go of the body; a microtask owed is noted.
     fn settle(&mut self, cx: &mut Cx<'_>, run: Run, w: Wait, in_tick: bool) {
         if w == Wait::Done {
+            if matches!(&run, Run::Fight(f) if f.cornered) {
+                self.quiet_until = cx.now + QUIET_MS;
+            }
             self.run = None;
             self.micro_due = false;
             cx.rules.preempt.store(false, Ordering::SeqCst);
@@ -1482,7 +1595,7 @@ impl Watcher {
             self.fight_tick.is_multiple_of(4)
         } {
             let hurt = cx.now - self.hurt_at < 2500.0;
-            if let Some(f) = foe(cx, hurt) {
+            if let Some(f) = foe(cx, hurt, cx.now >= self.quiet_until) {
                 self.fire(
                     cx,
                     Run::Fight(Fight {
@@ -1495,6 +1608,9 @@ impl Watcher {
                         hurt_at: self.hurt_at,
                         meals: 0,
                         meal: (0.0, 20),
+                        cornered: false,
+                        fled: false,
+                        cover: None,
                     }),
                 );
                 return true;
@@ -1924,6 +2040,201 @@ mod tests {
         let yaw = super::flee_yaw(&mut pit, [0.5, 1.0, 0.5], [2.5, 1.0, 0.5], &[])
             .expect("not into the pit");
         assert!(-yaw.sin() > -1e-9, "no step towards -x: {}", -yaw.sin());
+    }
+
+    /// Unit B2FIGHT: a mob spawned into the bot's view (`held`: its main hand).
+    fn spawn(b: &mut Bot, id: i32, name: &str, at: [f64; 3], held: Option<&str>) {
+        use crate::proto::v767::play_c::{self, Packet};
+        use crate::proto::v767::types;
+        let reg = b.kit.reg.clone();
+        let ty = reg
+            .entity_by_name(name)
+            .map_or(-1, |e| e.internal_id as i32);
+        b.session.state.apply(
+            &Packet::SpawnEntity(play_c::SpawnEntity {
+                entity_id: id,
+                object_uuid: 1000 + id as u128,
+                type_: ty,
+                x: at[0],
+                y: at[1],
+                z: at[2],
+                ..Default::default()
+            }),
+            &reg,
+        );
+        if let Some(h) = held {
+            let item_id = reg.item_id(h).map_or(-1, |i| i as i32);
+            b.session.state.apply(
+                &Packet::EntityEquipment(play_c::EntityEquipment {
+                    entity_id: id,
+                    equipments: vec![play_c::EntityEquipmentEquipments {
+                        slot: 0,
+                        item: types::Slot {
+                            item_count: 1,
+                            anon1: Some(types::SlotAnon {
+                                item_id,
+                                ..Default::default()
+                            }),
+                        },
+                    }],
+                }),
+                &reg,
+            );
+        }
+    }
+
+    /// Unit B2FIGHT: a bot standing on flat ground at (0.5, 1, 0.5) (`wet`: in a sea three deep), health 20 then `hp` (hurt at 10000 when
+    /// lower), `mobs` in view; the watcher's ticks from 10000 for `n` ticks. (watcher, bot)
+    fn b2_run(
+        hp: f32,
+        wet: bool,
+        mobs: &[(&str, [f64; 3], Option<&str>)],
+        wall: Option<([i32; 2], [i32; 2])>,
+        n: u32,
+    ) -> (Watcher, Bot) {
+        let k = kit();
+        let (stone, air, water) = (sid(&k, "stone"), sid(&k, "air"), sid(&k, "water"));
+        let v = world(move |x, y, z| {
+            let in_wall = wall.is_some_and(|(wx, wz)| {
+                (wx[0]..=wx[1]).contains(&x) && (wz[0]..=wz[1]).contains(&z) && y <= 3
+            });
+            Some(if y <= 0 || in_wall {
+                stone
+            } else if wet && y <= 3 {
+                water
+            } else {
+                air
+            })
+        });
+        let r = Rules::default();
+        let mut b = bot(&k, &[(36, "iron_sword"), (37, "bread")]);
+        b.session.state.food = Some(20);
+        let e = &mut b.act.body.entity;
+        e.pos = [0.5, 1.0, 0.5];
+        e.on_ground = !wet;
+        e.in_water = wet;
+        e.vel = [0.0, 0.0, 0.0];
+        for (i, (name, at, held)) in mobs.iter().enumerate() {
+            spawn(&mut b, 50 + i as i32, name, *at, *held);
+        }
+        let mut w = Watcher::attach(&b, &r);
+        if hp < 20.0 {
+            b.session.state.health = Some(hp);
+            w.health(&b, 10000.0);
+        }
+        let mut ev = Vec::new();
+        for t in 0..n {
+            step(
+                &mut w,
+                &mut b,
+                &r,
+                &v,
+                10000.0 + 50.0 * f64::from(t),
+                true,
+                &mut ev,
+            );
+        }
+        (w, b)
+    }
+
+    /// The bot's forward direction (mineflayer's yaw: forward is (-sin, -cos)).
+    fn b2_ahead(b: &Bot) -> [f64; 2] {
+        let y = b.act.body.entity.yaw;
+        [-y.sin(), -y.cos()]
+    }
+
+    /// Unit B2FIGHT: hit by a skeleton 12 blocks off on open ground at fair health, the reflex does not chase it (the walk goes on); a zombie
+    /// that hit it from the same distance is still fought; a skeleton within a dash is fought.
+    #[test]
+    fn b2fight_no_chase_of_an_archer_across_open_ground() {
+        let (w, b) = b2_run(
+            17.0,
+            false,
+            &[("skeleton", [12.5, 1.0, 0.5], Some("bow"))],
+            None,
+            8,
+        );
+        assert!(!w.active(), "no reflex for the archer");
+        assert!(!b.act.body.controls.get(Key::Forward));
+        let (w, _) = b2_run(17.0, false, &[("zombie", [8.5, 1.0, 0.5], None)], None, 8);
+        assert_eq!(w.kind(), Some("fight"), "a zombie is fought as before");
+        let (w, b) = b2_run(
+            17.0,
+            false,
+            &[("skeleton", [3.5, 1.0, 0.5], Some("bow"))],
+            None,
+            8,
+        );
+        assert_eq!(w.kind(), Some("fight"), "an archer within a dash");
+        assert!(b2_ahead(&b)[0] > 0.9, "towards it: {:?}", b2_ahead(&b));
+    }
+
+    /// Unit B2FIGHT: low and being shot, the bot runs to cover from the archer (a wall piece beside it); on open ground there is none and the
+    /// walk goes on (no flee in the open, no chase); behind a wall it walks on.
+    #[test]
+    fn b2fight_low_and_shot_runs_out_of_sight() {
+        let (w, b) = b2_run(
+            8.0,
+            false,
+            &[("skeleton", [12.5, 1.0, 0.5], Some("bow"))],
+            Some(([3, 3], [3, 5])),
+            8,
+        );
+        assert_eq!(w.kind(), Some("fight"));
+        assert!(b.act.body.controls.get(Key::Forward));
+        let a = b2_ahead(&b);
+        assert!(
+            a[1] > 0.5 && a[0] < 0.8,
+            "to the cover behind the wall piece: {a:?}"
+        );
+        assert!(
+            b.inv.held().is_none_or(|i| &*i.name != "bread"),
+            "no meal in its sight"
+        );
+        let (w, b) = b2_run(
+            8.0,
+            false,
+            &[("skeleton", [12.5, 1.0, 0.5], Some("bow"))],
+            None,
+            8,
+        );
+        assert!(!w.active(), "open ground: no cover, the walk goes on");
+        assert!(!b.act.body.controls.get(Key::Forward));
+        let (w, _) = b2_run(
+            8.0,
+            false,
+            &[("skeleton", [12.5, 1.0, 0.5], Some("bow"))],
+            Some(([6, 6], [-100, 100])),
+            8,
+        );
+        assert!(!w.active(), "a wall between: nothing to run from");
+    }
+
+    /// Unit B2FIGHT: swimming within a trident drowned's range the bot swims away from it (jump held), unhurt; a drowned without a trident at
+    /// the same distance is left to the walk as any melee mob out of reach.
+    #[test]
+    fn b2fight_out_of_the_water_away_from_a_trident() {
+        let (w, b) = b2_run(
+            20.0,
+            true,
+            &[("drowned", [8.5, 1.0, 0.5], Some("trident"))],
+            None,
+            8,
+        );
+        assert_eq!(w.kind(), Some("fight"));
+        let c = &b.act.body.controls;
+        assert!(c.get(Key::Forward) && c.get(Key::Jump));
+        assert!(b2_ahead(&b)[0] < -0.9, "away from it: {:?}", b2_ahead(&b));
+        let (w, b) = b2_run(20.0, true, &[("drowned", [8.5, 1.0, 0.5], None)], None, 8);
+        assert!(!w.active(), "{:?} {:?}", w.kind(), b.act.body.entity);
+        let (w, _) = b2_run(
+            20.0,
+            false,
+            &[("drowned", [8.5, 1.0, 0.5], Some("trident"))],
+            None,
+            8,
+        );
+        assert!(!w.active(), "on land at full health: the walk goes on");
     }
 
     #[test]
