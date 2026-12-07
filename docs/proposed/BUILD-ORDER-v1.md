@@ -229,7 +229,10 @@ had none at the end. The sweep below adopts every orphan and released block near
 | + scaffolds released at the batch's stance, one sweeper per block (38ae8552 / 6435333b) | | 775 | 1 (a pumpkin that came back while its bot was dead) |
 | strays scanned, batch-end scaffold release undone (15fde45b) | | 728 | 1 (a pillar's foot with no stance beside it) |
 | a block on solid ground dug from on top (ab5ebdaa) | | 728 | 1 (the same foot: the walk ended at a stance in reach whose faces were hidden) |
-| the walk's goal wants a face open on the eye's side (RUN8_SHA) | | RUN8_WRONG | RUN8_TEMPS |
+| the walk's goal wants a face open on the eye's side (2385ea82) | | **727** | **0** |
+
+Before -> after: 739 -> 727 wrong cells (the same course to minute 14; the difference is the wrap-up's last placements), 12 -> 0
+temporaries left; build_t passes at every kept commit.
 
 The commits after 4a1a9dc6 were rewritten once (a commit message fixed: 9acdc947 -> 4ef88b57, 38ae8552 -> 85fc32b8, 6435333b -> 42c92c94); the run labels (`simci-*-a2-<sha>`) keep the ids at
 run time. The batch-end scaffold release (a scaffold released while its bot still stands at the stance that used it) removed the last
