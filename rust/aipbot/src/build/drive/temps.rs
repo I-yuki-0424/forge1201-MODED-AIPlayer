@@ -805,16 +805,24 @@ pub async fn sweep(
             // stance beside it, stood to the end)
             let on_top =
                 B::block_at(&dx.io.bot(), (c.0, c.1 - 1, c.2)).is_some_and(|b| b.block_box);
-            let mut g = Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
-                (!(x == c.0 && z == c.2 && y > c.1)
-                    || (on_top && x == c.0 && z == c.2 && y == c.1 + 1))
-                    && box_dist(
-                        eye_of(
-                            [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
-                            false,
-                        ),
-                        c,
-                    ) <= r2
+            let mut memo = crate::build::mover::plan::ViewMemo::default();
+            let mut g = Box::new(move |cx: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
+                if x == c.0 && z == c.2 && y > c.1 && !(on_top && y == c.1 + 1) {
+                    return false;
+                }
+                let e = eye_of(
+                    [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
+                    false,
+                );
+                if box_dist(e, c) > r2 {
+                    return false;
+                }
+                // (a face open to the air on the eye's side: a stance in reach whose faces are all hidden ended the walk at once)
+                let mut v = cx.view(&mut memo);
+                open_face(c, e, &mut |a, b, d| {
+                    v.name(a, b, d).is_none_or(|n| S::is_air(S::bare(&n)))
+                        || (on_top && a == c.0 && d == c.2 && b == c.1 + 1)
+                })
             });
             mv.goto(
                 [c.0, c.1 + 1, c.2],
@@ -863,6 +871,21 @@ pub async fn sweep(
     let mut job = dx.crew.job();
     time_add(&mut job, "untemp", t2 - t0);
     n
+}
+
+/// (TASK-092, A2) Has `c` a face open to the air (`air(x, y, z)`) on the side of the eye `e`.
+pub fn open_face(c: Cell, e: [f64; 3], air: &mut dyn FnMut(i32, i32, i32) -> bool) -> bool {
+    let (x, y, z) = (f64::from(c.0), f64::from(c.1), f64::from(c.2));
+    [
+        (e[0] > x + 1.0, (1, 0, 0)),
+        (e[0] < x, (-1, 0, 0)),
+        (e[1] > y + 1.0, (0, 1, 0)),
+        (e[1] < y, (0, -1, 0)),
+        (e[2] > z + 1.0, (0, 0, 1)),
+        (e[2] < z, (0, 0, -1)),
+    ]
+    .iter()
+    .any(|(side, d)| *side && air(c.0 + d.0, c.1 + d.1, c.2 + d.2))
 }
 
 /// (TASK-092, A2) The sweep's order: the squared distance from the bot's feet, None beyond `SWEEP_FAR` (`SWEEP_FAR_Y` up or down).
@@ -934,5 +957,14 @@ mod a2_tests {
         assert_eq!(sweep_rank(me, (25, 0, 0)), None);
         assert_eq!(sweep_rank(me, (0, -65, 0)), None);
         assert!(sweep_rank(me, (0, 30, 0)).is_some());
+    }
+
+    #[test]
+    fn temps_open_face_on_the_eyes_side() {
+        let c = (0, 0, 0);
+        // only the top is open: seen from above, not from the side
+        let mut top = |_: i32, y: i32, _: i32| y == 1;
+        assert!(super::open_face(c, [0.5, 2.6, 0.5], &mut top));
+        assert!(!super::open_face(c, [2.5, 0.6, 0.5], &mut top));
     }
 }

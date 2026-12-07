@@ -171,3 +171,84 @@ made it worse, c17f1b14).
   with tours the area should own its pillars, bridges and scaffolding: kept while the area has work at that height, removed by the area's bot
   (or whoever takes the area over, `tour_pick`) when the area is done, so no temporary outlives its area and none is rebuilt beside a dug one.
   `Tours::of` (bot -> area) and `Area::has` are the hooks for it.
+
+## 9. Temporaries and repairs (A2)
+
+Unit A2 of `docs/proposed/REMAINING-WORK-20261206.md` (branch `a2-temps`, base `a1-integration` = main 59e4317c + A1). Code:
+`rust/aipbot/src/build/drive/temps.rs` (`sweep`, `sweepable`, `sweep_rank`, `adopt_strays`, `leaving`), the idle branch of
+`drive/run.rs`, the block feed `drive/feed.rs`, `BuildJob::repair` in `job/stage.rs`, `DriveShared::sweeping` in `drive.rs`.
+
+### What was left, and why
+
+The A1 run (build_ci, 739 wrong) ended with 12 temporary pumpkins: `orphaned (left the crew), not tried yet` 9, `under its placer
+(no way down)` 2, `no entry` 1. All of them come from the end of the run, not from the build: build_t.js gives the crew a 2-minute
+wrap-up (`WRAP_MIN=2`) after the 15 game minutes, then pauses the job, and every bot leaves the crew at once. Three gaps:
+
+- **Released, not dug.** A block released by its bot's step is offered to the crew as an untemp task. `leaving` dug only blocks whose
+  step was still open (`release` returns at once when there are none), so released blocks still standing were orphaned when the bot
+  left; with the whole crew leaving, nobody was there to adopt them.
+- **The column under the bot.** `release` refuses the block under its placer's feet (`under its placer (no way down)`); a bot paused on
+  its own pillar left the pillar's foot.
+- **Strays.** A temporary kind put there outside the ledger (a fall reflex, a dig the server undid while its bot was dying) was only
+  logged (`[temps] unregistered ...`, cause `a: no entry`).
+
+Per-area ownership as sketched at the end of section 8 was not needed for these: the crew never had too few owners while it worked; it
+had none at the end. The sweep below adopts every orphan and released block near the bot doing it, whichever area it lies in.
+
+### Design as built
+
+- **Sweep** (`temps::sweep`). The column under the bot goes first (`unpillar` with `any`: whoever placed it, the bot stands on it, so
+  nobody else can take it). Then, nearest first (`sweep_rank`: squared distance, at most 24 columns and 64 layers away), every block
+  `sweepable` takes: placed, not kept, not a fill, not a blueprint cell a place task will overwrite (`offerable`), and either the crew's
+  (released, or orphaned by a bot that left) or, while wrapping up or leaving, the bot's own. A block out of reach is walked to (goal:
+  a stance whose eye reaches it with a face of the block open to the air on the eye's side (`open_face`), a block on solid ground also from on top of it; 20 000 nodes, two tries, at most 12 walks per sweep);
+  a walk that ends without a stance is undone at once (`unpillar` of the column it raised), and the column under the bot goes last on
+  a short time of its own (`SWEEP_LAST_MS` 8 s), so a sweep leaves no new block. Sweeping bots share the block each goes for
+  (`DriveShared::sweeping`): before that, several bots climbed toward the same high scaffold and left their columns (30 left).
+- **When.** A bot with nothing to claim in the wrap-up (or the end game) sweeps every fifth idle turn (`SWEEP_MS` 20 s, the old
+  step-off-the-ledger walk as the fallback when it dug nothing); `leaving` (a bot leaving the crew alive, e.g. the pause at the end)
+  sweeps after its own release, also when none of its own blocks are left, within `LEAVE_MS`. During the build nothing changes: the
+  runs below place exactly the A1 run's 1 152 blocks by game minute 14.
+- **Strays.** The block feed registers a temporary kind the blueprint does not want as a released `stray` of the bot beside it, or of
+  any bot when the ledger had removed one there before (`hist`); each wrap-up/leave sweep also scans the box for such blocks
+  (`adopt_strays`, stat `straysFound`).
+- **Repair on block updates** (`BuildJob::repair`, called by the feed for every update inside the box): a blueprint cell that held its
+  block and lost it to air or a fluid is a place task again at once (stat `repaired`), as `reopen` already did for a block the crew
+  dug; the place task then waits for its support and order like any other (the plan's hard edges hold through the claim's readiness).
+  Cells within 2 blocks of a piston, slime or honey block of the blueprint are left to the survey (a machine moves them). In build_ci it
+  fires 0 times on the unchanged course (the misplacements there are wrong states, not lost blocks), once in a changed one.
+
+### Results (build_ci, CI-build.litematic, 8 bots, 15 game minutes + 2 wrap-up; one run per commit, deterministic per commit)
+
+| commit (subject) | change | wrong cells | temporaries left (causes) |
+|---|---|---|---|
+| A1 (bac6665c) | before A2 | 739 | 12 (9 orphaned not tried, 2 under its placer, 1 no entry) |
+| sweep (905e0934) | sweep in the wrap-up and on leaving, strays near a bot | 733 | 5 (a 4-high column a sweep raised toward an unreachable scaffold, the scaffold) |
+| no column of its own + repair (4a1a9dc6) | failed walks undone, column under the bot last, repair on block updates | 730 | 2 (the scaffold 45,-26,12 out of the 24-layer range, 1 orphan) |
+| 64 layers alone (9acdc947, before the one-sweeper rule) | sweep reaches 64 layers | 757 | 30 (bots raced to the same scaffold, columns left) |
+| + scaffolds released at the batch's stance, one sweeper per block (38ae8552 / 6435333b) | | 775 | 1 (a pumpkin that came back while its bot was dead) |
+| strays scanned, batch-end scaffold release undone (15fde45b) | | 728 | 1 (a pillar's foot with no stance beside it) |
+| a block on solid ground dug from on top (ab5ebdaa) | | 728 | 1 (the same foot: the walk ended at a stance in reach whose faces were hidden) |
+| the walk's goal wants a face open on the eye's side (RUN8_SHA) | | RUN8_WRONG | RUN8_TEMPS |
+
+The commits after 4a1a9dc6 were rewritten once (a commit message fixed: 9acdc947 -> 4ef88b57, 38ae8552 -> 85fc32b8, 6435333b -> 42c92c94); the run labels (`simci-*-a2-<sha>`) keep the ids at
+run time. The batch-end scaffold release (a scaffold released while its bot still stands at the stance that used it) removed the last
+high scaffold but changed the build's course (1 118 blocks placed by minute 14 instead of 1 152, 775 wrong): any change during the build
+moves the result by up to about 50 cells, so A2 keeps its changes to the wrap-up and the end, and the course stays the A1 one.
+
+**Time split** (game minute 14, bot-seconds of 8 bots): unchanged from section 8 for the kept commits (walk 990, walk_up 2 073,
+walk_down 390, trip 997, idle 1 076, peer 287, place 436, untemp 63, dig 10). The wrap-up: 17 to 19 temporary blocks at its start;
+before A2 the crew idled in it (`nothing ready in stage cleanup` 60 to 75 s per bot) while released blocks had no stance, and 12 were
+left; with the sweep 1 to 2 are in the ledger when the job is paused and the leave sweeps take the rest.
+
+### What is left
+
+- **High temporaries mid-build.** A scaffold released while the crew works lower (45,-26,12) is parked with no stance until the end;
+  the end sweep climbs to it. Releasing it at the stance that used it fixes that but changes the build's course; to be measured over
+  several fixtures, not one run.
+- **Repairs.** The block-update repair only re-queues lost blocks. Wrong states (rails that reshape, pistons extended before their
+  neighbours, observers fired early) still wait for a survey; a state repair needs the machine's phase (`survey.rs` `Over`) to tell a
+  wrong state from a moving one.
+- **Parked "no stance" cells** were not retried from the area's stations (item 3 of A2, not started).
+- **The wrap-up's time.** 2 minutes are enough for 17 to 19 blocks with the sweep; a run that ends with bots high on long pillars
+  depends on the leave sweep's 30 s (`LEAVE_MS`) and the column-last time (8 s).
