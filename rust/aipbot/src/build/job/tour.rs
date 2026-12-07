@@ -71,12 +71,12 @@ pub const TOUR_HELP_DY: i32 = 6;
 /// A bot is sent for its area's supply at most this often.
 pub const TOUR_NEED_MS: f64 = 60000.0;
 
-/// The cells one tour carries for: the area's lowest place tasks first (`TOUR_CELLS`, default 128).
+/// The cells one tour carries for: the area's lowest place tasks first (`TOUR_CELLS`, default 256).
 pub fn tour_cells() -> usize {
     std::env::var("TOUR_CELLS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(128)
+        .unwrap_or(256)
 }
 
 /// The tour's cells out of an area's place cells: the lowest `n` (then x, z), the order the layers are built in.
