@@ -4,8 +4,8 @@
 //! answers the pit's reads ([`PitLedger`]); several bots share one job through the `Arc`s inside it.
 
 use super::pit::{
-    audit, cell_state, cells_json, is_fluid, plan_pit, AuditState, Method, PitBox, PitLedger,
-    PitState, Plan, PlanOpts, C3, DONE, LAYER_HOLD_MS, LAYER_ROUNDS, SEAL_ITEMS, STUCK,
+    audit, cell_state, cells_json, is_fluid, layer_rounds, plan_pit, AuditState, Method, PitBox,
+    PitLedger, PitState, Plan, PlanOpts, C3, DONE, LAYER_HOLD_MS, SEAL_ITEMS, STUCK,
 };
 use super::pit_env::{ok_of, reason_of, ExecOpt, PitEnv};
 use super::pit_lake::{fill_lake, placed_of, LakeOpts, MoveTo};
@@ -324,7 +324,10 @@ impl<L: PitCrew + 'static> PitJob<L> {
                 .get(&key)
                 .copied()
                 .unwrap_or(0);
-            if n >= LAYER_ROUNDS {
+            // B2 (unit b2pit): a parked (STUCK) unit goes back once here; after that it waits for the repair pass, which requeues it when
+            // the rest of the range is done (its neighbours open, a way in from beside): three rounds of the same failure in front of the
+            // next layer held a box with a pond 80 minutes on its first five layers (T26 mine_b w5, 2026-12-07)
+            if n >= layer_rounds(s) {
                 res.add("leftover", 1.0);
                 if first.is_none() {
                     first = Some(j::o(vec![
