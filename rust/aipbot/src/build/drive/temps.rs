@@ -311,16 +311,25 @@ pub async fn release(
 /// `leaving(job, name, bot, mv)`: a bot leaves the crew alive: its own blocks go as at a step's end. None: it does not apply.
 pub async fn leaving(dx: &Dx, mv: &mut Mover<DriveHooks>) -> Option<usize> {
     let name = dx.name.clone();
-    {
+    let mine = {
         let bot = dx.io.bot();
         let job = dx.crew.job();
         if !B::has_entity(&bot)
             || B::ended(&bot)
             || !(B::health(&bot) > 0.0)
-            || !job.f.ledger.of(&name).iter().any(|e| e.orphan.is_none())
+            || job.f.ledger.size() == 0
         {
             return None;
         }
+        job.f.ledger.of(&name).iter().any(|e| e.orphan.is_none())
+    };
+    // (TASK-092, A2) none of its own: it still sweeps the crew's blocks near it (released, orphaned) on its way out
+    if !mine {
+        let never = Tok::of(&Default::default());
+        let cancel = dx.within(&never, super::LEAVE_MS);
+        let n = sweep(dx, mv, &cancel, super::LEAVE_MS, true).await;
+        stat_add(&mut dx.crew.job(), "leaveRelease", n as f64);
+        return Some(n);
     }
     let never = Tok::of(&Default::default());
     let cancel = dx.within(&never, super::LEAVE_MS);
@@ -390,6 +399,10 @@ pub async fn leaving(dx: &Dx, mv: &mut Mover<DriveHooks>) -> Option<usize> {
                 }
             }
         }
+    }
+    // (TASK-092, A2) then what is left of its own and the crew's blocks near it, walked to
+    if !dx.is(&cancel) {
+        n += sweep(dx, mv, &cancel, super::LEAVE_MS, true).await;
     }
     stat_add(&mut dx.crew.job(), "leaveRelease", n as f64);
     Some(n)
@@ -688,4 +701,270 @@ pub fn adopt_work_temps(dx: &Dx, reg: Vec<(Cell, String)>, remove: &mut dyn FnMu
         job.offer_temps(now, true);
     }
     n
+}
+
+/// (TASK-092, A2) How far a sweep looks for the crew's temporary blocks (columns and height apart, blocks).
+const SWEEP_FAR: i32 = 24;
+/// (A2) And how far up or down: a scaffold released high up while the crew works below is still the sweep's (the crew climbs to it).
+const SWEEP_FAR_Y: i32 = 64;
+/// (A2) Gotos one sweep tries before it gives up (each one a target out of reach).
+const SWEEP_GOTOS: usize = 12;
+/// (A2) The time a sweep keeps to take down the column it stands on after its own time is out (ms).
+const SWEEP_LAST_MS: f64 = 8000.0;
+
+/// (TASK-092, A2) May the sweep of `me` take `e` away: a placed block nothing keeps that is not a fill, its own (when `own`: the bot is
+/// wrapping up or leaving) or the crew's (released, or orphaned by a bot that left: the bot that placed it is no longer there to take it),
+/// and not a cell of the blueprint that a place task turns into its own block.
+pub fn sweepable(job: &crate::build::job::BuildJob, e: &Entry, me: &str, own: bool) -> bool {
+    if e.state != State::Placed {
+        return false;
+    }
+    if own && *e.by == *me && e.released.is_none() && e.orphan.is_none() {
+        let mut q = e.clone();
+        q.released = Some(crate::build::ledger::Mark {
+            at: 0.0,
+            why: std::sync::Arc::from("sweep"),
+        });
+        return job.offerable(&q);
+    }
+    job.offerable(e)
+}
+
+/// (TASK-092, A2) The crew's temporary blocks near this bot go: the column under it first (whoever placed it: the bot stands on it, so
+/// nobody else can take it: "under its placer"), then the nearest block `sweepable` takes, walked to when it is out of reach. Called by a
+/// bot that has nothing to claim while the build wraps up (or in its end game), and by a bot leaving the crew alive: before A2 a block
+/// released by its step and not yet dug, or orphaned by a bot that left, stayed when the whole crew left at the end. The blocks dug.
+pub async fn sweep(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    cancel: &Tok,
+    max_ms: f64,
+    own: bool,
+) -> usize {
+    let name = dx.name.clone();
+    let t0 = dx.now();
+    let mut n = 0usize;
+    let mut tried: Vec<Cell> = Vec::new();
+    let mut gotos = 0usize;
+    if own {
+        adopt_strays(dx);
+    }
+    while !dx.is(cancel) && dx.now() - t0 < max_ms {
+        let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
+        n += mv.unpillar(None, &mut never, &cancel.c, true).await;
+        let me = B::feet(&dx.io.bot());
+        let pick = {
+            let job = dx.crew.job();
+            let mut l: Vec<(i64, Cell)> = job
+                .f
+                .ledger
+                .map
+                .values()
+                .filter(|e| !tried.contains(&e.c) && sweepable(&job, e, &name, own))
+                .filter_map(|e| sweep_rank(me, e.c).map(|d| (d, e.c)))
+                .collect();
+            l.sort();
+            l.into_iter().map(|x| x.1).collect::<Vec<Cell>>()
+        };
+        let taken: Vec<Cell> = {
+            let ds = dx.crew.ds();
+            ds.sweeping
+                .iter()
+                .filter(|(k, _)| **k != name)
+                .map(|(_, c)| *c)
+                .collect()
+        };
+        let Some(c) = pick
+            .into_iter()
+            .find(|&c| !taken.contains(&c) && !under_crew(dx, c))
+        else {
+            break;
+        };
+        dx.crew.ds().sweeping.set(name.clone(), c);
+        tried.push(c);
+        check_seen(dx, c);
+        if entry(dx, c).is_none_or(|e| e.state != State::Placed) {
+            continue;
+        }
+        if holds_fluid_now(dx, c) {
+            ledger_fail(dx, c, "sweep: holds a fluid back");
+            continue;
+        }
+        let rch = reach(dx);
+        let ok_from = |dx: &Dx| {
+            let me = B::feet(&dx.io.bot());
+            box_dist(eye(dx), c) <= rch && clickable_now(dx, c, me)
+        };
+        if !ok_from(dx) {
+            if gotos >= SWEEP_GOTOS {
+                break;
+            }
+            gotos += 1;
+            let r2 = rch - 0.5;
+            // (a block on solid ground may be dug from on top of it: the bot drops one block; 43,-59,15, a pillar's foot with no
+            // stance beside it, stood to the end)
+            let on_top =
+                B::block_at(&dx.io.bot(), (c.0, c.1 - 1, c.2)).is_some_and(|b| b.block_box);
+            let mut memo = crate::build::mover::plan::ViewMemo::default();
+            let mut g = Box::new(move |cx: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
+                if x == c.0 && z == c.2 && y > c.1 && !(on_top && y == c.1 + 1) {
+                    return false;
+                }
+                let e = eye_of(
+                    [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
+                    false,
+                );
+                if box_dist(e, c) > r2 {
+                    return false;
+                }
+                // (a face open to the air on the eye's side: a stance in reach whose faces are all hidden ended the walk at once)
+                let mut v = cx.view(&mut memo);
+                open_face(c, e, &mut |a, b, d| {
+                    v.name(a, b, d).is_none_or(|n| S::is_air(S::bare(&n)))
+                        || (on_top && a == c.0 && d == c.2 && b == c.1 + 1)
+                })
+            });
+            mv.goto(
+                [c.0, c.1 + 1, c.2],
+                GotoOpts {
+                    goal: Some(&mut *g),
+                    cancel: cancel.c.clone(),
+                    max_nodes: 20000.0,
+                    tries: 2,
+                    budget_ms: 4000.0,
+                    ..GotoOpts::default()
+                },
+            )
+            .await;
+            if dx.is(cancel) {
+                break;
+            }
+            if !ok_from(dx) {
+                ledger_fail(dx, c, "sweep: no stance reaches it");
+                // (the walk may have raised a column toward it: down again, so the sweep leaves no new block)
+                let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
+                n += mv.unpillar(None, &mut never, &cancel.c, true).await;
+                continue;
+            }
+        }
+        if crew_route(dx, c) {
+            ledger_fail(dx, c, "sweep: a crew member on it");
+            continue;
+        }
+        if mv.dig([c.0, c.1, c.2], DigTool::Auto).await {
+            let mut job = dx.crew.job();
+            job.drop_temp(c);
+            job.inc("untemp");
+            stat_add(&mut job, "sweepDug", 1.0);
+            n += 1;
+        } else {
+            ledger_fail(dx, c, "sweep: the dig failed");
+        }
+    }
+    dx.crew.ds().sweeping.delete(&name);
+    // the column it stands on goes last, also when the sweep's time is out (a short time of its own)
+    let never_t = Tok::of(&Default::default());
+    let fin = dx.within(&never_t, SWEEP_LAST_MS);
+    let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
+    n += mv.unpillar(None, &mut never, &fin.c, true).await;
+    let t2 = dx.now();
+    let mut job = dx.crew.job();
+    time_add(&mut job, "untemp", t2 - t0);
+    n
+}
+
+/// (TASK-092, A2) Has `c` a face open to the air (`air(x, y, z)`) on the side of the eye `e`.
+pub fn open_face(c: Cell, e: [f64; 3], air: &mut dyn FnMut(i32, i32, i32) -> bool) -> bool {
+    let (x, y, z) = (f64::from(c.0), f64::from(c.1), f64::from(c.2));
+    [
+        (e[0] > x + 1.0, (1, 0, 0)),
+        (e[0] < x, (-1, 0, 0)),
+        (e[1] > y + 1.0, (0, 1, 0)),
+        (e[1] < y, (0, -1, 0)),
+        (e[2] > z + 1.0, (0, 0, 1)),
+        (e[2] < z, (0, 0, -1)),
+    ]
+    .iter()
+    .any(|(side, d)| *side && air(c.0 + d.0, c.1 + d.1, c.2 + d.2))
+}
+
+/// (TASK-092, A2) The sweep's order: the squared distance from the bot's feet, None beyond `SWEEP_FAR` (`SWEEP_FAR_Y` up or down).
+pub fn sweep_rank(me: Cell, c: Cell) -> Option<i64> {
+    let d = [c.0 - me.0, c.1 - me.1, c.2 - me.2];
+    if d[0].abs().max(d[2].abs()) > SWEEP_FAR || d[1].abs() > SWEEP_FAR_Y {
+        return None;
+    }
+    Some(d.iter().map(|v| i64::from(*v) * i64::from(*v)).sum())
+}
+
+/// (TASK-092, A2) Blocks of a temporary kind in the box that the blueprint does not want and the ledger does not hold (one the world
+/// showed again while no bot watched: a dig the server undid as its bot fell and died) join the ledger as released strays of this bot,
+/// so the sweep takes them. Once per sweep of the wrap-up or of a bot leaving. The count.
+pub fn adopt_strays(dx: &Dx) -> usize {
+    let kinds = dx.crew.temp_kinds();
+    let found: Vec<(Cell, String)> = {
+        let bot = dx.io.bot();
+        let job = dx.crew.job();
+        let mut l = B::BotLook::new(&bot);
+        let (b, sz) = (job.t.bx, job.t.size);
+        let mut out = Vec::new();
+        for y in b[1]..b[1] + sz[1] {
+            for z in b[2]..b[2] + sz[2] {
+                for x in b[0]..b[0] + sz[0] {
+                    let Some(h) = l.blk(x, y, z) else { continue };
+                    let n = S::bare(&h.name);
+                    if !kinds.iter().any(|k| S::bare(k) == n) || job.f.ledger.has((x, y, z)) {
+                        continue;
+                    }
+                    if S::bare(&job.t.state_of(job.t.idx(x, y, z)).name) == n {
+                        continue;
+                    }
+                    out.push(((x, y, z), n.to_string()));
+                }
+            }
+        }
+        out
+    };
+    if found.is_empty() {
+        return 0;
+    }
+    let mut job = dx.crew.job();
+    let at = job.ms();
+    for (c, n) in &found {
+        job.f.ledger.intend(*c, n, "stray", &dx.name);
+        job.f.ledger.observe(*c, n);
+        if let Some(e) = job.f.ledger.map.get_mut(c) {
+            e.released = Some(crate::build::ledger::Mark {
+                at,
+                why: std::sync::Arc::from("stray: found standing in the box"),
+            });
+        }
+    }
+    job.offer_temps(at, true);
+    stat_add(&mut job, "straysFound", found.len() as f64);
+    found.len()
+}
+
+#[cfg(test)]
+mod a2_tests {
+    use super::sweep_rank;
+
+    #[test]
+    fn temps_sweep_nearest_first_within_reach_of_a_walk() {
+        let me = (0, 0, 0);
+        assert_eq!(sweep_rank(me, (0, -1, 0)), Some(1));
+        assert!(sweep_rank(me, (2, 0, 0)) < sweep_rank(me, (0, 3, 0)));
+        assert_eq!(sweep_rank(me, (25, 0, 0)), None);
+        assert_eq!(sweep_rank(me, (0, -65, 0)), None);
+        assert!(sweep_rank(me, (0, 30, 0)).is_some());
+    }
+
+    #[test]
+    fn temps_open_face_on_the_eyes_side() {
+        let c = (0, 0, 0);
+        // only the top is open: seen from above, not from the side
+        let mut top = |_: i32, y: i32, _: i32| y == 1;
+        assert!(super::open_face(c, [0.5, 2.6, 0.5], &mut top));
+        assert!(!super::open_face(c, [2.5, 0.6, 0.5], &mut top));
+    }
 }

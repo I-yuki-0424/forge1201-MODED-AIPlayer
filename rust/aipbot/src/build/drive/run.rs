@@ -30,6 +30,9 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
+/// (TASK-092, A2) The longest sweep of the crew's temporary blocks by a bot with nothing to claim in the wrap-up (ms).
+const SWEEP_MS: f64 = 20000.0;
+
 /// The pit phase's work (construct.js `pitWork`: the bot's work environment and the worker loop over the pit job).
 pub trait PitWork: Send + Sync {
     /// `runWorker(P.impl, name, env, opts)` until the pit is finished or the worker ends: its `ended` (None: no work environment).
@@ -980,6 +983,11 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 let c = crew_now(dx);
                 mv.spread(&c).await;
                 dx.pz_end(w);
+            } else if (wrapping || endgame)
+                && idle % 5 == 1
+                && super::temps::sweep(dx, mv, &dx.cancel, SWEEP_MS, wrapping).await > 0
+            {
+                // (TASK-092, A2) nothing to claim while the build wraps up: the crew's blocks near it go (the column under it first)
             } else if (wrapping || endgame) && idle % 5 == 1 {
                 let f = B::feet(&dx.io.bot());
                 let cells: HashSet<Cell> = dx.crew.job().f.ledger.map.keys().copied().collect();

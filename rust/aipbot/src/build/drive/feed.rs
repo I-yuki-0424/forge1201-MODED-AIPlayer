@@ -366,6 +366,10 @@ impl Pump {
                 job.pit_phase.as_ref().is_some_and(|p| !p.done),
             )
         };
+        // (TASK-092, A2) a placed cell the world emptied is a place task again at once
+        if inside && !pit && dx.crew.ds().in_pit.is_empty() {
+            dx.crew.job().repair(c, old, new);
+        }
         if inside {
             lk(&dx.crew.watch).block(
                 [i64::from(c.0), i64::from(c.1), i64::from(c.2)],
@@ -385,12 +389,30 @@ impl Pump {
             return;
         }
         let p = B::pos(bot);
-        if js::hypot3(
+        let near = js::hypot3(
             p[0] - f64::from(c.0) - 0.5,
             p[1] - f64::from(c.1),
             p[2] - f64::from(c.2) - 0.5,
-        ) > 5.0
+        ) <= 5.0;
+        // (TASK-092, A2) a temporary kind the blueprint does not want, put there by this bot outside the ledger (a reflex, a fall): the
+        // ledger takes it as a released block of the bot, so the crew takes it away (before A2 it stood to the end: "a: no entry")
         {
+            let mut job = dx.crew.job();
+            let wanted = job.t.inside(c.0, c.1, c.2)
+                && S::bare(&job.t.state_of(job.t.idx(c.0, c.1, c.2)).name) == S::bare(new);
+            // (or one the ledger had taken away that the world shows again, near or far: a dig the server undid, a chunk sent anew)
+            if !wanted && (near || job.f.ledger.hist.has(&c)) {
+                job.f.ledger.intend(c, new, "stray", &dx.name);
+                job.f.ledger.observe(c, new);
+                let why = std::sync::Arc::<str>::from("stray: placed outside the ledger");
+                let at = job.ms();
+                if let Some(e) = job.f.ledger.map.get_mut(&c) {
+                    e.released = Some(crate::build::ledger::Mark { at, why });
+                }
+                job.offer_temps(at, true);
+            }
+        }
+        if !near {
             return;
         }
         let k = super::key(c.0, c.1, c.2);
