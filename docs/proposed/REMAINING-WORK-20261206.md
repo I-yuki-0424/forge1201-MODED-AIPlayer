@@ -174,6 +174,13 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Priority:** P1: without it a build never reaches "0 wrong".
 - **Failures today:** no clean finish of any larger build; the owner's visual check found unlit portals and a farm that did not cycle.
 - **Dependencies:** A1 (tours own the temporaries). Blocks A4, A5.
+- **Done 2026-12-07, first version** (main `efc89f5f`; `docs/proposed/BUILD-ORDER-v1.md` section 9): `build_ci` 739 -> 727 wrong cells and
+  12 -> 0 temporary blocks left. The leftovers all came from the end (every bot leaves the crew at the pause; released but undug blocks
+  were orphaned): an end sweep (the bot's own column first, then the nearest own, released or orphaned temporary, one bot per block),
+  stray pumpkins adopted into the ledger, and a blueprint cell that loses its block to air or a fluid re-queued at once (fired 0 times in
+  build_ci). Simulated CI 8/10, nothing worse (`1207-1456-efc89f5f-a2-int`); aipbot suite green. Left: wrong states (rails, pistons,
+  observers) still wait for a survey; parked "no stance" cells are not retried from the area's stations; high temporaries wait for the
+  end sweep; the clean finish relies on the 2-minute wrap-up. `build_ci` still does not finish in 15 game minutes (727 wrong).
 
 ### A3 Builds from the Rust console
 
