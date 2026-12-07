@@ -211,6 +211,11 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Priority:** P1: it is the goal as the owner stated it.
 - **Failure today:** not attempted on current code.
 - **Dependencies:** A1, A2 (something that finishes), B1 (the bot's basic rates on a real world are unknown for today's code).
+- **Runs 2026-12-07/08:** `TESTS=build_ci RANDOM_TEST=none scripts/ci/regress.sh` (live CI, test world 9, seed 88088, x1.0) executes end to end:
+  `1207-1752-71a97106-a4-first` 781 wrong (Rust server 727), 2 672 placed (3 123), 1 temporary left (0), the machine loaded by builds;
+  `1208-0647-c61ea975-a4-after-b2` 774 wrong, 3 398 placed, 16 temporaries left. Same verdict as the Rust server (timeout, about 6 % more
+  wrong cells). A4's goal (the same finished build on both) waits for a build that finishes on the Rust server (A1/A2 follow-ups); the 16
+  real-world temporaries are a difference to explain then.
 
 ### A5 Main storage (TASK-20261126-083)
 
@@ -261,6 +266,20 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Scope and time:** unknown until B1; from the history 3 to 10 days.
 - **Priority:** P1.
 - **Dependencies:** B1.
+- **First pass 2026-12-07/08** (main `c61ea975`, deployed; unit pages `docs/proposed/bot-rust/unit-b2nav.md`, `unit-b2fight.md`, `unit-b2pit.md`,
+  `unit-b2pittwo.md`): the walker waits up to 30 s for chunks at its loaded edge instead of "unreachable" (B1's move_a 1/12 was load: the same code
+  made 10/12 on a quiet machine), the chunk-batch answer as vanilla's; shooters (skeleton, stray, bogged, pillager, trident drowned) are not chased
+  across open ground; pit seals use dug blocks before temporaries, fluids with no solid neighbour are bridged, a parked unit goes back once, a
+  leftover pass and an end scan of the box; move_b looks for its cave around four more points. T26 (REPLAY=0) after the merge set:
+  mine_a 11/12 and 92 % (round 1), mine_b 2/3 (was 0/3), move_b 2/3; move_a on two identical seeds: main 5/8, this set 4/8 (noise: every
+  failure in both arms is a death to zombies, skeletons or creepers on a night journey, then the respawn ends the journey); mine_a on two
+  identical seeds: main 6/8, this set 6/8.
+  **Not merged:** unit b2water (bridges over open water, no pillar in water; branch `b2water`): on the same seeds it made move_a 1/4 and mine_a
+  0/4 (slow crossings of hundreds of blocks, 126 bridge pumpkins left by mine_b's walk, every mine_a bot on one world "unreachable").
+  **Left:** (1) surviving a 2 000-block walk at night on Normal: the cause of every remaining move_a failure (fight or avoid zombies and creepers,
+  cover from skeletons that works, a bed or shelter at night); (2) mine_b's lava lake near the bottom (40 min stall, pumpkins in the ring);
+  (3) water crossings redone without b2water's costs (bridge only short gaps, pick the blocks up behind); (4) the harness: a death should be
+  graded as such, the journey after a respawn is not a second trial.
 
 ### B3 A real client on the Rust server; the rest of command parity
 
