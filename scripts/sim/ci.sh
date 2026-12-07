@@ -85,4 +85,6 @@ for l in "${LINES[@]}"; do
 done
 wait
 echo "ended=$(date +%s)" >> "$OUT/run.env"
-docker run --rm --network none -v "$HERE":/app:ro -v "$OUTROOT":/out -w /app "$NODE_IMG" node scripts/ci/history.js "/out/simci-$ID" /out/simci | tee "$CI_HOME/report-latest.txt"
+# the history goes to CI_HOME (a unit's own CI home keeps its own history; the default is /out/simci as before)
+HIST=/out/simci; [[ $CI_HOME == "$OUTROOT"/* ]] && HIST="/out/${CI_HOME#"$OUTROOT"/}"
+docker run --rm --network none -v "$HERE":/app:ro -v "$OUTROOT":/out -w /app "$NODE_IMG" node scripts/ci/history.js "/out/simci-$ID" "$HIST" | tee "$CI_HOME/report-latest.txt"
