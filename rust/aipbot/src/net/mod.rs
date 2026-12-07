@@ -790,10 +790,7 @@ mod tests {
             super::batch_average(a0, 1, 1e9, 4),
             ((a0 + a0 * 3.0) / 2.0, 2)
         );
-        assert_eq!(
-            super::batch_average(a0, 1, 12e6, 4),
-            ((a0 + 3e6) / 2.0, 2)
-        );
+        assert_eq!(super::batch_average(a0, 1, 12e6, 4), ((a0 + 3e6) / 2.0, 2));
         // `if (i > 0)`: an empty batch changes nothing
         assert_eq!(super::batch_average(a0, 1, 5e6, 0), (a0, 1));
         assert_eq!(super::batch_average(a0, 49, 8e6, 4).1, 49);

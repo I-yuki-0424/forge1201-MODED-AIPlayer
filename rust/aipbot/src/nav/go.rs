@@ -28,7 +28,11 @@ const CHUNK_POLL_MS: f64 = 500.0;
 
 /// B2: some column within [`CHUNK_EDGE`] blocks of `here`, on the goal's side of it (positive dot product with the way to `t`), is in a
 /// chunk the bot does not have. A plan that gets nowhere there may be stopped by the missing chunks, not by the terrain.
-pub fn chunk_edge_ahead(loaded: &mut dyn FnMut([i32; 3]) -> bool, here: [i32; 3], t: [i32; 2]) -> bool {
+pub fn chunk_edge_ahead(
+    loaded: &mut dyn FnMut([i32; 3]) -> bool,
+    here: [i32; 3],
+    t: [i32; 2],
+) -> bool {
     let (gx, gz) = (t[0] - here[0], t[1] - here[2]);
     if gx == 0 && gz == 0 {
         return false;
@@ -58,7 +62,12 @@ pub enum ChunkWait {
 }
 
 /// B2: waits (polls of [`CHUNK_POLL_MS`], up to `budget` ms) while the bot stands at the edge of its loaded chunks toward `t`.
-pub async fn wait_chunks(env: &mut dyn Env, t: [i32; 2], budget: f64, deadline: Option<f64>) -> ChunkWait {
+pub async fn wait_chunks(
+    env: &mut dyn Env,
+    t: [i32; 2],
+    budget: f64,
+    deadline: Option<f64>,
+) -> ChunkWait {
     let mut waited = 0.0;
     loop {
         let here = env.here();
