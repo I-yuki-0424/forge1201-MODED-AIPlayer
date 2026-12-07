@@ -389,22 +389,19 @@ impl Pump {
             return;
         }
         let p = B::pos(bot);
-        if js::hypot3(
+        let near = js::hypot3(
             p[0] - f64::from(c.0) - 0.5,
             p[1] - f64::from(c.1),
             p[2] - f64::from(c.2) - 0.5,
-        ) > 5.0
-        {
-            return;
-        }
-        let k = super::key(c.0, c.1, c.2);
+        ) <= 5.0;
         // (TASK-092, A2) a temporary kind the blueprint does not want, put there by this bot outside the ledger (a reflex, a fall): the
         // ledger takes it as a released block of the bot, so the crew takes it away (before A2 it stood to the end: "a: no entry")
         {
             let mut job = dx.crew.job();
             let wanted = job.t.inside(c.0, c.1, c.2)
                 && S::bare(&job.t.state_of(job.t.idx(c.0, c.1, c.2)).name) == S::bare(new);
-            if !wanted {
+            // (or one the ledger had taken away that the world shows again, near or far: a dig the server undid, a chunk sent anew)
+            if !wanted && (near || job.f.ledger.hist.has(&c)) {
                 job.f.ledger.intend(c, new, "stray", &dx.name);
                 job.f.ledger.observe(c, new);
                 let why = std::sync::Arc::<str>::from("stray: placed outside the ledger");
@@ -415,6 +412,10 @@ impl Pump {
                 job.offer_temps(at, true);
             }
         }
+        if !near {
+            return;
+        }
+        let k = super::key(c.0, c.1, c.2);
         let n = {
             let mut ds = dx.crew.ds();
             if ds.unreg.has(&k) {
