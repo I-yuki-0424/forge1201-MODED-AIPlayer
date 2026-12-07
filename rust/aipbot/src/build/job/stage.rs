@@ -956,6 +956,37 @@ impl BuildJob {
         true
     }
 
+    /// (TASK-092, A2) A block update the crew saw: a cell of the blueprint that held its block and now holds air or a fluid (a fall, a
+    /// burn, a push, a dig by someone else) is a place task again at once, not at the next survey; the place task waits for its support
+    /// and its order like any other. Cells a machine moves (near a piston, slime or honey of the blueprint) are left to the survey.
+    /// True when a task was made.
+    pub fn repair(&mut self, c: Cell, old: &str, new: &str) -> bool {
+        if self.wrapping || !self.t.inside(c.0, c.1, c.2) || self.f.ledger.has(c) {
+            return false;
+        }
+        let want = S::bare(&self.t.state_of(self.t.idx(c.0, c.1, c.2)).name).to_string();
+        if !repair_wanted(S::bare(old), S::bare(new), &want) {
+            return false;
+        }
+        for dx in -REPAIR_NEAR..=REPAIR_NEAR {
+            for dy in -REPAIR_NEAR..=REPAIR_NEAR {
+                for dz in -REPAIR_NEAR..=REPAIR_NEAR {
+                    let (x, y, z) = (c.0 + dx, c.1 + dy, c.2 + dz);
+                    if self.t.inside(x, y, z)
+                        && moves_blocks(S::bare(&self.t.state_of(self.t.idx(x, y, z)).name))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        if self.reopen(c, old) {
+            self.inc("repaired");
+            return true;
+        }
+        false
+    }
+
     /// `parkItems(items)`.
     pub fn park_items(&mut self, items: &[String]) {
         let mut n = 0;
@@ -1650,4 +1681,47 @@ pub fn wet_around<B: JobBot>(bot: &mut B, c: Cell) -> bool {
         }
     }
     false
+}
+
+/// (TASK-092, A2) Cells this near a block that moves others are not repaired on a block update.
+const REPAIR_NEAR: i32 = 2;
+
+/// (A2) A block that moves its neighbours (pistons and what they drag).
+pub fn moves_blocks(n: &str) -> bool {
+    matches!(
+        n,
+        "piston"
+            | "sticky_piston"
+            | "piston_head"
+            | "moving_piston"
+            | "slime_block"
+            | "honey_block"
+    )
+}
+
+/// (A2) Does the update `old` -> `new` of a cell whose blueprint block is `want` call for a repair: it held its block and lost it to
+/// air or a fluid.
+pub fn repair_wanted(old: &str, new: &str, want: &str) -> bool {
+    !S::is_air(want)
+        && old == want
+        && old != new
+        && !moves_blocks(want)
+        && (S::is_air(new) || matches!(new, "water" | "lava"))
+}
+
+#[cfg(test)]
+mod a2_tests {
+    use super::{moves_blocks, repair_wanted};
+
+    #[test]
+    fn repair_only_a_lost_block() {
+        assert!(repair_wanted("sand", "air", "sand"));
+        assert!(repair_wanted("observer", "water", "observer"));
+        assert!(!repair_wanted("sand", "air", "air"));
+        assert!(!repair_wanted("dirt", "air", "sand"));
+        assert!(!repair_wanted("sand", "sand", "sand"));
+        assert!(!repair_wanted("sand", "stone", "sand"));
+        assert!(!repair_wanted("slime_block", "air", "slime_block"));
+        assert!(moves_blocks("sticky_piston") && !moves_blocks("observer"));
+    }
 }

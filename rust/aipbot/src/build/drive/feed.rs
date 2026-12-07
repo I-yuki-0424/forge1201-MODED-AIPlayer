@@ -366,6 +366,10 @@ impl Pump {
                 job.pit_phase.as_ref().is_some_and(|p| !p.done),
             )
         };
+        // (TASK-092, A2) a placed cell the world emptied is a place task again at once
+        if inside && !pit && dx.crew.ds().in_pit.is_empty() {
+            dx.crew.job().repair(c, old, new);
+        }
         if inside {
             lk(&dx.crew.watch).block(
                 [i64::from(c.0), i64::from(c.1), i64::from(c.2)],
