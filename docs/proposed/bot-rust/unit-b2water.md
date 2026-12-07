@@ -60,6 +60,8 @@ Shared files: `rust/aipcore/src/nav.rs` (a new field of `Opts`, default false; i
     to the beach), then over the bridge; with the option off it swam the whole lake (195 ticks in the water).
 - Unchanged and passing: lib tests, nav_l3 / nav_l4 / sliced (the JS parity levels; the option is off in their searches or their
   recordings have no water crossing).
+- Acceptance `b2test.sh b2water b2water 3 "move_a move_b mine_b"` on 0d16da71: fmt, clippy, lib 268/268, 7 tests named b2water pass;
+  simulated CI move_a 4/4 (309 s), move_b 1/1 (217 s), mine_b 1/1 (323 s).
 
 ## What to look for in the next T26 run
 
