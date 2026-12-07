@@ -307,7 +307,8 @@ fn b(v: bool) -> f64 {
 }
 
 /// The options of one search (`searchAsync(w, start, goal, o)`): read from the view and the rules at its start, as rust.js `steps` does.
-fn opts_of(w: &Wv, r: &NavRules, o: &PlanOpts, weight: f64, max_nodes: f64) -> Opts {
+fn opts_of(w: &Wv, r: &NavRules, o: &Water<'_>, weight: f64, max_nodes: f64) -> Opts {
+    let Water(o, water) = *o;
     let max_drop = if w.max_drop != 0.0 && !w.max_drop.is_nan() {
         w.max_drop as i32
     } else {
@@ -330,6 +331,7 @@ fn opts_of(w: &Wv, r: &NavRules, o: &PlanOpts, weight: f64, max_nodes: f64) -> O
         weight,
         blocks: o.blocks,
         max_drop,
+        water,
     }
 }
 
@@ -370,7 +372,22 @@ pub struct NavRun {
     parked: Option<Box<aipcore::nav::Parked>>,
     foot: Option<Option<Found>>,
     yields: usize,
+    /// B2 (unit b2water, [`NavRun::water`]): aipcore's `Opts::water`, and a foot plan that swims more than [`SWIM_OK`] nodes is not
+    /// taken while the search with every move swims less
+    water: bool,
 }
+
+/// B2: the swimming nodes a plan with `water` takes on foot before the search with every move (a bridge) is asked.
+pub const SWIM_OK: usize = 4;
+
+/// The nodes of a path the bot swims.
+pub fn swims(path: &[PathNode]) -> usize {
+    path.iter().filter(|n| n.kind == NK::Swim).count()
+}
+
+/// The options of one search and whether it has aipcore's `water`.
+#[derive(Clone, Copy)]
+struct Water<'o>(&'o PlanOpts, bool);
 
 impl NavRun {
     pub fn new(t: Arc<Table>, start: Start, goal: &Goal, o: &PlanOpts) -> NavRun {
@@ -384,7 +401,15 @@ impl NavRun {
             parked: None,
             foot: None,
             yields: 0,
+            water: false,
         }
+    }
+
+    /// B2 (unit b2water): the Rust walker's searches bridge over open water rather than swim (aipcore `Opts::water`), and the plan on
+    /// foot is not taken when it swims more than [`SWIM_OK`] nodes and the search with every move swims less.
+    pub fn water(mut self, on: bool) -> NavRun {
+        self.water = on;
+        self
     }
 
     /// The turns given so far.
@@ -427,7 +452,7 @@ impl NavRun {
                 }
                 (None, None) => None,
                 (None, Some(view)) => {
-                    let opts = opts_of(w, r, &o, weight, max_nodes);
+                    let opts = opts_of(w, r, &Water(&o, self.water), weight, max_nodes);
                     let spec = self.goal.spec();
                     let ask = AskDyn { w, r };
                     match Search::new(
@@ -455,7 +480,7 @@ impl NavRun {
             match self.phase {
                 Phase::Foot => {
                     if let Some(f) = found.as_ref() {
-                        if !f.partial {
+                        if !f.partial && !(self.water && swims(&f.path) > SWIM_OK) {
                             return Sliced::Done(Some(plan_of(f.clone(), true, self.yields)));
                         }
                     }
@@ -479,6 +504,17 @@ impl NavRun {
             return foot.map(|f| plan_of(f, false, self.yields));
         };
         if let Some(f) = foot.as_ref() {
+            // B2: a long swim on foot gives way to the plan that swims less (it bridges)
+            if self.water
+                && swims(&f.path) > SWIM_OK
+                && swims(&all.path) < swims(&f.path)
+                && (!all.partial || f.partial)
+            {
+                return Some(plan_of(all, false, self.yields));
+            }
+            if !f.partial {
+                return Some(plan_of(f.clone(), true, self.yields));
+            }
             if all.partial && f.partial {
                 let sc = |p: &PathNode| {
                     let h = self.goal.h([p.x, p.y, p.z]);

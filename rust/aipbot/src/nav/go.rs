@@ -359,6 +359,24 @@ pub fn steps(path: &[PathNode]) -> Vec<StepRun> {
     out
 }
 
+/// B2 (unit b2water): the cell the failed placing step `s` (pillar, bridge) was putting its block into when the bot stood at `at`:
+/// a pillar's first block (under the feet it started from), the bridge block after the bot's cell (the first one when the bot is not on
+/// the bridge's way). None for the other steps.
+pub fn place_cell(s: &StepRun, at: [i32; 3]) -> Option<[i32; 3]> {
+    match s.kind {
+        "pillar" => s.cells.first().and_then(|c| c.place),
+        "bridge" => {
+            let i = s
+                .cells
+                .iter()
+                .position(|c| c.x == at[0] && c.z == at[2])
+                .map_or(0, |i| i + 1);
+            s.cells.get(i).and_then(|c| c.place)
+        }
+        _ => None,
+    }
+}
+
 fn run_of(kind: &'static str, n: &PathNode) -> StepRun {
     StepRun {
         kind,
@@ -1007,6 +1025,10 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
     let max_seg = o.max_segments.filter(|m| *m > 0).unwrap_or(80);
     // B2: where the walk last waited for chunks and how long it has waited there
     let (mut chunk_at, mut chunk_waited) = (None::<[i32; 3]>, 0.0f64);
+    // B2 (unit b2water): cells a pillar or a bridge block failed to go into twice; the planner places nothing there for the rest of
+    // the walk, so the next plan is another move (not the same step at the same cell again and again)
+    let mut no_place_at: HashSet<[i32; 3]> = HashSet::new();
+    let mut place_fails: HashMap<[i32; 3], u32> = HashMap::new();
     let goal_here = |env: &dyn Env, goal: &Goal| -> bool {
         let h = env.here();
         let io = env.io().clone();
@@ -1174,7 +1196,7 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
         let tp = env.now();
         let spots: Vec<Spot> = env.spots();
         let pack = env.pack_blocks();
-        let has_keep = env.keep([here[0], here[1], here[2]]).is_some();
+        let has_keep = env.keep([here[0], here[1], here[2]]).is_some() || !no_place_at.is_empty();
         // planAsync: one slice per event-loop turn, each on the bot's world and the rules as they are at that turn (the JS rules are
         // closures read when asked: the registry, the structure, the refusals); the pack's dig costs are read once per plan (digCostFor)
         let sliced = env.sliced();
@@ -1192,7 +1214,8 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
                 foreign_floor: foreign && !own0(under),
                 score_y0,
             },
-        );
+        )
+        .water(true);
         let planned = loop {
             let s = {
                 let io = env.io().clone();
@@ -1213,7 +1236,10 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
                         n,
                     )
                 };
-                let mut keep = |x: i32, y: i32, z: i32| envr.keep([x, y, z]) == Some(true);
+                let np = &no_place_at;
+                let mut keep = |x: i32, y: i32, z: i32| {
+                    np.contains(&[x, y, z]) || envr.keep([x, y, z]) == Some(true)
+                };
                 let mut is_temp = |x: i32, y: i32, z: i32| own([x, y, z]);
                 let mut nr = NavRules {
                     dig: Some(&mut dig),
@@ -1405,6 +1431,18 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
                     at: env.here(),
                     reflex: false,
                 };
+                if let Some(c) = place_cell(s, f.at) {
+                    let n = place_fails.entry(c).or_insert(0);
+                    *n += 1;
+                    if *n >= 2 && no_place_at.insert(c) {
+                        env.say(&format!(
+                            "    {} into {:?} failed twice ({}): no block goes there on this walk",
+                            s.kind,
+                            c,
+                            r.reason()
+                        ));
+                    }
+                }
                 if fatal(r.reason()) {
                     let rr = r.reason().to_string();
                     done!(res(

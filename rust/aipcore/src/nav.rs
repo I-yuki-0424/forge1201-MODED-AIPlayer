@@ -28,6 +28,11 @@ const BRIDGE: f64 = 12.0;
 const DESCEND: f64 = 5.0;
 const SWIM: f64 = 2.5;
 const CLIMB: f64 = 1.5;
+/// B2 (unit b2water, `Opts::water`): one block laid on a water surface (or over the air above it) and stepped onto: cheaper than a
+/// swim, dearer than a walk, so a way round on land up to 2.5 times as long still wins.
+pub const WATER_BRIDGE: f64 = 2.5;
+/// B2 (`Opts::water`): one block swum across: a swimmer is slow, cannot fight and is the drowned's target.
+pub const SWIM_FAR: f64 = 5.0;
 const MAX_DROP: i32 = 3;
 const CARD: [[i32; 2]; 4] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const DIAG: [[i32; 2]; 4] = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
@@ -93,6 +98,10 @@ pub struct Opts {
     /// Infinity when the pack is not limited.
     pub blocks: f64,
     pub max_drop: i32,
+    /// B2 (unit b2water; the Rust walker only, the JS's searches leave it off): swimming costs [`SWIM_FAR`] a block, a standing node
+    /// beside a water surface bridges onto it ([`WATER_BRIDGE`]), and a body in water never pillars (T26 MvW3: such a pillar was
+    /// never confirmed, nine times at one cell).
+    pub water: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -734,6 +743,37 @@ impl<W: World, R: Rules> Search<W, R> {
         out.push(m);
     }
 
+    /// The cost of one block swum across (`Opts::water`: [`SWIM_FAR`]).
+    fn swim(&self) -> f64 {
+        if self.e.o.water {
+            SWIM_FAR
+        } else {
+            SWIM
+        }
+    }
+
+    /// B2: the body at (x, y, z) is in water (the feet or the head cell holds water).
+    fn wet(&mut self, x: i32, y: i32, z: i32) -> bool {
+        self.e.kind(x, y, z) == K::Water || self.e.kind(x, y + 1, z) == K::Water
+    }
+
+    /// B2 (`Opts::water`): from the standing node `n` one block into (xx, y - 1, zz), a water cell or the air over water, against the
+    /// side of the floor; only with the body cells of (xx, y, zz) free of water and blocks (vanilla replaces a water cell with a placed
+    /// block; the face clicked is the floor's, so open water a block from any solid face cannot be started on).
+    fn water_bridge(&mut self, out: &mut Vec<Mv>, n: Node, xx: i32, zz: i32) {
+        let (x, y, z) = (n.x, n.y, n.z);
+        if !self.e.o.water
+            || self.e.o.no_place
+            || !(n.placed || (n.kind == NK::Stand && self.e.solid(x, y - 1, z)))
+            || !passable(self.e.kind(xx, y, zz))
+            || !passable(self.e.kind(xx, y + 1, zz))
+        {
+            return;
+        }
+        let m = mv(xx, y, zz, NK::Stand, M::Bridge, WATER_BRIDGE, &[]);
+        self.add(out, placing(m, Some([xx, y - 1, zz]), true));
+    }
+
     /// `moves(V, n, o)`: the moves out of node `ni`, in the JS order.
     fn moves(&mut self, ni: usize, out: &mut Vec<Mv>) {
         out.clear();
@@ -779,7 +819,7 @@ impl<W: World, R: Rules> Search<W, R> {
                     };
                     if let Some(t) = target {
                         let base = if t == NK::Swim || here == NK::Swim {
-                            SWIM
+                            self.swim()
                         } else {
                             1.0
                         };
@@ -788,9 +828,11 @@ impl<W: World, R: Rules> Search<W, R> {
                     } else if nd == 0 && here != NK::Swim && passable(k) {
                         // off an edge: the first floor within the drop, a water surface, or a bridge block when there is nothing
                         let mut landed = false;
+                        let mut water_below = false;
                         for d in 1..=max_drop + 5 {
                             let kk = self.e.kind(xx, y - d, zz);
                             if kk == K::Water {
+                                water_below = true;
                                 if self.e.swimmable(xx, y - d, zz) {
                                     let c = 1.0 + 0.2 * d as f64;
                                     self.add(out, mv(xx, y - d, zz, NK::Swim, M::Drop, c, &[]));
@@ -816,7 +858,13 @@ impl<W: World, R: Rules> Search<W, R> {
                         {
                             let m = mv(xx, y, zz, NK::Stand, M::Bridge, BRIDGE, &[]);
                             self.add(out, placing(m, Some([xx, y - 1, zz]), true));
+                        } else if landed && water_below {
+                            // B2: the drop lands in water: a block over it instead (into the air above the surface)
+                            self.water_bridge(out, n, xx, zz);
                         }
+                    } else if nd == 0 && here != NK::Swim && k == K::Water {
+                        // B2: a water surface level with the floor (a beach): a block into the water cell against the floor's side
+                        self.water_bridge(out, n, xx, zz);
                     }
                 }
                 // one up (jump onto the next cell's top); from water over shallow ground or from the surface cell of deep water
@@ -900,7 +948,7 @@ impl<W: World, R: Rules> Search<W, R> {
                 }
                 let c = std::f64::consts::SQRT_2
                     * if k == NK::Swim || here == NK::Swim {
-                        SWIM
+                        self.swim()
                     } else {
                         1.0
                     };
@@ -913,6 +961,7 @@ impl<W: World, R: Rules> Search<W, R> {
             && !(self.e.o.foreign_floor && n.mv == M::Start)
             && (n.placed || self.e.solid(x, y - 1, z))
             && self.e.clear(x, y + 2, z) == Some(0.0)
+            && !(self.e.o.water && self.wet(x, y, z))
         {
             let m = mv(x, y + 1, z, NK::Stand, M::Pillar, PILLAR, &[]);
             self.add(out, placing(m, Some([x, y, z]), true));
@@ -1155,6 +1204,7 @@ mod wasm {
             weight: p[7],
             blocks: p[8],
             max_drop: p[9] as i32,
+            water: false,
         };
         let start = Start {
             x: p[10] as i32,
