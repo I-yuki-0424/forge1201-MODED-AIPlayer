@@ -442,14 +442,49 @@ impl BuildJob {
         let sec = self.sector_of(name);
         let in_sec = |x: i32, z: i32| x >= sec.x0 && x <= sec.x1 && z >= sec.z0 && z <= sec.z1;
         let busy = self.busy_sectors(name);
+        // (TASK-092, A1) the bot's tour area: claims there first, its supply for it, the rest only when it has nothing (job/tour.rs)
+        let tour = self.tour_area(name);
+        if tour.is_some() && now - self.tour.diag_at > 60000.0 {
+            // (A1) what the place tasks wait for, once a minute: with less travel the crew waits for ready work
+            self.tour.diag_at = now;
+            let list: Vec<TaskRef> = self
+                .tasks
+                .values()
+                .filter(|t| t.get().kind == Kind::Place)
+                .cloned()
+                .collect();
+            let mut why = Counts::new();
+            for tr in list.iter().take(3000) {
+                let k = tr.get().k.clone();
+                if self.claims.has(&k) {
+                    bump(&mut why, "claimed", 1.0);
+                    continue;
+                }
+                let w = self.why_not(tr, bot, now);
+                bump(&mut why, &head(&cut_space_digit(&w), 40), 1.0);
+            }
+            why.sort_by(|a, b| js_cmp(b.1 - a.1));
+            why.truncate(14);
+            self.say(&format!(
+                "[tours] place tasks wait for: {}",
+                counts_json(&why)
+            ));
+        }
         let mut keys: Vec<(String, f64)> = self
             .buckets
             .keys()
             .map(|k| {
                 let c = cell_of_key(k).unwrap_or((0, 0, 0));
                 let (x, y, z) = c;
-                let mine =
-                    x * g + g > sec.x0 && x * g <= sec.x1 && z * g + g > sec.z0 && z * g <= sec.z1;
+                let mine = match &tour {
+                    Some(a) => a.meets(x * g, y * g, z * g, g),
+                    None => {
+                        x * g + g > sec.x0
+                            && x * g <= sec.x1
+                            && z * g + g > sec.z0
+                            && z * g <= sec.z1
+                    }
+                };
                 let gf = g as f64;
                 let d = js::hypot3(
                     x as f64 * gf + gf / 2.0 - me.0 as f64,
@@ -590,6 +625,25 @@ impl BuildJob {
         if ready.len() < self.bots.len() && !self.relaxed && self.win_boost < now {
             self.win_boost = now + 20000.0;
         }
+        if let Some(a) = &tour {
+            // (A1) help outside its tour area only at about its own height: a climb of 30 blocks for one cell of another area,
+            // and the descent after it, cost more than the cell (run f9d14f67: 81 claims outside the area); nor fetch for such cells
+            let n0 = ready.len();
+            ready.retain(|t| {
+                let tk = t.get();
+                tk.kind == Kind::Untemp
+                    || a.has(tk.x, tk.y, tk.z)
+                    || (tk.y - me.1).abs() <= super::tour::TOUR_HELP_DY
+            });
+            if ready.is_empty() && n0 > 0 {
+                self.inc("tourWait");
+                self.tour.waiting.set(name.to_string(), now);
+                self.nothing_why = Some(format!(
+                    "nothing ready in its tour area or at its height ({n0} elsewhere)"
+                ));
+                return None;
+            }
+        }
         if ready.is_empty() && self.revive(now) > 0 {
             return None;
         }
@@ -635,6 +689,32 @@ impl BuildJob {
             }
         }
         let in_doable = |d: &[TaskRef], t: &TaskRef| d.iter().any(|q| q.ptr_eq(t));
+        let in_tour = |t: &TaskRef| {
+            let tk = t.get();
+            tour.as_ref().is_none_or(|a| a.has(tk.x, tk.y, tk.z))
+        };
+        let need_due = self
+            .tour
+            .need_at
+            .get(&name.to_string())
+            .is_none_or(|t| now - t >= super::tour::TOUR_NEED_MS);
+        if tour.is_some() && need_due && !doable.iter().any(in_tour) {
+            // (A1) nothing in its area can be done with what it carries: one supply trip for the area's ready work (the trip adds the
+            // area's whole bill, `sector_needs`) before it helps elsewhere
+            let mut need = Counts::new();
+            for t in ready
+                .iter()
+                .filter(|t| kind_ix(t) == Kind::Place && in_tour(t))
+                .take(200)
+            {
+                self.add_needs(&mut need, &t.snap(), skip);
+            }
+            if !need.is_empty() {
+                self.inc("tourNeed");
+                self.tour.need_at.set(name.to_string(), now);
+                return Some(Claim::Need(need));
+            }
+        }
         {
             let dp = doable.iter().filter(|t| kind_ix(t) == Kind::Place).count();
             let wait: Vec<&TaskRef> = ready
@@ -756,7 +836,12 @@ impl BuildJob {
                     };
                     base + d * 0.6
                         + crowd(&tk) * 30.0
-                        + if in_sec(tk.x, tk.z) { 0.0 } else { 400.0 }
+                        + match &tour {
+                            Some(a) if a.has(tk.x, tk.y, tk.z) => 0.0,
+                            Some(_) => 3000.0,
+                            None if in_sec(tk.x, tk.z) => 0.0,
+                            None => 400.0,
+                        }
                         + if matches!(tk.kind, Kind::Seal | Kind::Fill) {
                             -1000.0
                         } else {
@@ -859,7 +944,26 @@ impl BuildJob {
             .get((me.0, me.1 - 1, me.2))
             .is_some_and(|e| &*e.by == name && &*e.how == "pillar");
         let mut bms: HashMap<i32, HashMap<(i32, i32), i32>> = HashMap::new();
-        let seeds: Vec<TaskRef> = doable.iter().take(12).cloned().collect();
+        let seeds: Vec<TaskRef> = if tour.is_some() {
+            // (A1) the area's first, and up to two elsewhere in case no stance reaches the area's
+            let outs = doable.iter().filter(|t| !in_tour(t)).count().min(2);
+            let mut v: Vec<TaskRef> = doable
+                .iter()
+                .filter(|t| in_tour(t))
+                .take(12 - outs)
+                .cloned()
+                .collect();
+            v.extend(
+                doable
+                    .iter()
+                    .filter(|t| !in_tour(t))
+                    .take(12 - v.len())
+                    .cloned(),
+            );
+            v
+        } else {
+            doable.iter().take(12).cloned().collect()
+        };
         for seed_r in seeds {
             if self.ms() - t0 > 250.0 {
                 break;
@@ -1477,6 +1581,13 @@ impl BuildJob {
                 .any(|c| c.temp && c.x == bf.0 && c.z == bf.2)
             {
                 self.inc("stationAccess");
+            }
+            if let Some(a) = &tour {
+                self.inc(if a.has(seed.x, seed.y, seed.z) {
+                    "tourIn"
+                } else {
+                    "tourOut"
+                });
             }
             return Some(Claim::Work {
                 station: bf,

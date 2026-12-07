@@ -93,3 +93,81 @@ access columns) against 960 for the builder alone; CI-build does not finish.
 Next: replace the per-claim stance search with per-area tours (stations from the plan's stances, columns inside each area, a batch per
 station, tours sized by inventory); merge main (d56c8172 or later: fingerprints change) before new numbers. Measure with the ledger keys
 (walk, walk_up, walk_down, untemp) and the stats climbAccess/climbOther, colAccepted/colRej:*, stationAccess, walkAccessOk/Fail.
+
+## 8. Per-area tours (A1)
+
+Unit A1 of `docs/proposed/REMAINING-WORK-20261206.md` (branch `a1-tours`, base `t092-plan-order` = main b4768141). Code: `rust/aipbot/src/build/job/tour.rs`,
+the claim loop `job/claim.rs`, the tour's bill in `job/stage.rs` (`sector_needs`), the trip in `drive/trips.rs`, the wait in `drive/run.rs`. `TOURS=0`
+switches tours off (the claim loop's horizontal sectors as before); one bot never tours (its claims stay those of the JS port).
+
+### Design as built
+
+- **Areas.** At the first place-stage claim of a crew of two or more (and again when the crew grows) the place, fix and clear tasks inside the box
+  (weights 1, 1, 0.25; cells of a raised scaffolding column excluded: the column is raised from its foot in one go) are cut into one area per bot.
+  The blueprint's height bands (`bands_of`) are merged until none holds less than half an even share of the work (`tour_merge_bands`), get bots
+  in proportion to their work (D'Hondt, `tour_allot`), and each band's ground plan is cut k-d at the weighted median of the longer side into as
+  many columns as it has bots (`tour_cut`). The lowest band reaches down and the highest up without limit, so every cell has exactly one area.
+  CI-build, 8 bots (log line `tour areas for 8 bots`): the five height bands (-60..-47, -46..-35, -34..-5, -4..257, 258..259) merge
+  into two, the ground up to y -35 with 3 areas (work 143 to 155 each) and everything from y -34 up with 5 areas (183 to 310).
+- **Keeping an area.** A bot keeps its area while work is left in it (checked every 5 s); an empty area sends it to an area nobody works in,
+  else to the one with the most work left per bot (`tour_pick`, stat `tourMoved`).
+- **Claims.** The k-d buckets that meet the bot's area come first; a task outside the area costs 3 000 in the batch score (400 for the old
+  sector); of the 12 seeds of the stance search at most two lie outside the area. Outside its area a bot sees only ready cells within 6 blocks
+  of its feet (`TOUR_HELP_DY`); with nothing ready in its area or at its height it waits where it is (`tourWait`, no walk to the bench).
+- **Supply.** One trip per tour: when nothing in its area can be done with what it carries, the bot is sent for its area's ready work at most
+  once a minute (`TOUR_NEED_MS`, stat `tourNeed`); the trip's bill (`sector_needs`) is the area's lowest `TOUR_CELLS` place cells (default
+  128). Tried and reverted: putting back on every tour trip what the tour does not want (f3ba2ea2, 90228ab6) and 256 cells per tour.
+- **Diagnostics.** Once a minute `[tours] place tasks wait for: {...}` (why the place tasks are not ready); idle seconds by the claim's last
+  reason as `idleBy:<reason>` in the stats line; stats `tourIn`/`tourOut` (work claims inside/outside the area).
+
+### Results (build_ci on the Rust server, CI-build.litematic, 8 bots, 15 game minutes, one run per commit: the run is deterministic per commit)
+
+| commit | change | wrong cells |
+|---|---|---|
+| A0 (b4768141, builder alone) | no tours | 912 |
+| 3646d605 / 273bb114 | tours, first version (areas, area first, area supply) | 1 069 |
+| f9d14f67 | a tour carries for its area's lowest 64 cells, one area trip per minute | 766 |
+| ee0b4f68 | the target's raised scaffolding column is no area's work | 859 |
+| aa97d261 | outside its area only within 6 blocks of its height | 908 |
+| 4edc3480 | outside its area only cells near its height, waits at height | 752 |
+| 5579766b, 49ea0230 | no trip for items the chest is out of / short for 90 s (reverted) | no change |
+| a1eb928d | a tour carries for its area's lowest 128 cells | **739** |
+| 08acc104, ddfe841c | diagnostics only (`[tours]` histogram, `idleBy:`) | 739 |
+| c17f1b14 | observers / power sources waiting for their machine do not hold the layer window (reverted) | 943 |
+| 0bea150c | a bot idle 20 s moves to the area with the most ready cells per bot (reverted; moved once) | 788 |
+| f3ba2ea2 | every tour trip puts back all items not still to fetch | 780 |
+| 90228ab6 | a tour trip puts back only items the crew is out of and its tour does not want | 749 |
+| 10690565 | a tour carries for 256 cells (with 90228ab6) | 1 085 |
+| 3604346c | 10690565, 90228ab6, f3ba2ea2 reverted: the code of ddfe841c (branch head) | 739 |
+
+Small changes move the result by up to about 50 cells either way (one run per arm), so only the large steps are signals: the tour's bill
+(64 -> 128 cells: 766 -> 739, 256 cells: 1 085 because the first trips empty the chest) and the wait at height (908 -> 752).
+
+**Time split of the best run** (a1eb928d = 08acc104 = ddfe841c, game minute 14, bot-seconds of 8 bots, about 6 300 in all):
+
+| walk | walk_up | walk_down | trip | idle | peer | place | untemp (walk to dig) | dig |
+|---|---|---|---|---|---|---|---|---|
+| 990 | 2 073 | 390 | 997 | 1 076 | 287 | 436 | 63 | 10 |
+
+43 trips, 1 152 blocks placed, 2 188 temporary blocks dug (`untemp` stat). Climbing is still a third of all bot time. Idle by reason
+(ddfe841c): 1 037 of 1 076 s "the ready work needs items other bots carry": a tour's first trip takes whole stacks for its 128 cells
+(50 droppers for 17 wanted, 41 sticky pistons, 64 observers for 48), the chest holds what the blueprint needs and little more, so other areas
+find sticky pistons, droppers and chests marked out (`out_of`, 180 s) while the supply count says 53, 91 and 30. Putting back what the crew is
+out of (90228ab6) halves idle (533 s) but the saved time goes to walking and hand-overs (peer 546 s): placed blocks did not rise
+(1 139 against 1 152), and with a 256-cell tour idle rose again to 1 244 s, all of it for items other bots carry.
+The `[tours]` histogram: most place tasks wait "above the window" (the layer window over each tile's lowest open cell), 80 to 480 cells are
+ready at any minute, about 200 observers and 40 power sources wait for their machine (placed late on purpose; taking them out of the window
+made it worse, c17f1b14).
+
+### What is left
+
+- **Climbing.** Each trip from height digs the bot's pillar down (`release` at the trip's start) and the return rebuilds it: `untemp` digs are
+  about supply trips x pillar height (2 188 dug for 1 152 placed). A trip that leaves the pillar standing needs a way down that does not dig
+  it (a scaffolding access column per area, raised once, `drive/column.rs`: today 0 of the climbs use one), or the supply brought up by a
+  hand-over instead of a descent.
+- **Hoarding.** Fetches take whole stacks; the bill of a tour should be capped per item by the crew's remaining need of that item, or the
+  fetch should take only the count wanted.
+- **A2: temporaries owned per area.** Today the ledger owns temporary blocks per bot (`ledger.of(name)`), released at a step's end or a trip;
+  with tours the area should own its pillars, bridges and scaffolding: kept while the area has work at that height, removed by the area's bot
+  (or whoever takes the area over, `tour_pick`) when the area is done, so no temporary outlives its area and none is rebuilt beside a dug one.
+  `Tours::of` (bot -> area) and `Area::has` are the hooks for it.

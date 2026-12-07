@@ -454,7 +454,7 @@ impl BuildJob {
     /// `GAP` or more layers in a row hold at most that; each gap is a band of its own. A floating part over an open gap
     /// waits only for its own band's low cells, not for the ground under it (the window is a support order, and nothing
     /// in the gap supports it).
-    fn bands_of(t: &crate::build::target::Target) -> Vec<(i32, i32)> {
+    pub(crate) fn bands_of(t: &crate::build::target::Target) -> Vec<(i32, i32)> {
         const THIN: usize = 2;
         const GAP: i32 = 4;
         let (sx, sy, sz) = (t.size[0], t.size[1], t.size[2]);
@@ -1326,6 +1326,27 @@ impl BuildJob {
             }
         }
         let sec = self.sector_of(name);
+        // (TASK-092, A1) with tours the bill of one tour in the bot's area: its lowest cells, as many as a tour carries
+        if let Some(a) = self.tour_area(name) {
+            let mut need = Counts::new();
+            let cells: Vec<Cell> = self
+                .tasks
+                .values()
+                .filter_map(|t| {
+                    let tk = t.get();
+                    (tk.kind == Kind::Place && a.has(tk.x, tk.y, tk.z))
+                        .then_some((tk.x, tk.y, tk.z))
+                })
+                .collect();
+            for c in super::tour::tour_take(cells, super::tour::tour_cells()) {
+                if let Some(tr) = self.task(&key(c.0, c.1, c.2)) {
+                    let tk = tr.snap();
+                    self.add_needs(&mut need, &tk, &|_| false);
+                }
+            }
+            self.sn.set(name.to_string(), (now, need.clone()));
+            return need;
+        }
         let mut need = Counts::new();
         let list: Vec<Task> = self.tasks.values().map(|t| t.snap()).collect();
         for tk in list {
