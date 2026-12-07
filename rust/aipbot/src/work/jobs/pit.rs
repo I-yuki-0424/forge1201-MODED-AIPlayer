@@ -21,9 +21,21 @@ pub const MAX_UNITS: i64 = 16_000_000;
 pub const EXPERT_BAND: i32 = 2;
 pub const MIN_LANE: f64 = 3.0;
 pub const LAYER_ROUNDS: u32 = 3;
+/// B2 (unit b2pit): the layer gate's rounds for a parked unit (the repair pass retries it once the range is done)
+pub const LAYER_ROUNDS_STUCK: u32 = 1;
+/// How often the layer gate sends a unit in `state` (DONE or STUCK) back before it leaves it (B2, unit b2pit).
+pub fn layer_rounds(state: u8) -> u32 {
+    if state == STUCK {
+        LAYER_ROUNDS_STUCK
+    } else {
+        LAYER_ROUNDS
+    }
+}
 pub const LAYER_HOLD_MS: f64 = 4000.0;
 pub const AUDIT_BUDGET: usize = 48;
 pub const AUDIT_REOPEN_MAX: u32 = 3;
+/// B2 (unit b2pit): the longest chain of fills [`seal_bridge`] builds out to a fluid cell with no solid face
+pub const SEAL_BRIDGE: usize = 6;
 pub const SEAL_ITEMS: [&str; 10] = [
     "cobblestone",
     "cobbled_deepslate",
@@ -35,6 +47,24 @@ pub const SEAL_ITEMS: [&str; 10] = [
     "granite",
     "tuff",
     "deepslate",
+];
+/// B2 (unit b2pit): more blocks a dig brings that seal as well as `SEAL_ITEMS` (full, no gravity, cheap); tried after them and before the
+/// operator's temporary block. Kept apart from `SEAL_ITEMS` because that list is the harvest's argument (the JS parity logs carry it).
+pub const SEAL_MORE: [&str; 14] = [
+    "mossy_cobblestone",
+    "coarse_dirt",
+    "rooted_dirt",
+    "mud",
+    "packed_mud",
+    "calcite",
+    "dripstone_block",
+    "smooth_basalt",
+    "basalt",
+    "blackstone",
+    "sandstone",
+    "red_sandstone",
+    "terracotta",
+    "end_stone",
 ];
 
 /// crew.js unit states.
@@ -670,6 +700,89 @@ pub fn seal_plan(w: &dyn PitWorld, cells: &[C3]) -> Fill {
     order_fill(w, &want)
 }
 
+/// B2 (unit b2pit): a fluid cell with no solid face (`Fill::unsupported`: a pond deeper than one block, lava over a cave) cannot take a
+/// block, since vanilla places a block only against a neighbour's face; fluid cells are replaceable, so the fill is built out to it from
+/// the nearest solid face. The cells to fill, the supported end first and `f` last: the shortest chain through fluid cells (six
+/// neighbours, none of `avoid`, the dug cell) from `f` to a fluid cell that touches a solid block; None when no chain of at most `max`
+/// cells exists.
+pub fn seal_bridge(w: &dyn PitWorld, f: C3, avoid: &[C3], max: usize) -> Option<Vec<C3>> {
+    let touches = |q: C3| {
+        N6.iter()
+            .any(|d| is_solid(w, q[0] + d[0], q[1] + d[1], q[2] + d[2]))
+    };
+    let mut prev: HashMap<C3, C3> = HashMap::new();
+    let mut seen: HashSet<C3> = HashSet::from([f]);
+    let mut frontier = vec![f];
+    for _ in 0..max {
+        let mut next = Vec::new();
+        for &q in &frontier {
+            if touches(q) {
+                let mut out = vec![q];
+                let mut k = q;
+                while let Some(&p) = prev.get(&k) {
+                    out.push(p);
+                    k = p;
+                }
+                return Some(out);
+            }
+            // down first, then the sides, then up: the chain rests on what is below where it can
+            for d in [
+                [0, -1, 0],
+                [1, 0, 0],
+                [-1, 0, 0],
+                [0, 0, 1],
+                [0, 0, -1],
+                [0, 1, 0],
+            ] {
+                let n = [q[0] + d[0], q[1] + d[1], q[2] + d[2]];
+                if seen.contains(&n) || avoid.contains(&n) || !is_fluid(w, n[0], n[1], n[2]) {
+                    continue;
+                }
+                seen.insert(n);
+                prev.insert(n, q);
+                next.push(n);
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        frontier = next;
+    }
+    None
+}
+
+/// The cells of `sp` to fill in order with every unsupported cell reached by its [`seal_bridge`] (B2, unit b2pit): `fill` first, then the
+/// chains (a cell once); Err(the cells no chain reaches).
+pub fn seal_list(
+    w: &dyn PitWorld,
+    sp: &Fill,
+    avoid: &[C3],
+    max: usize,
+) -> Result<Vec<C3>, Vec<C3>> {
+    let mut out = sp.fill.clone();
+    let mut lost = Vec::new();
+    for &h in &sp.unsupported {
+        if out.contains(&h) {
+            continue;
+        }
+        match seal_bridge(w, h, avoid, max) {
+            Some(chain) => {
+                for q in chain {
+                    if !out.contains(&q) {
+                        out.push(q);
+                    }
+                }
+            }
+            None => lost.push(h),
+        }
+    }
+    if lost.is_empty() {
+        Ok(out)
+    } else {
+        Err(lost)
+    }
+}
+
 /// pit.js `orderFill(w, cells)`.
 pub fn order_fill(w: &dyn PitWorld, cells: &[C3]) -> Fill {
     const SIDES: [C3; 6] = [
@@ -752,6 +865,40 @@ pub struct TreeMark {
     pub again: bool,
     pub n: u32,
     pub error: Option<String>,
+}
+
+/// B2 (unit b2pittwo): the cells of unit `u` the box's grader still counts (mine_b `layerClean`: every block that is not air, the cells the
+/// unit left on purpose (`accepted`: floaters, supports) and fluids included); unloaded and unbreakable cells are not counted. A unit, and so
+/// the box, is finished only when this is empty: the cells `cell_state` forgives were the dirty layers no check reported (T26 mine_b w4
+/// y 11 / 29 / 43, 2026-12-07).
+pub fn unit_left(plan: &Plan, region: &Region, u: i64, w: &dyn PitWorld) -> Vec<C3> {
+    unit_cells(plan, region, u)
+        .cells
+        .into_iter()
+        .filter(|c| cell_left(w, *c))
+        .collect()
+}
+
+/// One cell of [`unit_left`]: loaded, not air and breakable.
+pub fn cell_left(w: &dyn PitWorld, c: C3) -> bool {
+    w.kind(c[0], c[1], c[2]) != K::Unknown
+        && not_air(w, c)
+        && !unbreakable(w.name(c[0], c[1], c[2]).as_deref())
+}
+
+/// B2 (unit b2pittwo): the cells the leftover pass goes after for a unit: what the checks see (`wrong`) and the cells left on purpose that
+/// are still there, in that order, no fluid (the seal and the lake fill deal with those).
+pub fn leftover_targets(st: &PitState, wrong: &[C3], left: &[C3], w: &dyn PitWorld) -> Vec<C3> {
+    let mut out: Vec<C3> = Vec::new();
+    for &c in wrong
+        .iter()
+        .chain(left.iter().filter(|c| st.accepted.contains(*c)))
+    {
+        if !out.contains(&c) && !is_fluid(w, c[0], c[1], c[2]) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// pit.js `cellState(plan, region, u, w)`.
@@ -985,6 +1132,153 @@ mod tests {
         let r = plan_road(&b2, 11).expect("road");
         assert_eq!(r.cells[0], (0, 0, 70));
         assert_eq!(r.cells[10], (0, 2, 60));
+    }
+
+    /// A world of named cells: `w` water, `s` stone, else air.
+    struct Cells(HashMap<C3, char>);
+    impl PitWorld for Cells {
+        fn kind(&self, x: i32, y: i32, z: i32) -> K {
+            match self.0.get(&[x, y, z]) {
+                Some('w') => K::Water,
+                Some('s') => K::Solid,
+                _ => K::Air,
+            }
+        }
+        fn name(&self, x: i32, y: i32, z: i32) -> Option<String> {
+            Some(
+                match self.0.get(&[x, y, z]) {
+                    Some('w') => "water",
+                    Some('s') => "stone",
+                    _ => "air",
+                }
+                .to_string(),
+            )
+        }
+    }
+    /// A pond `d` deep in a 7 x 7 stone basin (water x, z 1..=5, y 1..=d; stone floor y 0 and walls), dug cell (0, d, 3) open (air).
+    fn pond(d: i32) -> Cells {
+        let mut m = HashMap::new();
+        for x in -1..=6 {
+            for z in 0..=6 {
+                m.insert([x, 0, z], 's');
+                for y in 1..=d {
+                    let inside = (1..=5).contains(&x) && (1..=5).contains(&z);
+                    m.insert([x, y, z], if inside { 'w' } else { 's' });
+                }
+            }
+        }
+        m.remove(&[0, d, 3]);
+        Cells(m)
+    }
+
+    #[test]
+    fn b2pit_bridge_builds_out_from_the_nearest_solid_face() {
+        // the water next to the dug cell, four deep: no solid face beside (1, 4, 3) but the stone wall at x 0 below the dug cell
+        let w = pond(4);
+        let sp = seal_plan(&w, &[[0, 4, 3]]);
+        assert!(sp.fill.is_empty());
+        assert_eq!(sp.unsupported, vec![[1, 4, 3]]);
+        // (0, 4, 3) is the dug cell; the wall under it, (0, 3, 3), is a face of (1, 3, 3): fill that first, then (1, 4, 3) against it
+        let chain = seal_bridge(&w, [1, 4, 3], &[[0, 4, 3]], SEAL_BRIDGE).expect("a chain");
+        assert_eq!(chain, vec![[1, 3, 3], [1, 4, 3]]);
+        // every cell of the chain is placed against a solid face or the cell before it
+        let mut solid: HashSet<C3> = HashSet::new();
+        for q in &chain {
+            let ok = N6.iter().any(|d| {
+                let n = [q[0] + d[0], q[1] + d[1], q[2] + d[2]];
+                is_solid(&w, n[0], n[1], n[2]) || solid.contains(&n)
+            });
+            assert!(ok, "{q:?} has a face to be placed against");
+            solid.insert(*q);
+        }
+        let list = seal_list(&w, &sp, &[[0, 4, 3]], SEAL_BRIDGE).expect("sealed");
+        assert_eq!(list.last(), Some(&[1, 4, 3]));
+    }
+
+    #[test]
+    fn b2pit_bridge_reaches_down_through_deep_water_and_stops_at_its_bound() {
+        // a free-standing water column: the cell at the top reaches the floor 5 cells down, the bound 3 does not
+        let mut m = HashMap::new();
+        for y in 1..=6 {
+            m.insert([0, y, 0], 'w');
+        }
+        m.insert([0, 0, 0], 's');
+        let w = Cells(m);
+        let chain = seal_bridge(&w, [0, 6, 0], &[], SEAL_BRIDGE).expect("down to the floor");
+        assert_eq!(chain.first(), Some(&[0, 1, 0]));
+        assert_eq!(chain.last(), Some(&[0, 6, 0]));
+        assert_eq!(chain.len(), 6);
+        assert!(seal_bridge(&w, [0, 6, 0], &[], 3).is_none());
+        let sp = Fill {
+            fill: Vec::new(),
+            unsupported: vec![[0, 6, 0]],
+        };
+        assert_eq!(seal_list(&w, &sp, &[], 3), Err(vec![[0, 6, 0]]));
+        // never through an avoided cell (the bot's own)
+        assert!(seal_bridge(&w, [0, 6, 0], &[[0, 3, 0]], SEAL_BRIDGE).is_none());
+    }
+
+    #[test]
+    fn b2pit_layer_gate_leaves_a_parked_unit_to_the_repair_pass() {
+        assert_eq!(layer_rounds(STUCK), 1);
+        assert_eq!(layer_rounds(DONE), 3);
+    }
+
+    /// B2 (unit b2pittwo): the finish condition is the grader's: a cell left on purpose still counts, a fluid counts, air does not.
+    #[test]
+    fn b2pittwo_a_unit_is_finished_only_when_every_cell_is_air() {
+        let b = PitBox {
+            x0: 0,
+            z0: 0,
+            x1: 3,
+            z1: 3,
+            top: 70,
+            bottom: 67,
+        };
+        let o = PlanOpts {
+            road: false,
+            ..PlanOpts::default()
+        };
+        let plan = plan_pit(&b, "expert", &o).expect("plan");
+        let region = plan.regions[0].clone();
+        let mut m = HashMap::new();
+        m.insert([1, 70, 1], 's');
+        m.insert([2, 69, 2], 's');
+        m.insert([3, 70, 0], 'w');
+        let w = Cells(m);
+        let mut st = PitState {
+            clear_plants: true,
+            ..PitState::default()
+        };
+        // the unit's band holds a stone, a stone the unit left (a support) and water
+        st.accepted.insert([2, 69, 2]);
+        let (wrong, _) = cell_state(&plan, &st, &region, 0, &w);
+        assert!(wrong.contains(&[1, 70, 1]) && !wrong.contains(&[2, 69, 2]));
+        let left = unit_left(&plan, &region, 0, &w);
+        assert_eq!(left.len(), 3, "{left:?}");
+        assert!(left.contains(&[2, 69, 2]) && left.contains(&[3, 70, 0]));
+        // the leftover pass goes after the stone and the support, not the water
+        let t = leftover_targets(&st, &wrong, &left, &w);
+        assert_eq!(t, vec![[1, 70, 1], [2, 69, 2]]);
+        // the next band is all air: finished
+        assert!(unit_left(&plan, &region, 1, &w).is_empty());
+        // an unloaded or unbreakable cell is not counted
+        struct Odd;
+        impl PitWorld for Odd {
+            fn kind(&self, x: i32, _y: i32, _z: i32) -> K {
+                if x == 0 {
+                    K::Unknown
+                } else {
+                    K::Solid
+                }
+            }
+            fn name(&self, x: i32, _y: i32, _z: i32) -> Option<String> {
+                Some(if x == 1 { "bedrock" } else { "stone" }.to_string())
+            }
+        }
+        assert!(!cell_left(&Odd, [0, 70, 0]));
+        assert!(!cell_left(&Odd, [1, 70, 0]));
+        assert!(cell_left(&Odd, [2, 70, 0]));
     }
 
     #[test]

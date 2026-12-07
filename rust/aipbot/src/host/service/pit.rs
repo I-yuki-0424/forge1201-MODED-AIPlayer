@@ -1959,19 +1959,24 @@ impl Service {
                     "layer_check"
                         if d.get("reopened").num().unwrap_or(0.0) > 0.0
                             || d.get("leftover").num().unwrap_or(0.0) > 0.0
+                            || d.get("cleared").num().unwrap_or(0.0) > 0.0
                             || d.has("error") =>
                     {
+                        // B2 (unit b2pittwo): the cells (the first unit's, up to 4) and the leftover pass's count: "given up on" named no cell
+                        let cells = d.get("first").get("cells");
                         todo.notes.push((
                             if d.has("error") { "warn" } else { "info" },
                             format!(
-                                "{} layer {} (y {}) of {} checked before the next one is opened: {} units read, {} sent back to work (blocks left in them), {} given up on",
+                                "{} layer {} (y {}) of {} checked before the next one is opened: {} units read, {} sent back to work (blocks left in them), {} given up on{}{}",
                                 txt(d.get("id")),
                                 txt(d.get("layer")),
                                 txt(d.get("y")),
                                 txt(d.get("region")),
                                 txt(d.get("checked")),
                                 txt(d.get("reopened")),
-                                txt(d.get("leftover"))
+                                txt(d.get("leftover")),
+                                d.get("cleared").num().filter(|n| *n > 0.0).map_or(String::new(), |n| format!(", {} mined by the leftover pass", crate::work::js::num_str(n))),
+                                if cells.absent() || cells.is_null() { String::new() } else { format!(", cells {}", cells.to_string().chars().take(160).collect::<String>()) }
                             ),
                         ))
                     }

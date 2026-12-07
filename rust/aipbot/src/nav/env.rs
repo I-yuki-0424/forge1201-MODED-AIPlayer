@@ -192,6 +192,16 @@ pub trait Env: Send {
     }
     /// A walker's trace line (`NAV_TRACE`): off by default
     fn say(&self, _m: &str) {}
+    /// The cell's chunk is in the bot's world (B2 unit b2nav: the walker waits at the edge of its loaded chunks instead of giving up)
+    fn loaded_at(&self, c: [i32; 3]) -> bool {
+        let io = self.io().clone();
+        let rules = self.rules().clone();
+        let b = io.bot();
+        let v = crate::skills::world::Wv::of(&b, &rules)
+            .sid(c[0], c[1], c[2])
+            .is_some();
+        v
+    }
 }
 
 /// Waits `ms` of the bot's wall clock (JS `setTimeout`), resumed at each physics tick.

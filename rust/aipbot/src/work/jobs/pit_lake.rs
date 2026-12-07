@@ -2,7 +2,7 @@
 //! cells under an opened cell), column-complete, from standing places that reach the most cells, the farthest cell first. The walk to a
 //! fill station is the caller's ([`StationGo`]: the unit's goToStation, or a plain move_to at the job's end).
 
-use super::pit::{is_fluid, PitBox, PitWorld, C3, SEAL_ITEMS};
+use super::pit::{is_fluid, PitBox, PitWorld, C3, SEAL_ITEMS, SEAL_MORE};
 use super::pit_env::{fatal, ok_of, reason_of, wv, ExecOpt, Obj, PitEnv};
 use crate::nav::env::Step;
 use crate::proto::json::Json;
@@ -184,18 +184,70 @@ pub fn choose_station(
     best
 }
 
-/// pit.js `sealItem(env, n)`: the usual blocks first, else (when the operator's temporary block is not set) any low-value block.
+/// pit.js `sealItem(env, n)`: the usual blocks first, then the other blocks a dig brings (`SEAL_MORE`), then the temporary block.
+///
+/// B2 (unit b2pit): the JS gave nothing when the operator's temporary block is set (`only` mode), so a bot with two stacks of pumpkins
+/// and no cobblestone yet (the first layers of a box with a pond, T26 mine_b w5) failed every seal and every water rescue with
+/// `missing_item`; `temp_item` in `only` mode already offers nothing but the operator's block, so it is asked in both modes.
 pub fn seal_item(env: &mut dyn PitEnv, n: f64) -> Option<String> {
-    if let Some(x) = SEAL_ITEMS
-        .iter()
-        .find(|x| env.have(x) - env.reserved(x) >= n)
-    {
-        return Some((*x).to_string());
-    }
-    if env.temp_only() {
-        return None;
+    let free = |x: &str| env.have(x) - env.reserved(x);
+    if let Some(x) = seal_pick(&free, n) {
+        return Some(x.to_string());
     }
     env.temp_item(n as u32)
+}
+
+/// B2 (unit b2pittwo): where a seal goes decides its block. Inside the box any block does (the layer's dig takes it out with the rest); outside
+/// (the ring, the walls) it stays, so a dug block first and the operator's temporary block only after a harvest was tried (`harvested`):
+/// 92 pumpkins sealed the lava lake around a T26 box (mine_b w6, 2026-12-07) and the end scan failed the run on them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SealChoice {
+    Dug(&'static str),
+    Temp,
+    Harvest,
+}
+
+/// The pure choice of [`seal_item_at`].
+pub fn seal_choice(
+    free: &dyn Fn(&str) -> f64,
+    n: f64,
+    in_box: bool,
+    harvested: bool,
+) -> SealChoice {
+    match seal_pick(free, n) {
+        Some(x) => SealChoice::Dug(x),
+        None if in_box || harvested => SealChoice::Temp,
+        None => SealChoice::Harvest,
+    }
+}
+
+/// [`seal_item`] for a cell inside (`in_box`) or outside the box: None outside the box while no harvest was tried and no dug block is held.
+pub fn seal_item_at(env: &mut dyn PitEnv, n: f64, in_box: bool, harvested: bool) -> Option<String> {
+    let free = |x: &str| env.have(x) - env.reserved(x);
+    match seal_choice(&free, n, in_box, harvested) {
+        SealChoice::Dug(x) => Some(x.to_string()),
+        SealChoice::Temp => env.temp_item(n as u32),
+        SealChoice::Harvest => None,
+    }
+}
+
+/// The block a dig brought that seals (`free` = held less reserved): `SEAL_ITEMS` in order, then `SEAL_MORE`; None = the temporary block.
+pub fn seal_pick(free: &dyn Fn(&str) -> f64, n: f64) -> Option<&'static str> {
+    SEAL_ITEMS
+        .iter()
+        .chain(SEAL_MORE.iter())
+        .find(|x| free(x) >= n)
+        .copied()
+}
+
+/// The cell is inside the box's columns and layers.
+pub fn in_pit_box(b: &PitBox, c: C3) -> bool {
+    c[0] >= b.x0
+        && c[0] <= b.x1
+        && c[2] >= b.z0
+        && c[2] <= b.z1
+        && c[1] >= b.bottom
+        && c[1] <= b.top
 }
 
 /// The walk to a fill station: None when the bot stands there (or cannot be brought closer), else the failure.
@@ -291,6 +343,8 @@ pub async fn fill_lake(
         return stats.json();
     }
     let mut banned: HashSet<C3> = HashSet::new();
+    // B2 (unit b2pittwo): one failed harvest per fill, then the temporary block outside the box too (a harvest per cell of a lava lake)
+    let mut harvest_failed = false;
     let mut cell_fails: HashMap<C3, u32> = HashMap::new();
     let mut row_fails = 0u32;
     let mut cells = body;
@@ -455,14 +509,19 @@ pub async fn fill_lake(
             }
             todo.sort_by(|a, b| super::pit::js_cmp(dist(eye, *b) - dist(eye, *a)));
             let f = todo[0];
-            let mut item = seal_item(env, 1.0);
+            let inb = in_pit_box(&b, f);
+            let mut item = seal_item_at(env, 1.0, inb, harvest_failed);
             if item.is_none() && env.has_run() && env.within().is_some() {
                 let items = j::a(SEAL_ITEMS.iter().map(|s| j::s(s)).collect());
                 let hv = env.run("harvest", j::o(vec![("items", items)])).await;
                 if ok_of(&hv) && truthy(hv.get("detail").get("got")) {
                     stats.add("harvested", 1.0);
-                    item = seal_item(env, 1.0);
+                } else {
+                    harvest_failed = true;
                 }
+                item = seal_item_at(env, 1.0, inb, true);
+            } else if item.is_none() {
+                item = seal_item_at(env, 1.0, inb, true);
             }
             let Some(item) = item else {
                 let d = j::o(vec![
@@ -576,4 +635,74 @@ pub fn placed_of(r: &Json) -> Vec<C3> {
             ]
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn b2pit_seal_pick_takes_what_the_dig_brought_first() {
+        let pack = |v: Vec<(&'static str, f64)>| {
+            move |x: &str| v.iter().find(|e| e.0 == x).map_or(0.0, |e| e.1)
+        };
+        // cobblestone before dirt, dirt before deepslate
+        let f = pack(vec![
+            ("deepslate", 9.0),
+            ("dirt", 3.0),
+            ("cobblestone", 1.0),
+        ]);
+        assert_eq!(seal_pick(&f, 1.0), Some("cobblestone"));
+        let f = pack(vec![("deepslate", 9.0), ("dirt", 3.0)]);
+        assert_eq!(seal_pick(&f, 1.0), Some("dirt"));
+        // the blocks beyond the harvest's list seal too
+        let f = pack(vec![("calcite", 2.0), ("pumpkin", 128.0)]);
+        assert_eq!(seal_pick(&f, 1.0), Some("calcite"));
+        // only pumpkins (the test worlds' temporary block): none of the dug blocks, the caller asks temp_item (in `only` mode too)
+        let f = pack(vec![("pumpkin", 128.0)]);
+        assert_eq!(seal_pick(&f, 1.0), None);
+        // reserved blocks do not count (free = held - reserved)
+        let f = pack(vec![("cobblestone", 0.0), ("dirt", 4.0)]);
+        assert_eq!(seal_pick(&f, 5.0), None);
+        assert_eq!(seal_pick(&f, 4.0), Some("dirt"));
+    }
+
+    #[test]
+    fn b2pittwo_seal_material_by_position() {
+        let b = PitBox {
+            x0: 0,
+            z0: 0,
+            x1: 15,
+            z1: 15,
+            top: 70,
+            bottom: -59,
+        };
+        // the box and its ring
+        assert!(in_pit_box(&b, [0, -59, 15]));
+        assert!(!in_pit_box(&b, [-1, -54, 10]));
+        assert!(!in_pit_box(&b, [4, -55, 16]));
+        assert!(!in_pit_box(&b, [4, -60, 4]));
+        let pumpkins = |x: &str| if x == "pumpkin" { 128.0 } else { 0.0 };
+        let cobble = |x: &str| match x {
+            "cobbled_deepslate" => 3.0,
+            "pumpkin" => 128.0,
+            _ => 0.0,
+        };
+        // a dug block wherever it goes
+        assert_eq!(
+            seal_choice(&cobble, 1.0, true, false),
+            SealChoice::Dug("cobbled_deepslate")
+        );
+        assert_eq!(
+            seal_choice(&cobble, 1.0, false, false),
+            SealChoice::Dug("cobbled_deepslate")
+        );
+        // only the temporary block: inside the box it does (the dig takes it out), outside a harvest first, then the temporary block
+        assert_eq!(seal_choice(&pumpkins, 1.0, true, false), SealChoice::Temp);
+        assert_eq!(
+            seal_choice(&pumpkins, 1.0, false, false),
+            SealChoice::Harvest
+        );
+        assert_eq!(seal_choice(&pumpkins, 1.0, false, true), SealChoice::Temp);
+    }
 }

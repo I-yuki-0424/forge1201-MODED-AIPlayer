@@ -18,6 +18,81 @@ use aipcore::jsmath::{hypot, round};
 use aipcore::nav::{Start, NK};
 use std::collections::{HashMap, HashSet};
 
+/// B2 (unit b2nav): how many blocks around the bot, on the goal's side, the walker looks for columns of chunks it does not have yet.
+pub const CHUNK_EDGE: i32 = 4;
+/// B2: the longest a walk waits at one spot for chunks the server has not sent yet (a slow server paces its chunks by the client's
+/// chunk_batch_received answer; under load the bot reaches the edge of what it has long before the rest arrives).
+pub const CHUNK_WAIT_MS: f64 = 30000.0;
+/// B2: one poll of that wait.
+const CHUNK_POLL_MS: f64 = 500.0;
+
+/// B2: some column within [`CHUNK_EDGE`] blocks of `here`, on the goal's side of it (positive dot product with the way to `t`), is in a
+/// chunk the bot does not have. A plan that gets nowhere there may be stopped by the missing chunks, not by the terrain.
+pub fn chunk_edge_ahead(
+    loaded: &mut dyn FnMut([i32; 3]) -> bool,
+    here: [i32; 3],
+    t: [i32; 2],
+) -> bool {
+    let (gx, gz) = (t[0] - here[0], t[1] - here[2]);
+    if gx == 0 && gz == 0 {
+        return false;
+    }
+    for dx in -CHUNK_EDGE..=CHUNK_EDGE {
+        for dz in -CHUNK_EDGE..=CHUNK_EDGE {
+            if dx * gx + dz * gz <= 0 {
+                continue;
+            }
+            if !loaded([here[0] + dx, here[1], here[2] + dz]) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// B2: what [`wait_chunks`] saw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ChunkWait {
+    /// every column ahead is loaded: the way is closed by the terrain
+    NoEdge,
+    /// the missing chunks came after waiting so long (ms): plan again
+    Arrived(f64),
+    /// they did not come within the budget (or the walk was cancelled or its deadline passed) after waiting so long (ms)
+    GaveUp(f64),
+}
+
+/// B2: waits (polls of [`CHUNK_POLL_MS`], up to `budget` ms) while the bot stands at the edge of its loaded chunks toward `t`.
+pub async fn wait_chunks(
+    env: &mut dyn Env,
+    t: [i32; 2],
+    budget: f64,
+    deadline: Option<f64>,
+) -> ChunkWait {
+    let mut waited = 0.0;
+    loop {
+        let here = env.here();
+        let edge = {
+            let e: &dyn Env = env;
+            chunk_edge_ahead(&mut |c| e.loaded_at(c), here, t)
+        };
+        if !edge {
+            return if waited == 0.0 {
+                ChunkWait::NoEdge
+            } else {
+                ChunkWait::Arrived(waited)
+            };
+        }
+        if waited >= budget
+            || env.cancel().is_set()
+            || deadline.is_some_and(|d| d != 0.0 && env.now() > d)
+        {
+            return ChunkWait::GaveUp(waited);
+        }
+        env.sleep(CHUNK_POLL_MS).await;
+        waited += CHUNK_POLL_MS;
+    }
+}
+
 /// go.js FATAL
 pub fn fatal(r: &str) -> bool {
     matches!(r, "died" | "disconnected" | "cancelled" | "wrong_dimension")
@@ -930,6 +1005,8 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
         (0u32, 0u32, 0.0f64, false, 0u32);
     let mut last_fail: Option<String> = None;
     let max_seg = o.max_segments.filter(|m| *m > 0).unwrap_or(80);
+    // B2: where the walk last waited for chunks and how long it has waited there
+    let (mut chunk_at, mut chunk_waited) = (None::<[i32; 3]>, 0.0f64);
     let goal_here = |env: &dyn Env, goal: &Goal| -> bool {
         let h = env.here();
         let io = env.io().clone();
@@ -938,7 +1015,9 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
         let v = goal.is(&mut Wv::of(&b, &rules), h, NK::Stand);
         v
     };
-    for _seg in 0..max_seg {
+    let mut seg = 0;
+    while seg < max_seg {
+        seg += 1;
         if env.cancel().is_set() {
             done!(res(false, Some("cancelled"), None));
         }
@@ -1177,6 +1256,26 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
             continue;
         };
         if planned.path.len() <= 1 {
+            // B2: at the edge of the loaded chunks toward the goal the missing chunks close the way, not the terrain: wait for them
+            // (up to CHUNK_WAIT_MS at one spot) and plan again; the wait is not a segment
+            if !surface {
+                if chunk_at != Some(here) {
+                    (chunk_at, chunk_waited) = (Some(here), 0.0);
+                }
+                let left = CHUNK_WAIT_MS - chunk_waited;
+                if left > 0.0 {
+                    match wait_chunks(env, t, left, o.deadline).await {
+                        ChunkWait::NoEdge => {}
+                        ChunkWait::Arrived(ms) => {
+                            chunk_waited += ms;
+                            info.add("chunkWaitMs", ms);
+                            seg -= 1;
+                            continue;
+                        }
+                        ChunkWait::GaveUp(ms) => info.add("chunkWaitMs", ms),
+                    }
+                }
+            }
             done!(res(
                 false,
                 Some("unreachable"),

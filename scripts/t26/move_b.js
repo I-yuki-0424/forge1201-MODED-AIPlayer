@@ -12,10 +12,15 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 20), name = `Cave${T.WORLD}`;
     const { S, svc, seed } = await T.open([name], {}, 'normal');
     const deaths = T.countDeaths(svc, [name], S), moves = T.countMoves(svc), rd = T.reader(svc, { bot: name });
     const p0 = await T.posOf(S, name), sp = { x: Math.floor(p0.x), z: Math.floor(p0.z) };
-    await S.must(`gamemode spectator ${name}`); await S.must(`tp ${name} ${sp.x} 100 ${sp.z}`);
+    await S.must(`gamemode spectator ${name}`);
+    // the cave: around the spawn first, then around four points 96 blocks away (a spawn with no cave within 56 blocks is a world without a test, not a bot failure; 2026-12-07)
     let cave = null;
-    for (let i = 0; i < 30 && !cave; i++) { await T.sleep(2000); rd.fresh(); cave = await findCave((x, y, z) => rd.block(x, y, z), sp); }
-    if (!cave) { rep.trial(name, false, { why: 'harness: no cave found within 56 blocks of the spawn', spawn: sp }); rep.write({ seed }); await svc.stop(); process.exit(3); }
+    for (const [dx, dz] of [[0, 0], [96, 0], [-96, 0], [0, 96], [0, -96]]) {
+        if (cave) break;
+        const c = { x: sp.x + dx, z: sp.z + dz }; await S.must(`tp ${name} ${c.x} 100 ${c.z}`);
+        for (let i = 0; i < (dx || dz ? 12 : 30) && !cave; i++) { await T.sleep(2000); rd.fresh(); cave = await findCave((x, y, z) => rd.block(x, y, z), c); }
+    }
+    if (!cave) { rep.trial(name, false, { why: 'harness: no cave found within 56 blocks of the spawn or of four points 96 blocks from it', spawn: sp }); rep.write({ seed }); await svc.stop(); process.exit(3); }
     // READS_CROSSCHECK=1 (JS runtime): the finder of the old code on the bot's own chunks, now, and every cell of the search area compared; a quiet moment (the bot is above, in spectator)
     if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) { const old = findCaveBot(svc.bots.get(name).bot, sp); console.log(`[reads] cross-check cave: bot ${JSON.stringify(old)} service ${JSON.stringify(cave)} -> ${JSON.stringify(old) === JSON.stringify(cave) ? 'SAME' : 'DIFFERENT'}`); await T.crossCheckBox(svc, name, { x0: cave.x - 24, x1: cave.x + 24, y0: cave.y - 8, y1: cave.y + 60, z0: cave.z - 24, z1: cave.z + 24 }, 'around the cave'); }
     await S.must(`tp ${name} ${cave.x + 0.5} ${cave.y} ${cave.z + 0.5}`);

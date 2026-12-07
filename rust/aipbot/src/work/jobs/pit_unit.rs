@@ -5,16 +5,18 @@
 //! order the JS assigns its fields).
 
 use super::pit::{
-    bare, exposed, is_fluid, is_solid, line_cells, not_air, passable, seal_plan, unbreakable,
-    unit_cells, Cells, Method, PitState, PitWorld, Plan, Region, TreeMark, C3, SEAL_ITEMS,
-    STATION_TICKS,
+    bare, exposed, is_fluid, is_solid, line_cells, not_air, passable, seal_list, seal_plan,
+    unbreakable, unit_cells, Cells, Method, PitState, PitWorld, Plan, Region, TreeMark, C3,
+    SEAL_BRIDGE, SEAL_ITEMS, STATION_TICKS,
 };
 use super::pit_env::{
     c3, cut, detail_with, failed, fatal, ok_of, or_undef, reason_of, tmpl, undef, wv, xyz, ExecOpt,
     Obj, PitEnv,
 };
 use super::pit_expert::{self as PE, Pick};
-use super::pit_lake::{fill_lake, placed_of, seal_item, truthy, LakeOpts, Slab, StationGo};
+use super::pit_lake::{
+    fill_lake, in_pit_box, placed_of, seal_item, seal_item_at, truthy, LakeOpts, Slab, StationGo,
+};
 use super::pit_trees::{self as trees, is_tree, TreeOpts, Trees};
 use crate::experts::pit::model as M;
 use crate::nav::env::Step;
@@ -939,7 +941,7 @@ impl<'p> UnitRun<'p> {
     fn seal<'a>(&'a mut self, env: &'a mut dyn PitEnv, c: C3, before: bool) -> Step<'a, Json> {
         Box::pin(async move {
             let sp = seal_plan(wv(env), &[c]);
-            let list: Vec<C3> = if before {
+            let mut list: Vec<C3> = if before {
                 sp.fill
                     .iter()
                     .copied()
@@ -958,26 +960,53 @@ impl<'p> UnitRun<'p> {
                 sp.unsupported.clone()
             };
             if !hidden.is_empty() {
-                return failed(
-                    "invalid_target",
-                    j::o(vec![
-                        ("why", j::s("fluid with nothing to seal it against")),
-                        (
-                            "cells",
-                            j::a(hidden.iter().take(4).map(|&q| xyz(q)).collect()),
-                        ),
-                    ]),
-                );
+                // B2 (unit b2pit): a fluid cell with no solid face is reached by a chain of fills from the nearest one (pit::seal_bridge),
+                // not parked; only a cell no chain reaches is a failure. Never into the dug cell or where the bot stands.
+                let h = env.here();
+                let avoid = [c, h, [h[0], h[1] + 1, h[2]]];
+                let part = super::pit::Fill {
+                    fill: Vec::new(),
+                    unsupported: hidden,
+                };
+                match seal_list(wv(env), &part, &avoid, SEAL_BRIDGE) {
+                    Ok(chains) => {
+                        self.r.add("bridged", chains.len() as f64);
+                        for q in chains {
+                            if !list.contains(&q) {
+                                list.push(q);
+                            }
+                        }
+                    }
+                    Err(lost) => {
+                        return failed(
+                            "invalid_target",
+                            j::o(vec![
+                                ("why", j::s("fluid with nothing to seal it against")),
+                                (
+                                    "cells",
+                                    j::a(lost.iter().take(4).map(|&q| xyz(q)).collect()),
+                                ),
+                            ]),
+                        );
+                    }
+                }
             }
+            // B2 (unit b2pittwo): a seal outside the box stays, so it is a dug block where one can be had (pit_lake::seal_choice)
+            let mut harvest_failed = false;
             for &f in &list {
-                let mut item = seal_item(env, 1.0);
+                let inb = in_pit_box(&self.plan.box_, f);
+                let mut item = seal_item_at(env, 1.0, inb, harvest_failed);
                 if item.is_none() && env.has_run() && env.within().is_some() {
                     let items = j::a(SEAL_ITEMS.iter().map(|s| j::s(s)).collect());
                     let hv = env.run("harvest", j::o(vec![("items", items)])).await;
                     if ok_of(&hv) && truthy(hv.get("detail").get("got")) {
                         self.r.add("harvested", 1.0);
-                        item = seal_item(env, 1.0);
+                    } else {
+                        harvest_failed = true;
                     }
+                    item = seal_item_at(env, 1.0, inb, true);
+                } else if item.is_none() {
+                    item = seal_item_at(env, 1.0, inb, true);
                 }
                 let Some(item) = item else {
                     return failed(
@@ -1014,10 +1043,18 @@ impl<'p> UnitRun<'p> {
             j::o(v)
         };
         let mut p = env.exec("place", args(false), ExecOpt::default()).await;
+        // B2 (unit b2pittwo): `not_confirmed` too: three aimed clicks at a face beside lava the server did not take parked two units at the
+        // seal (T26 mine_b w6, 2026-12-07); the blind click names the support's cell and face itself (no crosshair, no entity on the ray)
         if !ok_of(&p)
             && matches!(
                 reason_of(&p),
-                Some("unreachable" | "not_visible" | "stuck" | "precondition_failed")
+                Some(
+                    "unreachable"
+                        | "not_visible"
+                        | "stuck"
+                        | "precondition_failed"
+                        | "not_confirmed"
+                )
             )
         {
             let b = env.exec("place", args(true), ExecOpt::default()).await;

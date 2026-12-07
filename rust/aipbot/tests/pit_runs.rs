@@ -359,7 +359,7 @@ fn pit_runs_l3() {
         .collect();
     let model = policy::load(f.get("model")).ok().map(Arc::new);
     assert!(model.is_some(), "the fixture's pit model loads");
-    let (mut units, mut exact, mut calls) = (0, 0, 0);
+    let (mut units, mut exact, mut calls, mut retired) = (0, 0, 0, 0);
     let mut bad: Vec<String> = Vec::new();
     for (ri, run) in f.get("runs").items().iter().enumerate() {
         let bx = PitBox::of(run.get("box")).expect("box");
@@ -432,6 +432,13 @@ fn pit_runs_l3() {
             void_below: run.get("voidBelow").bool() == Some(true),
         };
         for (ui, u) in run.get("units").items().iter().enumerate() {
+            // Retired (B2, unit b2pit, a deliberate Rust change): the JS parked a fluid cell with no solid face ("fluid with nothing to
+            // seal it against"); the Rust seal builds a chain of fills out to it from the nearest solid face (pit::seal_bridge). From
+            // such a unit on, the run's world and calls differ from the JS log by design.
+            if u.to_string().contains("nothing to seal it against") {
+                retired += 1;
+                break;
+            }
             units += 1;
             if !u.get("err").is_null() {
                 bad.push(format!("run {ri} unit {ui}: the JS threw {}", u.get("err")));
@@ -451,6 +458,18 @@ fn pit_runs_l3() {
             ));
             let tag = format!("run {ri} ({}) unit {ui}", run.get("method"));
             if let Some(b) = env.broken.take() {
+                // the same retirement when the JS's parked seal left no trace in its log (a later failure took the result's place):
+                // the Rust unit built a chain of fills
+                if res.to_string().contains("\"bridged\"") {
+                    retired += 1;
+                    break;
+                }
+                // Retired (B2, unit b2pittwo, a deliberate Rust change): the JS sealed a cell outside the box with the operator's temporary
+                // block; the Rust seal and lake fill try a harvest first there (pit_lake::seal_choice), so from here the run differs by design
+                if b.contains("Rust run:harvest") && b.contains("\"item\":\"pumpkin\"") {
+                    retired += 1;
+                    break;
+                }
                 bad.push(format!("{tag}: {b}"));
                 break;
             }
@@ -537,9 +556,10 @@ fn pit_runs_l3() {
     let shown: Vec<&str> = bad.iter().take(25).map(String::as_str).collect();
     assert!(
         bad.is_empty(),
-        "pit runs: {exact} of {units} units exact ({calls} calls); {} differ:\n{}",
+        "pit runs: {exact} of {units} units exact ({calls} calls, {retired} runs cut at a retired unit); {} differ:\n{}",
         bad.len(),
         shown.join("\n")
     );
-    eprintln!("pit runs L3: {exact} of {units} units exact, {calls} env calls");
+    eprintln!("pit runs L3: {exact} of {units} units exact, {calls} env calls, {retired} runs cut at a retired unit");
+    assert!(exact >= 600, "most of the JS units still compared: {exact}");
 }

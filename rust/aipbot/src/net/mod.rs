@@ -291,18 +291,28 @@ impl Shared {
     }
 }
 
-/// One connection, as the bot holds it.
-/// mineflayer's (and vanilla's) chunk-batch estimate: the running average of milliseconds per chunk after a batch of `n` chunks that took `ms`,
-/// each sample clamped to [avg / 3, avg * 3], the weight capped at 49. Returns (average, weight); the answer to the server is 7 / average.
-pub fn batch_average(avg: f64, weight: f64, ms: f64, n: i32) -> (f64, f64) {
-    let per = if n > 0 { ms / n as f64 } else { f64::INFINITY };
-    let clamped = per.max(avg / 3.0).min(avg * 3.0);
+/// Vanilla 1.21.1's chunk-batch estimate (net.minecraft.client.multiplayer.ChunkBatchSizeCalculator, unit b2nav): the running average
+/// of nanoseconds per chunk after a batch of `n` chunks that took `ns`, the sample clamped to [avg / 3, avg * 3], the old samples' weight
+/// capped at 49; a batch of no chunks changes nothing. Starts at (2 000 000, 1). Returns (average, weight); the answer to the server is
+/// [`batch_desired`].
+pub fn batch_average(avg: f64, weight: i32, ns: f64, n: i32) -> (f64, i32) {
+    if n <= 0 {
+        return (avg, weight);
+    }
+    let per = ns / f64::from(n);
+    let clamped = per.clamp(avg / 3.0, avg * 3.0);
     (
-        (avg * weight + clamped) / (weight + 1.0),
-        (weight + 1.0).min(49.0),
+        (avg * f64::from(weight) + clamped) / f64::from(weight + 1),
+        (weight + 1).min(49),
     )
 }
 
+/// `getDesiredChunksPerTick`: the chunks per tick the client asks for.
+pub fn batch_desired(avg: f64) -> f32 {
+    (7000000.0 / avg) as f32
+}
+
+/// One connection, as the bot holds it.
 pub struct Conn<P: Protocol> {
     shared: Arc<Shared>,
     pub rx: Receiver<Incoming<P>>,
@@ -475,9 +485,10 @@ struct Session<P: Protocol> {
     hook: Box<dyn LoginPluginHook>,
     channels: Channels,
     data: ServerData<P>,
-    batch_start: Option<Instant>,
+    /// vanilla's `chunkBatchStartTime` (set when the session starts, as the calculator's field initialiser)
+    batch_start: Instant,
     batch_avg: f64,
-    batch_weight: f64,
+    batch_weight: i32,
     /// last position from teleports (x, y, z, yaw, pitch), for the optional echo
     pos: (f64, f64, f64, f32, f32),
 }
@@ -502,9 +513,9 @@ impl<P: Protocol> Session<P> {
             hook,
             channels,
             data: ServerData::default(),
-            batch_start: None,
-            batch_avg: 2.0,
-            batch_weight: 1.0,
+            batch_start: Instant::now(),
+            batch_avg: 2000000.0,
+            batch_weight: 1,
             pos: (0.0, 0.0, 0.0, 0.0, 0.0),
         }
     }
@@ -723,17 +734,14 @@ impl<P: Protocol> Session<P> {
                     })?;
                 }
             }
-            Event::ChunkBatchStart => self.batch_start = Some(Instant::now()),
+            // timed on this reader thread when the packet is read, as vanilla's handlers on the network thread (no hop to the bot's
+            // tick): many bots in one host must not inflate the estimate by their handling time
+            Event::ChunkBatchStart => self.batch_start = Instant::now(),
             Event::ChunkBatchFinished(n) => {
-                // mineflayer's (and vanilla's) estimate: a clamped running average of milliseconds per chunk, answered as 7 / average
-                let ms = self
-                    .batch_start
-                    .take()
-                    .map(|t| t.elapsed().as_secs_f64() * 1000.0)
-                    .unwrap_or(0.0);
+                let ns = self.batch_start.elapsed().as_nanos() as f64;
                 (self.batch_avg, self.batch_weight) =
-                    batch_average(self.batch_avg, self.batch_weight, ms, n);
-                self.out(Out::ChunkBatchReceived((7.0 / self.batch_avg) as f32))?;
+                    batch_average(self.batch_avg, self.batch_weight, ns, n);
+                self.out(Out::ChunkBatchReceived(batch_desired(self.batch_avg)))?;
             }
             Event::CustomPayload { channel, data } => {
                 if channel == "minecraft:brand" {
@@ -770,25 +778,41 @@ impl<P: Protocol> Session<P> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn batch_average_is_mineflayers() {
-        // first batch from the start values (avg 2, weight 1): fast, slow and in-range samples
+    fn b2nav_batch_average_is_vanillas() {
+        // ChunkBatchSizeCalculator.onBatchFinished from its start values (2 000 000 ns, weight 1), computed by the Java formula
+        let a0 = 2000000.0;
+        // fast (clamped up to avg / 3), slow (clamped down to avg * 3), in range
         assert_eq!(
-            super::batch_average(2.0, 1.0, 0.0, 4),
-            ((2.0 + 2.0 / 3.0) / 2.0, 2.0)
+            super::batch_average(a0, 1, 0.0, 4),
+            ((a0 + a0 / 3.0) / 2.0, 2)
         );
         assert_eq!(
-            super::batch_average(2.0, 1.0, 1000.0, 4),
-            ((2.0 + 6.0) / 2.0, 2.0)
+            super::batch_average(a0, 1, 1e9, 4),
+            ((a0 + a0 * 3.0) / 2.0, 2)
         );
-        assert_eq!(
-            super::batch_average(2.0, 1.0, 12.0, 4),
-            ((2.0 + 3.0) / 2.0, 2.0)
-        );
-        assert_eq!(
-            super::batch_average(2.0, 1.0, 5.0, 0),
-            ((2.0 + 6.0) / 2.0, 2.0)
-        );
-        assert_eq!(super::batch_average(2.0, 49.0, 8.0, 4).1, 49.0);
+        assert_eq!(super::batch_average(a0, 1, 12e6, 4), ((a0 + 3e6) / 2.0, 2));
+        // `if (i > 0)`: an empty batch changes nothing
+        assert_eq!(super::batch_average(a0, 1, 5e6, 0), (a0, 1));
+        assert_eq!(super::batch_average(a0, 49, 8e6, 4).1, 49);
+        // a run of slow batches (30 ms for 4 chunks each): the Java loop step by step, then 7e6 / avg as a float
+        let (mut avg, mut w) = (a0, 1i32);
+        let (mut javg, mut jw) = (a0, 1i32);
+        for _ in 0..60 {
+            (avg, w) = super::batch_average(avg, w, 30e6, 4);
+            let e = 30e6 / 4.0;
+            let f = if e < javg / 3.0 {
+                javg / 3.0
+            } else if e > javg * 3.0 {
+                javg * 3.0
+            } else {
+                e
+            };
+            javg = (javg * f64::from(jw) + f) / f64::from(jw + 1);
+            jw = 49.min(jw + 1);
+            assert_eq!((avg, w), (javg, jw));
+        }
+        assert_eq!(super::batch_desired(avg), (7000000.0 / javg) as f32);
+        assert_eq!(super::batch_desired(a0), 3.5);
     }
     use super::*;
     use crate::proto::v767::V767;
@@ -920,7 +944,7 @@ mod tests {
             assert_eq!(last.0, 0x08); // chunk_batch_received
             let cpt = f32::from_be_bytes(last.1[..4].try_into().unwrap());
             // the answer depends on how long the batch took on this machine (wall time): only its clamped range is fixed here;
-            // the formula itself is checked exactly by batch_average_is_mineflayers
+            // the formula itself is checked exactly by b2nav_batch_average_is_vanillas
             assert!(
                 (7.0 / 6.0 - 0.01..=7.0 / (2.0 / 3.0) + 0.01).contains(&cpt),
                 "chunks per tick {cpt}"
