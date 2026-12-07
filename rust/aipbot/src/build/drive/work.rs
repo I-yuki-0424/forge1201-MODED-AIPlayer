@@ -1085,23 +1085,6 @@ pub async fn work(
             }
         }
     }
-    // (TASK-092, A2) the scaffolds this batch's blocks stood on are released now, while the bot is still at the stance that reached
-    // them: released only when the job took the results, they were left to a crew that often had no stance for them (45,-26,12 for a
-    // dispenser, parked to the end)
-    {
-        let served: Vec<String> = {
-            let bot = dx.io.bot();
-            let job = dx.crew.job();
-            results
-                .iter()
-                .filter(|r| r.ok && r.tk.kind == Kind::Place && holds(&job, &bot, &r.tk).0)
-                .map(|r| r.tk.k.clone())
-                .collect()
-        };
-        for k in served {
-            dx.crew.job().scaffold_served(&k, "its block stands");
-        }
-    }
     super::temps::unscaffold(dx, mv).await;
     results
 }

@@ -746,6 +746,9 @@ pub async fn sweep(
     let mut n = 0usize;
     let mut tried: Vec<Cell> = Vec::new();
     let mut gotos = 0usize;
+    if own {
+        adopt_strays(dx);
+    }
     while !dx.is(cancel) && dx.now() - t0 < max_ms {
         let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
         n += mv.unpillar(None, &mut never, &cancel.c, true).await;
@@ -864,6 +867,54 @@ pub fn sweep_rank(me: Cell, c: Cell) -> Option<i64> {
         return None;
     }
     Some(d.iter().map(|v| i64::from(*v) * i64::from(*v)).sum())
+}
+
+/// (TASK-092, A2) Blocks of a temporary kind in the box that the blueprint does not want and the ledger does not hold (one the world
+/// showed again while no bot watched: a dig the server undid as its bot fell and died) join the ledger as released strays of this bot,
+/// so the sweep takes them. Once per sweep of the wrap-up or of a bot leaving. The count.
+pub fn adopt_strays(dx: &Dx) -> usize {
+    let kinds = dx.crew.temp_kinds();
+    let found: Vec<(Cell, String)> = {
+        let bot = dx.io.bot();
+        let job = dx.crew.job();
+        let mut l = B::BotLook::new(&bot);
+        let (b, sz) = (job.t.bx, job.t.size);
+        let mut out = Vec::new();
+        for y in b[1]..b[1] + sz[1] {
+            for z in b[2]..b[2] + sz[2] {
+                for x in b[0]..b[0] + sz[0] {
+                    let Some(h) = l.blk(x, y, z) else { continue };
+                    let n = S::bare(&h.name);
+                    if !kinds.iter().any(|k| S::bare(k) == n) || job.f.ledger.has((x, y, z)) {
+                        continue;
+                    }
+                    if S::bare(&job.t.state_of(job.t.idx(x, y, z)).name) == n {
+                        continue;
+                    }
+                    out.push(((x, y, z), n.to_string()));
+                }
+            }
+        }
+        out
+    };
+    if found.is_empty() {
+        return 0;
+    }
+    let mut job = dx.crew.job();
+    let at = job.ms();
+    for (c, n) in &found {
+        job.f.ledger.intend(*c, n, "stray", &dx.name);
+        job.f.ledger.observe(*c, n);
+        if let Some(e) = job.f.ledger.map.get_mut(c) {
+            e.released = Some(crate::build::ledger::Mark {
+                at,
+                why: std::sync::Arc::from("stray: found standing in the box"),
+            });
+        }
+    }
+    job.offer_temps(at, true);
+    stat_add(&mut job, "straysFound", found.len() as f64);
+    found.len()
 }
 
 #[cfg(test)]
