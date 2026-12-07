@@ -290,7 +290,14 @@ async fn supply_trip_in(
         pure::set_count(&mut all, k, aipcore::jsmath::max(cur, *n));
     }
     let wants = needs_for(dx, &all);
-    if dx.hands.free_slots() < 6.0 {
+    // (TASK-092, A1) on a tour every trip puts back the build items its area's tour does not want: a tour's first trip takes
+    // whole stacks for 128 cells, and what it kept was missing in the chest for the other areas (run ddfe841c: 1 037 of 1 076
+    // idle bot-seconds "the ready work needs items other bots carry", sticky pistons, droppers, chests marked out)
+    let on_tour = {
+        let job = dx.crew.job();
+        crate::build::job::tour::tours_on() && job.tour.of.get(&name).is_some()
+    };
+    if dx.hands.free_slots() < 6.0 || on_tour {
         let kinds = dx.crew.temp_kinds();
         let mut names: Vec<String> = Vec::new();
         for st in dx.hands.pack() {
@@ -336,7 +343,7 @@ async fn supply_trip_in(
             if l.get(&lkk).is_some_and(|h| h.0 == name) {
                 l.remove(&lkk);
             }
-        } else {
+        } else if dx.hands.free_slots() < 6.0 {
             let log = {
                 let mut ds = dx.crew.ds();
                 if now - ds.full_log > 60000.0 {
