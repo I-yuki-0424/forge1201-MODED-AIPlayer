@@ -311,16 +311,25 @@ pub async fn release(
 /// `leaving(job, name, bot, mv)`: a bot leaves the crew alive: its own blocks go as at a step's end. None: it does not apply.
 pub async fn leaving(dx: &Dx, mv: &mut Mover<DriveHooks>) -> Option<usize> {
     let name = dx.name.clone();
-    {
+    let mine = {
         let bot = dx.io.bot();
         let job = dx.crew.job();
         if !B::has_entity(&bot)
             || B::ended(&bot)
             || !(B::health(&bot) > 0.0)
-            || !job.f.ledger.of(&name).iter().any(|e| e.orphan.is_none())
+            || job.f.ledger.size() == 0
         {
             return None;
         }
+        job.f.ledger.of(&name).iter().any(|e| e.orphan.is_none())
+    };
+    // (TASK-092, A2) none of its own: it still sweeps the crew's blocks near it (released, orphaned) on its way out
+    if !mine {
+        let never = Tok::of(&Default::default());
+        let cancel = dx.within(&never, super::LEAVE_MS);
+        let n = sweep(dx, mv, &cancel, super::LEAVE_MS, true).await;
+        stat_add(&mut dx.crew.job(), "leaveRelease", n as f64);
+        return Some(n);
     }
     let never = Tok::of(&Default::default());
     let cancel = dx.within(&never, super::LEAVE_MS);
@@ -390,6 +399,10 @@ pub async fn leaving(dx: &Dx, mv: &mut Mover<DriveHooks>) -> Option<usize> {
                 }
             }
         }
+    }
+    // (TASK-092, A2) then what is left of its own and the crew's blocks near it, walked to
+    if !dx.is(&cancel) {
+        n += sweep(dx, mv, &cancel, super::LEAVE_MS, true).await;
     }
     stat_add(&mut dx.crew.job(), "leaveRelease", n as f64);
     Some(n)
@@ -687,5 +700,142 @@ pub fn adopt_work_temps(dx: &Dx, reg: Vec<(Cell, String)>, remove: &mut dyn FnMu
         let now = job.ms();
         job.offer_temps(now, true);
     }
+    n
+}
+
+/// (TASK-092, A2) How far a sweep looks for the crew's temporary blocks (columns and height apart, blocks).
+const SWEEP_FAR: i32 = 24;
+/// (A2) Gotos one sweep tries before it gives up (each one a target out of reach).
+const SWEEP_GOTOS: usize = 12;
+
+/// (TASK-092, A2) May the sweep of `me` take `e` away: a placed block nothing keeps that is not a fill, its own (when `own`: the bot is
+/// wrapping up or leaving) or the crew's (released, or orphaned by a bot that left: the bot that placed it is no longer there to take it),
+/// and not a cell of the blueprint that a place task turns into its own block.
+pub fn sweepable(job: &crate::build::job::BuildJob, e: &Entry, me: &str, own: bool) -> bool {
+    if e.state != State::Placed {
+        return false;
+    }
+    if own && *e.by == *me && e.released.is_none() && e.orphan.is_none() {
+        let mut q = e.clone();
+        q.released = Some(crate::build::ledger::Mark {
+            at: 0.0,
+            why: std::sync::Arc::from("sweep"),
+        });
+        return job.offerable(&q);
+    }
+    job.offerable(e)
+}
+
+/// (TASK-092, A2) The crew's temporary blocks near this bot go: the column under it first (whoever placed it: the bot stands on it, so
+/// nobody else can take it: "under its placer"), then the nearest block `sweepable` takes, walked to when it is out of reach. Called by a
+/// bot that has nothing to claim while the build wraps up (or in its end game), and by a bot leaving the crew alive: before A2 a block
+/// released by its step and not yet dug, or orphaned by a bot that left, stayed when the whole crew left at the end. The blocks dug.
+pub async fn sweep(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    cancel: &Tok,
+    max_ms: f64,
+    own: bool,
+) -> usize {
+    let name = dx.name.clone();
+    let t0 = dx.now();
+    let mut n = 0usize;
+    let mut tried: Vec<Cell> = Vec::new();
+    let mut gotos = 0usize;
+    while !dx.is(cancel) && dx.now() - t0 < max_ms {
+        let mut never = |_: &mut GoalCx<'_>, _: i32, _: i32, _: i32| false;
+        n += mv.unpillar(None, &mut never, &cancel.c, true).await;
+        let me = B::feet(&dx.io.bot());
+        let pick = {
+            let job = dx.crew.job();
+            let mut l: Vec<(i64, Cell)> = job
+                .f
+                .ledger
+                .map
+                .values()
+                .filter(|e| {
+                    !tried.contains(&e.c)
+                        && (e.c.0 - me.0).abs().max((e.c.2 - me.2).abs()) <= SWEEP_FAR
+                        && (e.c.1 - me.1).abs() <= SWEEP_FAR
+                        && sweepable(&job, e, &name, own)
+                })
+                .map(|e| {
+                    let d = [e.c.0 - me.0, e.c.1 - me.1, e.c.2 - me.2];
+                    (i64::from(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), e.c)
+                })
+                .collect();
+            l.sort();
+            l.into_iter().map(|x| x.1).collect::<Vec<Cell>>()
+        };
+        let Some(c) = pick.into_iter().find(|&c| !under_crew(dx, c)) else {
+            break;
+        };
+        tried.push(c);
+        check_seen(dx, c);
+        if entry(dx, c).is_none_or(|e| e.state != State::Placed) {
+            continue;
+        }
+        if holds_fluid_now(dx, c) {
+            ledger_fail(dx, c, "sweep: holds a fluid back");
+            continue;
+        }
+        let rch = reach(dx);
+        let ok_from = |dx: &Dx| {
+            let me = B::feet(&dx.io.bot());
+            box_dist(eye(dx), c) <= rch && clickable_now(dx, c, me)
+        };
+        if !ok_from(dx) {
+            if gotos >= SWEEP_GOTOS {
+                break;
+            }
+            gotos += 1;
+            let r2 = rch - 0.5;
+            let mut g = Box::new(move |_: &mut GoalCx<'_>, x: i32, y: i32, z: i32| {
+                !(x == c.0 && z == c.2 && y > c.1)
+                    && box_dist(
+                        eye_of(
+                            [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
+                            false,
+                        ),
+                        c,
+                    ) <= r2
+            });
+            mv.goto(
+                [c.0, c.1 + 1, c.2],
+                GotoOpts {
+                    goal: Some(&mut *g),
+                    cancel: cancel.c.clone(),
+                    max_nodes: 4000.0,
+                    tries: 1,
+                    budget_ms: 1500.0,
+                    ..GotoOpts::default()
+                },
+            )
+            .await;
+            if dx.is(cancel) {
+                break;
+            }
+            if !ok_from(dx) {
+                ledger_fail(dx, c, "sweep: no stance reaches it");
+                continue;
+            }
+        }
+        if crew_route(dx, c) {
+            ledger_fail(dx, c, "sweep: a crew member on it");
+            continue;
+        }
+        if mv.dig([c.0, c.1, c.2], DigTool::Auto).await {
+            let mut job = dx.crew.job();
+            job.drop_temp(c);
+            job.inc("untemp");
+            stat_add(&mut job, "sweepDug", 1.0);
+            n += 1;
+        } else {
+            ledger_fail(dx, c, "sweep: the dig failed");
+        }
+    }
+    let t2 = dx.now();
+    let mut job = dx.crew.job();
+    time_add(&mut job, "untemp", t2 - t0);
     n
 }
