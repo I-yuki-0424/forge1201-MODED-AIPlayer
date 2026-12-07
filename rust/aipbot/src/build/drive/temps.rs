@@ -763,9 +763,21 @@ pub async fn sweep(
             l.sort();
             l.into_iter().map(|x| x.1).collect::<Vec<Cell>>()
         };
-        let Some(c) = pick.into_iter().find(|&c| !under_crew(dx, c)) else {
+        let taken: Vec<Cell> = {
+            let ds = dx.crew.ds();
+            ds.sweeping
+                .iter()
+                .filter(|(k, _)| **k != name)
+                .map(|(_, c)| *c)
+                .collect()
+        };
+        let Some(c) = pick
+            .into_iter()
+            .find(|&c| !taken.contains(&c) && !under_crew(dx, c))
+        else {
             break;
         };
+        dx.crew.ds().sweeping.set(name.clone(), c);
         tried.push(c);
         check_seen(dx, c);
         if entry(dx, c).is_none_or(|e| e.state != State::Placed) {
@@ -833,6 +845,7 @@ pub async fn sweep(
             ledger_fail(dx, c, "sweep: the dig failed");
         }
     }
+    dx.crew.ds().sweeping.delete(&name);
     // the column it stands on goes last, also when the sweep's time is out (a short time of its own)
     let never_t = Tok::of(&Default::default());
     let fin = dx.within(&never_t, SWEEP_LAST_MS);

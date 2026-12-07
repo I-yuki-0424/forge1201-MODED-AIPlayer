@@ -221,6 +221,8 @@ pub struct DriveShared {
     pub claim_tasks: f64,
     pub claim_tasks_n: f64,
     pub unreg: OrdMap<String, f64>,
+    /// (TASK-092, A2) the temporary block each sweeping bot is going for: no two bots go for the same one
+    pub sweeping: OrdMap<String, Cell>,
     pub spot_res: OrdMap<String, (String, f64)>,
     pub repacking: Option<String>,
     pub in_pit: Vec<String>,
