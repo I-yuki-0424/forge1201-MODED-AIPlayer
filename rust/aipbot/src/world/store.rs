@@ -14,11 +14,12 @@
 
 use super::container::Container;
 use super::decode::{self, BlockEntity, ColumnData, Error, Widths};
+use crate::host::sched::{now_real, Clocks};
 use aipcore::fx::FxMap;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A bot of the host.
 pub type BotId = u32;
@@ -89,7 +90,8 @@ enum Op {
 
 struct Log {
     bot: BotId,
-    ops: Vec<(Instant, Op)>,
+    /// (the world's clock in ms when logged: game ms in a simulated run, [`World::now`], Op)
+    ops: Vec<(f64, Op)>,
 }
 
 /// The most ops one handover log keeps (beyond it the oldest go, counted in `log_dropped`).
@@ -126,6 +128,8 @@ pub struct World {
     pub(crate) cols: RwLock<FxMap<u64, Arc<Col>>>,
     clock: AtomicU64,
     window: Duration,
+    /// the host's clocks for the handover window (game time in a simulated run); None: `sched::now_real`
+    clocks: Option<Clocks>,
     pub stats: Stats,
 }
 
@@ -142,8 +146,24 @@ impl World {
             cols: RwLock::new(FxMap::default()),
             clock: AtomicU64::new(1),
             window,
+            clocks: None,
             stats: Stats::default(),
         }
+    }
+
+    /// The same world timing its handover window on `c` (the host's clocks; game time under `aipbot sim serve` / `sim run`).
+    pub fn clocked(self, c: Option<Clocks>) -> World {
+        World { clocks: c, ..self }
+    }
+
+    /// The handover window's clock (ms).
+    fn now(&self) -> f64 {
+        self.clocks.map_or_else(now_real, |c| c.real())
+    }
+
+    /// Is an entry logged at `t` still in the window at `now`?
+    fn in_window(&self, now: f64, t: f64) -> bool {
+        now - t <= self.window.as_secs_f64() * 1000.0
     }
 
     /// Sections per column.
@@ -297,9 +317,9 @@ impl World {
             return;
         };
         let log = st.logs.swap_remove(li);
-        let now = Instant::now();
+        let now = self.now();
         for (t, op) in log.ops {
-            if now.duration_since(t) > self.window {
+            if !self.in_window(now, t) {
                 continue;
             }
             self.stats.replayed.fetch_add(1, Relaxed);
@@ -317,7 +337,7 @@ impl World {
     }
 
     fn log(&self, st: &mut ColState, bot: BotId, op: Op) {
-        let now = Instant::now();
+        let now = self.now();
         let i = match st.logs.iter().position(|l| l.bot == bot) {
             Some(i) => i,
             None => {
@@ -328,12 +348,11 @@ impl World {
                 st.logs.len() - 1
             }
         };
-        let w = self.window;
         let l = &mut st.logs[i];
         if matches!(op, Op::Chunk(..)) {
             l.ops.clear(); // a full chunk supersedes everything before it
         } else {
-            let keep = l.ops.iter().position(|(t, _)| now.duration_since(*t) <= w);
+            let keep = l.ops.iter().position(|(t, _)| self.in_window(now, *t));
             let old = keep.unwrap_or(l.ops.len());
             if l.ops.len() - old >= LOG_CAP {
                 l.ops.drain(..=old);
@@ -348,12 +367,12 @@ impl World {
     /// Drop handover-log entries older than the window in every column (the host calls it now and then: a log is otherwise only
     /// trimmed when its tracker receives another packet for that column).
     pub fn sweep(&self) {
-        let now = Instant::now();
+        let now = self.now();
         let cols = read(&self.cols);
         for c in cols.values() {
             let mut st = write(&c.st);
             for l in &mut st.logs {
-                l.ops.retain(|(t, _)| now.duration_since(*t) <= self.window);
+                l.ops.retain(|(t, _)| self.in_window(now, *t));
             }
             st.logs.retain(|l| !l.ops.is_empty());
         }
@@ -713,7 +732,7 @@ impl World {
             n += st.trackers.capacity() * 4;
             for l in &st.logs {
                 n += std::mem::size_of::<Log>()
-                    + l.ops.capacity() * std::mem::size_of::<(Instant, Op)>()
+                    + l.ops.capacity() * std::mem::size_of::<(f64, Op)>()
                     + l.ops
                         .iter()
                         .map(|(_, o)| match o {
@@ -763,6 +782,8 @@ fn set_entities(st: &mut ColState, entities: Vec<BlockEntity>) {
 #[derive(Default)]
 pub struct Worlds {
     inner: Mutex<WorldsInner>,
+    /// the host's clocks for the worlds' handover windows ([`Worlds::set_clocks`])
+    clocks: std::sync::OnceLock<Clocks>,
 }
 
 #[derive(Default)]
@@ -774,6 +795,11 @@ struct WorldsInner {
 impl Worlds {
     pub fn new() -> Worlds {
         Worlds::default()
+    }
+
+    /// The host's clocks: every world created from now on times its handover window on them (the simulated host's game clock).
+    pub fn set_clocks(&self, c: Clocks) {
+        let _ = self.clocks.set(c);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, WorldsInner> {
@@ -816,7 +842,7 @@ impl Worlds {
         let w = g
             .worlds
             .entry(k.clone())
-            .or_insert_with(|| Arc::new(World::new(dim)))
+            .or_insert_with(|| Arc::new(World::new(dim).clocked(self.clocks.get().copied())))
             .clone();
         g.bots.insert(bot, k);
         Ok(w)

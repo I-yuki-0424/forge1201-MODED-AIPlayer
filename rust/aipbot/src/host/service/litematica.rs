@@ -23,7 +23,6 @@ use crate::work::builder::plan;
 use crate::work::jobs::{blueprint, litematic};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 /// How long a download may take (syncmatica.js: 60 s).
 pub const FETCH_MS: u64 = 60_000;
@@ -33,7 +32,8 @@ pub const MAX_FILE: u64 = 32 * 1024 * 1024;
 /// A download as the service sees it.
 #[derive(Debug)]
 pub enum Fetch {
-    Pending(Instant),
+    /// asked at (`sched::now_real` ms: game time under `aipbot sim serve`)
+    Pending(f64),
     Done(Vec<u8>),
     Failed(String),
 }
@@ -63,7 +63,7 @@ impl SyncBox {
         let late: Vec<String> = f
             .iter()
             .filter(|(_, v)| {
-                matches!(v, Fetch::Pending(t) if t.elapsed() > Duration::from_millis(FETCH_MS))
+                matches!(v, Fetch::Pending(t) if crate::host::sched::now_real() - *t > FETCH_MS as f64)
             })
             .map(|(k, _)| k.clone())
             .collect();
@@ -107,7 +107,10 @@ impl SyncBox {
         if let Some(p) = payload {
             lock(&self.outbox).push(p);
         }
-        f.insert(id.to_string(), Fetch::Pending(Instant::now()));
+        f.insert(
+            id.to_string(),
+            Fetch::Pending(crate::host::sched::now_real()),
+        );
         Ok(None)
     }
 

@@ -210,6 +210,7 @@ impl MapStore {
         let chunks = |r: &Region| r.map.as_ref().map_or(0, |m| m.chunks);
         if let Some(prev) = st.1.get(&key).cloned() {
             if chunks(&data) < chunks(&prev) {
+                // wall: re-read of a region file the server process is writing, against its file mtime (filesystem time)
                 std::thread::sleep(self.reread);
                 let again = Region {
                     rx,
@@ -220,6 +221,7 @@ impl MapStore {
                 if chunks(&again) >= chunks(&data) {
                     data = again;
                 }
+                // wall: re-read of a region file the server process is writing, against its file mtime (filesystem time)
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map(|d| d.as_secs_f64() * 1000.0)

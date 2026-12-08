@@ -80,6 +80,48 @@ impl Clocks {
     }
 }
 
+/// The host's clocks for code that holds no [`Clocks`] (the world store's handover window, the service's dates, the temp ledger, the
+/// Syncmatica fetch timeout, the RL env's event stamps): `aipbot sim serve` installs its virtual clocks ([`install`]), so every such
+/// time is game time there (docs/proposed/sim-real/unit-clock.md); a live host installs nothing and reads the system clock, as before.
+static HOST_CLOCKS: std::sync::RwLock<Option<Clocks>> = std::sync::RwLock::new(None);
+static PROCESS_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// `aipbot sim serve`: [`now_real`] and [`now_wall`] read `c` from now on (process-wide: one simulated host per process).
+pub fn install(c: Clocks) {
+    if let Ok(mut g) = HOST_CLOCKS.write() {
+        *g = Some(c);
+    }
+}
+
+/// The installed clocks, if any.
+pub fn installed() -> Option<Clocks> {
+    HOST_CLOCKS.read().ok().and_then(|g| *g)
+}
+
+/// Monotonic ms: the installed clocks' `real` (game ms in a simulated run), else the wall ms since the process first asked.
+pub fn now_real() -> f64 {
+    match installed() {
+        Some(c) => c.real(),
+        None => {
+            PROCESS_START
+                .get_or_init(Instant::now)
+                .elapsed()
+                .as_secs_f64()
+                * 1000.0
+        }
+    }
+}
+
+/// Epoch ms (`Date.now()`): the installed clocks' `wall` (the fixed epoch + game ms in a simulated run), else the system clock.
+pub fn now_wall() -> f64 {
+    match installed() {
+        Some(c) => c.wall(),
+        None => SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64() * 1000.0),
+    }
+}
+
 impl Default for Clocks {
     fn default() -> Self {
         Clocks::new()
@@ -264,6 +306,7 @@ fn run(
         if !open && slots.is_empty() {
             break;
         }
+        // wall: the live scheduler's pass pacing (a simulated run drives its bots itself: Host::external)
         thread::sleep(Duration::from_secs_f64(sleep.max(0.5) / 1000.0));
     }
     slots.into_iter().map(|s| s.bot).collect()

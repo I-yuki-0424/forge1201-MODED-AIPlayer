@@ -37,6 +37,20 @@ function fakeWorld(rate = 1, period = 1000) {
         const before = c.now(); w.frozen = false; w.step(10); assert.ok(c.now() >= before, 'monotonic');
     });
 
+    await test('limit and timeout (unit clock): game time on a fast server, the wall time as the guard', async () => {
+        const w = fakeWorld(4);
+        const c = makeClock({ wall: () => w.wall, wait: async (ms) => { w.step(ms); }, rate0: () => 4, log: () => {} });
+        c.attach({ bots: new Map([['a', { bot: { time: { get age() { return w.age(); } } } }]]) });
+        const lim = c.limit(60000);
+        w.step(14000); assert.ok(!lim.over(), `56 game s: ${lim.gameMs()}`);
+        w.step(2000); assert.ok(lim.over(), `64 game s after 16 wall s at 4x: ${lim.gameMs()}`);
+        w.frozen = true; const l2 = c.limit(10000); w.step(9999); assert.ok(!l2.over()); w.step(1); assert.ok(l2.over(), 'a frozen world ends at the wall guard');
+        w.frozen = false; const t0 = w.wall;
+        assert.strictEqual(await c.timeout(new Promise(() => {}), 8000, 'timeout'), 'timeout');
+        assert.ok(w.wall - t0 <= 3000, `8 game s at 4x in ${w.wall - t0} wall ms`);
+        assert.strictEqual(await c.timeout(Promise.resolve(7), 8000, 'timeout'), 7);
+    });
+
     await test('server clock: the rate is measured once two updates are 2 s apart (a 3x server)', async () => {
         const w = fakeWorld(3);
         const c = serverClock(() => w.age(), { wall: () => w.wall, rate0: () => 1 });

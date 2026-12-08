@@ -116,13 +116,9 @@ pub struct Status {
 
 /// The clock (ms), `Date.now` by default.
 pub type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
+/// `Date.now` on the host's clock (`sched::now_wall`: the system clock on a live host, the fixed epoch + game ms under `aipbot sim serve`).
 pub fn wall_clock() -> Clock {
-    Arc::new(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as f64)
-            .unwrap_or(0.0)
-    })
+    Arc::new(|| crate::host::sched::now_wall().floor())
 }
 
 pub struct TempLedger {

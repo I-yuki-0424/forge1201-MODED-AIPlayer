@@ -119,10 +119,10 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
             state = 'timeout'; const j = svc.jobs.get(pit.id);
             // the time is over before the pit: the crew takes its movement blocks away first (pit.js wrapUp; owner list 5 Large 1: a clean site at the end of every run), WRAP_MIN at most
             if (j && j.impl && j.impl.wrapUp && Number(process.env.WRAP_MIN ?? 5) > 0) {
-                if (svc.wrapJob) svc.wrapJob(pit.id); else j.impl.wrapUp(); const tw = Date.now();
+                if (svc.wrapJob) svc.wrapJob(pit.id); else j.impl.wrapUp(); const tw = Date.now(), wrapLim = T.clock.limit(Number(process.env.WRAP_MIN ?? 5) * 60000);   // WRAP_MIN: game minutes (T.clock.limit, wall as the guard)
                 // KILL_AT_END=1: the bot is killed a few seconds into the end's cleanup (the live negative test of TASK-075 item 4: the respawned bot must still take every block away)
                 if (process.env.KILL_AT_END === '1' && !killed) { await T.clock.sleep(Number(process.env.KILL_AFTER_MS || 4000)); console.log(`[wrap] killing ${name} during the end (KILL_AT_END)`); await S.cmd(`kill ${name}`); }
-                while (Date.now() - tw < Number(process.env.WRAP_MIN ?? 5) * 60000) { const jj = svc.jobs.get(pit.id); if (!jj || jj.state !== 'running') break; await T.clock.sleep(3000); }
+                while (!wrapLim.over()) { const jj = svc.jobs.get(pit.id); if (!jj || jj.state !== 'running') break; await T.clock.sleep(3000); }
                 console.log(`[wrap] ${Math.round((Date.now() - tw) / 1000)} s, job ${(svc.jobs.get(pit.id) || {}).state}, registered ${svc.temps.size}: ${JSON.stringify(((svc.jobs.get(pit.id) || {}).impl || {}).plan ? svc.jobs.get(pit.id).impl.plan.endReport || {} : {}).slice(0, 300)}`);
             }
             if (j && j.state === 'running' && svc.pauseJob) try { svc.pauseJob(pit.id); } catch (_) { /* best effort */ }

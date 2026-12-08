@@ -4,6 +4,8 @@
 //! - [`sched`]: the live scheduler: worker threads that each drive a share of the bots at the server's tick rate
 //! - [`live`]: the live checks (`aipbot live`, `aipbot swarm`) with [`rcon`] (the server's view)
 
+#[cfg(test)]
+mod clock094_tests;
 pub mod live;
 pub mod rcon;
 pub mod sched;

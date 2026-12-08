@@ -2,6 +2,8 @@
 //! scenario, every effect verified from the SERVER over RCON) and `aipbot swarm` (N bots in one process walking in place or idle: RSS and
 //! CPU of the process, the server's tick times). The bots run on `host::sched` exactly as a host runs them; the scenario talks to its bot's
 //! brain through a shared queue of steps and reads back what the bot did.
+//!
+//! wall-file: a live server's commands only (`aipbot live` / `swarm`): their waits and reports are wall time; never on the simulated path.
 
 use super::rcon::{numbers, Rcon};
 use super::sched::{Brain, Host};

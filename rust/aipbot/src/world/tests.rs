@@ -310,3 +310,27 @@ fn readers_never_see_a_half_applied_batch() {
     }
     assert_eq!(w.state(5, -60, 5), Some(299));
 }
+
+/// unit clock (TASK-20261208-094): the handover window runs on the host's clocks, so under a simulated run's game clock only game time
+/// expires a log (a frozen clock keeps it however much wall time passes; a clock moved past the window drops it).
+#[test]
+fn clock094_handover_window_reads_the_host_clock() {
+    use crate::host::sched::Clocks;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let cell: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(1000f64.to_bits())));
+    let run = |advance: f64| {
+        cell.store(1000f64.to_bits(), Ordering::SeqCst);
+        let w = World::with_window(OVER, Duration::from_millis(50))
+            .clocked(Some(Clocks::virtual_in(cell)));
+        w.load(A, 0, 0, col(OVER, 1), vec![]);
+        w.load(B, 0, 0, col(OVER, 4), vec![]);
+        w.set(B, 0, 0, 0, 6);
+        std::thread::sleep(Duration::from_millis(60)); // wall time past the window: must not count
+        cell.store((1000.0 + advance).to_bits(), Ordering::SeqCst);
+        w.unload(A, 0, 0);
+        w.state(0, 0, 0)
+    };
+    assert_eq!(run(0.0), Some(6), "frozen game clock: B's log is replayed");
+    assert_eq!(run(50.0), Some(6), "at the window's end: still in it");
+    assert_eq!(run(51.0), Some(1), "game time past the window: expired");
+}

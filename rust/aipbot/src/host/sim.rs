@@ -173,6 +173,7 @@ pub struct Prof {
 
 impl Prof {
     fn add(slot: &mut u64, t: &mut Instant) {
+        // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
         let n = Instant::now();
         *slot += n.duration_since(*t).as_nanos() as u64;
         *t = n;
@@ -274,6 +275,7 @@ impl Lockstep {
 
     /// [`Lockstep::pass`] with its phases timed (the same calls in the same order).
     fn pass_timed(s: &mut Slot, clocks: &Clocks, c: &mut Counts, p: &mut Prof) -> bool {
+        // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
         let mut t = Instant::now();
         c.passes += 1;
         let at = clocks.at(&s.bot);
@@ -334,6 +336,7 @@ impl Lockstep {
         self.passes();
         let mut round = 0;
         loop {
+            // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
             let mut t = self.prof.map(|_| Instant::now());
             let n = self.front.exchange();
             if let (Some(p), Some(t)) = (self.prof.as_mut(), t.as_mut()) {
@@ -354,6 +357,7 @@ impl Lockstep {
             self.counts.rounds += 1;
             self.passes();
         }
+        // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
         let mut t = self.prof.map(|_| Instant::now());
         if let (Some(p), Some(t)) = (self.prof.as_mut(), t.as_mut()) {
             let a = self.front.tick_answer();
@@ -391,6 +395,7 @@ fn hold(pace: Pace, t0: Instant, ticks: u64) {
         let due = Duration::from_secs_f64(ticks as f64 * 0.05 / k);
         let el = t0.elapsed();
         if due > el {
+            // wall: pacing only: holds the game clock to k x wall (Pace::Speed); what a tick does never reads it
             std::thread::sleep(due - el);
         }
     }
@@ -410,6 +415,7 @@ fn serve_pacing(
     let Pace::Speed(k) = pace else { return };
     let due = t0 + Duration::from_secs_f64(ticks as f64 * 0.05 / k);
     loop {
+        // wall: pacing only: holds the game clock to k x wall (Pace::Speed); what a tick does never reads it
         let now = Instant::now();
         if now >= due {
             return;
@@ -426,6 +432,7 @@ fn serve_pacing(
             }
             Err(RecvTimeoutError::Timeout) => return,
             Err(RecvTimeoutError::Disconnected) => {
+                // wall: pacing only: holds the game clock to k x wall (Pace::Speed); what a tick does never reads it
                 std::thread::sleep(due.saturating_duration_since(Instant::now()));
                 return;
             }
@@ -535,16 +542,19 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
         i += 2;
     }
     let (rss0, cpu0) = usage();
+    // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
     let t_load = Instant::now();
     let reg = Arc::new(Registry::try_vanilla()?);
     let kit = Arc::new(Kit::new(reg.clone())?);
     let shared = Arc::new(Shared::with_vanilla(reg.clone()));
     let front = wo.open(reg)?;
     let mut ls = Lockstep::new(front);
+    shared.worlds.set_clocks(ls.clocks);
     ls.front.hash = hash;
     ls.prof = prof.then(Prof::default);
     let load_s = t_load.elapsed().as_secs_f64();
     let (rss_loaded, cpu_loaded) = usage();
+    // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
     let t0 = Instant::now();
     let names: Vec<String> = (0..n).map(|k| format!("Sim{k}")).collect();
     let mut ctls: Vec<Arc<Ctl>> = Vec::new();
@@ -950,10 +960,12 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
                     let period = Duration::from_millis(svc.cfg.view_ms);
                     while !svc.stopping.load(Ordering::SeqCst) {
                         svc.pass();
+                        // wall: SIM_PACE=speed (A/B only): the service pass on wall cadence; the default follow calls it on game time
                         std::thread::sleep(period);
                     }
                     for _ in 0..10 {
                         svc.pass();
+                        // wall: the game stands still or stops; wall only spaces the polls (never what a tick does)
                         std::thread::sleep(Duration::from_millis(50));
                     }
                 })
@@ -964,14 +976,17 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         Pace::Speed(k) => ((svc.cfg.view_ms as f64 * k / 50.0).round() as u64).max(1),
         Pace::Max => 1,
     };
+    // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
     let t0 = Instant::now();
     // the pace's base: wall time and tick it is measured from (moved forward when the loop fell behind or ran a grant)
+    // wall: pacing only: the base the pace (k x wall) is measured from; what a tick does never reads it
     let (mut base, mut tick0, mut behind_s) = (Instant::now(), 0u64, 0.0f64);
     let (mut raced, mut racing, mut grants) = (0u64, false, 0u64);
     // the game time of the last clock event (follow)
     let mut clock_sent = -1.0f64;
     // the outside clients' traffic in the last clock event (net::mem::external_counts; unit SIMDET2)
     let mut ext_sent = [0u64; 4];
+    // wall: profiling only (the minute report line)
     let mut last_report = Instant::now();
     loop {
         match &pass {
@@ -981,6 +996,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
                 for _ in 0..10 {
                     ls.step();
                     svc.pass();
+                    // wall: the game stands still or stops; wall only spaces the polls (never what a tick does)
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 break;
@@ -1028,6 +1044,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
                 }
                 Ok(SimReq::Wake) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
+                    // wall: the game stands still or stops; wall only spaces the polls (never what a tick does)
                     std::thread::sleep(Duration::from_millis(50))
                 }
             }
@@ -1038,6 +1055,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             println!("[det] t={} {:016x}", ls.counts.ticks, ls.front.det());
         }
         if last_report.elapsed() >= Duration::from_secs(60) {
+            // wall: profiling only (the minute report line)
             last_report = Instant::now();
             let (rss, cpu) = usage();
             println!(
@@ -1075,6 +1093,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         if racing {
             // back from a grant: the pace counts from here (the game ran ahead of it)
             racing = false;
+            // wall: pacing only: holds the game clock to k x wall (Pace::Speed); what a tick does never reads it
             (base, tick0) = (Instant::now(), ls.counts.ticks);
         }
         if follow {
@@ -1086,6 +1105,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             let behind = base.elapsed().as_secs_f64() - (ls.counts.ticks - tick0) as f64 * 0.05 / k;
             if behind > 0.25 {
                 behind_s += behind;
+                // wall: pacing only: holds the game clock to k x wall (Pace::Speed); what a tick does never reads it
                 (base, tick0) = (Instant::now(), ls.counts.ticks);
             }
             serve_pacing(pace, base, ls.counts.ticks - tick0, &rcon_rx, &svc, &mut ls);

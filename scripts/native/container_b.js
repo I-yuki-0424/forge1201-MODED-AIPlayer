@@ -122,11 +122,11 @@ async function fillBox(S, a, b, block) {
     await T.clock.sleep(3000);
 
     // the bot's work
-    const t0 = Date.now(), steps = [], res = new Map();
+    const t0 = Date.now(), steps = [], res = new Map(), total = T.clock.limit(TOTAL_MIN * 60000);   // TOTAL_MIN: game minutes (T.clock.limit, wall as the guard)
     let pending = goals.slice();
-    for (let round = 0; round < ROUNDS && pending.length && Date.now() - t0 < TOTAL_MIN * 60000; round++) {
+    for (let round = 0; round < ROUNDS && pending.length && !total.over(); round++) {
         const failed = [];
-        while (pending.length && Date.now() - t0 < TOTAL_MIN * 60000) {
+        while (pending.length && !total.over()) {
             const free = 36 - (await usedSlots(S));
             const have = new Map();
             for (const it of need.keys()) have.set(it, await T.holds(S, name, it));

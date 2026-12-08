@@ -5,7 +5,6 @@ use super::js::{self, Json};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SCHEMA: i64 = 1;
 
@@ -34,10 +33,9 @@ pub fn iso(ms: f64) -> String {
 }
 
 /// `Date.now()`
+/// (the host's clock: `sched::now_wall`, game time under `aipbot sim serve`)
 pub fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| (d.as_millis() as f64).floor())
+    crate::host::sched::now_wall().floor()
 }
 
 /// events.js `EventLog`.

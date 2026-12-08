@@ -171,6 +171,7 @@ impl Drive {
         if let Some(w) = self.bot.next_timer() {
             sleep = sleep.min((w - at.wall).max(0.0));
         }
+        // wall: the live RL driver's pass pacing on a real server (never under `aipbot sim serve`)
         std::thread::sleep(Duration::from_secs_f64(sleep.max(0.5) / 1000.0));
     }
 

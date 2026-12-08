@@ -46,10 +46,10 @@ let seed = 12345; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 21474
 
     // walking: every bot walks to random arena cells until WALK_MIN is over
     const walks = { ok: 0, failed: 0, reasons: {} }, last = new Map();
-    const tEnd = Date.now() + WALK_MIN * 60000;
+    const walkLim = T.clock.limit(WALK_MIN * 60000);   // WALK_MIN / PIT_MIN: game minutes (T.clock.limit, wall as the guard)
     await Promise.all(names.map(async (n, i) => {
         await T.clock.sleep(i * 100);
-        while (Date.now() < tEnd) {
+        while (!walkLim.over()) {
             const to = { x: c.x + Math.round((rnd() - 0.5) * 2 * (R - 3)), y: Y, z: c.z + Math.round((rnd() - 0.5) * 2 * (R - 3)) };
             const r = await T.command(svc, n, 'move_to', to, 2);
             const ok = !!(r.result && r.result.ok);
@@ -71,8 +71,8 @@ let seed = 12345; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 21474
         const box = { x0: c.x - 12, z0: c.z - 12, x1: c.x + 11, z1: c.z + 11, top: Y - 1, bottom: Y - 3 };
         let job = null;
         try { job = await svc.createPit({ name: 'swarm pit', box, bots: names, lanes: Math.min(32, N), start: true }); } catch (e) { console.log(`[swarm] pit not created: ${e.message}`); }
-        const pEnd = Date.now() + PIT_MIN * 60000;
-        while (job && Date.now() < pEnd) {
+        const pEnd = Date.now() + PIT_MIN * 60000, pitLim = T.clock.limit(PIT_MIN * 60000);
+        while (job && !pitLim.over()) {
             const j = svc.jobs.get(job.id) || job;
             if (j.state === 'finished' || (j.progress && j.progress.finished)) break;
             await T.clock.sleep(5000);

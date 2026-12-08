@@ -113,7 +113,7 @@ impl Gen {
     fn init(&mut self) -> Result<(), String> {
         if self.wg.is_some() { return Ok(()); }
         let Source::Noise(s) = &self.source else { return Ok(()) };
-        let t = std::time::Instant::now();
+        let t = std::time::Instant::now(); // wall: profiling only (generation timing stats)
         let wg: &'static WorldGen = Box::leak(Box::new(WorldGen::new(self.seed, self.dim_key(), Some(s))?));
         // one pipeline with the library (wg7's oracle): the decorator places the structures of its own Placer (W5), whose starts give the
         // beards, the chunk's structures and the saved starts (generate_features false: no structures)
@@ -252,7 +252,7 @@ impl Server {
             Source::Noise(_) => match g.init() { Ok(()) => { if !g.protos_read { self.load_protos(&mut g); } self.w10_before_gen(&mut g, &todo); todo.retain(|c| !self.s.tile.has(c.0, c.1)); self.gen_noise(&mut g, &todo) } Err(_) => 0 },
             Source::Flat(..) if g.init_flat() => { if !g.protos_read { self.load_protos(&mut g); } self.w10_before_gen(&mut g, &todo); todo.retain(|c| !self.s.tile.has(c.0, c.1)); self.gen_noise(&mut g, &todo) }   // unit W9
             src => {
-                let t0 = std::time::Instant::now();
+                let t0 = std::time::Instant::now(); // wall: profiling only (generation timing stats)
                 let n = todo.len();
                 for &c in &todo { let ch = self.gen_simple(&src, c); self.put_chunk(&mut g, c, ch, None); }
                 for &c in &todo { self.finish_chunk(&g, c, vec![], None); self.w8_full(&mut g, c); }
@@ -316,7 +316,7 @@ impl Server {
             order.sort_by_key(|c| (c.1, c.0));
             // what each decoration reads: saved FULL chunks as decorated proto chunks (their writes are not kept: module doc), the rest
             // generated to CARVERS with the Beardifier input of their structures
-            let t0 = std::time::Instant::now();
+            let t0 = std::time::Instant::now(); // wall: profiling only (generation timing stats)
             let mut loaded: Vec<(i32, i32)> = vec![];
             for &(cx, cz) in &order { for dz in -1..=1 { for dx in -1..=1 {
                 let c = (cx + dx, cz + dz);
@@ -338,7 +338,7 @@ impl Server {
             let Some(dec) = g.dec.as_mut() else { return 0 };
             for &c in todo { if !saved(c) { dec.ensure(c.0, c.1); } }
             g.ms[1] += t0.elapsed().as_secs_f64() * 1000.0;
-            let t1 = std::time::Instant::now();
+            let t1 = std::time::Instant::now(); // wall: profiling only (generation timing stats)
             for &(cx, cz) in &order {
                 let nine: Vec<(i32, i32)> = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (cx + dx, cz + dz))).collect();
                 g.carvers_on_workers(&nine);
@@ -366,7 +366,7 @@ impl Server {
         }
         self.w8_write_saved(g, &writes, &neighbours);
         // FULL: the chunks into the tile, their structures, then light, spawn and post in the same order
-        let t2 = std::time::Instant::now();
+        let t2 = std::time::Instant::now(); // wall: profiling only (generation timing stats)
         let mut rest = vec![];
         for (c, ch, bio, post, hm) in made { self.put_chunk(g, c, ch, Some(bio)); rest.push((c, post, hm)); }
         if g.features { if let Some(st) = g.st() { for (c, _, _) in &rest { add_structs(&mut self.saved.structs, st, *c); } } }

@@ -45,7 +45,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 /// The view distance (chunks) a served bot asks for in play: the JS work service's (src/work/service/index.js defaultFactory `viewDistance: 4`).
 pub const WORK_VIEW_DISTANCE: i8 = 4;
@@ -164,7 +164,8 @@ struct Rec {
     cmd: Option<Cmd>,
     history: VecDeque<Json>,
     attempts: u32,
-    retry_at: Option<Instant>,
+    /// when the reconnect is due (the host's `clocks.real()` ms: game time under `aipbot sim serve`)
+    retry_at: Option<f64>,
     error: Option<String>,
     since: f64,
     snap: Snap,
@@ -181,7 +182,8 @@ struct Inner {
     jobs: Vec<Json>,
     log: VecDeque<Json>,
     cmd_seq: u64,
-    dirty: Option<Instant>,
+    /// since when a save is pending (`clocks.real()` ms)
+    dirty: Option<f64>,
     pushed: HashMap<String, String>,
     restored: bool,
 }
@@ -206,7 +208,8 @@ pub struct Service {
     pub stopping: AtomicBool,
     /// the harness clock's grant (sim serve --pace follow)
     pub gate: clock::Gate,
-    started: Instant,
+    /// `clocks.real()` at the start (ms)
+    started: f64,
     /// the RCON link (`--rcon` with AIPBOT_RCON_PASSWORD set)
     rcon: Option<Arc<rcon_link::RconLink>>,
     /// the construct jobs (construct.rs)
@@ -227,23 +230,27 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The simulated host's clocks ([`wall_on`]): `wall()` then reads its game clock, so every date and time limit of the service is game
 /// time and the same in every run (unit SIMDET).
-static GAME_WALL: std::sync::RwLock<Option<Clocks>> = std::sync::RwLock::new(None);
-
-/// `aipbot sim serve`: [`wall`] follows `c` from now on.
+/// `aipbot sim serve`: [`wall`] (and every other reader of the host's clock, `sched::now_real` / `now_wall`) follows `c` from now on.
 pub fn wall_on(c: Clocks) {
-    if let Ok(mut g) = GAME_WALL.write() {
-        *g = Some(c);
-    }
+    crate::host::sched::install(c);
 }
 
 /// epoch ms
 pub fn wall() -> f64 {
-    if let Some(c) = GAME_WALL.read().ok().and_then(|g| *g) {
-        return c.wall();
-    }
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+    crate::host::sched::now_wall()
+}
+
+/// The reconnect back-off (bots.js): `reconnect_ms` x 2^min(attempts, 5), at most a minute, counted from `now` on the host's clock
+/// (`clocks.real()`: game ms under `aipbot sim serve`, so a fast simulated run waits the same game time as a 1x server).
+pub fn backoff_due(now: f64, reconnect_ms: f64, attempts: u32) -> f64 {
+    now + (reconnect_ms * 2f64.powi(attempts.min(5) as i32))
+        .min(60000.0)
+        .floor()
+}
+
+/// The delayed save: due 500 ms of the host's clock after the first change (`dirty`, `sched::now_real` ms).
+pub fn save_due(dirty: Option<f64>, now: f64) -> bool {
+    dirty.is_some_and(|t| now - t >= 500.0)
 }
 
 /// queue.js `byName`: `localeCompare(..., {numeric: true})` over bot names (digit runs by value).
@@ -313,7 +320,9 @@ impl Service {
         let reg = Arc::new(Registry::try_vanilla()?);
         let kit = Arc::new(Kit::new(reg.clone())?);
         let shared = Arc::new(Shared::with_vanilla(reg));
-        let t0 = Instant::now();
+        // the worlds' handover windows on the host's clock (game time under `aipbot sim serve`)
+        shared.worlds.set_clocks(host.clocks);
+        let t0 = host.clocks.real();
         let clock: crate::build::ledger::Clock = Arc::new(wall);
         let ws = WorkShared::new(
             Temps::new(clock),
@@ -476,7 +485,7 @@ impl Service {
 
     fn dirty(g: &mut Inner) {
         if g.dirty.is_none() {
-            g.dirty = Some(Instant::now());
+            g.dirty = Some(crate::host::sched::now_real());
         }
     }
 
@@ -819,7 +828,10 @@ impl Service {
             .unwrap_or((&self.cfg.server, "25565"));
         j::o(vec![
             ("now", j::n(wall().floor())),
-            ("uptime", j::n(self.started.elapsed().as_millis() as f64)),
+            (
+                "uptime",
+                j::n((self.clocks.real() - self.started).max(0.0).floor()),
+            ),
             (
                 "server",
                 j::o(vec![
@@ -1784,7 +1796,7 @@ impl Service {
     pub fn pass(self: &Arc<Self>) {
         self.construct_notes();
         self.builds_pass();
-        let now = Instant::now();
+        let now = self.clocks.real();
         let mut reconnect = Vec::new();
         let mut notes: Vec<(&str, String)> = Vec::new();
         let mut events = Vec::new();
@@ -1876,10 +1888,8 @@ impl Service {
                 if gone {
                     if r.state != "offline" {
                         r.state = "offline";
-                        let wait =
-                            (reconnect_ms * 2f64.powi(r.attempts.min(5) as i32)).min(60000.0);
+                        r.retry_at = Some(backoff_due(now, reconnect_ms, r.attempts));
                         r.attempts += 1;
-                        r.retry_at = Some(now + Duration::from_millis(wait as u64));
                         if let Some(c) = &r.cmd {
                             c.cancel.cancel();
                         }
@@ -1950,9 +1960,7 @@ impl Service {
         // bots.js: a bot that comes online goes back to its job (workers.js `_resume`; construct jobs: construct.rs)
         self.construct_resume(&onlined);
         self.jobs_resume(&onlined);
-        let due = lock(&self.inner)
-            .dirty
-            .is_some_and(|t| t.elapsed() >= Duration::from_millis(500));
+        let due = save_due(lock(&self.inner).dirty, crate::host::sched::now_real());
         if due {
             if let Err(e) = self.save() {
                 self.note("warn", &e.msg);
@@ -2062,11 +2070,13 @@ pub fn serve(a: &[String]) -> i32 {
     let period = Duration::from_millis(svc.cfg.view_ms);
     while !svc.stopping.load(Ordering::SeqCst) {
         svc.pass();
+        // wall: the live host's pass cadence (`aipbot serve` against a real server; the simulated host calls pass on game time)
         std::thread::sleep(period);
     }
     // the bots leave (their brains see `quit`), the last views and notes go out, then the scheduler stops
     for _ in 0..10 {
         svc.pass();
+        // wall: the live host's last passes before it stops
         std::thread::sleep(Duration::from_millis(50));
     }
     svc.shutdown();

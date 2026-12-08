@@ -24,7 +24,8 @@ async function items(S, p) {
     return out;
 }
 
-async function withTimeout(p, ms) { let t; try { return await Promise.race([p, new Promise((res) => { t = setTimeout(() => res({ ok: false, reason: 'timeout' }), ms); })]); } finally { clearTimeout(t); } }
+// LIMIT_MIN is game time on every backend (TASK-20261208-094, unit clock: scripts/t26/clock.js `timeout`; was a wall-time setTimeout on a real server)
+const withTimeout = (p, ms) => T.clock.timeout(p, ms, { ok: false, reason: 'timeout' });
 
 (async () => {
     const rep = T.reporter('tags');

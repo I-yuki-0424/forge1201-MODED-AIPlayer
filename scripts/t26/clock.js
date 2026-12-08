@@ -62,13 +62,18 @@ function serverClock(source, { wall = () => Date.now(), rate0 = () => 1 } = {}) 
 function makeClock({ wall = () => Date.now(), wait = realSleep, rate0 = null, log = (m) => console.log(m) } = {}) {
     const g = global.__aipGameClock;
     if (g) {
-        return { kind: g.kind, now: () => Date.now(), sleep: (ms) => realSleep(Math.max(0, Number(ms) || 0)), attach() {}, guards: 0 };
+        const c = { kind: g.kind, now: () => Date.now(), wall: () => g.real.Date.now(), sleep: (ms) => realSleep(Math.max(0, Number(ms) || 0)), attach() {}, guards: 0 };
+        c.limit = (ms, opts) => limitOn(c, ms, opts);
+        // this process's timers are the game clock already: one timer, cleared when `p` settles (the grants are those of a plain setTimeout race)
+        c.timeout = async (p, ms, value) => { let t; try { return await Promise.race([p, new Promise((res) => { t = setTimeout(() => res(value), ms); })]); } finally { clearTimeout(t); } };
+        return c;
     }
     let svc = null;
     const scale = rate0 || (() => { try { return require('../../src/transport/time_scale').scale; } catch (_) { return 1; } });
     const sc = serverClock(() => ageOf(svc), { wall, rate0: scale });
     const c = {
-        kind: 'server', guards: 0, still: 0, now: sc.now, rate: sc.rate,
+        kind: 'server', guards: 0, still: 0, now: sc.now, rate: sc.rate, wall,
+        limit: (ms, opts) => limitOn(c, ms, opts),
         attach(s) { svc = s; sc.sample(); },
         async sleep(ms) {
             ms = Math.max(0, Number(ms) || 0);
@@ -83,7 +88,26 @@ function makeClock({ wall = () => Date.now(), wait = realSleep, rate0 = null, lo
             }
         },
     };
+    /** `p`, or `value` once `ms` of game time passed (`limit`: wall time `ms` as the guard), whichever comes first. */
+    c.timeout = async (p, ms, value) => {
+        const lim = c.limit(ms); let done = false;
+        const watch = (async () => { while (!done && !lim.over()) await wait(Math.max(1, Math.min(1000, lim.left()))); return value; })();
+        try { return await Promise.race([p, watch]); } finally { done = true; }
+    };
     return c;
 }
 
-module.exports = { makeClock, serverClock, ageOf, STILL_MS };
+/**
+ * A test's time limit in GAME time (TASK-20261208-094, unit clock: TOTAL_MIN, WRAP_MIN, LIMIT_MIN ...), the same on every backend: `over()` once `ms` of the
+ * clock's game time have passed since the limit was made, or `guardMs` of real wall time (default `ms`: never longer than the limit at 1x; lib.js `budget` does the
+ * same with the world age). On the simulator the game time is the host's and the guard the process's real clock (front/clock.js keeps it), so no limit there
+ * depends on how fast the machine ran; on a real server at k x the limit comes k times sooner in wall time and gives the bots the same game time.
+ * `gameMs()` / `wallMs()`: what has passed. Reads only: no timer, no request (a simulated run's grants stay as they were).
+ */
+function limitOn(c, ms, { guardMs = ms } = {}) {
+    const g0 = c.now(), w0 = c.wall();
+    const gameMs = () => c.now() - g0, wallMs = () => c.wall() - w0;
+    return { ms, gameMs, wallMs, over: () => gameMs() >= ms || wallMs() >= guardMs, left: () => Math.max(0, ms - gameMs()) };
+}
+
+module.exports = { makeClock, serverClock, ageOf, limitOn, STILL_MS };

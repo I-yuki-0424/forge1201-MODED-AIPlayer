@@ -1,5 +1,6 @@
 //! `run`: the environment side of the file API (src/rl/run_skill_env.js, env v3.x) on the simulator. One process = one group
 //! (shard) of bots, each in its own world tile; same hello / obs / act messages, same reward terms, so the learner needs no change.
+//! wall-file: the file API's polling, I/O timeouts and run id stamp are wall time (an outside learner's pipe); the episodes themselves are ticks.
 use crate::data::Data;
 use crate::json::{self, J};
 use crate::obs::{self, Args, Cand, REASONS};

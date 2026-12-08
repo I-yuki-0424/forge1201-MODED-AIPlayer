@@ -87,6 +87,7 @@ fn run_plan(args: &[String]) -> Result<(), String> {
     let bp = crate::work::jobs::litematic::read(&buf, false).map_err(|e| format!("{f}: {e:?}"))?;
     let d = Rc::new(forgeaip_sim::data::Data::from_file(&data_path(args))?);
     let w = weights(args)?;
+    // wall: profiling only (the plan command's elapsed time)
     let t = std::time::Instant::now();
     let r = solve::solve(d, &bp, &w, num(args, "--rounds", 12));
     if let Some(out) = opt(args, "--out") {

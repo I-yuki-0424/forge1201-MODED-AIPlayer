@@ -1414,6 +1414,7 @@ fn start(o: Args) -> Result<i32, String> {
                 if let Ok(b) = sh.board.lock() {
                     let _ = b.write(&live);
                 }
+                // wall: the live RL env: board file refresh, socket polling, staggered logins on a real server
                 std::thread::sleep(Duration::from_millis(500));
             }
         });
@@ -1456,6 +1457,7 @@ fn start(o: Args) -> Result<i32, String> {
                         ),
                     }
                 }
+                // wall: the live RL env: board file refresh, socket polling, staggered logins on a real server
                 std::thread::sleep(Duration::from_millis(5));
             }
         });
@@ -1514,6 +1516,7 @@ fn start(o: Args) -> Result<i32, String> {
         );
         handles.push(std::thread::spawn(move || {
             let r = (|| -> Result<(), Fatal> {
+                // wall: the live RL env: board file refresh, socket polling, staggered logins on a real server
                 std::thread::sleep(Duration::from_millis(4000 * k as u64));
                 let env_id = off + k as i64;
                 let mut b = connect(&sh, env_id, &format!("{prefix}{env_id}"), &addr, view)?;

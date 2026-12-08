@@ -109,6 +109,7 @@ fn probe(a: &[String]) -> i32 {
     };
     let n: usize = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
     let (rss0, cpu0) = usage();
+    // wall: `aipbot probe` against a live server (connections, reports)
     let t0 = Instant::now();
     let mut conns = Vec::new();
     for i in 0..n {
@@ -126,6 +127,7 @@ fn probe(a: &[String]) -> i32 {
                 return 1;
             }
         }
+        // wall: `aipbot probe` against a live server (connections, reports)
         std::thread::sleep(Duration::from_millis(100));
     }
     println!(
@@ -133,8 +135,10 @@ fn probe(a: &[String]) -> i32 {
         t0.elapsed().as_secs_f64()
     );
     let end = t0 + Duration::from_secs(secs);
+    // wall: `aipbot probe` against a live server (connections, reports)
     let mut next_report = Instant::now() + Duration::from_secs(30);
     let (mut cpu_online, mut t_online) = (None, None);
+    // wall: `aipbot probe` against a live server (connections, reports)
     while Instant::now() < end {
         for (nm, c, closed, play) in conns.iter_mut() {
             while let Ok(m) = c.rx.try_recv() {
@@ -154,12 +158,14 @@ fn probe(a: &[String]) -> i32 {
         let online = conns.iter().filter(|c| c.3 && c.2.is_none()).count();
         if cpu_online.is_none() && online == n {
             cpu_online = Some(usage().1);
+            // wall: `aipbot probe` against a live server (connections, reports)
             t_online = Some(Instant::now());
             println!(
                 "probe: all {n} in play after {:.1} s",
                 t0.elapsed().as_secs_f64()
             );
         }
+        // wall: `aipbot probe` against a live server (connections, reports)
         if Instant::now() >= next_report {
             let (rss, cpu) = usage();
             println!(
@@ -168,6 +174,7 @@ fn probe(a: &[String]) -> i32 {
             );
             next_report += Duration::from_secs(30);
         }
+        // wall: `aipbot probe` against a live server (connections, reports)
         std::thread::sleep(Duration::from_millis(50));
     }
     let (rss1, cpu1) = usage();

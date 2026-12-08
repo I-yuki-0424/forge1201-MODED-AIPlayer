@@ -258,11 +258,11 @@ async function main() {
             if (state === 'control') state = 'timeout';
             // the time is over before the build: the crew takes its temporary blocks away first (WRAP_MIN, default 10; owner list 5 Large 1: a clean site at the end of every run)
             if (state === 'timeout' && Number(process.env.WRAP_MIN ?? 10) > 0) {
-                const tw = Date.now(); await svc.wrapJob(job.id);
+                const tw = Date.now(), wrapLim = T.clock.limit(Number(process.env.WRAP_MIN ?? 10) * 60000); await svc.wrapJob(job.id);   // WRAP_MIN: game minutes (T.clock.limit, wall as the guard)
                 // (until the ledger has stayed empty for 10 s: a bot that pillared toward a last block after the count first touched 0 left that pillar, bt075c w2; then the crew is
                 // paused, so that nobody lays a block while the judge and the scan run)
                 let quiet = 0;
-                while (Date.now() - tw < Number(process.env.WRAP_MIN ?? 10) * 60000 && (await jobState()) !== 'finished' && quiet < 5) {
+                while (!wrapLim.over() && (await jobState()) !== 'finished' && quiet < 5) {
                     const say = (Date.now() - tw) % 60000 < 2100, b = await B({ reset: say });
                     quiet = b.open ? 0 : quiet + 1;
                     if (say) console.log(`[wrap ${Math.round((Date.now() - tw) / 60000)} min] temps ${tempsLine(b.temps)} work ${JSON.stringify(b.status.work)}`);
@@ -270,7 +270,7 @@ async function main() {
                 }
                 if ((await jobState()) === 'running' && svc.pauseJob) { try { await svc.pauseJob(job.id); await T.clock.sleep(3000); } catch (_) { /* informational */ } }
                 // (each bot takes its own blocks away as it leaves the crew, drive.js LEAVE_MS: until the ledger has not changed for 6 s, at most 40 s)
-                { const tp = Date.now(); let n0 = -1, same = 0; while (Date.now() - tp < 40000 && same < 3) { const n1 = (await B()).open; same = n1 === n0 ? same + 1 : 0; n0 = n1; await T.clock.sleep(2000); } }
+                { const tp = T.clock.limit(40000); let n0 = -1, same = 0; while (!tp.over() && same < 3) { const n1 = (await B()).open; same = n1 === n0 ? same + 1 : 0; n0 = n1; await T.clock.sleep(2000); } }
                 console.log(`[wrap] ${Math.round((Date.now() - tw) / 1000)} s: ${(await B()).open} temporary blocks left in the ledger, job ${await jobState()}`);
             }
         } catch (e) { err = e.message; state = 'error'; console.error(e); }

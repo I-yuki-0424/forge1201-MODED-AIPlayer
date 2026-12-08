@@ -90,7 +90,7 @@ impl Server {
         let out = self.save.dir.clone().ok_or("no save directory")?;
         std::fs::create_dir_all(&out).map_err(|e| format!("{}: {}", out, e))?;
         let src = self.dims.root.clone();
-        let stamp = self.save.stamp.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32));
+        let stamp = self.save.stamp.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32)); // wall: file metadata stamps (session.lock, LastPlayed; `save.stamp` fixes them), never game state
         self.save_players(&out)?;
         if !self.save.off || forced {
             for d in self.level_dims() {
@@ -420,7 +420,7 @@ impl Server {
         let rules = { let mut r: Vec<(&String, &String)> = self.rules.iter().collect(); r.sort(); N::Comp(r.into_iter().map(|(k, v)| (k.clone(), N::Str(v.clone()))).collect()) };
         let sp_ = &ow.ents.traders.spawner;
         let set: Vec<(&str, N)> = vec![("DataVersion", N::Int(DATA_VERSION)), ("version", N::Int(19133)), ("Time", N::Long(ow.s.tick)), ("DayTime", N::Long(self.day)),
-            ("LastPlayed", N::Long(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))),
+            ("LastPlayed", N::Long(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))), // wall: file metadata stamps (session.lock, LastPlayed; `save.stamp` fixes them), never game state
             ("clearWeatherTime", N::Int(wx.clear_time)), ("rainTime", N::Int(wx.rain_time)), ("raining", N::Byte(wx.raining as i8)), ("thunderTime", N::Int(wx.thunder_time)), ("thundering", N::Byte(wx.thundering as i8)),
             ("GameRules", rules), ("Difficulty", N::Byte(self.difficulty as i8)), ("SpawnX", N::Int(sp[0].floor() as i32)), ("SpawnY", N::Int(sp[1].floor() as i32)), ("SpawnZ", N::Int(sp[2].floor() as i32)), ("SpawnAngle", N::Float(0.0)),
             ("WanderingTraderSpawnDelay", N::Int(sp_.spawn_delay)), ("WanderingTraderSpawnChance", N::Int(sp_.chance)), ("initialized", N::Byte(1)),
@@ -464,7 +464,7 @@ impl Server {
     pub(super) fn w10_save_level(&mut self) -> Result<(), String> {
         let out = self.save.dir.clone().ok_or("no save directory")?;
         let (src, d) = (self.dims.root.clone(), self.dims.dim);
-        let stamp = self.save.stamp.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32));
+        let stamp = self.save.stamp.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32)); // wall: file metadata stamps (session.lock, LastPlayed; `save.stamp` fixes them), never game state
         self.save_level(&src, &out, d, stamp)
     }
     fn load_chunk_extra(&mut self, dir: &str) { let l = self.s.tile.loaded(); self.load_chunk_extra_of(dir, &l); }

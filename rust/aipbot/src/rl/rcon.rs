@@ -79,6 +79,7 @@ impl Rcon {
         let id = r.next_id;
         r.next_id += 1;
         r.write(&encode(id, TYPE_AUTH, password))?;
+        // wall: TCP read deadline of the RCON client (I/O guard, not game time)
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         loop {
             let p = r
@@ -113,6 +114,7 @@ impl Rcon {
                 self.rest = b;
                 return Ok(Some(p));
             }
+            // wall: TCP read deadline of the RCON client (I/O guard, not game time)
             let now = Instant::now();
             if now >= deadline {
                 return Ok(None);
@@ -142,6 +144,7 @@ impl Rcon {
         let (id, marker) = (self.next_id, self.next_id + 1);
         self.next_id += 2;
         self.write(&encode(id, TYPE_EXEC, cmd))?;
+        // wall: TCP read deadline of the RCON client (I/O guard, not game time)
         let deadline = Instant::now() + Duration::from_millis(self.timeout_ms);
         let mut parts: Vec<String> = Vec::new();
         let mut marker_sent = false;
