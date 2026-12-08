@@ -116,7 +116,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
 
     // in-flight requests of the harness: RCON (src/rl/rcon.js) and the host's socket (src/work/service/remote.js)
     // SIM_TRACE=1: every request and grant with the game time (two runs that part show where the harness acted differently; unit SIMDET)
-    const trace = process.env.SIM_TRACE === '1' ? (m) => log(`[follow] t${Math.round(clk.game / 50)} ${m}`) : null;
+    const trace = process.env.SIM_TRACE === '1' || process.env.SIM_TRACE === '2' ? (m) => log(`[follow] t${Math.round(clk.game / 50)} ${m}`) : null;
     const counted = (fn) => function countedRequest(...a) {
         if (trace) trace(`req ${String(a[0]).slice(0, 80)}`);
         inflight++; stats.requests++; granted = 0;
@@ -155,7 +155,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
             if (v.ev === 'clock' && v.d && Number.isFinite(v.d.t)) {
                 stats.events++; own = Math.max(own, v.d.t);
                 // the outside clients' traffic moved: a grant that was running was cut there (sim.rs), grant again once settled
-                if (Array.isArray(v.d.ext) && v.d.ext.join() !== hostExt.join()) { hostExt = v.d.ext.map(Number); extAt.push([v.d.t, hostExt[3]]); granted = 0; }
+                if (Array.isArray(v.d.ext) && v.d.ext.join() !== hostExt.join()) { hostExt = v.d.ext.map(Number); extAt.push([v.d.t, hostExt[3]]); granted = 0; if (trace) trace(`ext ${v.d.t / 50} ${hostExt.join(',')}`); }
                 later();
             }
             // an event the harness may act on (a finished command, a script's end): the host withdrew the grant (clock.rs acts_on); grant again once parked
