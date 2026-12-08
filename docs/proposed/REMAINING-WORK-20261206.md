@@ -395,6 +395,10 @@ structure mobs exact; the level follows its players. What follows is what the do
   the tests' wall-minute limits are game time on both backends; `scripts/sim/wallclock_lint.sh` guards it. Three JOBS=3 runs gave main's
   fingerprints on all ten tests; the place_c divergence of a2d47ddf was not reproduced and its cause is not identified (the 5 s wall handover window
   is the likeliest one removed). Left: net/mod.rs `batch_start` (unit chunks).
+- **place_c fixed 2026-12-09 (unit pcdet, docs/proposed/sim-real/unit-pcdet.md):** the flapping hash came from its TCP sharing client. The
+  harness granted on the outside counts of the previous tick, because the clock moved on the other connection. A tick's bytes also reached
+  the client in one TCP read or in two. Both were fixed in `scripts/sim/front/follow.js`. place_c gave one hash in 6 of 6 runs, three of
+  them under load. Two full simulated CI runs were identical on all 11 tests, with the base's verdicts. A late outside byte is now logged (`[det-late]`).
 
 ### D2 The gates run by hand
 
