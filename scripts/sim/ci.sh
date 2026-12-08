@@ -68,14 +68,15 @@ one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its 
     env+=(-e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575 -e "SIM_PACE=$PACE" -e SIM_GAME_PORT=127.0.0.1:25565); cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script"); xh=(--add-host sim:127.0.0.1)
   fi
   local a; for a in $CI_ENV "$@"; do env+=(-e "$a"); done
-  timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "sim-ci-$ID-$name" --network none --cpus 1 --memory 2g "${xh[@]}" \
+  timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "sim-ci-$ID-$name" --network none --cpus "${CI_CPUS:-1}" --memory "${CI_MEM:-2g}" "${xh[@]}" \
     -v "$SRC":/app:ro -v "$NM":/app/node_modules:ro -v "$w":/world:ro -v "$OUTROOT":/out -w /app "${env[@]}" \
     "$NODE_IMG" "${cmd[@]}" > "$OUT/$name-fixed.log" 2>&1; local rc=$?
   docker kill "sim-ci-$ID-$name" >/dev/null 2>&1
   echo "ran $name fixed $seed $(( $(date +%s) - t0 )) $rc $SPEED" >>"$OUT/tests.txt"
   echo "$name seed $seed: exit $rc, $(( $(date +%s) - t0 )) s: $(grep -h "trials passed" "$OUT/$name-fixed.log" | tail -1 | cut -c1-120)"
 }
-mapfile -t LINES < <(grep -v '^\s*#' "$SRC/scripts/ci/plan.txt" | grep -v '^\s*$')
+# PLAN: another plan file than the commit's (scripts/sim/seed_run.sh)
+mapfile -t LINES < <(grep -v '^\s*#' "${PLAN:-$SRC/scripts/ci/plan.txt}" | grep -v '^\s*$')
 for l in "${LINES[@]}"; do
   read -r n sc seed cap args <<< "$l"
   [ -n "${TESTS:-}" ] && [[ " $TESTS " != *" $n "* ]] && continue
