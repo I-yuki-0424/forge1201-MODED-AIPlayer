@@ -72,6 +72,22 @@ const has = (S, svc, names) => T.serverHas(S, svc, names, { settleMs: 40, pollMs
         assert.ok(Date.now() - t0 < 2000);
         assert.ok(await T.posOf(w.S, w.name));
     }
+    // 5. the same path through the real scripts/t26/replay.js start(): its `ready` settles once the stalled first start answered, and open()'s wait then sees the bot
+    {
+        const dir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'b4replay-'));
+        process.env.REPLAY_DIR = dir;
+        delete require.cache[require.resolve('../scripts/t26/replay')];
+        const R = require('../scripts/t26/replay');
+        const w = world();
+        await has(w.S, w.svc, [w.name]);
+        const rec = R.start(w.S, [w.name], { world: 9, run: 'b4', script: 'tags.js' });
+        assert.ok(rec && rec.ready, 'replay.js start() exposes ready');
+        assert.strictEqual(await T.replaySettled(w.S, w.svc, [w.name], rec, has), true);
+        assert.ok(w.isOnline());
+        assert.deepStrictEqual(await T.posOf(w.S, w.name), { x: 1.5, y: 64, z: -2.5 });
+        await rec.end();
+        require('fs').rmSync(dir, { recursive: true, force: true });
+    }
     console.log('test_t26_replay_settle_pure: ok');
     process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
