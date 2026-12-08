@@ -86,3 +86,18 @@ fn spawn094_respawn_scatters_again_and_a_bed_point_does_not() {
     s.respawn_player(pi);
     assert_eq!(pos(&s, "R"), [3.5, 64.1, 3.5]);
 }
+
+#[test]
+fn spawn094_a_death_in_the_nether_scatters_in_the_overworld() {
+    use super::dims::{NETHER, OVERWORLD};
+    let mut s = scattering();
+    join(&mut s, "N");
+    let pi = s.players.iter().position(|p| p.name == "N").expect("N");
+    assert!(s.ensure_level(NETHER));
+    assert!(s.change_dimension(pi, NETHER, [8.5, 64.0, 8.5], 0.0, 0.0, false));
+    s.with_level(NETHER, |s| { let n = s.players.iter().position(|p| p.name == "N").expect("N in the nether"); s.players[n].dead = true; s.respawn_player(n); });
+    assert_eq!(s.dims.dim, OVERWORLD);
+    let p = pos(&s, "N");
+    assert!(in_square(p, 10.0) && p[1] == 64.0, "{p:?}");
+    assert_eq!(s.scatter.as_ref().and_then(|m| m.get("N")), Some(&2), "the join and the respawn, one count for the name");
+}

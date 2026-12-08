@@ -14,11 +14,11 @@ Used wherever a player returns to the world spawn: the join without saved data, 
 
 **Random source.** Vanilla uses `RandomSource.create()`: a new LegacyRandomSource seeded from `nanoTime`, not the level random. It cannot be matched. The sim seeds the same algorithm from the world seed, the player's name and the number of that name's earlier spawns. Runs repeat, timing changes move nobody, and each respawn draws again.
 
-**Where it is on.** Worlds opened by `serve::open` (the bot host, CI, `seed_run.sh`). `Server::new` (DT runner, unit tests, dry-build planner) keeps the shared spawn cell. So no DT scenario covers the scatter; it is checked against the Java source by unit tests only.
+**Where it is on.** Worlds opened by `serve::open` (the bot host, CI, `seed_run.sh`, `builder_sim`, `pit_sim`, `work_simci`, the E3 bench). `Server::new` (DT runner, unit tests, dry-build planner) keeps the shared spawn cell. So no DT scenario covers the scatter; it is checked against the Java source by unit tests only.
 
 **Not modelled:** world border (no effect at its default size), adventure game type, collisions with boats and shulkers.
 
-Tests (`serve/join_spawn_tests.rs`): `spawn094_joins_scatter_within_the_radius_and_repeat`, `spawn094_search_refuses_water_slabs_and_blocked_cells`, `spawn094_without_a_safe_column_the_shared_spawn_is_moved_out_of_blocks`, `spawn094_respawn_scatters_again_and_a_bed_point_does_not`.
+Tests (`serve/join_spawn_tests.rs`): `spawn094_joins_scatter_within_the_radius_and_repeat`, `spawn094_search_refuses_water_slabs_and_blocked_cells`, `spawn094_without_a_safe_column_the_shared_spawn_is_moved_out_of_blocks`, `spawn094_respawn_scatters_again_and_a_bed_point_does_not`, `spawn094_a_death_in_the_nether_scatters_in_the_overworld` (the End's exit and the credits respawn go through the same `adjusted_spawn` but have no test of their own).
 
 ## 2. mine_a on seed -5453055785745549264
 
@@ -39,7 +39,7 @@ The two `Instant::now` calls in `rust/aipbot/src/net/mod.rs` are live-TCP only (
 
 ## Checks
 
-- `scripts/pc/gate.sh spawn094 3`: ok, 4 tests match. `host_sim` (2), `b2fight_sim`, `build_climb_sim`, `build_mover_sim`: pass.
+- `scripts/pc/gate.sh spawn094 3`: ok, 5 tests match. `wg6_oracle`: served chunks still exact. The E3 bench digests were not rerun (the bench teleports its players to a fixed grid after the join). `host_sim` (2), `b2fight_sim`, `build_climb_sim`, `build_mover_sim`: pass.
 - Full simulated CI twice on 1726fc93 (`1209-0213-…-spawna`, `1209-0217-…-spawnb`): the same `[det]` for all 11 lines.
 
 Against the CI of this branch's base (unit fid, `1209-0045-430cda70-fidall`):
