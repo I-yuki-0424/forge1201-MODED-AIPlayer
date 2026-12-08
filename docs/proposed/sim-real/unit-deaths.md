@@ -79,8 +79,15 @@ fields and the mob.
 | dd_two_zombies | two zombies at once | differs (the same causes) | identical, strict |
 | dd_skeleton_player | a skeleton 8 blocks away | damage identical; arrow `Fire` 0 against -1, no `weapon` key | identical, strict |
 | dd_creeper_player | a creeper 3 blocks away: swell, explosion, then natural regeneration | the player's motion only | identical, strict |
+| dd_skeleton_walker | a skeleton 8 blocks away, the player walking back and forth across its line of fire (about 0.216 a tick, a dump per 23-tick leg) | identical (continuation) | identical, strict |
+| dd_zombie_chase | a zombie chasing the same walking player | identical (continuation) | identical, strict |
+| dd_witch_player | a witch 5 blocks from a still player: poison, then harming 10 ticks after a poison tick | the thrown potion missing from every dump; harming dealt 5 against 6, no HurtTime and no knockback | identical, strict |
 
-The whole catalogue on the final code (`STRICT=1 scripts/dt/check.sh`, three batches) is 367/369 identical. The two that differ are the
+The last three were added in the continuation (2026-12-09). In the two walking scenarios the client sends its positions without the
+knockback, as in the still ones.
+
+The whole catalogue on the final code is 370/372 identical (`STRICT=1`): the three new scenarios on both servers, the other 369 on the Rust
+side against the real dumps of this unit's earlier full run (`REAL_DIR`, their files are unchanged). The two that differ are the
 known `n3_dt13_mvs0` and `n3_dt13_swim` in `KNOWN_DIFF.txt`.
 
 The two zombie scenarios end before the player dies. A dead player's own ticks are not modelled (pmove.rs): DeathTime, its travel, and its
@@ -101,7 +108,9 @@ removal after 20 ticks. They differ on the step after the death, and a bot respa
    - `LivingEntity.knockback` keeps half of the current motion and sets the result.
    - With the motion set, the server's travel moves the player off the attacker before its pushEntities, as on the real server.
    - Evidence: dd_zombie_player step 9, and the skeleton's motion and OnGround.
-   - Fix: `player_knockback` (mob/mod.rs). The velocity packet now carries vanilla's formula.
+   - Fix: `player_knockback` (mob/mod.rs) sets the server motion by vanilla's formula.
+   - The velocity packet still carries the knock of a still player, as before this unit. Vanilla sends the motion from
+     `ServerEntity.sendChanges` in the next tick, after the connection tick's travel; that event is shared with other units. Open.
 3. **The player's eye for a mob's look was 1.62 and not 1.62F.**
    - `EntityDimensions.eyeHeight` is a float, so a zombie's pitch at a player differed in the last digit.
    - Fix: `player_liv` (mob/mod.rs).
@@ -122,6 +131,32 @@ What was checked and found identical: zombie melee damage, the attack cooldown a
 window, skeleton arrow damage, spread and rate on Normal, creeper swell and explosion damage to a player, natural regeneration from
 saturation, and food exhaustion from hits.
 
+### Found in the continuation (dd_witch_player)
+
+6. **A player's `invulnerableTime` counted down after every entity, not at the player's place in the entity list.**
+   - Vanilla: `ServerPlayer.tick` (the countdown of `invulnerableTime` and `spawnInvulnerableTime`) runs from `EntityTickList` in insertion
+     order. A player who joined before a mob ticks before it. A respawned player is a new entry at the end of the list
+     (`ServerLevel.addRespawnedPlayer`).
+   - Evidence: poison hurt the player at t182 and the harming potion hit at t192. In the sim the timer was still 11 (> 10), so the hit
+     dealt 6 - lastHurt 1 = 5 and set no HurtTime. On the real server it was 10, so it dealt 6 with HurtTime and knockback.
+   - Fix: `Ent::Player` in the entity order (`Server::player_to_entity_list`, mob/deaths.rs), added at join and moved to the end at a
+     respawn. `tick_mobs` counts the timers down there. The countdown in serve/mod.rs remains as the fallback for a tick in which the
+     player had no place, for example in another dimension's list. A player changing dimension is not moved to the new list's end.
+   - The same off-by-one applied to every mob hit 10 ticks after an earlier one.
+7. **Splash knockback had no direction.**
+   - `ThrownPotion.calculateHorizontalHurtKnockbackDirection` is the victim minus the potion. `DamageSource.getSourcePosition` falls
+     back to the direct entity (a cloud).
+   - The sim passed no position, so the knock took the random direction.
+   - Fix: `thrown_pos` (mob/thrown.rs), used by `mob_hurt` and `player_hurt` when the source has no position. The damage event's
+     position is unchanged: vanilla sends only an explicit one.
+8. **Thrown potions were never saved.** `more_entity_tags` had no `minecraft:potion`.
+   - Fix: `potion_tag` (mob/thrown.rs), modelled on the snowball's tag, with the `splash_potion` / `lingering_potion` item and its
+     `potion_contents`.
+   - A saved potion is not loaded back: a world reloaded with a potion in flight drops it. Area effect clouds are still not saved.
+9. **Food exhaustion of a hit was 0.1 for magic.** `DamageType.exhaustion` is 0.0 for 18 types (DamageTypes.java), including `magic` and
+   `indirect_magic`.
+   - Fix: one table, `deaths::exhaustion`, used by `Src::exhaustion` and `Player::damage_exhaustion`.
+
 ## The death line (server log)
 
 - `mob/deaths.rs` records every damage a player takes: type, attacker kind, amount after armour, health left, tick and day time.
@@ -134,8 +169,11 @@ saturation, and food exhaustion from hits.
 ## Tests
 
 `deaths094` (tools/sim): `deaths094_messages`, `deaths094_player_pushes_a_zombie`, `deaths094_knockback_keeps_half_the_motion` and
-`deaths094_death_names_the_attacker`. The last also covers the respawn's dropped targets and the float eye. `scripts/pc/gate.sh deaths094 3`:
-ok, 4 tests.
+`deaths094_death_names_the_attacker`. The last also covers the respawn's dropped targets and the float eye. The continuation added
+`deaths094_player_timers_in_entity_order` (the join and respawn places and one countdown a tick, also without a place) and
+`deaths094_potion_knockback_and_save` (the saved potion, its position, and the knock away from it). `deaths094_messages` now also checks the
+exhaustion table. A check that the previous session added, "a NoAI zombie keeps no target over 5 ticks", was dropped: the sim does not
+model `NoAI`. `scripts/pc/gate.sh deaths094 3`: ok, 6 tests. host_sim: 2 passed.
 
 ## What is left
 
@@ -147,5 +185,7 @@ ok, 4 tests.
   the cause is in how often a walking bot is in a skeleton's sight or in skeleton spawn density. Neither is examined here.
 - The respawn position is unit spawn's (D8, `adjustSpawnLocation` scatter). A sim respawn lands on the exact world spawn, which may
   concentrate the respawn loops.
+- The move_a numbers above were measured before the continuation's fixes (6-9) and were not run again.
 - Not modelled: a dead player's ticks (DeathTime, the removal after 20 ticks); vehicles and cramming in the player's pushEntities; `Fire`
-  -1 on drowned tridents and pillager arrows.
+  -1 on drowned tridents and pillager arrows; loading a saved thrown potion; saving area effect clouds; a player's place in the entity
+  list after a change of dimension (the fallback countdown runs after the entities).
