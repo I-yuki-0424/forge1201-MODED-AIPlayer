@@ -41,9 +41,10 @@ impl SimProfile {
     pub fn quiet() -> SimProfile {
         SimProfile { name: "quiet".into(), gen_ticks: 1, load_ticks: 1, workers: 1, fresh: true, client_chunk_ns: 500_000.0, view: None, spawn_ready: 2 }
     }
-    /// The T26 server under machine load (B1 of 2026-12-07: four bots walking out from the spawn lost their chunks after 20-85 s).
+    /// The T26 server under machine load (B1 of 2026-12-07: four bots walking out from the spawn lost their chunks after 20-85 s,
+    /// 70-180 blocks out; one chunk per 10 to 16 ticks on one worker reproduces that, docs/proposed/sim-real/unit-chunks.md).
     pub fn loaded() -> SimProfile {
-        SimProfile { name: "loaded".into(), gen_ticks: 4, load_ticks: 4, workers: 1, fresh: true, client_chunk_ns: 2_000_000.0, view: Some(10), spawn_ready: 2 }
+        SimProfile { name: "loaded".into(), gen_ticks: 12, load_ticks: 12, workers: 1, fresh: true, client_chunk_ns: 2_000_000.0, view: Some(10), spawn_ready: 2 }
     }
     /// `quiet`, `loaded`, or the text of a profile file: `key = value` lines (`#` comments), `base = quiet|loaded` first if wanted.
     pub fn parse(text: &str) -> Result<SimProfile, String> {
@@ -415,6 +416,7 @@ mod tests {
     fn chunks094_chunk_under_generation_arrives_after_latency() {
         let mut p = SimProfile::loaded();
         p.view = Some(2);
+        p.gen_ticks = 4;
         let mut l = Loader::new(&p);
         let v = [View { cx: 0, cz: 0, r: 2 }];
         for c in [(2, 0), (0, 0), (1, 0)] { l.request((0, c.0, c.1)); }
@@ -478,9 +480,9 @@ mod tests {
         assert_eq!(run(&q), run(&q));
         assert_eq!(run(&l), run(&l));
         assert_ne!(run(&q), run(&l));
-        // loaded: 4 ticks a chunk on one worker: at most a chunk every 4 ticks, and the walk outruns it
+        // loaded: 12 ticks a chunk on one worker: at most a chunk every 12 ticks, and the walk outruns it
         let lr = run(&l);
-        assert!(lr.len() <= 100, "{}", lr.len());
+        assert!(lr.len() <= 34, "{}", lr.len());
         assert!(run(&q).len() > lr.len());
     }
 
@@ -490,7 +492,7 @@ mod tests {
         assert_eq!(SimProfile::parse("loaded"), Ok(SimProfile::loaded()));
         let p = SimProfile::parse("# a test\nbase = loaded\nname = x\ngen_ticks = 9\nworkers=3\nfresh = false\nclient_chunk_ns = 1e6\nview = default\n");
         let p = p.unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!((p.name.as_str(), p.gen_ticks, p.load_ticks, p.workers, p.fresh, p.client_chunk_ns, p.view), ("x", 9, 4, 3, false, 1e6, None));
+        assert_eq!((p.name.as_str(), p.gen_ticks, p.load_ticks, p.workers, p.fresh, p.client_chunk_ns, p.view), ("x", 9, 12, 3, false, 1e6, None));
         assert!(SimProfile::parse("workers = 0").is_err());
         assert!(SimProfile::parse("speed = 3").is_err());
         assert!(SimProfile::parse("gen_ticks = -1").is_err());
