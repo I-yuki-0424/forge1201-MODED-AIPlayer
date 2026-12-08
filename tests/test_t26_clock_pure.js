@@ -123,7 +123,7 @@ function fakeWorld(rate = 1, period = 1000) {
     await new Promise((r) => server.listen(sockPath, r));
     const emit = (t, ext) => { host.t = t; for (const s of host.conns) s.write(JSON.stringify({ ev: 'clock', d: ext ? { t, ext } : { t } }) + '\n'); };
     // the simulator's TCP game port for an outside client (place_c's sharing bot; unit pcdet): follow.js counts sockets to SIM_GAME_PORT
-    const game = net.createServer(() => {});
+    const gameConns = [], game = net.createServer((s) => gameConns.push(s));
     await new Promise((r) => game.listen(0, '127.0.0.1', r));
     process.env.SIM_GAME_PORT = `127.0.0.1:${game.address().port}`;
     const realWait = (ms) => new Promise((r) => wallTimeout(r, ms));         // wall time (the clock below replaces the global timers)
@@ -207,6 +207,14 @@ function fakeWorld(rate = 1, period = 1000) {
         emit(t0 + 50, [1, 0, 0, 0]); await settle();                       // its clock event of t0 + 50, nothing new for the client
         assert.strictEqual(host.grants.length, 1, `granted once the counts of t0 + 50 are in: ${host.grants}`);
         emit(host.grants[0], [1, 0, 0, 0]); process.emit('aipbot:clock', host.grants[0]); await settle();
+        // one tick's bytes that cross the socket in two reads reach the client as one data event, once all of them are in
+        const reads = []; c.on('data', (b) => reads.push(b.toString()));
+        const t1 = f.clk.game + 50;
+        emit(t1, [1, 0, 0, 4]); process.emit('aipbot:clock', t1); await settle();
+        gameConns[0].write('ab'); await settle();
+        assert.deepStrictEqual(reads, [], 'half of the tick\'s bytes: nothing handed over yet');
+        gameConns[0].write('cd'); await settle();
+        assert.deepStrictEqual(reads, ['abcd'], `one data event: ${JSON.stringify(reads)}`);
         process.emit('aipbot:clock', null); c.destroy(); game.close(); await settle();
     });
 

@@ -52,14 +52,30 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     // (unit pcdet: place_c's sharing bot answered the chunk batch of t675 at t676 in one run and t677 in the next). So with an outside
     // client, a grant waits for this connection's clock event of the current time too (`extT`).
     const outside = [], extAt = []; let hostExt = [0, 0, 0, 0], extT = -1, unsettled = 0, seq = 0, covered = 0;
+    // All of it at once (unit pcdet): the bridge thread takes the server's bytes at wall times, so one tick's packets reached the client in
+    // one TCP read in one run and in two in the next. Handed over read by read, the client's answer to the first part (place_c: the
+    // Syncmatica custom_payload of t661) ran before or after its handling of the second (that tick's chunk batch), and its two packets went
+    // out in either order. So nothing is handed over until every byte up to the current tick's count has crossed the socket, and then each
+    // socket gets those bytes as ONE data event: what the client reads, and in what pieces, depends only on game time.
     const deliver = () => {
         while (extAt.length && extAt[0][0] <= clk.game) covered = extAt.shift()[1];
+        if (seq < covered && !outside.some((s) => s.simHeld.some((e) => e.end === null))) return;   // a socket that ended has nothing more to come
         for (const s of outside) {
+            const parts = [];
+            const flush = () => {
+                if (!parts.length) return;
+                const b = parts.length === 1 ? parts[0] : Buffer.concat(parts);
+                parts.length = 0; s.simRead += b.length;
+                s.simEmit.call(s, 'data', b);
+            };
             while (s.simHeld.length && (s.simHeld[0].end === null || s.simHeld[0].end <= covered)) {
                 const e = s.simHeld.shift();
+                if (e.ev === 'data' && Buffer.isBuffer(e.a[0])) { parts.push(e.a[0]); continue; }
+                flush();
                 if (e.ev === 'data') s.simRead += e.a[0].length;
                 s.simEmit.call(s, e.ev, ...e.a);
             }
+            flush();
         }
     };
     const origConnect = net.Socket.prototype.connect;
