@@ -299,8 +299,14 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 - **Scope and time:** one real run per CI test next to the simulated one; 2 days.
 - **Priority:** P2; it decides whether the hour-long live CI can be retired.
 - **Dependencies:** B1, D1.
-
-## 7. C: completing the Rust server
+- **Measured 2026-12-09 (TASK-20261208-094, docs/proposed/sim-real/B4-RESULT.md):** the task's single real CI run against the simulated CI:
+  6/11 same verdict. tags, place_b and container_b NO_RESULT were a harness bug, fixed on t094-b4diag: open() did not await ServerReplay's
+  first `replay start`, which stalls a new world past the client's 30 s read timeout, so the bots dropped under the test's first read.
+  place_a and move_b started at different places (the real join scatter is unseeded) and failed by chance there. place_c and build_ci
+  have a sim throughput gap: 2 units stuck, then `stalled`. Open. The sim set_slot window -1 encoding is fixed.
+  The sim stands in for move_a, move_n, mine_b and build_t now. Left: the next real run to confirm the harness fix; pinned starts for
+  place_a/move_b; the place_c stuck-unit trace.
+ C: completing the Rust server
 
 State: 361 differential scenarios, 359 identical in strict mode; world generation exact on 986 oracle chunks; served chunks, loot,
 structure mobs exact; the level follows its players. What follows is what the documents still list.
@@ -395,6 +401,8 @@ structure mobs exact; the level follows its players. What follows is what the do
   the tests' wall-minute limits are game time on both backends; `scripts/sim/wallclock_lint.sh` guards it. Three JOBS=3 runs gave main's
   fingerprints on all ten tests; the place_c divergence of a2d47ddf was not reproduced and its cause is not identified (the 5 s wall handover window
   is the likeliest one removed). Left: net/mod.rs `batch_start` (unit chunks).
+- **B4 check 2026-12-09:** no NO_RESULT or other disagreement of the real run comes from a wall-clock dependency or from a game-time limit.
+  The simulated CI on t094-b4diag keeps every `[det]` fingerprint of main except place_c's (the set_slot encoding fix).
 
 ### D2 The gates run by hand
 
