@@ -8,7 +8,7 @@ const DIST = Number(process.env.DIST || 2000), LIMIT_MIN = Number(process.env.LI
 const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIRS.map(([d]) => `Mv${d}${T.WORLD}`);
 
 (async () => {
-    const rep = T.reporter('move_a');
+    const rep = T.reporter(process.env.REPORT || 'move_a');   // REPORT: the result's name (the CI's move_n)
     const { S, svc, seed } = await T.open(names, {}, 'normal');
     if (process.env.START_TIME) await S.must(`time set ${Number(process.env.START_TIME)}`);
     const deaths = T.countDeaths(svc, names, S), moves = T.countMoves(svc);
