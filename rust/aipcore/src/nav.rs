@@ -1003,6 +1003,7 @@ impl<W: World, R: Rules> Search<W, R> {
                     }
                     self.nodes[ni as usize].closed = true;
                     self.expanded += 1.0;
+                    crate::work::node();
                     if self.expanded % self.e.o.slice == 0.0 {
                         self.pending = Some(ni);
                         return Some(self.expanded);

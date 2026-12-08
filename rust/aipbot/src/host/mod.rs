@@ -6,12 +6,15 @@
 
 #[cfg(test)]
 mod clock094_tests;
+#[cfg(test)]
+mod lat094_tests;
 pub mod live;
 pub mod rcon;
 pub mod sched;
 pub mod service;
 pub mod sim;
 pub mod sim_front;
+pub mod sim_lat;
 pub mod sim_rcon;
 pub mod sim_sync;
 pub mod sim_tcp;

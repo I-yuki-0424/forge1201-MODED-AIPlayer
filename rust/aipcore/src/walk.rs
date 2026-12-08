@@ -643,6 +643,7 @@ impl<W: World, R: Rules> Plan<W, R> {
             }
             self.nodes[id as usize].closed = true;
             self.expanded += 1;
+            crate::work::node();
             let n = self.nodes[id as usize];
             if self.is_goal(n.x, n.y, n.z) {
                 return Step::Done(Some(self.unwind(id, false)));
@@ -816,6 +817,7 @@ impl<W: World, R: Rules> Reach<W, R> {
                 continue;
             }
             self.cells.push((c.x, c.y, c.z, cf, c.p));
+            crate::work::node();
             let idx = (self.cells.len() - 1) as i32;
             let mut nb = std::mem::take(&mut self.nb);
             self.env.neighbours(c.x, c.y, c.z, c.kind, &mut nb);

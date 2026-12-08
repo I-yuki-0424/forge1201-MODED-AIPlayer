@@ -23,6 +23,7 @@ use super::sched::{Brain, Clocks, Host};
 use super::service::brain::{Ctl, Order, SvcBrain};
 use super::service::{self, Service};
 use super::sim_front::{Capture, Front};
+use super::sim_lat::Think;
 use super::sim_rcon::SimReq;
 use crate::act::inputs::Frame;
 use crate::bot::{At, Bot, Kit, Link, Options};
@@ -138,6 +139,8 @@ struct Slot {
     brain: Box<dyn Brain>,
     acc: f64,
     last_now: Option<f64>,
+    /// unit lat: the bot's thinking time (sim_lat.rs)
+    think: Think,
 }
 
 /// Counters of a lockstep run.
@@ -149,6 +152,11 @@ pub struct Counts {
     /// ticks whose reaction rounds hit [`ROUNDS`] with packets still flowing
     pub capped: u64,
     pub bot_steps: u64,
+    /// unit lat: search nodes the bots' passes expanded (aipcore::work)
+    pub nodes: u64,
+    /// unit lat: passes that thought for a tick or more, and the ticks the bots spent thinking (no pass)
+    pub thinks: u64,
+    pub think_ticks: u64,
 }
 
 /// Wall time per phase of a lockstep run (ns), kept only when [`Lockstep::prof`] is set (`aipbot sim run --prof`; the BENCH of
@@ -235,6 +243,7 @@ impl Lockstep {
             brain,
             acc: 0.0,
             last_now: None,
+            think: Think::default(),
         });
     }
     pub fn bots(&self) -> usize {
@@ -306,14 +315,43 @@ impl Lockstep {
     }
 
     fn passes(&mut self) {
+        let lat = self.front.lat_on();
+        let (now, node_ns) = (self.counts.ticks, self.front.prof.node_ns);
         let mut i = 0;
         while i < self.slots.len() {
-            if Lockstep::pass(
-                &mut self.slots[i],
-                &self.clocks,
-                &mut self.counts,
-                self.prof.as_mut(),
-            ) {
+            let s = &mut self.slots[i];
+            let done = if !lat {
+                Lockstep::pass(s, &self.clocks, &mut self.counts, self.prof.as_mut())
+            } else if !s.think.ready(now) {
+                // thinking (unit lat): no pass, nothing read, nothing sent
+                self.counts.think_ticks += 1;
+                i += 1;
+                continue;
+            } else {
+                // a bot back from thinking runs its missed physics ticks in quick passes, as the live host's loop does (sched.rs: one
+                // tick per pass while 50 game ms are due)
+                let resumed = std::mem::take(&mut s.think.resumed);
+                let mut k = 0;
+                loop {
+                    let n0 = aipcore::work::nodes();
+                    let done =
+                        Lockstep::pass(s, &self.clocks, &mut self.counts, self.prof.as_mut());
+                    let n = aipcore::work::nodes().wrapping_sub(n0);
+                    self.counts.nodes += n;
+                    let d = s.think.after_pass(now, n, node_ns);
+                    if d > 0 {
+                        self.counts.thinks += 1;
+                        let name = s.bot.session.state.username.clone();
+                        self.front.hold(&name, d);
+                        break done;
+                    }
+                    k += 1;
+                    if done || !resumed || s.acc < 50.0 || k >= CATCH_UP {
+                        break done;
+                    }
+                }
+            };
+            if done {
                 let mut s = self.slots.remove(i);
                 s.bot.close();
                 continue;
@@ -331,10 +369,14 @@ impl Lockstep {
                     brain,
                     acc: 0.0,
                     last_now: None,
+                    think: Think::default(),
                 });
             }
         }
         self.front.now = self.counts.ticks;
+        self.front.stamp = self.counts.ticks;
+        // unit lat: what the latency held until this tick reaches the clients before their passes
+        self.front.release_due();
         self.passes();
         let mut round = 0;
         loop {
@@ -359,6 +401,8 @@ impl Lockstep {
             self.counts.rounds += 1;
             self.passes();
         }
+        // serve's tick: its packets are read at the next tick (unit lat's stamp)
+        self.front.stamp = self.counts.ticks + 1;
         // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
         let mut t = self.prof.map(|_| Instant::now());
         if let (Some(p), Some(t)) = (self.prof.as_mut(), t.as_mut()) {
@@ -388,6 +432,9 @@ impl Lockstep {
         self.front.exchange();
     }
 }
+
+/// unit lat: at most this many quick passes for a bot back from thinking (its missed physics ticks)
+const CATCH_UP: u32 = 200;
 
 /// Ticks between two `[det]` lines of `aipbot sim serve` (2 game minutes): where two runs part, the first line that differs says when.
 const DET_EVERY: u64 = 2400;
@@ -660,6 +707,10 @@ pub fn run_scenario(a: &[String]) -> Result<Json, String> {
         ("rounds", j::i(ls.counts.rounds as i64)),
         ("capped", j::i(ls.counts.capped as i64)),
         ("botSteps", j::i(ls.counts.bot_steps as i64)),
+        ("nodes", j::i(ls.counts.nodes as i64)),
+        ("thinks", j::i(ls.counts.thinks as i64)),
+        ("thinkTicks", j::i(ls.counts.think_ticks as i64)),
+        ("latHeld", j::i(ls.front.lat_held as i64)),
         ("packetsIn", j::i(st.packets_in as i64)),
         ("packetsOut", j::i(st.packets_out as i64)),
         ("chunks", j::i(st.chunks as i64)),
@@ -1123,6 +1174,14 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         ls.counts.ticks
     );
     println!("[chunks] {}", ls.front.chunk_report());
+    println!(
+        "[lat] profile {}: {} search nodes, {} passes thought a tick or more, {} bot ticks thinking, {} frames held",
+        ls.front.prof.name,
+        ls.counts.nodes,
+        ls.counts.thinks,
+        ls.counts.think_ticks,
+        ls.front.lat_held
+    );
     ls.close_all();
     svc.shutdown();
     let _ = svc.save();

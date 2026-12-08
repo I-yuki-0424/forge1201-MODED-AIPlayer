@@ -15,6 +15,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+/// unit lat: ns per search node on an idle machine (measured once on the VPS, docs/proposed/sim-real/unit-lat.md "Calibration").
+pub const QUIET_NODE_NS: f64 = 3400.0;
+/// unit lat: the same under four CPU-heavy jobs (B1's machine).
+pub const LOADED_NODE_NS: f64 = 4500.0;
+/// unit lat: packet latency under load, server to client and client to server, in ticks: 0, the measured wake-up delay under load (p99
+/// 2.4 ms, max 10 ms at nice 0) is far below a tick (docs/proposed/sim-real/unit-lat.md).
+pub const LOADED_S2C_TICKS: u32 = 0;
+pub const LOADED_C2S_TICKS: u32 = 0;
+
 /// The model's numbers (SIM_PROFILE). Evidence and guesses: docs/proposed/sim-real/unit-chunks.md.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimProfile {
@@ -34,17 +43,27 @@ pub struct SimProfile {
     pub view: Option<i32>,
     /// the chunks around the world spawn that are FULL before anyone joins (square radius; MinecraftServer.prepareLevels, spawnChunkRadius 2)
     pub spawn_ready: i32,
+    /// unit lat (docs/proposed/sim-real/unit-lat.md): game ticks between the server writing a packet and the client seeing it (the
+    /// network and the client's reader), on top of the lockstep's own order (0: as before)
+    pub s2c_ticks: u32,
+    /// unit lat: game ticks between the client writing a packet and the server handling it (0: as before)
+    pub c2s_ticks: u32,
+    /// unit lat: the bot host's time per search node expanded (aipcore::work), in ns; a bot whose pass costs `floor(nodes x node_ns /
+    /// 50 ms)` = d >= 1 ticks thinks for d ticks: its packets reach the server d ticks later and it reads nothing new meanwhile (0: free)
+    pub node_ns: f64,
 }
 
 impl SimProfile {
     /// The default: a machine with nothing else running (and SIM_VIEW's view distance, as before this unit).
     pub fn quiet() -> SimProfile {
-        SimProfile { name: "quiet".into(), gen_ticks: 1, load_ticks: 1, workers: 1, fresh: true, client_chunk_ns: 500_000.0, view: None, spawn_ready: 2 }
+        SimProfile { name: "quiet".into(), gen_ticks: 1, load_ticks: 1, workers: 1, fresh: true, client_chunk_ns: 500_000.0, view: None, spawn_ready: 2,
+            s2c_ticks: 0, c2s_ticks: 0, node_ns: QUIET_NODE_NS }
     }
     /// The T26 server under machine load (B1 of 2026-12-07: four bots walking out from the spawn lost their chunks after 20-85 s,
     /// 70-180 blocks out; one chunk per 10 to 16 ticks on one worker reproduces that, docs/proposed/sim-real/unit-chunks.md).
     pub fn loaded() -> SimProfile {
-        SimProfile { name: "loaded".into(), gen_ticks: 12, load_ticks: 12, workers: 1, fresh: true, client_chunk_ns: 2_000_000.0, view: Some(10), spawn_ready: 2 }
+        SimProfile { name: "loaded".into(), gen_ticks: 12, load_ticks: 12, workers: 1, fresh: true, client_chunk_ns: 2_000_000.0, view: Some(10), spawn_ready: 2,
+            s2c_ticks: LOADED_S2C_TICKS, c2s_ticks: LOADED_C2S_TICKS, node_ns: LOADED_NODE_NS }
     }
     /// `quiet`, `loaded`, or the text of a profile file: `key = value` lines (`#` comments), `base = quiet|loaded` first if wanted.
     pub fn parse(text: &str) -> Result<SimProfile, String> {
@@ -72,6 +91,9 @@ impl SimProfile {
                 "client_chunk_ns" => { p.client_chunk_ns = v.parse::<f64>().map_err(|_| bad("a number"))?; if !(p.client_chunk_ns.is_finite() && p.client_chunk_ns >= 0.0) { return Err(bad("0 or more")); } }
                 "view" => p.view = if v == "default" { None } else { Some(int(v)?.clamp(2, 32) as i32) },
                 "spawn_ready" => p.spawn_ready = int(v)?.clamp(0, 32) as i32,
+                "s2c_ticks" => p.s2c_ticks = u32::try_from(int(v)?).map_err(|_| bad("0 or more"))?.min(1200),
+                "c2s_ticks" => p.c2s_ticks = u32::try_from(int(v)?).map_err(|_| bad("0 or more"))?.min(1200),
+                "node_ns" => { p.node_ns = v.parse::<f64>().map_err(|_| bad("a number"))?; if !(p.node_ns.is_finite() && p.node_ns >= 0.0) { return Err(bad("0 or more")); } }
                 _ => return Err(format!("profile line {}: unknown key {k}", i + 1)),
             }
         }
@@ -97,9 +119,12 @@ impl SimProfile {
     }
     /// One line for the log.
     pub fn describe(&self) -> String {
-        format!("{}: gen {} ticks, load {} ticks, {} worker(s), fresh {}, client {} ns/chunk, view {}, spawn ready {}", self.name, self.gen_ticks, self.load_ticks,
-            self.workers, self.fresh, self.client_chunk_ns, self.view.map_or("SIM_VIEW".to_string(), |v| v.to_string()), self.spawn_ready)
+        format!("{}: gen {} ticks, load {} ticks, {} worker(s), fresh {}, client {} ns/chunk, view {}, spawn ready {}, latency s2c {} c2s {} ticks, {} ns/node",
+            self.name, self.gen_ticks, self.load_ticks, self.workers, self.fresh, self.client_chunk_ns, self.view.map_or("SIM_VIEW".to_string(), |v| v.to_string()),
+            self.spawn_ready, self.s2c_ticks, self.c2s_ticks, self.node_ns)
     }
+    /// unit lat: the delays are all off (the lockstep runs as before this unit).
+    pub fn no_latency(&self) -> bool { self.s2c_ticks == 0 && self.c2s_ticks == 0 && self.node_ns == 0.0 }
 }
 
 // ---- ChunkTrackingView ---------------------------------------------------------------------------------------------------------------

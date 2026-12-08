@@ -735,6 +735,7 @@ impl<W: World, R: Rules> Search<W, R> {
                 }
                 let go = (self.n as f64) < self.p.max_nodes;
                 self.n += 1;
+                crate::work::node();
                 if !go {
                     return Status::Done;
                 }

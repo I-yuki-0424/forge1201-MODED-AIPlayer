@@ -27,6 +27,7 @@ pub mod physics;
 pub mod route;
 pub mod stack;
 pub mod walk;
+pub mod work;
 
 #[cfg(target_arch = "wasm32")]
 pub mod abi;

@@ -13,6 +13,7 @@
 //! (server.js passes objects). The Syncmatica server side (front/syncmatica.js) is [`super::sim_sync`]; clients outside the process reach
 //! the front end through the TCP game port ([`super::sim_tcp`]).
 
+use super::sim_lat::Delay;
 use crate::data::Registry;
 use crate::net::mem::{Listener, Peer};
 use crate::proto::codec::{Reader, Wr};
@@ -474,6 +475,11 @@ struct Client {
     joined: bool,
     /// the level the player is in (serve's dims.rs: 0 overworld, 1 nether, 2 end), set by a respawn packet naming one
     dim: u8,
+    /// unit lat: frames to the client held for the profile's s2c latency, and the client's frames held for c2s + its thinking time
+    lat_down: Delay,
+    lat_up: Delay,
+    /// unit lat: thinking ticks to add to the frames the client wrote since the last exchange ([`Front::hold`])
+    lat_extra: u64,
 }
 
 /// Counters (front.js `stats`).
@@ -513,6 +519,11 @@ pub struct Front {
     pub sent: BTreeMap<&'static str, u64>,
     /// the tick the driver is in (for the outbound hashes)
     pub now: u64,
+    /// unit lat: the tick a packet sent now would be seen at without latency (the driver's: `now` in the clients' exchange, `now + 1` in
+    /// serve's tick, whose packets the bots read at the next tick)
+    pub stamp: u64,
+    /// unit lat: frames held by the latency model (counted when held)
+    pub lat_held: u64,
     /// keep a hash of every client's outbound packet stream (the determinism check)
     pub hash: bool,
     hashes: BTreeMap<String, (u64, u64)>,
@@ -766,6 +777,8 @@ impl Front {
             logged: HashSet::new(),
             sent: BTreeMap::new(),
             now: 0,
+            stamp: 0,
+            lat_held: 0,
             hash: false,
             hashes: BTreeMap::new(),
             down: BTreeMap::new(),
@@ -881,7 +894,48 @@ impl Front {
                 e.0 += 1;
                 e.1 = super::sim::fnv(super::sim::fnv(e.1, &self.now.to_le_bytes()), b);
             }
+        }
+        self.put(ci, b);
+    }
+    /// One frame body to client `ci`: straight into the pipe, or held for the profile's s2c latency (unit lat).
+    fn put(&mut self, ci: usize, b: &[u8]) {
+        let (s2c, stamp) = (self.prof.s2c_ticks as u64, self.stamp);
+        let Some(c) = self.clients.get_mut(ci) else {
+            return;
+        };
+        if s2c == 0 && c.lat_down.is_empty() {
             c.peer.send(b);
+        } else {
+            c.lat_down.push(stamp, s2c, b.to_vec());
+            self.lat_held += 1;
+        }
+    }
+    /// unit lat: the frames client `name` wrote since the last exchange reach the server `ticks` later (its pass thought that long).
+    pub fn hold(&mut self, name: &str, ticks: u64) {
+        if let Some(c) = self.clients.iter_mut().find(|c| c.name == name) {
+            c.lat_extra = c.lat_extra.max(ticks);
+        }
+    }
+    /// unit lat: the latency model is on (some delay is not zero).
+    pub fn lat_on(&self) -> bool {
+        !self.prof.no_latency()
+    }
+    /// unit lat: at the start of a tick, the frames held until now reach their clients (pumped; a client with nothing held is left
+    /// alone, so with s2c 0 nothing changes).
+    pub fn release_due(&mut self) {
+        let now = self.now;
+        for c in &mut self.clients {
+            if c.lat_down.is_empty() {
+                continue;
+            }
+            let due = c.lat_down.due(now);
+            if due.is_empty() {
+                continue;
+            }
+            for f in due {
+                c.peer.send(&f);
+            }
+            c.peer.pump();
         }
     }
     /// A play packet from its minecraft-protocol params; a shape the codec refuses is counted and logged once.
@@ -894,7 +948,13 @@ impl Front {
 
     /// Runs every client's side over what was sent to it (net decodes, answers and delivers to the bot).
     pub fn pump(&mut self) {
+        let now = self.now;
         for c in &mut self.clients {
+            if !c.lat_down.is_empty() {
+                for f in c.lat_down.due(now) {
+                    c.peer.send(&f);
+                }
+            }
             c.peer.pump();
         }
     }
@@ -914,12 +974,26 @@ impl Front {
                 tview: None,
                 joined: false,
                 dim: self.srv.dims.dim,
+                lat_down: Delay::default(),
+                lat_up: Delay::default(),
+                lat_extra: 0,
             });
         }
         let mut n = 0;
         let mut ci = 0;
         while ci < self.clients.len() {
-            let frames = self.clients[ci].peer.take();
+            let mut frames = self.clients[ci].peer.take();
+            let c2s = self.prof.c2s_ticks as u64;
+            let c = &mut self.clients[ci];
+            if c2s > 0 || c.lat_extra > 0 || !c.lat_up.is_empty() {
+                // unit lat: the client's frames reach serve c2s ticks (+ its thinking time) after the tick they were written in
+                let extra = std::mem::take(&mut c.lat_extra);
+                self.lat_held += frames.len() as u64;
+                for f in frames {
+                    c.lat_up.push(self.now, c2s + extra, f);
+                }
+                frames = c.lat_up.due(self.now);
+            }
             for f in frames {
                 n += 1;
                 self.stats.packets_in += 1;
@@ -1013,7 +1087,8 @@ impl Front {
                 // the captured configuration (registry data, feature flags, tags), then its end
                 for i in 0..self.cap.config.len() {
                     self.stats.packets_out += 1;
-                    self.clients[ci].peer.send(&self.cap.config[i]);
+                    let f = self.cap.config[i].clone();
+                    self.put(ci, &f);
                 }
                 self.send(
                     ci,

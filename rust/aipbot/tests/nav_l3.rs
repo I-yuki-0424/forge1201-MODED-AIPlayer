@@ -420,3 +420,132 @@ fn dig_cost_for_every_block() {
     }
     assert!(n > 5000, "{n}");
 }
+
+/// unit lat's calibration (TASK-20261208-094, docs/proposed/sim-real/unit-lat.md "Calibration"): the walker's search time per node,
+/// every plan of the fixture run LAT_REPS times (default 20) with the same rules as above, wall time over aipcore::work's node count.
+/// Ignored: `cargo test --release --test nav_l3 bench_lat -- --ignored --nocapture`; prints `BENCH lat node_ns=..`.
+#[test]
+#[ignore]
+fn bench_lat_node_ns() {
+    struct Shared(Rc<Tw>);
+    impl World for Shared {
+        fn state(&mut self, x: i32, y: i32, z: i32) -> Option<u32> {
+            if self.0.unloaded.contains(&(x, z)) {
+                return None;
+            }
+            Some(self.0.cells.get(&[x, y, z]).copied().unwrap_or(0))
+        }
+    }
+    let reps: usize = std::env::var("LAT_REPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20);
+    let kit = Kit::new(Arc::new(Registry::vanilla())).expect("kit");
+    let t = std::sync::Arc::new(kit.table.clone());
+    let (mut ns_all, mut nodes_all, mut ns_big, mut nodes_big, mut plans) =
+        (0f64, 0u64, 0f64, 0u64, 0);
+    for l in lines("nav_l3.jsonl.gz").iter() {
+        if l.get("world").absent() {
+            continue;
+        }
+        let w = tw(l.get("world"));
+        let r = l.get("rules");
+        let costs: HashMap<String, Option<f64>> = r
+            .get("costs")
+            .obj()
+            .iter()
+            .map(|(k, v)| (k.clone(), opt_num(v)))
+            .collect();
+        let (prot, keep, temp) = (set(r.get("prot")), set(r.get("keep")), set(r.get("temp")));
+        let mut rules = Rules {
+            avoid_floor: true,
+            site: Arc::new(Avoid(set(r.get("avoid")))),
+            ..Rules::default()
+        };
+        rules.max_drop = f(r.get("maxDrop"));
+        let w2 = w.clone();
+        let mut wv = Wv::over(
+            Rc::new(move || Box::new(Shared(w2.clone())) as Box<dyn World>),
+            &kit.reg,
+            &kit.table,
+            &rules,
+            "me",
+            "overworld",
+            -64,
+            384,
+        );
+        for q in l.get("q").items() {
+            if q.get("t").str() != Some("plan") {
+                continue;
+            }
+            let s = q.get("start");
+            let sc = c3(s);
+            let start = Start {
+                x: sc[0],
+                y: sc[1],
+                z: sc[2],
+                placed: s.get("placed").bool() == Some(true),
+                ground: s.get("ground").bool() == Some(true),
+            };
+            let surface = q.get("surface").bool() == Some(true);
+            let g = q.get("goal");
+            let goal = if surface {
+                Goal::surface(&mut wv, sc)
+            } else {
+                Goal::cell(
+                    i(g.get("x")) as i32,
+                    g.get("y").int().map(|v| v as i32),
+                    i(g.get("z")) as i32,
+                    f(g.get("near")),
+                    f(g.get("nearY")),
+                )
+            };
+            let o = PlanOpts {
+                no_dig: q.get("noDig").bool() == Some(true),
+                no_place: q.get("noPlace").bool() == Some(true),
+                max_nodes: Some(f(q.get("maxNodes"))),
+                foot_nodes: opt_num(q.get("footNodes")),
+                blocks: f(q.get("blocks")),
+                foreign_floor: q.get("foreignFloor").bool() == Some(true),
+                score_y0: if surface {
+                    None
+                } else {
+                    Some(f64::from(sc[1]))
+                },
+            };
+            for _ in 0..reps {
+                let mut pr = |a: i32, b: i32, c: i32, _n: &str| prot.contains(&[a, b, c]);
+                let mut kp = |a: i32, b: i32, c: i32| keep.contains(&[a, b, c]);
+                let mut tm = |a: i32, b: i32, c: i32| temp.contains(&[a, b, c]);
+                let mut dg = |n: &str| costs.get(n).copied().flatten();
+                let mut nr = NavRules {
+                    dig: Some(&mut dg),
+                    protected: Some(&mut pr),
+                    keep: if q.get("keep").bool() == Some(true) {
+                        Some(&mut kp)
+                    } else {
+                        None
+                    },
+                    is_temp: Some(&mut tm),
+                };
+                let n0 = aipcore::work::nodes();
+                let t0 = std::time::Instant::now();
+                let _ = plan::plan(&mut wv, t.clone(), &mut nr, start, &goal, &o);
+                let ns = t0.elapsed().as_nanos() as f64;
+                let n = aipcore::work::nodes() - n0;
+                ns_all += ns;
+                nodes_all += n;
+                if n >= 1000 {
+                    ns_big += ns;
+                    nodes_big += n;
+                }
+                plans += 1;
+            }
+        }
+    }
+    println!(
+        "BENCH lat plans={plans} nodes={nodes_all} node_ns={:.0} big_nodes={nodes_big} big_node_ns={:.0}",
+        ns_all / nodes_all.max(1) as f64,
+        ns_big / nodes_big.max(1) as f64
+    );
+}
