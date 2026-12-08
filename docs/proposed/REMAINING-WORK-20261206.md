@@ -17,6 +17,7 @@ validation on the owner's PC); they are not measured for the item itself.
   - **P1** = on the chain to the owner's stated goal (a construction that finishes on the Rust server and then on a real server).
   - **P2** = completes the server or the tooling; nothing on the goal chain waits for it.
   - **P3** = improvement with no failure today.
+- **Real-server limit** (owner 2026-12-08, binding, `CLAUDE.md`): at most one real-server run per large task; iteration happens on the Rust server (TASK-20261208-094).
 - **Evidence rule** (binding, `CLAUDE.md`): rates count only on the T26 test worlds; the Rust server and the simulated CI are the fast
   check, never the evidence. Several items below exist only because that measurement has not been made.
 

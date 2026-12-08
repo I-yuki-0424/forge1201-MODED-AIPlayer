@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+@HANDOFF.md
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 Parent rules (all repos on this VPS): `/home/coder/projects/CLAUDE.md`. Precedence: **`docs/core/MASTER_GUIDANCE.xml` (v12) wins over
 this file**, this file wins over the parent file. MASTER_GUIDANCE holds the behaviour rules (autonomy, safeguards, MCP use, engineering,
@@ -48,6 +50,14 @@ Work is done as units: one `jobd_agent` per unit in its own worktree with a test
 unit. A blocking `jobd_exec` / `jobd_wait` call is killed after about a minute at the MCP layer: start with `wait: false` and block on
 `scripts/pc/waitany.sh ID...` (590 s). An agent cut off by a usage limit ends as `error` with its commits on its branch: continue it with an agent whose `cwd`
 is that worktree. Efficiency work (`docs/proposed/efficiency/unit-*.md`) must keep outputs identical: the server bench digests (`E3_DIGEST`), the oracles, host_sim.
+
+## Real servers: at most one run per large task (owner 2026-12-08, binding)
+
+Bot behaviour is debugged on the Rust server; a real Fabric server is used at most ONCE per large task, as the final confirmation (owner: "the Rust
+server is pointless unless we keep real-server testing to at most one run per large task"). Owner, same day: "it's strange to keep using a
+wall-clock-based JVM once it's no longer one": nothing on the simulated path reads wall time; what a real server does in real time (chunk sending,
+generation latency, stalls) is modelled in game ticks (TASK-20261208-094, docs/proposed/sim-real/). The T26 rates below remain the owner's acceptance
+scale; they are measured in that one run, not used for iteration.
 
 ## Verification standard (owner 2026-11-14, binding, MASTER_GUIDANCE `<verification>` "T26 STANDARD")
 
