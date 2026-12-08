@@ -1042,6 +1042,10 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     let mut clock_sent = -1.0f64;
     // the outside clients' traffic in the last clock event (net::mem::external_counts; unit SIMDET2)
     let mut ext_sent = [0u64; 4];
+    // an outside client's bytes that reached the server while a grant ran (unit pcdet): the harness grants only once every byte its
+    // clients wrote is in (follow.js extReady), so such bytes were written after the grant began and land at a wall-time tick. Counted
+    // and logged: the run is then not repeatable (place_c's sharing bot, t676 in one run and t677 in the next before the fix)
+    let (mut ext_late, mut ext_late_seen) = (0u64, 0u64);
     // wall: profiling only (the minute report line)
     let mut last_report = Instant::now();
     loop {
@@ -1110,7 +1114,11 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         if ls.counts.ticks.is_multiple_of(det_every) {
             println!("[det] t={} {:016x}", ls.counts.ticks, ls.front.det());
             if det_clients {
-                println!("[det] t={} clients {}", ls.counts.ticks, ls.front.det_clients());
+                println!(
+                    "[det] t={} clients {}",
+                    ls.counts.ticks,
+                    ls.front.det_clients()
+                );
             }
         }
         if last_report.elapsed() >= Duration::from_secs(60) {
@@ -1137,6 +1145,18 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             // the server sent an outside client something (or one came or went) in this tick: the grant ends here, as an event the
             // harness acts on would end it, so the client answers at the next tick in every run (unit SIMDET2)
             let cut = follow && (ext[0], ext[1], ext[3]) != (ext_sent[0], ext_sent[1], ext_sent[3]);
+            if follow && ext[2] > ext_sent[2].max(ext_late_seen) {
+                ext_late += 1;
+                if ext_late <= 5 {
+                    println!(
+                        "[det-late] an outside client's bytes came during a grant at t{} ({} -> {} bytes in): not repeatable",
+                        ls.counts.ticks,
+                        ext_sent[2].max(ext_late_seen),
+                        ext[2]
+                    );
+                }
+            }
+            ext_late_seen = ext_late_seen.max(ext[2]);
             if cut {
                 svc.gate.withdraw();
             }
@@ -1178,6 +1198,9 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         ls.front.det(),
         ls.counts.ticks
     );
+    if ext_late > 0 {
+        println!("[det-late] outside client bytes came during a grant {ext_late} times: this run's hash is not repeatable");
+    }
     println!("[chunks] {}", ls.front.chunk_report());
     println!(
         "[lat] profile {}: {} search nodes, {} passes thought a tick or more, {} bot ticks thinking, {} frames held",

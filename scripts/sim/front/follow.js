@@ -46,7 +46,12 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     // The server's bytes for an outside client are handed to it only once the clock stands at the tick they were sent in: the host's
     // clock event of that tick (its `ext` bytes out) and the TCP bytes come on two sockets in either order, and a client that read them
     // before the clock moved started its timers (place_c: the sleep after the share) one tick earlier in some runs.
-    const outside = [], extAt = []; let hostExt = [0, 0, 0, 0], unsettled = 0, seq = 0, covered = 0;
+    // The counts come only on this connection's clock events, while the clock may move on the service connection's (`now`): a harness that
+    // acted at t (a timer, then a request) and granted before this connection's clock event of t was read compared its clients with the
+    // counts of t-1 and missed what the server sent at t; the client then read it and answered while the grant ran, at a wall-time tick
+    // (unit pcdet: place_c's sharing bot answered the chunk batch of t675 at t676 in one run and t677 in the next). So with an outside
+    // client, a grant waits for this connection's clock event of the current time too (`extT`).
+    const outside = [], extAt = []; let hostExt = [0, 0, 0, 0], extT = -1, unsettled = 0, seq = 0, covered = 0;
     const deliver = () => {
         while (extAt.length && extAt[0][0] <= clk.game) covered = extAt.shift()[1];
         for (const s of outside) {
@@ -78,6 +83,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     };
     const extReady = () => {
         if (!outside.length) return true;
+        if (extT < now()) return false;   // this connection's counts of the current time are not in yet (its clock event calls `later` again)
         const live = outside.filter((s) => s.simConnected || (s.connecting && !s.destroyed)), on = outside.filter((s) => s.simConnected);
         const ended = on.filter((s) => s.writableEnded || s.destroyed), open = on.length > ended.length;
         const wrote = on.reduce((a, s) => a + s.bytesWritten, 0), read = on.reduce((a, s) => a + s.simRead, 0);
@@ -153,7 +159,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
             const line = buf.slice(0, k); buf = buf.slice(k + 1);
             let v; try { v = JSON.parse(line); } catch (_) { continue; }
             if (v.ev === 'clock' && v.d && Number.isFinite(v.d.t)) {
-                stats.events++; own = Math.max(own, v.d.t);
+                stats.events++; own = Math.max(own, v.d.t); extT = Math.max(extT, v.d.t);
                 // the outside clients' traffic moved: a grant that was running was cut there (sim.rs), grant again once settled
                 if (Array.isArray(v.d.ext) && v.d.ext.join() !== hostExt.join()) { hostExt = v.d.ext.map(Number); extAt.push([v.d.t, hostExt[3]]); granted = 0; if (trace) trace(`ext ${v.d.t / 50} ${hostExt.join(',')}`); }
                 later();

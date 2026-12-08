@@ -121,7 +121,11 @@ function fakeWorld(rate = 1, period = 1000) {
         });
     });
     await new Promise((r) => server.listen(sockPath, r));
-    const emit = (t) => { host.t = t; for (const s of host.conns) s.write(JSON.stringify({ ev: 'clock', d: { t } }) + '\n'); };
+    const emit = (t, ext) => { host.t = t; for (const s of host.conns) s.write(JSON.stringify({ ev: 'clock', d: ext ? { t, ext } : { t } }) + '\n'); };
+    // the simulator's TCP game port for an outside client (place_c's sharing bot; unit pcdet): follow.js counts sockets to SIM_GAME_PORT
+    const game = net.createServer(() => {});
+    await new Promise((r) => game.listen(0, '127.0.0.1', r));
+    process.env.SIM_GAME_PORT = `127.0.0.1:${game.address().port}`;
     const realWait = (ms) => new Promise((r) => wallTimeout(r, ms));         // wall time (the clock below replaces the global timers)
     const { follow } = require('../scripts/sim/front/follow');
     const f = follow({ socket: sockPath, speed: 20, log: () => {} });
@@ -186,6 +190,24 @@ function fakeWorld(rate = 1, period = 1000) {
         assert.strictEqual(host.grants.length, 1, `granted once it has: ${host.grants}`);
         emit(host.grants[0]); process.emit('aipbot:clock', host.grants[0]); await settle();
         process.emit('aipbot:clock', null);
+    });
+
+    await test('follow: with an outside client, no grant until the host connection\'s clock event of the current time (its counts) is in', async () => {
+        // unit pcdet: the service's connection moved the clock to t, the harness acted and granted with the counts of t-1 from its own
+        // connection; what the server sent the client at t was then read and answered during the grant, at a wall-time tick
+        const t0 = f.clk.game, c = net.connect(game.address().port, '127.0.0.1');
+        await new Promise((r) => c.once('connect', r));
+        emit(t0, [1, 0, 0, 0]); await settle();
+        process.emit('aipbot:clock', t0); await settle();                  // the service's connection attached at t0
+        host.grants.length = 0;
+        process.emit('aipbot:clock', t0 + 50);                             // the service's connection is at t0 + 50, the host connection at t0
+        setTimeout(() => {}, 1000); await settle();                        // the harness's next timer: a grant to it would go out now
+        assert.strictEqual(f.clk.game, t0 + 50);
+        assert.deepStrictEqual(host.grants, [], `no grant on the counts of t0: ${host.grants}`);
+        emit(t0 + 50, [1, 0, 0, 0]); await settle();                       // its clock event of t0 + 50, nothing new for the client
+        assert.strictEqual(host.grants.length, 1, `granted once the counts of t0 + 50 are in: ${host.grants}`);
+        emit(host.grants[0], [1, 0, 0, 0]); process.emit('aipbot:clock', host.grants[0]); await settle();
+        process.emit('aipbot:clock', null); c.destroy(); game.close(); await settle();
     });
 
     await test('follow: when the host goes away the clock runs on by itself (a test fails, it does not hang)', async () => {

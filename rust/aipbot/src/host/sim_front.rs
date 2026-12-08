@@ -1030,7 +1030,13 @@ impl Front {
                 match V767::decode(st, Dir::ToServer, id, &f[r.pos()..]) {
                     Ok(p) => {
                         if self.trace_ext && self.clients[ci].peer.external() {
-                            eprintln!("[ext] t{} {} > {} {}", self.now, self.clients[ci].name, p.name(), f.len());
+                            eprintln!(
+                                "[ext] t{} {} > {} {}",
+                                self.now,
+                                self.clients[ci].name,
+                                p.name(),
+                                f.len()
+                            );
                         }
                         if self.trace {
                             eprintln!(
