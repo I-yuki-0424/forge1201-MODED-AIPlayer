@@ -5,7 +5,7 @@ How far `aipbot sim serve` already agrees with T26 and CI runs on real servers, 
 ## Bottom line
 
 - With two environment workarounds (below), `move_a` and `mine_a` on a simulated world behave much like the real runs: pass times of a 2000-block journey are close, and mining step times of bots that start in the same place are close (one bot almost to the second).
-- Per-trial verdicts of `move_a` do not match (3 of 8 agree), and the simulated bots died far less at 60363868 (1 death against 7). One run per seed on each side, so the size of either difference is not established.
+- `move_a` pass rates are close at 60363868 (6/8 simulated, 5/8 real) and fights with hostiles are as frequent (249 against 237), but the simulated bots died less there (1 against 7). At 2c9b14fb the simulation had 10 deaths. One run per seed on each side, and the simulation's own outcome moves with small input changes, so single trials cannot be compared.
 - Without the workarounds the simulated server cannot run a T26 test on a new seed at all: a chunk that is not ready when first wanted is never sent (D1).
 - The simulated CI's `move_a` never reaches night (D6).
 
@@ -22,6 +22,9 @@ region folder, and the Rust server generates the chunks. `scripts/sim/seed_probe
 | view / simulation distance | 10 / 8 | `SIM_VIEW=4` (the default; `8` tried) | wall time |
 | chunk generation | worker threads | `SIM_GEN_RADIUS=view+1 SIM_GEN_PER_TICK=1000` | workaround for D1 |
 | teleport into new terrain | chunks follow | target's view square forceloaded first | workaround for D1 |
+
+The probe is not passive: it sets the time, forceloads around teleports and gives hostiles Luck once a game minute (to count them).
+The generated world is the real one as far as checked: arrival cells are identical (seed w2: E `1895,64,-23`, W `-2104,70`), and the mine_a bot of seed 7537244530522855402 that starts at the spawn takes nearly the same time at every step.
 
 Runs are capped at 9 wall minutes (foreground limit). `move_a` with hostiles ran at about 55 ticks/s (under 3x real time) with two worlds at once, `mine_a` at about 100.
 Both commits (60363868, 2c9b14fb) built; 20d62dff was not needed. Logs: `/mnt/data/forgeaip-play/t26/out/simci-1208-*-t094-*`.
@@ -42,10 +45,23 @@ Simulated: `t094-full` (seed w2) and `t094-w3`, view 4. `sec` is game seconds.
 | -8034250419589610173 W | **fail** `stuck` | 1475 | 1 (creeper) | pass | 1463 | 0 |
 | **total** | **5/8** | mean of passes 1342 | **7** | **6/8** | mean of passes 1398 | **1** |
 
+Single trials: the same harness and settings twice gave the same positions and health at the same game ages (`t094-mn`, `t094-full`), but a change in the probe alone changed who died
+(seed w2's S bot is alive at day time 19500 in `t094-mva2` and dead by then in `t094-full`). So "3 of 8 trials agree" says little; compare rates over several runs.
+
+Fights, counted as `reflex fight` starts in the completed logs:
+
+| seed | real E / W / S / N | real total | sim E / W / S / N | sim total |
+|---|---|---|---|---|
+| -1273358801984586228 | 0 / 66 / 13 / 32 | 111 | 4 / 7 / 79 / 16 | 106 |
+| -8034250419589610173 | 32 / 60 / 17 / 17 | 126 | 4 / 3 / 33 / 103 | 143 |
+
+Real timing: both tests started at 19:18:13 UTC (result file time less `sec`), seconds after `up.sh` ended, so a start near day time 1500 is plausible. With it, night is 575-1125 s into the test.
+The real deaths came at 492, 981, 1000, 1016, 1089, 1115 and 1161 s: five inside that window, one before (a creeper) and one just after.
+
 Night in the simulation (measured):
 
 - Night comes within the test: from a start at 1500, day time 13000 is reached after 575 s of about 1300.
-- Hostiles spawn: about 270 zombies, skeletons, creepers and spiders loaded with four spread bots (monster cap 4 x 70), the same at view 4 and 8. Counts *near* a bot are not visible (D4).
+- Hostiles spawn: about 270 zombies, skeletons, creepers and spiders loaded with four spread bots (monster cap 4 x 70), the same at view 4 and 8. Counts *near* a bot are not visible (D4); the fight counts above are the measure of contact.
 - Bots lose health and can die. Death causes are not in the simulated log.
 - **The bots almost stop for the night** (from about 13000-14000 until about 23500-0) and walk on after dawn; seen on both seeds, view 4 and 8, and in a second night (`t094-night`, start at 12000).
 - Peaceful control, same seed and settings (`t094-mva2`): no stop; N, W, E arrived after 769-803 s against 1263-1349 s with hostiles. A second seed (`t094-mn`) also walked on past 17000.
@@ -86,8 +102,19 @@ Simulated: `t094-b1`, view 4. "default" = no workaround (view 4, one generated c
 | -6377408348661883887 S, N, W, E | `unreachable` 29-85 s | none; cut at about 1260 s, 1480-1880 of 2000 walked, 0 deaths | not run |
 
 - `unreachable` on a chunk border appears in the default run (4/4) and in no trial with the workaround.
+- Deaths with the workaround: 4 on seed 6649491490570166268, 6 on -7660229588409645703, 0 on -6377408348661883887 (B1 real: 2, in the one failed trial that got past the first 90 s).
 - The default run looks like B1 but for a different reason: in the simulation the chunk is **never** sent (D1); B1's explanation is chunks that came **late** on a loaded server, which the walker of 2c9b14fb did not wait for. The simulation cannot show a late chunk.
 - The same signature appeared at 60363868 with default settings (`t094-smoke`, DIST=100: 4/4 `unreachable` at the edge of the first generated square).
+
+## The other B1 suites (real only, not simulated here)
+
+All at 2c9b14fb, from `t26/out/<test>-b1-1207-0358`.
+
+| test | result | seed: trials | failures |
+|---|---|---|---|
+| `mine_a` | 10/12 | -2740052961514427966: 3/4; -566245095949971302: 3/4; 3652564942819552592: 4/4 | raw gold cancelled; wood and cobblestone timeout. No deaths |
+| `mine_b` | 0/3 | -5394121754121179656; -6260910299219824153; 7429636410057809290 | Pit4 24 of 62 units done at 4821 s; Pit5 all 65 done at 2597 s but not passed; Pit6 43 of 66 at 4805 s with `deaths: 1486` as recorded |
+| `move_b` | 2/3 | 6197580434362453401 pass; -2122723119857412842 fail; -3291770579207380707 pass | Cave5: the command said ok after 37 s, the trial failed |
 
 ## build_ci (live CI A4 against the Rust server, from files on disk; seed 88088)
 
@@ -121,7 +148,7 @@ The server starts at day time 6000 (`serve/mod.rs`, `day: 6000`) and the harness
 | D4 | The harness cannot see mobs: `execute if entity @e[type=zombie]` finds nothing | `targets()` returns players only. The probe counts with `effect give @e[type=K]` | tested + code |
 | D5 | Real chunk lateness (B1's failures) cannot happen | generation costs no game time; no chunk send rate per tick | code; the effect on bots is plausible |
 | D6 | The CI never reaches night; `mine_b`, place and build tests are Peaceful or short | `move_a` DIST=500 ends near 12000; set the time or lengthen the walk | tested from CI logs |
-| D7 | Fewer deaths at 60363868 (1 against 7) and different failing trials | chance (one run each; any small change of input moves the sim's outcome); view 4 makes mobs about 4-5 times denser per loaded chunk than real; the bot's thinking and the network cost no game time in lockstep, so it reacts sooner than on a real server | plausible; none tested |
+| D7 | Fewer deaths at 60363868 (1 against 7), not fewer fights (249 against 237) | chance (one run each); or the damage side of a fight: the bot's thinking and the network cost no game time in lockstep, so it reacts sooner than on a real server. Mobs per loaded chunk are denser at view 4 (the cap counts 289 chunks per player, 81-121 are loaded: about 2.4-3.6 times), which would raise deaths, not lower them | fights measured; the cause is plausible, not tested |
 | D8 | Sim `stuck` in water 180 blocks short (w3 E); real passed | not examined (could be a bot fault the real run did not meet) | open |
 | D9 | `build_ci`: about 6 % more wrong cells and 1-16 temporaries left on the real server | server lag and latency | plausible |
 
