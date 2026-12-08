@@ -7,8 +7,9 @@ Why the simulated CI could not be trusted (evidence): sim move_a 4/4 vs real 1/1
 chunks are served all at once (no PlayerChunkSender); wall-clock timers on the sim path (host back-off/debounce, client batch estimate,
 TOTAL_MIN/WRAP_MIN); one fixed seed per CI test; night/mob deaths (all remaining real move_a failures) not shown by the sim (unverified).
 
+Done: a1208-2147-6c6e7b6a `t094-base` landed on main 904d963d (docs/proposed/sim-real/unit-base.md: D1 chunks never sent if not ready, D2 spreadplayers into sea, D3 day 6000, D4 selectors miss mobs, D6 CI never at night, D7 deaths 1 vs 7).
 Running jobd agents (worktrees under jobd; branches):
-- a1208-2147-6c6e7b6a `t094-base`: sim on the seeds of existing real results (ab-move_a-1208-0412, ab-mine_a-1208-0502, b1-1207-0358, A4); doc docs/proposed/sim-real/unit-base.md.
+- a1208-2329-923c57e2 `t094-fid`: D2, D3, D4, mob density (view/simulation distance), move_n night CI line, DT scenarios.
 - a1208-2148-47dd40a3 `t094-clock`: wall clock off the sim path, scripts/sim/wallclock_lint.sh, harness limits on game time, place_c JOBS=3 repeatability.
 - a1208-2148-8cb18f18 `t094-chunks`: vanilla PlayerChunkSender + SIM_PROFILE=quiet|loaded (generation latency in ticks), client batch estimate on the game clock.
 Wait with `scripts/pc/waitany.sh ID...` or jobd wait. Land order: clock, then chunks (both may touch host/sim.rs), then base.
