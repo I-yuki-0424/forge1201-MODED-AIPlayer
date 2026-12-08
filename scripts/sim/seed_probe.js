@@ -1,6 +1,6 @@
 'use strict';
 // Wrapper of one T26 test on the simulated server (scripts/sim/seed_run.sh copies it under /out): runs scripts/t26/$PROBE_TEST unchanged, and
-//  - START_TIME=<daytime>: `time set` once the test has opened (a real new world is near 0-2000 then; the simulated server starts at 6000);
+//  - START_TIME=<daytime>: `time set` once the test has opened (a real new world is near 0-2000 then; the simulated server starts at the world folder's level.dat DayTime, 0 when it has none: unit fid);
 //  - every PROBE_S game seconds a [probe] line: day time, game time, the level's loaded hostiles (zombie/skeleton/creeper/spider; the simulated server's
 //    `execute if entity` counts players only, so `effect give @e[type=K] luck` answers the number), per bot the server's position and death count and the
 //    client's position and health;

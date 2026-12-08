@@ -568,3 +568,15 @@ interactAt, then interactOn when it did not consume; the Rust runner sends INTER
 | n4_stand_hits | identical |
 | n4_stand_rotation | identical |
 | n4_stand_take | identical |
+
+## Unit fid (TASK-20261208-094): spreadplayers and entity selectors
+
+| scenario | steps | before | after |
+|---|---|---|---|
+| fid_spread_coast | 4 | new | same (spread.rs: one dry cell in range) |
+| fid_spread_sea | 4 | new | same (could not spread: nothing moves) |
+| fid_spread_under_roof | 4 | new | same (`under 10`, getSpawnY) |
+| fid_select_mobs | 11 | new | same (selector.rs: kill / execute at / if entity over mobs) |
+
+SpreadPlayersCommand draws from `RandomSource.create()` (wall-clock seed, unseedable on the real side): the scenarios are built so that the
+outcome does not depend on the draws. docs/proposed/sim-real/unit-fid.md.
