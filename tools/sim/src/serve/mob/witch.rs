@@ -62,6 +62,7 @@ impl Server {
         else if h >= 8.0 && !self.liv_has(t.id, Eff::Slowness) { p = "slowness"; }
         else if self.liv_hp(t.id) >= 8.0 && !self.liv_has(t.id, Eff::Poison) { p = "poison"; }
         else if h <= 3.0 && !self.liv_has(t.id, Eff::Weakness) && m.rng.next_float() < 0.25 { p = "weakness"; }
+        if super::deaths::trace() { eprintln!("[sim] witch throw t{} {} h {:.2}", self.now, p, h); }
         let mut tp = self.new_thrown(Some(m.id), [m.pos[0], m.eye_y() - 0.1f32 as f64, m.pos[2]], p, false);
         tp.pitch -= -20.0;
         let (v, y, x) = super::thrown::shoot(&mut tp.rng, [d, e + h * 0.2, g], 0.75, 8.0);

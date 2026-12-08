@@ -291,6 +291,25 @@ impl Server {
     }
 
     // ---- tracking ----
+    /// ThrownPotion's saved form (Entity.saveWithoutId, Projectile.addAdditionalSaveData, ThrowableItemProjectile's `Item`: a splash or
+    /// lingering potion with its contents; unit deaths, dd_witch_player). Not loaded back (a saved world drops a potion in flight).
+    pub fn potion_tag(&self, t: &Thrown) -> crate::nbt::N {
+        use crate::nbt::N;
+        let mut g = crate::nbt::comp(vec![("id", N::Str("minecraft:potion".into())), ("Pos", super::super::save_ents::dl(&t.pos)), ("Motion", super::super::save_ents::dl(&t.vel)),
+            ("Rotation", super::super::save_ents::fl(&[t.yaw, t.pitch])), ("FallDistance", N::Float(0.0)), ("Fire", N::Short(-1)), ("Air", N::Short(300)), ("OnGround", N::Byte(0)),
+            ("Invulnerable", N::Byte(0)), ("PortalCooldown", N::Int(0)), ("UUID", crate::nbt::uuid(((t.id as u128) << 64) | 0x4000_8000_0000_0000_0000u128 | 0x5))]);
+        if let Some(u) = t.owner.and_then(|o| self.uuid_of(o)) { g.put("Owner", crate::nbt::uuid(u)); }
+        if t.left_owner { g.put("LeftOwner", N::Byte(1)); }
+        g.put("HasBeenShot", N::Byte(self.ents.u15.shot.contains(&t.id) as i8));
+        g.put("Item", super::super::save_ents::item_tag(&potion::stack(if t.lingering { "lingering_potion" } else { "splash_potion" }, t.potion)));
+        g
+    }
+    /// The position of a thrown potion or a cloud by id: DamageSource.getSourcePosition falls back to the direct entity's position, and
+    /// ThrownPotion.calculateHorizontalHurtKnockbackDirection is the victim's position minus the potion's (unit deaths, dd_witch_player).
+    pub fn thrown_pos(&self, id: i32) -> Option<[f64; 3]> {
+        let t = &self.ents.thrown;
+        t.potions.iter().find(|p| p.id == id).map(|p| p.pos).or_else(|| t.clouds.iter().find(|c| c.id == id).map(|c| c.pos))
+    }
     /// ServerEntity pairing and sendChanges of the U1 entities: thrown potions (interval 10), clouds (interval MAX: their radius as data), orbs
     /// (ClientboundAddExperienceOrbPacket, interval 20); the orbs trading left first.
     pub fn track_thrown(&mut self) {

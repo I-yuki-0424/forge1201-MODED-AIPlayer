@@ -320,7 +320,8 @@ impl Server {
             // ServerPlayer.tick: gameMode.tick (delayed destroys), spawnInvulnerableTime and invulnerableTime count down, stillValid of the menu.
             // The rest of the player's tick (eating, regeneration, FoodData, the void, the health packet) is the connection's: `conn_tick`.
             self.players[pi].old_pos = self.players[pi].pos;                      // ServerLevel.tickNonPassenger: setOldPosAndRot (unit DT11)
-            self.players[pi].tick_damage_timers();
+            // (counted down at the player's place in the entity list, mob/mod.rs tick_mobs; here when that did not run: unit deaths)
+            if !std::mem::take(&mut self.players[pi].timers_ticked) { self.players[pi].tick_damage_timers(); }
             self.players[pi].attack_ticker += 1;
             // Player.tick's takeXpDelay, the orbs touched, set_experience (mob/xp.rs)
             self.xp_player_tick(pi);
@@ -353,6 +354,7 @@ impl Server {
         let eid = self.alloc_eid();
         self.players.push(Player::new(name, eid));
         let pi = self.players.len() - 1;
+        self.player_to_entity_list(pi);                                       // ServerLevel.addNewPlayer: the end of the entity list (mob/deaths.rs)
         // the player's saved data (save.rs, only with a save directory)
         let saved = if self.save.dir.is_some() { self.load_player(pi) } else { None };
         let sp = self.world_spawn();
@@ -418,6 +420,7 @@ impl Server {
         let dmg = mob::enchant::after_magic_absorb(dmg, &p.inv[5..9], &mob::enchant::DmgTags::of_ty(cause));
         let ma = p.attrs.max_absorption.value() as f32;
         let dmg = p.fx.absorb(dmg, ma);
+        self.note_hurt(pi, cause, None, dmg); let p = &mut self.players[pi];
         p.hp = (p.hp as f32 - dmg).max(0.0) as f64;
         self.exhaust(pi, Player::damage_exhaustion(cause));
         if self.players[pi].hp <= 0.0 { self.die(pi); }
@@ -425,6 +428,7 @@ impl Server {
     /// ServerPlayer.die: health 0 (the client's death screen; mineflayer emits `death` and sends the respawn), deathCount scores, the pack
     /// dropped (keepInventory false: Inventory.dropAll), the open menu closed.
     pub fn die(&mut self, pi: usize) {
+        self.log_death(pi);
         self.close_menu(pi, true);
         // tellNeutralMobsThatIDied (forgiveDeadPlayers): the iron golems angry at the player calm down (mob/golem.rs)
         self.neutral_player_died(pi);

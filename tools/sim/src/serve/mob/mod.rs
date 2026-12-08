@@ -12,6 +12,7 @@
 //! Every mob owns its own random (Entity.random, a LegacyRandomSource; vanilla seeds it from the clock, here from a seed sequence), and the
 //! level's draws (spawn rolls, drops) use Level.random (`s.rt.random`).
 pub mod attr;
+pub mod deaths;
 pub mod blocks;
 pub mod goals;
 pub mod path;
@@ -592,12 +593,12 @@ impl Src {
     pub fn no_impact(&self) -> bool { self.ty == "drown" }
     pub fn panic(&self) -> bool { self.tagged(&["arrow", "dragon_breath", "explosion", "fireball", "fireworks", "indirect_magic", "magic", "mob_attack", "mob_projectile", "player_attack", "player_explosion", "sonic_boom", "sting", "thrown", "trident", "unattributed_fireball", "wind_charge", "wither", "wither_skull", "cactus", "freeze", "hot_floor", "in_fire", "lava", "lightning_bolt", "on_fire"]) }
     /// DamageType.exhaustion.
-    pub fn exhaustion(&self) -> f64 { if self.tagged(&["mob_attack", "player_attack", "arrow", "explosion", "player_explosion", "lava", "in_fire", "mob_projectile", "cactus", "sweet_berry_bush", "hot_floor", "thrown", "trident", "sting", "campfire"]) { 0.1 } else { 0.0 } }
+    pub fn exhaustion(&self) -> f64 { deaths::exhaustion(self.ty) }
 }
 
 /// One entity in the phase list (EntityTickList, in spawn order).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Ent { Mob(i32), Arrow(i32), Tnt(i32), Vehicle(i32), Thrown(i32) }
+pub enum Ent { Mob(i32), Arrow(i32), Tnt(i32), Vehicle(i32), Thrown(i32), Player(i32) }
 
 /// The level's entity world for mobs: the mobs, arrows and primed TNT, the block table, the section index, the spawner's tables.
 pub struct Ents {
@@ -608,6 +609,8 @@ pub struct Ents {
     pub seed: i64, pub on: bool, pub spawning: Option<spawn::State>,
     /// Packets the phase made for the clients: (kind, payload) in order (track.rs turns them into packets).
     pub ev: Vec<track::Ev>,
+    /// The players' damage record and deaths (deaths.rs, unit deaths).
+    pub deaths: deaths::Log,
     /// Sensor.RANDOM: the one random all sensors draw their initial offset from (vanilla: a static thread-safe RandomSource).
     pub sensor_rng: JRandom,
     /// The counter each new ShufflingList's random is made from (vanilla: RandomSource.create(); the DT mod's fourth counter, seed + 4000).
@@ -651,7 +654,7 @@ pub struct Ents {
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: Default::default(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default(), hang: Default::default() }
+            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], deaths: Default::default(), sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default(), hang: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -848,9 +851,10 @@ impl Server {
         if let Some(pi) = self.players.iter().position(|p| p.eid == id) { return Some(self.player_liv(pi)); }
         self.ents.get(id).map(|m| m.liv())
     }
+    /// The player as a living target; its eye height is EntityDimensions' float (1.62F: a mob's pitch at a player, unit deaths).
     pub fn player_liv(&self, pi: usize) -> Liv {
         let p = &self.players[pi];
-        Liv { id: p.eid, pos: p.pos, eye: if p.sneak { super::players::EYE_SNEAK } else { super::players::EYE }, w: 0.6, h: p.height() as f32, alive: !p.dead && p.hp > 0.0, player: Some(pi),
+        Liv { id: p.eid, pos: p.pos, eye: (if p.sneak { super::players::EYE_SNEAK } else { super::players::EYE }) as f32 as f64, w: 0.6, h: p.height() as f32, alive: !p.dead && p.hp > 0.0, player: Some(pi),
             spectator: p.gm == 3, creative: p.gm == 1, sneak: p.sneak, kind: None, baby: false }
     }
     /// The entities whose box meets `b` (Level.getEntities: sections from x - 2 to x + 2 in EntitySectionStorage order, each section in
@@ -1186,7 +1190,9 @@ impl Server {
                         if !m.removed && self.chunk_loaded(m.pos) {
                             m.old = m.pos; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
                             m.tick_count += 1;
+                            self.ents.deaths.ticking = Some((id, m.kind.name()));   // the attacker's kind for the death line (deaths.rs)
                             self.mob_tick(&mut m);
+                            self.ents.deaths.ticking = None;
                             ticked = true;
                         }
                     }
@@ -1197,6 +1203,8 @@ impl Server {
                 Ent::Tnt(id) => self.tnt_tick(id),
                 Ent::Vehicle(id) => self.vehicle_tick_root(id),
                 Ent::Thrown(id) => if self.ents.thrown.alive(id) { self.thrown_tick(id) } else { self.ill_entity_tick(id) },
+                // ServerPlayer.tick's invulnerableTime and spawnInvulnerableTime at the player's place (mob/deaths.rs; the rest of it stays in serve/mod.rs)
+                Ent::Player(eid) => if let Some(p) = self.players.iter_mut().find(|p| p.eid == eid) { p.tick_damage_timers(); p.timers_ticked = true; },
             }
         }
         // LlamaSpit.tick (mob/horse/llama.rs)
@@ -1233,7 +1241,7 @@ impl Server {
         self.ents.tnt.retain(|t| !t.removed);
         self.ents.ix = self.ents.mobs.iter().enumerate().filter_map(|(i, m)| m.as_ref().map(|m| (m.id, i))).collect();
         let (ix, arrows, tnt, th, ill) = (&self.ents.ix, &self.ents.arrows, &self.ents.tnt, &self.ents.thrown, &self.ents.ill);
-        self.ents.order.retain(|e| match e { Ent::Mob(id) => ix.contains_key(id), Ent::Arrow(id) => arrows.iter().any(|a| a.id == *id), Ent::Tnt(id) => tnt.iter().any(|t| t.id == *id), Ent::Vehicle(_) => true, Ent::Thrown(id) => th.alive(*id) || ill.fangs.iter().any(|f| f.id == *id) || ill.snowballs.iter().any(|f| f.id == *id) });
+        self.ents.order.retain(|e| match e { Ent::Mob(id) => ix.contains_key(id), Ent::Arrow(id) => arrows.iter().any(|a| a.id == *id), Ent::Tnt(id) => tnt.iter().any(|t| t.id == *id), Ent::Vehicle(_) => true, Ent::Player(id) => self.players.iter().any(|p| p.eid == *id), Ent::Thrown(id) => th.alive(*id) || ill.fangs.iter().any(|f| f.id == *id) || ill.snowballs.iter().any(|f| f.id == *id) });
     }
     /// Mob.checkDespawn.
     fn check_despawn(&mut self, m: &mut Mob) {
@@ -1918,9 +1926,42 @@ impl Server {
                 let g = (1.0 / f).min(1.0);
                 d *= g; e *= g; d *= 0.05f32 as f64; e *= 0.05f32 as f64;
                 if l.player.is_none() { let climb = self.ents.get(l.id).map_or(true, |o| self.bf_climb(o)); if let Some(o) = self.ents.get_mut(l.id) { if !climb { o.vel[0] -= d; o.vel[2] -= e; o.impulse = true; } } }
+                // a player is pushed too (Player.isPushable: alive, not a spectator, not on a climbable; unit deaths, dd_zombie_player)
+                else if let Some(pi) = l.player { if !self.players[pi].dead && !self.player_climbing(pi) { let p = &mut self.players[pi]; p.vel[0] -= d; p.vel[2] -= e; } }
                 if !self.on_climbable(m) { m.vel[0] += d; m.vel[2] += e; m.impulse = true; }
                 self.cave_pushed(m, &l);
             }
+        }
+    }
+    /// LivingEntity.pushEntities of a server player (ServerPlayer.doTick -> LivingEntity.aiStep, after travel; unit deaths): every pushable
+    /// entity meeting the player's box is pushed away from it (Entity.push: 0.05 x 1/sqrt(absMax) along the axes) and the player away from
+    /// it. Before this the player only took part when a mob's own aiStep met it, so a zombie at a player's side was pushed back half as much
+    /// and hit sooner (dd_zombie_player, dd_two_zombies). Not modelled: vehicles (Boat/AbstractMinecart.push) and cramming (24 entities).
+    pub(crate) fn player_push_entities(&mut self, pi: usize) {
+        let p = &self.players[pi];
+        if p.dead || p.gm == 3 { return; }
+        let (eid, bb) = (p.eid, self.player_liv(pi).bb());
+        let list: Vec<Liv> = self.entities_in(bb, Some(eid)).into_iter().filter(|l| l.alive && !l.spectator && l.kind != Some(Kind::Bat) && l.kind != Some(Kind::ArmorStand))
+            .filter(|l| l.player.is_some() || self.ents.get(l.id).is_some_and(|o| o.hb.is_none() || self.passengers_of(o.id).is_empty())).collect();
+        let root = self.root_vehicle(eid);
+        for l in list {
+            if self.root_vehicle(l.id) == root { continue; }
+            // l.push(player): l moves away from the player by (d, e), the player the other way
+            let me = self.players[pi].pos;
+            let (mut d, mut e) = (me[0] - l.pos[0], me[2] - l.pos[2]);
+            let mut f = d.abs().max(e.abs());
+            if f < 0.01f32 as f64 { continue; }
+            f = f.sqrt(); d /= f; e /= f;
+            let g = (1.0 / f).min(1.0);
+            d *= g; e *= g; d *= 0.05f32 as f64; e *= 0.05f32 as f64;
+            match l.player {
+                None => {
+                    let pushable = self.ents.get(l.id).is_some_and(|o| !self.on_climbable(o) && self.passengers_of(o.id).is_empty());
+                    if pushable { if let Some(o) = self.ents.get_mut(l.id) { o.vel[0] -= d; o.vel[2] -= e; o.impulse = true; } }
+                }
+                Some(q) => { if !self.players[q].dead && !self.player_climbing(q) { let o = &mut self.players[q]; o.vel[0] -= d; o.vel[2] -= e; } }
+            }
+            if !self.player_climbing(pi) { let p = &mut self.players[pi]; p.vel[0] += d; p.vel[2] += e; }
         }
     }
     fn bf_climb(&self, o: &Mob) -> bool { self.ents.table.get(self.s.blk(o.cell()[0], o.cell()[1], o.cell()[2]).unwrap_or(self.d.air)).climbable }
@@ -1971,6 +2012,7 @@ impl Server {
                 let (mut d, mut e) = (0.0, 0.0);
                 if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
                 else if let Some(p) = src.pos { d = p[0] - m.pos[0]; e = p[2] - m.pos[2]; }
+                else if let Some(p) = src.direct.and_then(|x| self.thrown_pos(x)) { d = p[0] - m.pos[0]; e = p[2] - m.pos[2]; }   // a potion or cloud (unit deaths)
                 knockback(m, 0.4f32 as f64, d, e);                         // LivingEntity.hurt: knockback(0.4F, ...) (unit DT8)
             }
         }
@@ -2126,6 +2168,7 @@ impl Server {
             dmg = damage_after_absorb(dmg, armor as f32, tough as f32);
         }
         dmg = enchant::after_magic_absorb(dmg, &self.players[pi].inv[5..9], &enchant::DmgTags::of(&src));
+        self.note_hurt(pi, src.ty, src.attacker, dmg);
         let p = &mut self.players[pi];
         p.hp = (p.hp as f32 - dmg).max(0.0) as f64;
         self.exhaust(pi, src.exhaustion());
@@ -2136,6 +2179,7 @@ impl Server {
                 let (mut d, mut e) = (0.0, 0.0);
                 if let (true, Some(v)) = (src.is_projectile(), src.direct_vel) { d = -v[0]; e = -v[2]; }
                 else if let Some(q) = src.pos { d = q[0] - self.players[pi].pos[0]; e = q[2] - self.players[pi].pos[2]; }
+                else if let Some(q) = src.direct.and_then(|x| self.thrown_pos(x)) { d = q[0] - self.players[pi].pos[0]; e = q[2] - self.players[pi].pos[2]; }   // a potion or cloud (unit deaths)
                 self.player_knockback(pi, 0.4f32 as f64, d, e);
             }
         }
@@ -2144,7 +2188,7 @@ impl Server {
         if self.players[pi].hp <= 0.0 { self.die(pi); }
         true
     }
-    /// LivingEntity.knockback on a player: the server's motion of the player (taken as still) and ServerEntity's hurtMarked velocity packet
+    /// LivingEntity.knockback on a player: the server's motion of the player and ServerEntity's hurtMarked velocity packet
     /// to the player and its watchers.
     pub fn player_knockback(&mut self, pi: usize, d: f64, x: f64, z: f64) {
         let d = d * (1.0 - self.players[pi].inv[5..9].iter().flatten().map(|i| armor_of(&i.id).2).sum::<f64>().min(1.0));
@@ -2153,7 +2197,12 @@ impl Server {
         while x * x + z * z < 1.0E-5f32 as f64 { x = (rand_f() - rand_f()) * 0.01; z = (rand_f() - rand_f()) * 0.01; }
         let l = (x * x + z * z).sqrt();
         let (vx, vz) = (x / l * d, z / l * d);
-        let ground = self.players[pi].ground;
+        // the player's server motion: half of its own plus the knock (unit deaths: the travel then moves it, so its pushEntities in the same
+        // tick no longer meets the attacker; dd_zombie_player)
+        let (ground, w) = (self.players[pi].ground, self.players[pi].vel);
+        self.players[pi].vel = [w[0] / 2.0 - vx, if ground { 0.4f64.min(w[1] / 2.0 + d) } else { w[1] }, w[2] / 2.0 - vz];
+        // the packet as before, the knock of a still player (not vanilla: ServerEntity.sendChanges sends the motion in the next tick's
+        // chunk phase, after the connection tick's travel; several units add to this event; open in docs/proposed/sim-real/unit-deaths.md)
         let v = [-vx, if ground { 0.4f64.min(d) } else { 0.0 }, -vz];
         let eid = self.players[pi].eid;
         self.ents.ev.push(track::Ev::Velocity(eid, v));

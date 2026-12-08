@@ -39,7 +39,7 @@ impl Server {
             Ent::Vehicle(id) => match self.vehicle(id) { Some(v) => v.pos, None => return false },
             Ent::Arrow(id) => match self.ents.arrows.iter().find(|a| a.id == id) { Some(a) => a.pos, None => return false },
             Ent::Tnt(id) => match self.ents.tnt.iter().find(|t| t.id == id) { Some(t) => t.pos, None => return false },
-            Ent::Thrown(_) => return false,
+            Ent::Thrown(_) | Ent::Player(_) => return false,
         };
         let c = of(p);
         !self.s.tile.has(c.0, c.1)

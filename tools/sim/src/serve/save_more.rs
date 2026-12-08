@@ -145,6 +145,7 @@ impl Server {
         self.arrow_pickup_tag(a.id, &mut t);
         t.put("SoundEvent", s(if a.trident { "minecraft:item.trident.hit_ground" } else { "minecraft:entity.arrow.hit" }));
         t.put("item", item_tag(&self.arrow_item(a)));                            // getPickupItemStackOrigin (save_keys.rs)
+        if let Some(w) = self.keys.weapons.get(&a.id) { t.put("weapon", item_tag(w)); }
         if a.trident { t.put("DealtDamage", b(a.dealt)); }
         t
     }
@@ -188,6 +189,7 @@ impl Server {
         for x in self.ents.ill.snowballs.iter().filter(|x| !x.removed) { out.push((ch(x.pos), self.snowball_tag(x))); }   // serve/dispense.rs
         for b in self.ents.neth.balls.iter().filter(|b| !b.removed) { out.push((ch(b.pos), self.ball_tag(b))); }          // serve/dt10.rs
         for o in self.ents.thrown.orbs.iter().filter(|o| !o.removed) { out.push((ch(o.pos), self.orb_tag(o))); }          // serve/dt10.rs
+        for p in self.ents.thrown.potions.iter().filter(|p| !p.removed) { out.push((ch(p.pos), self.potion_tag(p))); }  // mob/thrown.rs (unit deaths)
         out.extend(self.hang_tags());                                                                                  // serve/hanging.rs
         out
     }
