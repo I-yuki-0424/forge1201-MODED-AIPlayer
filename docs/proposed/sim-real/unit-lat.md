@@ -22,7 +22,8 @@ against 7 real deaths, with the same number of fights, on `move_a`'s two seeds. 
   Profile-file keys have the same names, and `describe()` shows them. `no_latency()` is true when all three are 0.
 - `rust/aipcore/src/work.rs`: a thread-local count of search nodes. It adds one per node expanded by walk's A* (`skills/planner`), one per
   cell settled by walk's reach, one per node of nav's A* (`nav/plan`, the walker), and one per node of the crew search (`build/mover`).
-  It is a plain count: it reads no clock and changes no result. The wasm build is unaffected in behaviour and was not rebuilt.
+  It is a plain count: it reads no clock and changes no result. `src/core/aipcore.wasm` was rebuilt (`scripts/core/build.sh`) so that
+  its source stamp matches (`tests/test_core_wasm_pure.js`: 6/6); the JS bots' behaviour is the same.
 - `rust/aipbot/src/host/sim_lat.rs` (pure, tested):
   - `Delay`, one direction of one connection: each frame is stamped with the tick the lockstep would hand it over at today and released
     `ticks` later. Frames keep their order (a stream: a frame never overtakes an earlier one).
@@ -59,9 +60,9 @@ against 7 real deaths, with the same number of fights, on `move_a`'s two seeds. 
   simulation a crew search runs to its end in one pass. With this unit, that pass now costs its real time in ticks, which is close to
   what the live host's 25 ms slices add up to.
 - A thinking bot's hold applies to everything in its pipe at the next exchange. That includes the housekeeping answers (keep-alive,
-  chunk acknowledgement) its connection wrote in the round before. On the live host those come from the reader thread and are not held.
-- **Housekeeping keeps running for a thinking bot.** The front end still pumps it, so keep-alive and chunk acknowledgements are answered
-  on time, as by the live host's reader thread. Only its passes stop.
+  chunk acknowledgement) its connection wrote in the round before. The front end keeps pumping a thinking bot's connection, so such
+  answers are still written while it thinks. But they queue behind its held frames (one ordered stream), so they also reach the server
+  late. On the live host the reader thread would send them at once.
 
 ## Calibration (measured once, 2026-12-09, this VPS: Ryzen 5 3600, 6 cores / 12 threads)
 
@@ -87,6 +88,11 @@ state the T26 worlds ran in.
 
 A first try is not used: the `cmds` scenario's brain time over its search nodes gave 100 000 ns/node. That run had only 174 nodes in
 600 ticks, so its brain time is almost all non-search work.
+
+**Caveat.** The fixture's world is a hash map of cells, not the bot's chunk store (`skills::world::Wv` over the world snapshot). The
+cost per node on the real store was not measured. The real results carry no CPU figure to check it against: `planCpuMs` is 0 in both
+the real `A.log` and the simulated results, and `planMs` is game time including slice waits. For a 700-node slice to cross one tick,
+a node would have to cost about 71 µs, about 20 times the measured cost.
 
 At 3 400 ns, one tick is about 14 700 nodes in one bot's passes in one tick. The planners slice their searches (walk 600 nodes, nav 700
 per slice, one slice per pass: `skills/exec` `Slice` waits). So a walker never gets near a tick; only an unsliced search does (the crew
@@ -231,8 +237,8 @@ Other counts:
   - the monsters' fidelity at night (unit fid's subject: selectors, density, view and simulation distance);
   - the server's own lag under load (unit `load`);
   - how real bots fight.
-- `loaded` is far worse than the real run: 0/8 and 11 deaths, the passes running out of segments while waiting for chunks. But the
-  real arm A run was not made under B1's load. `loaded` is the chunk unit's B1 fit (view 10, one chunk per 12 ticks), and its
+- `loaded` is far worse than the real run: 0/8 and 11 deaths, the passes running out of segments while waiting for chunks. Whether the
+  real arm A run was made under B1's load is not recorded; it is assumed not (B1 was a separate night with four Rust builds running). `loaded` is the chunk unit's B1 fit (view 10, one chunk per 12 ticks), and its
   chunk delivery is what moves the result here, not this unit's 4 500 ns/node. Comparing `loaded` with arm A is comparing two different
   machines; it should be compared with B1-type runs.
 - The profiles were not tuned toward the real numbers. The constants are the measured ones.
