@@ -350,6 +350,7 @@ impl Server {
     /// (health follows on the connection's tick). The new player has 60 ticks of spawn protection and no hurt cooldown.
     pub fn respawn_player(&mut self, pi: usize) {
         if !self.players[pi].dead { return; }
+        self.mobs_forget_respawned(pi);                                       // the old ServerPlayer is gone (mob/deaths.rs)
         { let p = &mut self.players[pi];
         // the new ServerPlayer's Entity fields (unit DT13): the air supply full (its entity data's default, also what the new client entity holds), no motion,
         // no hurt time, out of the water, standing

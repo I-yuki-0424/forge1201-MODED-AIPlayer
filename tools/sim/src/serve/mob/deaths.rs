@@ -48,6 +48,17 @@ impl Server {
         let name = p.name.clone();
         self.ents.deaths.hits.push((name, h));
     }
+    /// PlayerList.respawn makes a NEW ServerPlayer (with the old id) and removes the dead one: a mob whose target or lastHurtByMob is the
+    /// old object sees a dead entity (TargetGoal.canContinueToUse: canAttack fails; LivingEntity.baseTick drops a dead lastHurtByMob) and
+    /// must find the new player again by its own targeting. The simulated player keeps its entity, so a mob that killed it went on
+    /// chasing the respawned player with no new search (the w3 S bot of unit deaths' baseline: 10 deaths at the spawn in one night).
+    pub fn mobs_forget_respawned(&mut self, pi: usize) {
+        let eid = self.players[pi].eid;
+        for m in self.ents.mobs.iter_mut().flatten() {
+            if m.target == Some(eid) { m.target = None; }
+            if m.hurt_by == Some(eid) { m.hurt_by = None; }
+        }
+    }
     /// ServerPlayer.die's death message: the last damage the player took names the cause (CombatTracker.getDeathMessage, simplified to the
     /// last entry; no fall-assist wording), with the hits since the last death.
     pub fn log_death(&mut self, pi: usize) {
@@ -121,6 +132,11 @@ mod tests {
         assert_eq!((name.as_str(), last.ty.as_str(), last.by, n), ("A", "arrow", Some("skeleton"), 2));
         assert_eq!(message(&name, &last.ty, last.by), "A was shot by Skeleton");
         assert!(s.ents.deaths.hits.is_empty());
+        // the respawned player is a new entity: the zombie that had it as its target has none
+        if let Some(m) = s.ents.mobs.iter_mut().flatten().find(|m| m.id == zid) { m.target = Some(s.players[0].eid); m.hurt_by = Some(s.players[0].eid); }
+        s.respawn_player(0);
+        let m = s.ents.mobs.iter().flatten().find(|m| m.id == zid).expect("the zombie");
+        assert_eq!((m.target, m.hurt_by, s.players[0].dead), (None, None, false));
         // a mob aims at the player's eye as EntityDimensions holds it: the float 1.62F
         assert_eq!(s.player_liv(0).eye, 1.62f32 as f64);
     }
