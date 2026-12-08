@@ -116,7 +116,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
 
     // in-flight requests of the harness: RCON (src/rl/rcon.js) and the host's socket (src/work/service/remote.js)
     // SIM_TRACE=1: every request and grant with the game time (two runs that part show where the harness acted differently; unit SIMDET)
-    const trace = process.env.SIM_TRACE === '1' || process.env.SIM_TRACE === '2' ? (m) => log(`[follow] t${Math.round(clk.game / 50)} ${m}`) : null;
+    const trace = ['1', '2', 'ext'].includes(process.env.SIM_TRACE) ? (m) => log(`[follow] t${Math.round(clk.game / 50)} ${m}`) : null;
     const counted = (fn) => function countedRequest(...a) {
         if (trace) trace(`req ${String(a[0]).slice(0, 80)}`);
         inflight++; stats.requests++; granted = 0;

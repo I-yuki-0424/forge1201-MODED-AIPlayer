@@ -937,6 +937,8 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|v| *v > 0)
         .unwrap_or(DET_EVERY);
+    // SIM_DET_CLIENTS=1 (unit pcdet): each `[det] t=` line also gives every client's own count and hash, both ways
+    let det_clients = std::env::var("SIM_DET_CLIENTS").is_ok_and(|v| v == "1");
     // SIM_EPOCH_MS (scripts/bot/sim_run.sh): the host's dates count from a fixed epoch (the harness's clock uses the same), and the service's
     // own `wall()` reads the game clock, so no date, time limit or random seed of the host depends on when or how fast the run went
     if let Some(ep) = std::env::var("SIM_EPOCH_MS")
@@ -1107,6 +1109,9 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         ls.step();
         if ls.counts.ticks.is_multiple_of(det_every) {
             println!("[det] t={} {:016x}", ls.counts.ticks, ls.front.det());
+            if det_clients {
+                println!("[det] t={} clients {}", ls.counts.ticks, ls.front.det_clients());
+            }
         }
         if last_report.elapsed() >= Duration::from_secs(60) {
             // wall: profiling only (the minute report line)

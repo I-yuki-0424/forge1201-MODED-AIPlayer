@@ -139,6 +139,10 @@ impl Peer {
     pub fn name(&self) -> &str {
         &self.name
     }
+    /// Is this a client outside this process's net (the simulator's TCP game port, [`external`])?
+    pub fn external(&self) -> bool {
+        self.link.external
+    }
     /// One packet to the client: `body` is the packet id and its fields (uncompressed), framed here.
     pub fn send(&self, body: &[u8]) {
         if self.link.server_closed.load(Ordering::SeqCst) {

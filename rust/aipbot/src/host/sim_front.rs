@@ -533,6 +533,8 @@ pub struct Front {
     trace: bool,
     /// SIM_TRACE=2: also every outbound packet's length and FNV-1a hash (the first packet two runs differ in, unit SIMDET2)
     trace_bytes: bool,
+    /// SIM_TRACE=ext: every packet of an outside client (the TCP game port) both ways with its tick (unit pcdet)
+    trace_ext: bool,
     /// the Syncmatica server side (front/syncmatica.js)
     sync: super::sim_sync::SyncServer,
 }
@@ -784,6 +786,7 @@ impl Front {
             down: BTreeMap::new(),
             trace: std::env::var("SIM_TRACE").is_ok_and(|v| v == "1" || v == "2"),
             trace_bytes: std::env::var("SIM_TRACE").is_ok_and(|v| v == "2"),
+            trace_ext: std::env::var("SIM_TRACE").is_ok_and(|v| v == "ext"),
             sync: super::sim_sync::SyncServer::default(),
         }
     }
@@ -808,6 +811,17 @@ impl Front {
             }
         }
         h
+    }
+
+    /// The per-client parts of [`Self::det`] (`name>count:hash name<count:hash ...`): which client's stream two runs part in (unit pcdet).
+    pub fn det_clients(&self) -> String {
+        let mut out = Vec::new();
+        for (m, dir) in [(&self.hashes, '>'), (&self.down, '<')] {
+            for (k, v) in m {
+                out.push(format!("{k}{dir}{}:{:016x}", v.0, v.1));
+            }
+        }
+        out.join(" ")
     }
 
     /// The chunk delivery of the run (unit chunks): profile, chunks sent, batches, forget packets, chunks the loader generated / loaded.
@@ -871,6 +885,11 @@ impl Front {
                 } else {
                     eprintln!("[sim] t{} {} < {}", self.now, c.name, p.name());
                 }
+            }
+        }
+        if self.trace_ext {
+            if let Some(c) = self.clients.get(ci).filter(|c| c.peer.external()) {
+                eprintln!("[ext] t{} {} < {} {}", self.now, c.name, p.name(), b.len());
             }
         }
         if self.trace_bytes {
@@ -1010,6 +1029,9 @@ impl Front {
                 let st = self.clients[ci].state;
                 match V767::decode(st, Dir::ToServer, id, &f[r.pos()..]) {
                     Ok(p) => {
+                        if self.trace_ext && self.clients[ci].peer.external() {
+                            eprintln!("[ext] t{} {} > {} {}", self.now, self.clients[ci].name, p.name(), f.len());
+                        }
                         if self.trace {
                             eprintln!(
                                 "[sim] t{} {} > {} {}",
