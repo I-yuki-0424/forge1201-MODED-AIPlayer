@@ -1677,9 +1677,20 @@ impl Shaper<'_> {
                     ],
                 ),
             ),
+            // the window id is one byte on the wire (ClientboundContainerSetSlotPacket writeByte): the carried item's -1 goes out as 0xff, as a
+            // real server's does (B4, TASK-20261208-094: the codec's u8 refused -1 and the packet was dropped, so the client kept an old state id)
             "set_slot" => (
                 "set_slot",
-                with(base(), vec![("item", to_notch(reg, a.get("item")))]),
+                with(
+                    base(),
+                    vec![
+                        ("item", to_notch(reg, a.get("item"))),
+                        (
+                            "windowId",
+                            num(f64::from((a.get("windowId").f() as i64 & 0xff) as u8)),
+                        ),
+                    ],
+                ),
             ),
             "open_window" => {
                 let menu = a.get("inventoryType").s();
@@ -2395,6 +2406,34 @@ mod tests {
                 r#"{"effectId":1023,"location":{"x":1,"y":64,"z":2},"data":0,"global":true}"#
             }
             _ => "",
+        }
+    }
+
+    /// The carried item's set_slot (window -1, serve's containers.rs sync_menu) encodes, as the byte 0xff a real server sends (B4, TASK-20261208-094):
+    /// the codec's u8 refused -1 and the simulated client lost the packet and its state id.
+    #[test]
+    fn b4_set_slot_carried_window_minus_one_encodes() {
+        let reg = reg();
+        let login = play_c::Login::default();
+        let sh = Shaper {
+            reg: &reg,
+            login: &login,
+            item_type: 1,
+            falling_type: 2,
+            player_type: 3,
+        };
+        for (w, wire) in [(-1.0, 255u8), (0.0, 0), (3.0, 3)] {
+            let a = forgeaip_sim::json::parse(&format!(
+                r#"{{"windowId":{w},"stateId":7,"slot":-1,"item":{{"id":"stone","n":5}}}}"#
+            ))
+            .unwrap();
+            let (pname, params) = sh.shape("set_slot", &a);
+            let p = V767::from_json(State::Play, Dir::ToClient, pname, &params)
+                .unwrap_or_else(|e| panic!("set_slot {w}: {} {params}", e.0));
+            let Packet::PlayC(play_c::Packet::SetSlot(s)) = p else {
+                panic!("not a set_slot: {p:?}")
+            };
+            assert_eq!((s.window_id, s.state_id, s.slot), (wire, 7, -1));
         }
     }
 

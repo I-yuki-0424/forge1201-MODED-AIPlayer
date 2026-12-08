@@ -159,7 +159,7 @@ async function say(S, text) { try { await S.cmd(`tellraw @a ${JSON.stringify({ t
  * on a new world the first login times out about 37 s in and the bot reconnects, so the test read null positions ('reading x of null') or drove bots the server had
  * dropped (stuck at start: place_a 2026-12-01). A drop or reconnect inside the window starts it again. Throws after 240 s, naming the bots missing.
  */
-async function serverHas(S, svc, names, { settleMs = Number(process.env.SETTLE_MS || 6000), limitMs = 240000 } = {}) {
+async function serverHas(S, svc, names, { settleMs = Number(process.env.SETTLE_MS || 6000), limitMs = 240000, pollMs = 1000 } = {}) {
     const t0 = Date.now(); let since = null, missing = names;
     for (;;) {
         const online = new Set(svc.status().bots.filter((b) => b.state === 'online').map((b) => b.name));
@@ -167,8 +167,23 @@ async function serverHas(S, svc, names, { settleMs = Number(process.env.SETTLE_M
         for (const n of names) if (!online.has(n) || !(await L.posOf(S, n))) missing.push(n);
         if (missing.length) since = null; else if (since === null) since = Date.now(); else if (Date.now() - since >= settleMs) return;
         if (Date.now() - t0 > limitMs) throw new Error(`the server does not have ${missing.join(', ')} after ${Math.round(limitMs / 1000)} s`);
-        await sleep(1000);
+        await sleep(pollMs);
     }
+}
+
+/**
+ * Wait for the first `replay start` of the replay `rec` (replay.js start) to answer, then until the server has every bot again (serverHas). Returns whether it waited.
+ * Why (B4, TASK-20261208-094, docs/proposed/sim-real/B4-RESULT.md): on a NEW world ServerReplay's first `replay start` records from the server's view distance (10, the
+ * bots ask 4) and held the server thread 30-40 s and more (B1 2026-12-07: an RCON timeout after 60 s); nothing reached the bots for longer than the client's 30 s read
+ * timeout (rust/aipbot net `read_timeout`), so they dropped and reconnected. open() returned at once (the start was not awaited) and the test's first RCON read
+ * (`posOf`) queued behind the start on the one RCON link, ran after the drop and read null: tags, place_b and container_b crashed 'reading x of null' in the live CI
+ * of 2026-12-09, and every other test began with its bots dropping under it. Now the stall and the reconnect happen before the test starts.
+ */
+async function replaySettled(S, svc, names, rec, has = serverHas) {
+    if (!rec || !rec.ready) return false;
+    await rec.ready;
+    await has(S, svc, names);
+    return true;
 }
 
 async function open(names, settings = {}, difficulty = 'peaceful') {
@@ -196,8 +211,9 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
     }
     // a server-side replay of every bot (ServerReplay on the test worlds, scripts/t26/replay.js; REPLAY=0: none): started now, stopped and saved before the bots leave, then named and kept
     // or deleted by this run's verdict (the reporter's last write) when the service stops
+    let rec = null;
     try {
-        const rec = require('./replay').start(S, names, { world: WORLD, run: RUN, script: process.argv[1] });
+        rec = require('./replay').start(S, names, { world: WORLD, run: RUN, script: process.argv[1] });
         if (rec) {
             const stopR = svc.stop.bind(svc);
             svc.stop = async (...a) => {
@@ -208,6 +224,7 @@ async function open(names, settings = {}, difficulty = 'peaceful') {
             };
         }
     } catch (e) { console.log(`[replay] off: ${e.message}`); }
+    await replaySettled(S, svc, names, rec);
     // the two-per-bot measure of the work registry, once a second of wall time (TASK-20261125-075; Temps.sample), printed when the service stops
     if (svc.temps && typeof svc.temps.sample === 'function') {
         const iv = setInterval(() => { try { svc.temps.sample(1); } catch (_) { /* a measure only */ } }, 1000); iv.unref();
@@ -227,4 +244,4 @@ function tempTable(rs) {
     return t;
 }
 
-module.exports = { ...L, ...require('./reads'), serverHas, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems, tempTable };
+module.exports = { ...L, ...require('./reads'), serverHas, replaySettled, sleep, clock, strip, WORLD, RUN, CONTROL, PROFILE, TEMP_BLOCK, ruleSpellings, kit, holds, seesSky, onSurface, countDeaths, countMoves, budget, command, reporter, say, open, toolItems, tempTable };

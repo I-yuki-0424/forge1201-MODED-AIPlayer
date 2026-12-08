@@ -64,6 +64,8 @@ function start(S, names, { world, run, script } = {}) {
     iv.unref();
     return {
         names, t0,
+        /** Settles once the first `replay start` of every bot has answered (lib.js open() waits for it: B4, TASK-20261208-094). */
+        ready: first.then(() => undefined, () => undefined),
         /** End the recordings (the server saves them); called while the bots are still on the server. */
         async end() {
             if (stopped) return; stopped = true; clearInterval(iv);

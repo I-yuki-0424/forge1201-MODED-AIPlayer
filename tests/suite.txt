@@ -123,3 +123,4 @@ tests/test_t26_reads_pure.js
 tests/test_t26_clock_pure.js
 tests/test_t26_build_reads_pure.js
 tests/test_b4_compare_pure.js
+tests/test_t26_replay_settle_pure.js
