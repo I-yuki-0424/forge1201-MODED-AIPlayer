@@ -194,7 +194,48 @@ Search nodes per test, from the `[lat]` lines:
 
 Apart from build_ci, none of these reached a tick of thinking in one bot's tick.
 
-SEEDS_PLACEHOLDER
+**(d) `move_a` on the two seeds of the real run** `/mnt/data/forgeaip-play/b2/ab-move_a-1208-0412` (arm A, main 60363868).
+
+Real result: 5/8 passed, 7 deaths (w2 N: skeleton and 3 zombies; w3 N: creeper and zombie; w3 W: creeper).
+
+The simulated runs are main `b3d23c6d` + this unit, through `scripts/sim/seed_run.sh`: `START_TIME=1500`, the spawns of unit base
+(-105,-24 and -4,-4), no other workaround. Runs: `simci-1209-0131-eaba6baa-lat2-quiet` and `simci-1209-0140-eaba6baa-lat2-loaded`.
+The wall cap was raised to 35 / 55 minutes (the machine was loaded by other units: 1.4-2x game time per wall time).
+
+| seed / bot | real | real deaths | sim quiet | quiet deaths | sim loaded | loaded deaths |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| -1273358801984586228 E | pass | 0 | pass (1346 s) | 0 | fail `timeout` (more than 80 segments, 425 left) | 0 |
+| -1273358801984586228 W | pass | 0 | fail `stuck` (1394 left) | 1 | fail `timeout` (80 segments, 1998 left) | **8** |
+| -1273358801984586228 S | pass | 0 | pass (1285 s) | 0 | fail `timeout` (373 left) | 0 |
+| -1273358801984586228 N | fail `stuck` | 4 | pass (1308 s) | 0 | fail `timeout` (552 left) | 0 |
+| -8034250419589610173 S | pass | 0 | pass (1105 s) | 0 | fail `timeout` (477 left) | 0 |
+| -8034250419589610173 E | pass | 0 | fail `stuck` (181 left) | 0 | fail `stuck` (1251 left) | 1 |
+| -8034250419589610173 N | fail `stuck` | 2 | fail `unreachable` (963 left, at 534 s) | 0 | fail `timeout` (1968 left) | 2 |
+| -8034250419589610173 W | fail `stuck` | 1 | fail `stuck` (1348 left) | 1 | fail `timeout` (176 left) | 0 |
+| **total** | **5/8** | **7** | **4/8** | **2** | **0/8** | **11** |
+
+Real verdicts and deaths are from unit base's table (`b2/ab-move_a-1208-0412` A.log, deaths-w2/w3.txt).
+
+Other counts:
+
+- `reflex fight` lines: quiet 102 + 58; loaded 110 + 270. Real: 111 + 126.
+- Thinking: **0 passes thought a tick or more in all four runs** (quiet 2.5 M and 2.7 M nodes, loaded 7.1 M and 7.2 M nodes). Not
+  one packet was held.
+
+## Reading
+
+- **Thinking time does not explain D7.** The walker's searches are sliced (700 nodes a pass, about 2-3 ms at the measured cost), so no
+  bot in `move_a` ever loses a tick to thinking, quiet or loaded. Packet latency, by measurement, is 0 ticks on this machine. In
+  `move_a` the model changes nothing: the quiet runs are what main + unit chunks gives.
+- The quiet runs show 2 deaths against 7 real, and a different set of failures. The gap stays. Where it comes from is still open:
+  - the monsters' fidelity at night (unit fid's subject: selectors, density, view and simulation distance);
+  - the server's own lag under load (unit `load`);
+  - how real bots fight.
+- `loaded` is far worse than the real run: 0/8 and 11 deaths, the passes running out of segments while waiting for chunks. But the
+  real arm A run was not made under B1's load. `loaded` is the chunk unit's B1 fit (view 10, one chunk per 12 ticks), and its
+  chunk delivery is what moves the result here, not this unit's 4 500 ns/node. Comparing `loaded` with arm A is comparing two different
+  machines; it should be compared with B1-type runs.
+- The profiles were not tuned toward the real numbers. The constants are the measured ones.
 
 ## What is not done
 
