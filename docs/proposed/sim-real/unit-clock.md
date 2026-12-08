@@ -104,11 +104,19 @@ Tests:
   - `clock094_handover_window_reads_the_host_clock` (a frozen game clock keeps a log for 60 ms of wall time; 51 game ms past a 50 ms window drop it)
 - aipbot `cargo fmt --check` and `clippy --all-targets -D warnings` are clean.
 - `tests/test_t26_clock_pure.js` passes, including the new limit/timeout test (4x server, frozen world, guard).
+- The rest of rust/aipbot passes: `cargo test --release --lib` (275 tests), and the `host_sim`, `build_crews_host` and `host_scripts_a3d`
+  integration tests.
+- `npm test`: all 123 test files pass.
 - `scripts/sim/wallclock_lint.sh` reports ok.
 
-Simulated CI. The commit is f8b87e1c, pushed as `stage-t094-clock`. Each run used `JOBS=3` and `CI_HOME=…/simci-t094-clock`.
+Simulated CI, pushed as `stage-t094-clock`, each run with `JOBS=3` and `CI_HOME=…/simci-t094-clock`:
 
-| Test | main's last (5f4413d6, `simci-1208-0517-5f4413d6-b2-nw`) | clk1 (1208-2231) | clk2 (1208-2235) | clk3load (1208-2239, +8 busy cores) | Verdict |
+- f8b87e1c: clk1, clk2, and clk3load with 8 extra busy cores.
+- 4bd74a52 (the review fixes: lint, the game bound of `budget`, gate): clk4 (1208-2320) and clk5 (1208-2323), wall 147 s and 165 s.
+
+All five runs gave the fingerprints in the table.
+
+| Test | main's last (5f4413d6, `simci-1208-0517-5f4413d6-b2-nw`) | clk1 (1208-2231) | clk2 (1208-2235) | clk3load (1208-2239, +8 busy cores) | Verdict (clk4, clk5 the same) |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | mine_b | d169d667…/6470 | same | same | same | PASS |
 | move_b | 6c1550fb…/4336 | same | same | same | PASS |
@@ -121,7 +129,7 @@ Simulated CI. The commit is f8b87e1c, pushed as `stage-t094-clock`. Each run use
 | place_c | 73e55344…/19211 | same | same | same | FAIL (1156 wrong cells, as main) |
 | build_ci | d234234c…/21646 | same | same | same | FAIL (727 wrong cells, as main) |
 
-All four columns give the same fingerprint for every test, and the verdicts are main's: 8/10, worse none, better none.
+Every run gives main's fingerprint for every test, and the verdicts are main's: 8/10, worse none, better none.
 
 - No converted Rust path changed a decision in these runs: no reconnect, no handover log that aged differently, no fetch timeout.
 - The harness limits that were reached ended at the same ticks as on main: place_c's and build_ci's `LIMIT_MIN` (state timeout), and build_ci's
