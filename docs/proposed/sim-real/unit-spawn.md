@@ -22,7 +22,7 @@ Tests (`serve/join_spawn_tests.rs`): `spawn094_joins_scatter_within_the_radius_a
 
 ## 2. mine_a on seed -5453055785745549264
 
-**The input was wrong too.** The `spawn` field of a real `mine_a` result (21,86) is not the world spawn: `mine_a.js` records bot Mn1's join cell there. The four real join cells all lie within radius 10 only of a centre in x 12..23, z 76..83. (16, 80), a chunk corner, is used below; that value is inferred, not read from the real world (its level.dat is gone).
+**The input was wrong too.** The `spawn` field of a real `mine_a` result (21,86) is not the world spawn: `mine_a.js` records bot Mn1's join cell there. (16, 80), a chunk corner, is used below: the join cells of all four real runs on this seed lie within radius 10 of it. The value is inferred, not read from a real level.dat.
 
 | `seed_run.sh` spawn | wood, game s (4 bots) | rest of the run |
 |---|---|---|
@@ -31,7 +31,7 @@ Tests (`serve/join_spawn_tests.rs`): `spawn094_joins_scatter_within_the_radius_a
 | 21,86 (`1209-0203-1726fc93-spawn21`) | 19, 20, 74, one `unreachable` | killed by the 9 min wall cap |
 | real (`mine_a-abA-1208-0502`, world 2) | 9, 10, 31, 36 | 2/4 passed; misses: raw_gold (one), a cobblestone timeout (one) |
 
-The unit brief's real wood times (62, 72, 20 s) come from another real run; this table's row is the result file named in it.
+Real bots also miss wood on this seed: the 30 min timeout hit 2 of 4 in `mine_a-b2v-1208-0146`, 2 of 4 in `mine_a-abN-1208-0502` and 1 of 4 in `mine_a-abB-1208-0502`. The wood times quoted in unit-fid.md (62, 72, 20 s) are in none of these four result files.
 
 ## 3. Wall-clock lint
 
