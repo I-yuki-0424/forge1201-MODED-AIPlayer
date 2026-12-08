@@ -69,7 +69,7 @@ second pair 16 temporaries against 0.
 
 ## Open
 
-- **No B4 figure for the whole plan yet.** The only live runs with Rust bots on disk are the two `build_ci` ones. It needs one live CI run of the full plan next to a simulated run of
+- **No B4 figure for the whole plan yet.** The only live CI runs with Rust bots on disk are the two `build_ci` ones. It needs one live CI run of the full plan next to a simulated run of
   the same commit (the task's single real run).
 - **T26 suite against `scripts/sim/seed_run.sh` on equal seeds is not implemented.** A suite folder has no `run.env` / `tests.txt` (its seeds are in each world's result file), and every
   `seed_run.sh` line of one test writes the same `<test>-w0.json`, so only the last survives: per-line results are in `<line>-fixed.log`, as `PASS` / `FAIL` lines cut at 700
