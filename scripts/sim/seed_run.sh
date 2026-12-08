@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/sim/seed_run.sh LABEL REF "name test seed x,z [NAME=value ...]"...   T26 tests on the simulated server on ARBITRARY seeds, with the tests' own defaults (the T26
 # parameters), through scripts/sim/ci.sh (TASK-20261208-094, docs/proposed/sim-real/unit-base.md). No real server and no region cache: each world is a level.dat with the seed
-# and an empty region folder, the Rust server generates the chunks as the bots need them. x,z = the world spawn (take `spawn` of a real run's result JSON of that seed).
+# and an empty region folder, the Rust server generates the chunks as the bots need them. x,z = the world spawn (NOT the `spawn` of a real result JSON: that is the first bot's scattered join cell, up to spawnRadius 10 away; unit-spawn.md).
 # test = move_a | mine_a | ... (scripts/t26/<test>.js, wrapped by seed_probe.js). Env: CAP (wall minutes per test, 9), JOBS, CI_CPUS, CI_MEM, START_TIME (set per line).
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
