@@ -8,11 +8,12 @@ chunks are served all at once (no PlayerChunkSender); wall-clock timers on the s
 TOTAL_MIN/WRAP_MIN); one fixed seed per CI test; night/mob deaths (all remaining real move_a failures) not shown by the sim (unverified).
 
 Done: a1208-2147-6c6e7b6a `t094-base` landed on main 904d963d (docs/proposed/sim-real/unit-base.md: D1 chunks never sent if not ready, D2 spreadplayers into sea, D3 day 6000, D4 selectors miss mobs, D6 CI never at night, D7 deaths 1 vs 7).
-Landed on local main, pushed only to stage-t094-main until validate.sh passes after chunks+fid: t094-clock (0ba350b9), t094-chunks (b3d23c6d; sim move_b now red: the round view finds a deeper cave where the bot gets stuck = a bot fault for B2), t094-fid (d30e5833: spreadplayers, day 0, selectors, SIM_VIEW=10, plan line move_n; open D8 join scatter).
+Landed on local main, pushed only to stage-t094-main until validate.sh passes after chunks+fid: t094-clock (0ba350b9), t094-chunks (b3d23c6d; sim move_b now red: the round view finds a deeper cave where the bot gets stuck = a bot fault for B2), t094-fid (d30e5833: spreadplayers, day 0, selectors, SIM_VIEW=10, plan line move_n; open D8 join scatter), t094-b4tool (2bff9ec4: scripts/ci/b4.js), t094-lat (7b823ee5: latency + think cost in SimProfile; no effect on move_a; place_c [det] not repeatable on main).
 Running jobd agents (worktrees under jobd; branches):
 - a1209-0113-bdac848d `t094-spawn`: D8 adjustSpawnLocation scatter + net/mod.rs lint exception removed.
-- a1209-0113-9b4e149c `t094-b4tool`: scripts/ci/b4.js real-vs-sim per-test comparison.
-- a1208-2347-1fc6eb46 `t094-lat`: network latency + bot compute cost in ticks in SimProfile (D7: deaths 1 sim vs 7 real).
+- a1209-0217-e1054d8e `t094-pcdet`: place_c determinism (TCP share client).
+- a1209-0218-9ffa161f `t094-deaths`: move_a deaths sim 2 vs real 7: re-measure, DT mob-vs-player damage, fix server.
+After these: scripts/pc/validate.sh on main (merge gate), push main, then the ONE real run (live CI full plan incl. move_n + b4.js vs sim of the same commit).
 Wait with `scripts/pc/waitany.sh ID...` or jobd wait. Land order: clock, then chunks (both may touch host/sim.rs), then base.
 
 Next: depending on base's findings, unit `load` (server stalls, bot think time in ticks) and/or night/mob fidelity; unit `b4` (compare tool sim vs real
