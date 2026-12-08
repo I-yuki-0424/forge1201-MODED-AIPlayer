@@ -516,6 +516,7 @@ impl<P: Protocol> Session<P> {
             hook,
             channels,
             data: ServerData::default(),
+            // wall: only a placeholder until a live batch starts; with a batch model (simulated) it is never read
             batch_start: Instant::now(),
             batch_model: None,
             batch_avg: 2000000.0,
@@ -742,6 +743,7 @@ impl<P: Protocol> Session<P> {
             // tick): many bots in one host must not inflate the estimate by their handling time
             Event::ChunkBatchStart => {
                 if self.batch_model.is_none() {
+                    // wall: a live server's chunk batch timing only (no batch model); simulated clients take the profile's time
                     self.batch_start = Instant::now();
                 }
             }

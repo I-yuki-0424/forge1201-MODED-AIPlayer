@@ -11,12 +11,9 @@ root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$root"
 # the clock abstraction itself
 ABSTRACTION=(rust/aipbot/src/host/sched.rs)
-# listed exceptions: path|why (each is printed; owned by another unit for now)
-EXCEPT=("rust/aipbot/src/net/mod.rs|net/mod.rs batch_start (unit chunks)")
 skip() {
-  local f=$1 a e
+  local f=$1 a
   for a in "${ABSTRACTION[@]}"; do [ "$f" = "$a" ] && return 0; done
-  for e in "${EXCEPT[@]}"; do [ "$f" = "${e%%|*}" ] && return 0; done
   case "$f" in
     */tests/*|*/benches/*|*/tests.rs|*_tests.rs|*_test.rs|*bench*.rs) return 0 ;;
   esac
@@ -43,7 +40,6 @@ while IFS= read -r f; do
     }' "$f")
   if [ -n "$out" ]; then printf '%s\n' "$out"; bad=1; fi
 done < <(git ls-files -co --exclude-standard -- 'rust/aipbot/src/*.rs' 'tools/sim/src/*.rs' | sort)
-for e in "${EXCEPT[@]}"; do echo "wallclock_lint: exception ${e#*|}"; done
 if [ $bad = 1 ]; then
   echo "wallclock_lint: FAIL: wall clock above outside the host's clock (host/sched.rs) and without a '// wall: <reason>' mark"
   exit 1
