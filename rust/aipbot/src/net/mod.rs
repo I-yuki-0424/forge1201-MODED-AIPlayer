@@ -487,6 +487,9 @@ struct Session<P: Protocol> {
     data: ServerData<P>,
     /// vanilla's `chunkBatchStartTime` (set when the session starts, as the calculator's field initialiser)
     batch_start: Instant,
+    /// the simulated client (in-memory transport, `aipbot sim serve`; unit chunks): a batch takes this many ns per chunk in game time
+    /// (SIM_PROFILE's `client_chunk_ns`) instead of the wall time between the two packets, so a run is the same run to run
+    batch_model: Option<f64>,
     batch_avg: f64,
     batch_weight: i32,
     /// last position from teleports (x, y, z, yaw, pitch), for the optional echo
@@ -514,6 +517,7 @@ impl<P: Protocol> Session<P> {
             channels,
             data: ServerData::default(),
             batch_start: Instant::now(),
+            batch_model: None,
             batch_avg: 2000000.0,
             batch_weight: 1,
             pos: (0.0, 0.0, 0.0, 0.0, 0.0),
@@ -736,9 +740,17 @@ impl<P: Protocol> Session<P> {
             }
             // timed on this reader thread when the packet is read, as vanilla's handlers on the network thread (no hop to the bot's
             // tick): many bots in one host must not inflate the estimate by their handling time
-            Event::ChunkBatchStart => self.batch_start = Instant::now(),
+            Event::ChunkBatchStart => {
+                if self.batch_model.is_none() {
+                    self.batch_start = Instant::now();
+                }
+            }
             Event::ChunkBatchFinished(n) => {
-                let ns = self.batch_start.elapsed().as_nanos() as f64;
+                // simulated: the batch's chunks at the modelled time each (start and finish reach the client in one pump of the server)
+                let ns = match self.batch_model {
+                    Some(per) => per * f64::from(n.max(0)),
+                    None => self.batch_start.elapsed().as_nanos() as f64,
+                };
                 (self.batch_avg, self.batch_weight) =
                     batch_average(self.batch_avg, self.batch_weight, ns, n);
                 self.out(Out::ChunkBatchReceived(batch_desired(self.batch_avg)))?;

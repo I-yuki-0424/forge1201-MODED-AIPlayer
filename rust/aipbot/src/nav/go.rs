@@ -1267,12 +1267,20 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
                     match wait_chunks(env, t, left, o.deadline).await {
                         ChunkWait::NoEdge => {}
                         ChunkWait::Arrived(ms) => {
+                            if nav_trace() {
+                                eprintln!("[nav] chunks arrived after {ms} ms at {here:?}");
+                            }
                             chunk_waited += ms;
                             info.add("chunkWaitMs", ms);
                             seg -= 1;
                             continue;
                         }
-                        ChunkWait::GaveUp(ms) => info.add("chunkWaitMs", ms),
+                        ChunkWait::GaveUp(ms) => {
+                            if nav_trace() {
+                                eprintln!("[nav] no chunks after {ms} ms at {here:?}");
+                            }
+                            info.add("chunkWaitMs", ms)
+                        }
                     }
                 }
             }

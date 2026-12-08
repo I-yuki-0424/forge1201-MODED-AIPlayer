@@ -21,6 +21,7 @@ use crate::proto::v767::{conf_c, logi_c, play_c, Packet, V767};
 use crate::proto::{Dir, Protocol, State};
 use aipcore::fx::FxMap;
 use forgeaip_sim::json::J;
+use forgeaip_sim::serve::chunk_send::{self, ChunkSender, Loader, SimProfile, View};
 use forgeaip_sim::serve::Server;
 use forgeaip_sim::tile::{HEIGHT, MINY};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -464,9 +465,12 @@ struct Client {
     state: State,
     name: String,
     pos: [f64; 3],
+    /// the chunks sent and not forgotten (ChunkMap.isChunkTracked: in view and not pending; block changes go to these)
     sent: HashSet<(i32, i32)>,
-    /// (dim, cx, cz) of the last whole [`Front::send_chunks`] sweep: every column in view of it is in `sent` (None after `sent` is cleared)
-    swept: Option<(u8, i32, i32)>,
+    /// PlayerChunkSender (tools/sim serve/chunk_send.rs, unit chunks)
+    sender: ChunkSender,
+    /// the player's ChunkTrackingView (None: empty, after joining or a change of level)
+    tview: Option<View>,
     joined: bool,
     /// the level the player is in (serve's dims.rs: 0 overworld, 1 nether, 2 end), set by a respawn packet naming one
     dim: u8,
@@ -481,6 +485,9 @@ pub struct Stats {
     pub places: u64,
     pub rcon: u64,
     pub chunks: u64,
+    /// chunk batches sent, forget packets sent (unit chunks)
+    pub batches: u64,
+    pub forgets: u64,
     /// client packets that did not decode, serve packets that did not encode (both logged once each kind)
     pub bad: u64,
 }
@@ -493,6 +500,9 @@ pub struct Front {
     cols: HashMap<ColKey, Option<Rc<Vec<u8>>>>,
     reg: Arc<Registry>,
     view: i32,
+    /// SIM_PROFILE (unit chunks) and the chunks it makes FULL in game ticks
+    pub prof: SimProfile,
+    loader: Loader,
     state_bits: u32,
     item_type: i32,
     falling_type: i32,
@@ -711,11 +721,33 @@ impl Front {
         let falling_type = reg
             .entity_by_name("falling_block")
             .map_or(0, |e| e.internal_id as i32);
-        let view = std::env::var("SIM_VIEW")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(4)
-            .clamp(1, 16);
+        // the server's view distance: the profile's, else SIM_VIEW; a player's is clamp(requested, 2, server) (ChunkMap.getPlayerViewDistance;
+        // the bots request at least the server's)
+        let prof = SimProfile::global().cloned().unwrap_or_else(|e| {
+            eprintln!("[sim] {e}; profile quiet");
+            SimProfile::quiet()
+        });
+        let view = prof
+            .view
+            .unwrap_or_else(|| {
+                std::env::var("SIM_VIEW")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(4)
+            })
+            .clamp(2, 32);
+        eprintln!("[sim] chunk profile {} (view {view})", prof.describe());
+        let mut loader = Loader::new(&prof);
+        // the spawn chunks are FULL before anyone joins (MinecraftServer.prepareLevels)
+        let (sx, sz) = (
+            (srv.spawn[0].floor() as i32) >> 4,
+            (srv.spawn[2].floor() as i32) >> 4,
+        );
+        for x in sx - prof.spawn_ready..=sx + prof.spawn_ready {
+            for z in sz - prof.spawn_ready..=sz + prof.spawn_ready {
+                loader.set_ready((srv.dims.dim, x, z));
+            }
+        }
         Front {
             srv,
             cap,
@@ -724,6 +756,8 @@ impl Front {
             cols: HashMap::new(),
             reg,
             view,
+            prof,
+            loader,
             state_bits,
             item_type,
             falling_type,
@@ -761,6 +795,21 @@ impl Front {
             }
         }
         h
+    }
+
+    /// The chunk delivery of the run (unit chunks): profile, chunks sent, batches, forget packets, chunks the loader generated / loaded.
+    pub fn chunk_report(&self) -> String {
+        format!(
+            "profile {} view {}: {} chunks in {} batches, {} forgotten, loader made {} generated + {} loaded, {} queued",
+            self.prof.name,
+            self.view,
+            self.stats.chunks,
+            self.stats.batches,
+            self.stats.forgets,
+            self.loader.made.0,
+            self.loader.made.1,
+            self.loader.queued()
+        )
     }
 
     pub fn players(&self) -> usize {
@@ -861,7 +910,8 @@ impl Front {
                 name,
                 pos: [0.5, 100.0, 0.5],
                 sent: HashSet::new(),
-                swept: None,
+                sender: ChunkSender::new(false),
+                tview: None,
                 joined: false,
                 dim: self.srv.dims.dim,
             });
@@ -920,6 +970,7 @@ impl Front {
     pub fn tick(&mut self) {
         let a = self.tick_answer();
         self.deliver(&a);
+        self.end_tick();
     }
     /// serve's tick alone: its answer, not yet delivered ([`Front::tick`] = this + [`Front::deliver`]; the BENCH times them apart).
     pub fn tick_answer(&mut self) -> J {
@@ -974,6 +1025,10 @@ impl Front {
             Packet::ConfS(conf_s::Packet::FinishConfiguration(_)) => {
                 self.clients[ci].state = State::Play;
                 self.join(ci);
+            }
+            // ServerGamePacketListenerImpl.handleChunkBatchReceived
+            Packet::PlayS(crate::proto::v767::play_s::Packet::ChunkBatchReceived(b)) => {
+                self.clients[ci].sender.on_batch_received(b.chunks_per_tick);
             }
             Packet::PlayS(crate::proto::v767::play_s::Packet::CustomPayload(c))
                 if c.channel == crate::net::syncmatica::CHANNEL =>
@@ -1060,7 +1115,7 @@ impl Front {
                         ("z", J::n(pos[2])),
                     ]);
                     self.clients[ci].pos = pos;
-                    self.send_chunks(ci);
+                    self.update_tracking(ci);
                 }
                 if a.has("yaw") {
                     q.extend([("yaw", n("yaw")), ("pitch", n("pitch"))]);
@@ -1207,52 +1262,151 @@ impl Front {
         self.deliver(&ans);
     }
 
-    /// The chunks within the view of the client's position it does not have yet (server.js `sendChunks`).
-    fn send_chunks(&mut self, ci: usize) {
+    /// ChunkMap.updateChunkTracking after the player moved (a move packet, a teleport): the cache centre when the chunk changed, then the
+    /// view's difference: a chunk that enters is pending if it is FULL, else requested from the loader; a chunk that leaves is dropped
+    /// (the forget packet unless it was pending).
+    fn update_tracking(&mut self, ci: usize) {
         let [x, _, z] = self.clients[ci].pos;
         let (cx, cz) = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
-        // same column as the last sweep: every column in view is in `sent` already (it only grows until cleared), nothing to send
-        let here = (self.clients[ci].dim, cx, cz);
-        if self.clients[ci].swept == Some(here) {
+        let new = View {
+            cx,
+            cz,
+            r: self.view,
+        };
+        let old = self.clients[ci].tview;
+        if old == Some(new) {
             return;
         }
-        self.clients[ci].swept = Some(here);
-        let r = self.view;
-        for dx in -r..=r {
-            for dz in -r..=r {
-                let k = (cx + dx, cz + dz);
-                if !self.clients[ci].sent.insert(k) {
-                    continue;
+        if old.is_none_or(|o| (o.cx, o.cz) != (cx, cz)) {
+            let p = Packet::PlayC(play_c::Packet::UpdateViewPosition(
+                play_c::UpdateViewPosition {
+                    chunk_x: cx,
+                    chunk_z: cz,
+                },
+            ));
+            self.send(ci, &p);
+        }
+        let dim = self.clients[ci].dim;
+        for (enters, k) in chunk_send::difference(old, Some(new)) {
+            if enters {
+                if self.loader.is_ready((dim, k.0, k.1)) {
+                    self.clients[ci].sender.mark_pending(k);
+                } else {
+                    self.loader.request((dim, k.0, k.1));
                 }
-                let dim = self.clients[ci].dim;
-                let data = match self.cols.get(&(dim, k.0, k.1)) {
-                    Some(d) => d.clone(),
-                    None => {
-                        let lv = self.srv.level(dim).unwrap_or(&self.srv);
-                        let d = column(lv, k.0, k.1, self.state_bits).map(Rc::new);
-                        self.cols.insert((dim, k.0, k.1), d.clone());
-                        d
-                    }
-                };
-                let Some(data) = data else { continue };
-                // the captured chunk's heightmaps; nothing else of it (its data and light are not cloned only to be replaced)
-                let m = play_c::MapChunk {
-                    x: k.0,
-                    z: k.1,
-                    heightmaps: self.cap.chunk.heightmaps.clone(),
-                    chunk_data: data.as_ref().clone(),
-                    block_entities: Vec::new(),
-                    sky_light_mask: Vec::new(),
-                    block_light_mask: Vec::new(),
-                    empty_sky_light_mask: Vec::new(),
-                    empty_block_light_mask: Vec::new(),
-                    sky_light: Vec::new(),
-                    block_light: Vec::new(),
-                };
-                self.stats.chunks += 1;
-                self.send(ci, &Packet::PlayC(play_c::Packet::MapChunk(m)));
+            } else {
+                self.clients[ci].sent.remove(&k);
+                if self.clients[ci].sender.drop_chunk(k, true) {
+                    self.stats.forgets += 1;
+                    let p = Packet::PlayC(play_c::Packet::UnloadChunk(play_c::UnloadChunk {
+                        chunk_z: k.1,
+                        chunk_x: k.0,
+                    }));
+                    self.send(ci, &p);
+                }
             }
         }
+        self.clients[ci].tview = Some(new);
+    }
+
+    /// The end of a server tick (MinecraftServer.tickChildren): the chunks whose loading or generation ends now become FULL and pending
+    /// for every player whose view holds them (ChunkMap.onChunkReadyToSend), then each player's PlayerChunkSender.sendNextChunks.
+    pub fn end_tick(&mut self) {
+        let views: Vec<(u8, View)> = self
+            .clients
+            .iter()
+            .filter(|c| c.joined)
+            .filter_map(|c| c.tview.map(|v| (c.dim, v)))
+            .collect();
+        let need = |k: chunk_send::Key| {
+            views
+                .iter()
+                .filter(|(d, v)| *d == k.0 && v.contains(k.1, k.2))
+                .map(|(_, v)| (k.1 - v.cx).abs().max((k.2 - v.cz).abs()))
+                .min()
+        };
+        let srv = &self.srv;
+        let saved = |k: chunk_send::Key| {
+            srv.level(k.0)
+                .is_some_and(|l| l.s.blk(k.1 * 16, MINY, k.2 * 16).is_some())
+        };
+        let ready = self.loader.tick(self.now, need, saved);
+        for k in ready {
+            for c in self.clients.iter_mut() {
+                if c.joined && c.dim == k.0 && c.tview.is_some_and(|v| v.contains(k.1, k.2)) {
+                    c.sender.mark_pending((k.1, k.2));
+                }
+            }
+        }
+        for ci in 0..self.clients.len() {
+            if !self.clients[ci].joined {
+                continue;
+            }
+            let Some(v) = self.clients[ci].tview else {
+                continue;
+            };
+            let Some(list) = self.clients[ci].sender.next_batch((v.cx, v.cz)) else {
+                continue;
+            };
+            self.stats.batches += 1;
+            self.send(
+                ci,
+                &Packet::PlayC(play_c::Packet::ChunkBatchStart(play_c::ChunkBatchStart {})),
+            );
+            let mut n = 0;
+            for k in list {
+                if self.send_chunk(ci, k) {
+                    n += 1;
+                }
+            }
+            self.send(
+                ci,
+                &Packet::PlayC(play_c::Packet::ChunkBatchFinished(
+                    play_c::ChunkBatchFinished { batch_size: n },
+                )),
+            );
+        }
+    }
+
+    /// One chunk to the client (ClientboundLevelChunkWithLightPacket); serve generates it first if it has not (a chunk the loader made
+    /// FULL beyond serve's own generation radius). False when serve has no such chunk.
+    fn send_chunk(&mut self, ci: usize, k: (i32, i32)) -> bool {
+        let dim = self.clients[ci].dim;
+        let data = match self.cols.get(&(dim, k.0, k.1)) {
+            Some(Some(d)) => Some(d.clone()),
+            _ => {
+                let lv = self.srv.level(dim).unwrap_or(&self.srv);
+                let mut d = column(lv, k.0, k.1, self.state_bits).map(Rc::new);
+                if d.is_none() {
+                    self.srv.with_level(dim, |s| s.gen_chunks(&[k]));
+                    let lv = self.srv.level(dim).unwrap_or(&self.srv);
+                    d = column(lv, k.0, k.1, self.state_bits).map(Rc::new);
+                }
+                if d.is_some() {
+                    self.cols.insert((dim, k.0, k.1), d.clone());
+                }
+                d
+            }
+        };
+        let Some(data) = data else { return false };
+        // the captured chunk's heightmaps; nothing else of it (its data and light are not cloned only to be replaced)
+        let m = play_c::MapChunk {
+            x: k.0,
+            z: k.1,
+            heightmaps: self.cap.chunk.heightmaps.clone(),
+            chunk_data: data.as_ref().clone(),
+            block_entities: Vec::new(),
+            sky_light_mask: Vec::new(),
+            block_light_mask: Vec::new(),
+            empty_sky_light_mask: Vec::new(),
+            empty_block_light_mask: Vec::new(),
+            sky_light: Vec::new(),
+            block_light: Vec::new(),
+        };
+        self.stats.chunks += 1;
+        self.clients[ci].sent.insert(k);
+        self.send(ci, &Packet::PlayC(play_c::Packet::MapChunk(m)));
+        true
     }
 
     /// An answer of serve: its block changes to every client that has the chunk, its packets to their players in order (server.js `deliver`).
@@ -1298,8 +1452,10 @@ impl Front {
                     "minecraft:the_end" => 2,
                     _ => 0,
                 };
+                // the client starts the new level empty: nothing of the old one stays pending or tracked
                 self.clients[ci].sent.clear();
-                self.clients[ci].swept = None;
+                self.clients[ci].sender.clear_pending();
+                self.clients[ci].tview = None;
             }
             self.deliver_one(ci, name, params, &mut last);
         }
@@ -1359,7 +1515,7 @@ impl Front {
                 params.get("y").f(),
                 params.get("z").f(),
             ];
-            self.send_chunks(ci);
+            self.update_tracking(ci);
         }
         // ServerGamePacketListenerImpl.disconnect: the reason, then the connection closed (serve has already dropped the player)
         if name == "kick" {
