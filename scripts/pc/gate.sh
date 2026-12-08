@@ -9,7 +9,7 @@ cargo +1.99.1 test --release -q > /tmp/gate-\$\$.log 2>&1 || { grep -E 'FAILED|p
 k=\$(cargo +1.99.1 test --release -q -- --list 2>/dev/null | grep -c -- '$f.*: test' || true)
 cd ../../rust/aipbot && cargo +1.99.1 build -q 2>&1 | tail -5
 # rust/aipbot's lib tests whose names contain FILTER count too, and must pass (a unit of the bot host, e.g. clock094)
-kb=\$(cargo +1.99.1 test -q --lib -- --list 2>/dev/null | grep -c -- '$f.*: test' || true)
+kb=0; if grep -rqF -- '$f' src; then kb=\$(cargo +1.99.1 test -q --lib -- --list 2>/dev/null | grep -c -- '$f.*: test' || true); fi
 if [ \"\$kb\" -gt 0 ]; then cargo +1.99.1 test -q --lib -- '$f' > /tmp/gate-bot-\$\$.log 2>&1 || { grep -E 'FAILED|panicked|error' /tmp/gate-bot-\$\$.log | head -30; echo GATE: rust/aipbot $f tests fail; exit 1; }; fi
 k=\$((k + kb))
 [ \"\$k\" -ge $n ] || { echo GATE: only \$k tests match $f, need $n; exit 1; }

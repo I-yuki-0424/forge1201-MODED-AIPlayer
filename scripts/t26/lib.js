@@ -87,9 +87,10 @@ function countMoves(svc) {
 function budget(bot, limitMin) {
     const age = () => { const b = bot(); const a = b && b.time ? Number(b.time.age) : NaN; return Number.isFinite(a) && a > 0 ? a : null; };
     // the wall guard is the process's real clock (T.clock.wall: on the simulator Date.now is game time already; unit clock, TASK-20261208-094)
-    const w0 = clock.wall(), a0 = age();
+    // and the harness's game clock bounds it too (on the simulator: the host's game time, as Date.now was there before)
+    const w0 = clock.wall(), g0 = clock.now(), a0 = age();
     return {
-        over: () => { const a = age(); return clock.wall() - w0 >= limitMin * 60000 || (a0 !== null && a !== null && a - a0 >= limitMin * 1200); },
+        over: () => { const a = age(); return clock.wall() - w0 >= limitMin * 60000 || clock.now() - g0 >= limitMin * 60000 || (a0 !== null && a !== null && a - a0 >= limitMin * 1200); },
         ticks: () => { const a = age(); return a0 !== null && a !== null ? a - a0 : null; },
     };
 }

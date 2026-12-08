@@ -390,10 +390,11 @@ structure mobs exact; the level follows its players. What follows is what the do
   second client over TCP); the service's reconnect back-off and save debounce are wall time; `Date.now`-based limits in tests are game
   time on the simulator and wall time on a real server.
 - **Scope and time:** 1 day. **Priority:** P2. **Blocks:** B4.
-- **Done 2026-12-08 (TASK-20261208-094, unit clock, docs/proposed/sim-real/unit-clock.md):** the back-off, the debounce, the world store's
+- **Wall-clock part done 2026-12-08 (TASK-20261208-094, unit clock, docs/proposed/sim-real/unit-clock.md):** the back-off, the debounce, the world store's
   handover window, the temp/crew ledger clock and the Syncmatica fetch timeout read the host's clock (game time under `aipbot sim serve`);
   the tests' wall-minute limits are game time on both backends; `scripts/sim/wallclock_lint.sh` guards it. Three JOBS=3 runs gave main's
-  fingerprints on all ten tests; the place_c divergence of a2d47ddf was not reproduced. Left: net/mod.rs `batch_start` (unit chunks).
+  fingerprints on all ten tests; the place_c divergence of a2d47ddf was not reproduced and its cause is not identified (the 5 s wall handover window
+  is the likeliest one removed). Left: net/mod.rs `batch_start` (unit chunks).
 
 ### D2 The gates run by hand
 

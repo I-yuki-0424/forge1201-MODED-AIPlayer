@@ -55,7 +55,8 @@ Kept as wall time, each marked `// wall: <reason>`. None of these changes what a
 - it is in a file marked `//! wall-file: <reason>`;
 - it is in a listed exception.
 
-It prints each exempt file and each exception.
+It prints each exempt file and each exception. A `#[cfg(test)]` on any item other than a `mod` (tools/sim/src/serve/mod.rs has one on a
+`pub use`) does not end the scan.
 
 `scripts/pc/gate.sh FILTER MIN` now also lists, runs and counts the `rust/aipbot` lib tests whose names contain FILTER. Before, only
 `tools/sim` tests were counted. The change is compatible: a FILTER with no aipbot tests behaves as before.
@@ -69,7 +70,8 @@ Harness (`scripts/t26/clock.js`): `T.clock.limit(ms, {guardMs})` (game ms passed
 - On a real server, `limit` follows the world age (`serverClock`) with wall time as the guard, as lib.js `budget` does.
 - Converted: `WRAP_MIN` (mine_b, build_t), build_t's 40 s settle loop, `TOTAL_MIN` (native/container_b), `WALK_MIN` / `PIT_MIN` (swarm),
   and tags' `LIMIT_MIN` (`withTimeout`).
-- lib.js `budget`'s wall guard now reads `T.clock.wall()`, so on the simulator the guard is real wall time, not game time.
+- lib.js `budget`'s wall guard now reads `T.clock.wall()` (real wall time on the simulator too), and `T.clock.now()` bounds it as well. The
+  simulator's trip points are those of before, when `Date.now` was game time there.
 - Kept: logins and the server-has-bot wait (`serverHas`, real-time work, wall by design), and the `sec` / `minutes` / progress-log measures.
 - Untouched: probes that are not tests, `replay.js`'s lock, and `dev_watch.js`.
 
@@ -121,7 +123,9 @@ Simulated CI. The commit is f8b87e1c, pushed as `stage-t094-clock`. Each run use
 
 All four columns give the same fingerprint for every test, and the verdicts are main's: 8/10, worse none, better none.
 
-- None of the converted paths took effect in these runs: no reconnect, no handover log that aged differently, no fetch timeout, no harness limit reached.
+- No converted Rust path changed a decision in these runs: no reconnect, no handover log that aged differently, no fetch timeout.
+- The harness limits that were reached ended at the same ticks as on main: place_c's and build_ci's `LIMIT_MIN` (state timeout), and build_ci's
+  `WRAP_MIN` loop with its 40 s settle (`[wrap 1 min]` lines). On the simulator they read the same game clock as before.
 - Wall time of the whole CI was 175 s, 165 s and 189 s, against 216 s for main's run.
 
 ## 6. What is left

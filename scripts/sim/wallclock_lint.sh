@@ -5,7 +5,7 @@
 # nor marked `// wall: <reason>` on the same line or in the three lines above it (rustfmt moves trailing comments), nor in a file marked
 # `//! wall-file: <reason>` in its first 40 lines (a file that never runs on the simulated path: printed).
 # Skipped as test/bench code: files named tests.rs, *_tests.rs, *_test.rs, *bench*.rs, anything under a tests/ or benches/ directory, and
-# the rest of a file after its first `#[cfg(test)]` (the test module at the end).
+# the rest of a file from its first `#[cfg(test)]` that marks a `mod` (the test module at the end).
 set -euo pipefail
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$root"
@@ -29,7 +29,11 @@ while IFS= read -r f; do
   wf=$(head -40 "$f" | grep -m1 -oE '//!? wall-file: .+' || true)
   if [ -n "$wf" ]; then echo "wallclock_lint: file ${f#*/src/} (${wf#*wall-file: })"; continue; fi
   out=$(awk -v F="$f" '
-    /^[[:space:]]*#\[cfg\(test\)\]/ { exit }
+    # the test module: `#[cfg(test)]` (other attributes may follow) and then `mod`; a `#[cfg(test)]` on any other item stops nothing
+    pend && /^[[:space:]]*#\[/ { h[NR % 4] = $0; next }
+    pend && /^[[:space:]]*(pub(\([a-z]+\))? )?mod / { exit }
+    { pend = 0 }
+    /^[[:space:]]*#\[cfg\(test\)\][[:space:]]*$/ { pend = 1; h[NR % 4] = $0; next }
     { h[NR % 4] = $0 }
     /(Instant::now|SystemTime::now|thread::sleep)[[:space:]]*\(/ {
       code = $0; sub(/^[[:space:]]*\/\/.*/, "", code); if (code == "") next
