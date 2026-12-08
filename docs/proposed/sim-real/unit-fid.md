@@ -49,4 +49,45 @@ Not modelled: teams (every entity's team is null, so `respectTeams true` gives o
 
 ## Simulated runs
 
-RESULTS_PLACEHOLDER
+All runs on the Rust bot host, at stage commits b7649049 and 7b422ccd. Run folders are under `/mnt/data/forgeaip-play/t26/out/`.
+
+### mine_a at -5453055785745549264 (`scripts/sim/seed_run.sh`, spawn 21,86): D2 accepted
+
+| run | Mn1 (spawn) | Mn2 (+2000, 0) | Mn3 (0, +2000) | Mn4 (+2000, +2000) |
+|---|---|---|---|---|
+| main 2972cbf3, control (`simci-1209-0028-2972cbf3-t094-fidctl`) | 21.5, 79, 86.5 | **2021.5, 61.09, 86.5 (sea)** | **21.5, 61.09, 2086.5 (sea)** | **2021.5, 61.09, 2086.5 (sea)** |
+| fid (`simci-1209-0000-b7649049-t094-fidmn`, `-0013-…-fidmv` view 4 and 10, `-…-fidt6` day 6000) | 23.5, 81, 89.5 (random spread within ±3) | could not spread: stays at 21.5, 79, 86.5 | the same | the same |
+
+The real run on this seed (unit base, Mn2-4 "no (D2)") left these bots at the spawn too. No bot goes into the sea any more.
+
+**New difference.** With all four bots now at the spawn, all four fail `obtain wood` in the simulation (unreachable, `line_of_sight` unmet at 17, 70, 99 after three router moves, 3600 s timeout). The real Mn2-4 got their wood in 62, 56 and 20 s from the same place. The main control's Mn1, alone at that spot, got wood in 17 s.
+
+What this rules out:
+- day time: the same failure with START_TIME=6000;
+- view distance: the same at SIM_VIEW 4 and 10.
+
+What remains: the bots crowding one tree in the simulation, i.e. how players push each other or block each other's line of sight on the simulated path. It is not the server change. It is the next thing to look at (unit load or a bot-side unit).
+
+### move_n (the CI's night journey): D6
+
+`TESTS=move_n scripts/sim/ci.sh` was run twice, 1209-0011-b7649049-fid and 1209-0041-7b422ccd-fid:
+- **4/4 passed** in 651 game s (13014 ticks from day time 13000, so the walk spans the whole night).
+- `[det] 73a9502717f205e9` in both runs: repeatable.
+- **Hostile contact at night: 1 bot of 4** (MvW0, 2 `reflex fight` starts). No deaths.
+- The CI history counts it under its own name (`PASS move_n 4/4 in 650 s`).
+- With SIM_VIEW 10 a full run took about 50 s wall.
+
+Unit base saw bots "almost stop for the night" at view 4 and a 500-block walk. Here, at view 10 and 300 blocks on move_a's cached world (whose level.dat DayTime is 7562), they walked on. The live CI runs the same plan line on test world 9, so the night is now covered on both sides.
+
+### What the change does to existing simulated runs
+
+- Every cached CI world (`/mnt/data/forgeaip-play/sim/worlds/*/level.dat`) now starts at its saved day time (335-2223; move_a 7562) instead of 6000. A new `seed_run.sh` world starts at 0.
+- The CI's natural spawning covers 21 x 21 loaded chunks per bot.
+- The `[det]` hashes of the other CI tests will change once with this commit.
+
+## Open
+
+- The crowding difference above (four bots at one spawn).
+- Teams for `respectTeams`.
+- `tp` of mobs and the remaining selector arguments.
+- Mobs ticking beyond simulation distance.
