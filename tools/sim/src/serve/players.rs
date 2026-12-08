@@ -45,6 +45,8 @@ pub struct Player {
     pub dig_last: ([i32; 3], i64),
     /// LivingEntity.invulnerableTime / lastHurt and ServerPlayer.spawnInvulnerableTime (see `take_damage`).
     pub invulnerable_time: i32, pub last_hurt: f32, pub spawn_invulnerable: i32,
+    /// This tick's ServerPlayer.tick timers already counted down at the player's place in the entity list (Ent::Player, unit deaths).
+    pub timers_ticked: bool,
     /// ServerGamePacketListenerImpl.dropSpamTickCount as (value, tick it was set): it falls by one every tick.
     pub drop_spam: (i32, i64),
     /// Entity.tickCount of the player (the Peaceful regeneration counts on it), and the server tick it joined or respawned on.
@@ -84,7 +86,7 @@ impl Player {
     pub fn new(name: &str, eid: i32) -> Player {
         Player { name: name.into(), eid, pos: [0.5, 100.0, 0.5], yaw: 0.0, pitch: 0.0, ground: false, sneak: false, fall: 0.0, hp: 20.0, food: 20, sat: 5.0, dead: false, sent_health: (-1.0, -1, -1.0), exh: 0.0, food_timer: 0, sprint: false, using: None, tracking: Default::default(), sent: None, track_ticks: 0,
             inv: vec![None; 46], carried: None, held: 0, inv_state: 0, inv_remote: vec![None; 46], inv_rcarried: None, inv_qc: (0, 0, vec![]), open: None, counter: 0, spawn: None, gm: 0,
-            tp_wait: None, next_tp: 1, dig: None, delayed: None, dig_last: ([0; 3], 0), invulnerable_time: 0, last_hurt: 0.0, spawn_invulnerable: 60, drop_spam: (0, 0), tick_count: 0,
+            tp_wait: None, next_tp: 1, dig: None, delayed: None, dig_last: ([0; 3], 0), invulnerable_time: 0, last_hurt: 0.0, spawn_invulnerable: 60, timers_ticked: false, drop_spam: (0, 0), tick_count: 0,
             track_delay: 0, track_ground: false, meta_dirty: false, ack: -1, conn: Conn::default(), swim: false, attack_ticker: 0,
             fx: Default::default(), attrs: super::mob::attr::Attrs::player(), fire: -super::burn::FIRE_IMMUNE, fire_flag: false, ender: vec![None; 27], xp_seed: 0,
             vel: [0.0; 3], air: 300, hurt_time: 0, hcoll: false, stuck: [0.0; 3], old_pos: [0.5, 100.0, 0.5], in_water: false, eye_water: false, pose_eye: 1.62, air_sent: 300 }
@@ -144,7 +146,7 @@ impl Player {
         if self.spawn_invulnerable > 0 { self.spawn_invulnerable -= 1; }
     }
     /// DamageType.exhaustion of the types the server deals itself (Player.actuallyHurt -> causeFoodExhaustion): 0 for falls, starvation and the void.
-    pub fn damage_exhaustion(cause: &str) -> f64 { if matches!(cause, "fall" | "stalagmite" | "starve" | "out_of_world" | "outOfWorld" | "generic_kill" | "on_fire" | "onFire" | "in_wall" | "drown") { 0.0 } else { 0.1 } }
+    pub fn damage_exhaustion(cause: &str) -> f64 { super::mob::deaths::exhaustion(cause) }   // DamageType.exhaustion (mob/deaths.rs, unit deaths)
     /// The player's box (0.6 x 1.8, 1.5 when sneaking) overlaps the box `b` of cell `c` (AABB.intersects: strict).
     pub fn overlaps(&self, c: [i32; 3], b: &[f64; 6]) -> bool {
         let h = if self.sneak { 1.5 } else { 1.8 };
@@ -351,6 +353,7 @@ impl Server {
     pub fn respawn_player(&mut self, pi: usize) {
         if !self.players[pi].dead { return; }
         self.mobs_forget_respawned(pi);                                       // the old ServerPlayer is gone (mob/deaths.rs)
+        self.player_to_entity_list(pi);                                       // the new one goes to the end of the entity list (mob/deaths.rs)
         { let p = &mut self.players[pi];
         // the new ServerPlayer's Entity fields (unit DT13): the air supply full (its entity data's default, also what the new client entity holds), no motion,
         // no hurt time, out of the water, standing

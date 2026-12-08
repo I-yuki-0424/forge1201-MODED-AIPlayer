@@ -315,7 +315,8 @@ impl Server {
             // ServerPlayer.tick: gameMode.tick (delayed destroys), spawnInvulnerableTime and invulnerableTime count down, stillValid of the menu.
             // The rest of the player's tick (eating, regeneration, FoodData, the void, the health packet) is the connection's: `conn_tick`.
             self.players[pi].old_pos = self.players[pi].pos;                      // ServerLevel.tickNonPassenger: setOldPosAndRot (unit DT11)
-            self.players[pi].tick_damage_timers();
+            // (counted down at the player's place in the entity list, mob/mod.rs tick_mobs; here when that did not run: unit deaths)
+            if !std::mem::take(&mut self.players[pi].timers_ticked) { self.players[pi].tick_damage_timers(); }
             self.players[pi].attack_ticker += 1;
             // Player.tick's takeXpDelay, the orbs touched, set_experience (mob/xp.rs)
             self.xp_player_tick(pi);
@@ -348,6 +349,7 @@ impl Server {
         let eid = self.alloc_eid();
         self.players.push(Player::new(name, eid));
         let pi = self.players.len() - 1;
+        self.player_to_entity_list(pi);                                       // ServerLevel.addNewPlayer: the end of the entity list (mob/deaths.rs)
         // the player's saved data (save.rs, only with a save directory)
         let saved = if self.save.dir.is_some() { self.load_player(pi) } else { None };
         let sp = self.world_spawn();
