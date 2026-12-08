@@ -236,8 +236,10 @@ pub(super) fn connect<P: Protocol>(
     );
     // the client's batch timing in game time (unit chunks): SIM_PROFILE's per-chunk time, never the wall clock
     s.batch_model = Some(
-        forgeaip_sim::serve::chunk_send::SimProfile::global()
-            .map_or(forgeaip_sim::serve::chunk_send::SimProfile::quiet().client_chunk_ns, |p| p.client_chunk_ns),
+        forgeaip_sim::serve::chunk_send::SimProfile::global().map_or(
+            forgeaip_sim::serve::chunk_send::SimProfile::quiet().client_chunk_ns,
+            |p| p.client_chunk_ns,
+        ),
     );
     let mut failed = s.start().err();
     let mut session = Some(s);
