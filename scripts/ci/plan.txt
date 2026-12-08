@@ -3,6 +3,8 @@
 # Shortened from the T26 standard where the full test is an hour (move_a 500 blocks instead of 2000, mine_b the top 8 layers): a regression signal, not the owner's evidence.
 # Fields: name  script (under scripts/t26/)  seed  wall-minute cap  NAME=value arguments
 move_a      move_a.js             -3948922381433624433  25  DIST=500 LIMIT_MIN=20
+# a night journey (TASK-20261208-094 unit fid, D6): move_a's seed, the bots set out at dusk (13000) and the 10000 ticks of night pass on the way
+move_n      move_a.js             -3948922381433624433  25  DIST=300 LIMIT_MIN=15 START_TIME=13000
 move_b      move_b.js             7909747904445256419   12  LIMIT_MIN=15
 mine_b      mine_b.js             8573729881198107154   25  DEPTH=8 LIMIT_MIN=60
 tags        ../ci/tags.js         1082013240725284109   10  LIMIT_MIN=6

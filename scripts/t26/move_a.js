@@ -1,7 +1,8 @@
 'use strict';
 // T26 test MOVE A (owner 2026-11-14): 4 bots per world, each sent 2000 blocks east, west, south or north of the world spawn. Kit: full tools, 64 temporary blocks, food; Normal, no keepInventory.
 // A trial passes when the SERVER has the bot within 4 blocks (across) of its target, alive (no death on the way) and no server move. Required: 100 %.
-//   scripts/t26/run.sh N move_a.js [DIST=2000] [LIMIT_MIN=90] [CONTROL=noop]
+//   scripts/t26/run.sh N move_a.js [DIST=2000] [LIMIT_MIN=90] [CONTROL=noop] [START_TIME=13000]
+// START_TIME (harness only, TASK-20261208-094 unit fid): `time set` before the bots set out (the CI's move_n: a journey through the night).
 const T = require('./lib');
 const DIST = Number(process.env.DIST || 2000), LIMIT_MIN = Number(process.env.LIMIT_MIN || 90);
 const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIRS.map(([d]) => `Mv${d}${T.WORLD}`);
@@ -9,6 +10,7 @@ const DIRS = [['E', 1, 0], ['W', -1, 0], ['S', 0, 1], ['N', 0, -1]], names = DIR
 (async () => {
     const rep = T.reporter('move_a');
     const { S, svc, seed } = await T.open(names, {}, 'normal');
+    if (process.env.START_TIME) await S.must(`time set ${Number(process.env.START_TIME)}`);
     const deaths = T.countDeaths(svc, names, S), moves = T.countMoves(svc);
     const p0 = await T.posOf(S, names[0]), sp = { x: Math.floor(p0.x), z: Math.floor(p0.z) };
     for (const n of names) { await T.onSurface(S, n, sp.x, sp.z); await T.kit(S, n); }
