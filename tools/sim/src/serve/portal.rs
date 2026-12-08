@@ -275,7 +275,7 @@ impl Server {
             // the respawn point is read in the overworld, with the player there
             return self.change_dimension_with(pi, OVERWORLD, true, |s, n| {
                 let pitch = s.players[n].pitch;
-                match s.respawn_point(n) { Some((v, y)) => (v, y, pitch), None => (s.world_spawn(), s.players[n].yaw, pitch) }
+                match s.respawn_point(n) { Some((v, y)) => (v, y, pitch), None => (s.adjusted_spawn(n), s.players[n].yaw, pitch) }
             });
         }
         if !self.ensure_level(END) { return false; }

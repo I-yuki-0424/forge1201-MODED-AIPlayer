@@ -32,6 +32,9 @@ mod burn;
 mod commands;
 pub mod selector;
 pub mod spread;
+mod join_spawn;
+#[cfg(test)]
+mod join_spawn_tests;
 mod containers;
 mod craft;
 mod crafter;
@@ -195,6 +198,8 @@ pub struct Server {
     pub crafters: HashMap<[i32; 3], crafter::Crafter>,
     /// Brewing stands, campfires, jukeboxes, lecterns (dt9.rs, unit DT9).
     pub dt9: dt9::Store,
+    /// A served world scatters joins and respawns around the spawn (join_spawn.rs, unit spawn): each name's spawns so far; None = off.
+    pub scatter: Option<HashMap<String, u32>>,
 }
 
 impl Server {
@@ -215,7 +220,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), keys: Default::default(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, w10: Default::default(), crafters: HashMap::new(), dt9: Default::default() }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, w10: Default::default(), crafters: HashMap::new(), scatter: None, dt9: Default::default() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -363,7 +368,7 @@ impl Server {
         match saved {
             Some((d, p, yaw, pitch, rv)) if d == here => { self.teleport(pi, p[0], p[1], p[2], Some(yaw), Some(pitch)); if let Some(rv) = rv { self.load_root_vehicle(pi, &rv); } }
             Some((d, p, yaw, pitch, _)) => { let e = self.players[pi].eid; self.ents.mech.pending_dim.insert(e, (d, p, yaw, pitch)); self.teleport(pi, sp[0], sp[1], sp[2], Some(0.0), Some(0.0)); }
-            None => self.teleport(pi, sp[0], sp[1], sp[2], Some(0.0), Some(0.0)),
+            None => { let at = self.adjusted_spawn(pi); self.teleport(pi, at[0], at[1], at[2], Some(0.0), Some(0.0)) }
         }
         self.pair_items(pi);
         let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]);
@@ -372,8 +377,8 @@ impl Server {
         self.health(pi);
         pi
     }
-    /// The world spawn: SIM_SPAWN (the real server's for the seed), its y on the top block when not given (ServerPlayer.adjustSpawnLocation
-    /// spreads players within spawnRadius at random; here the spawn itself, so runs are reproducible).
+    /// The world spawn (shared spawn): SIM_SPAWN (the real server's for the seed), its y on the top block when not given. Where a player
+    /// appears around it: `adjusted_spawn` (join_spawn.rs).
     pub fn world_spawn(&self) -> [f64; 3] {
         let (x, z) = (self.spawn[0].floor() as i32, self.spawn[2].floor() as i32);
         let y = if self.spawn[1].is_finite() { self.spawn[1] } else { self.top(x, z) as f64 };
@@ -599,6 +604,7 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);
     srv.spawn = [cx as f64 * 16.0 + 8.0, f64::NAN, cz as f64 * 16.0 + 8.0];
+    if trace.is_empty() { srv.scatter = Some(HashMap::new()); }
     srv.ents.biomes = biomes;
     srv.saved.structs = structs;
     if trace.is_empty() { srv.open_saved(regions, cx, cz, r); srv.dims_open(regions, cx, cz, r); }

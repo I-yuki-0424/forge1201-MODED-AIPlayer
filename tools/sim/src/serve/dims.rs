@@ -372,7 +372,7 @@ impl Server {
             return;
         }
         let plan = self.respawn_point(pi);
-        let ([x, y, z], yaw) = match plan { Some((v, yaw)) => (v, Some(yaw)), None => (self.world_spawn(), None) };
+        let ([x, y, z], yaw) = match plan { Some((v, yaw)) => (v, Some(yaw)), None => (self.adjusted_spawn(pi), None) };
         let gm = self.players[pi].gm;
         { let p = &mut self.players[pi]; p.dead = false; p.fall = 0.0; p.sent_health = (-1.0, -1, -1.0); p.tracking.clear(); p.sent = None; }
         let r = self.respawn_packet(pi, gm, self.dims.dim, 1);

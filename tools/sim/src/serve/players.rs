@@ -363,7 +363,7 @@ impl Server {
         let plan = self.respawn_point(pi);
         let missing = had && plan.is_none();
         if missing { self.players[pi].spawn = None; }
-        let ([x, y, z], yaw) = match plan { Some((v, yaw)) => (v, Some(yaw)), None => (self.world_spawn(), None) };
+        let ([x, y, z], yaw) = match plan { Some((v, yaw)) => (v, Some(yaw)), None => (self.adjusted_spawn(pi), None) };
         let p = &mut self.players[pi];
         p.dead = false; p.hp = 20.0; p.food = 20; p.sat = 5.0; p.exh = 0.0; p.food_timer = 0; p.sprint = false; p.fall = 0.0; p.sneak = false; p.sent_health = (-1.0, -1, -1.0);
         p.inv_state = 0; p.inv_remote = vec![None; 46]; p.inv_rcarried = None; p.counter = 0;
