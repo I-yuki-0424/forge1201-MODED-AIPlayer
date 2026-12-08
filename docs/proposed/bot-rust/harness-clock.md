@@ -164,9 +164,9 @@ not yet on the CI's total, which waits for the ports (jobs, place_c's share over
   RCON inside its pacing wait and a grant ends the wait at once (`sim_rcon::SimReq`, `Gate::set_waker`). place_c before / after on the simulator
   (2 runs each): the same verdict and progress (121-124 vs 121-122 cells, WRONG 1157 vs 1156/1157), wall 42 -> 18 s, the run's game time
   1457 -> 1051 s; the 8-bot iron farm 836/861 -> 97/100 s of wall. Results: docs/implemented/BOT-RUST-v1.md section 9.
-- The host's reconnect back-off and the save debounce are wall time (`service::pass`); in a fast simulated run a reconnect waits more game time than
+- ~~The host's reconnect back-off and the save debounce are wall time (`service::pass`)~~ **Done 2026-12-08** (unit clock, docs/proposed/sim-real/unit-clock.md): both read the host's clock; in a fast simulated run a reconnect waits more game time than
   at x20. No simulated test disconnects a bot today.
-- `Date.now`-based limits inside tests (`TOTAL_MIN`, `WRAP_MIN`, tags' `withTimeout`) are game time on the simulator and wall time on a real server,
+- ~~`Date.now`-based limits inside tests (`TOTAL_MIN`, `WRAP_MIN`, tags' `withTimeout`)~~ **Done 2026-12-08** (unit clock: `T.clock.limit` / `timeout`, game time on both backends) are game time on the simulator and wall time on a real server,
   as before; they were not converted.
 - sim.md section 8's "two clocks" item is resolved by `SIM_PACE=follow` (the default of the Rust CI); `SIM_PACE=speed` keeps the old behaviour for A/B.
 
