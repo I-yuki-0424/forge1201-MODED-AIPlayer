@@ -145,6 +145,7 @@ impl Server {
         self.arrow_pickup_tag(a.id, &mut t);
         t.put("SoundEvent", s(if a.trident { "minecraft:item.trident.hit_ground" } else { "minecraft:entity.arrow.hit" }));
         t.put("item", item_tag(&self.arrow_item(a)));                            // getPickupItemStackOrigin (save_keys.rs)
+        if let Some(w) = self.keys.weapons.get(&a.id) { t.put("weapon", item_tag(w)); }
         if a.trident { t.put("DealtDamage", b(a.dealt)); }
         t
     }

@@ -109,6 +109,8 @@ impl Server {
         }
         // LivingEntity.aiStep's travel: the server's own motion (pmove.rs, unit DT11)
         self.player_travel(pi);
+        // LivingEntity.aiStep's pushEntities after travel (mob/mod.rs, unit deaths)
+        if !self.players[pi].dead { self.player_push_entities(pi); }
         // Player.aiStep's end: playShoulderEntityAmbientSound of both (empty) shoulder tags draws Level.random twice (pmove.rs, unit DT11)
         self.player_shoulder_draws(pi);
         self.food_tick(pi);

@@ -851,9 +851,10 @@ impl Server {
         if let Some(pi) = self.players.iter().position(|p| p.eid == id) { return Some(self.player_liv(pi)); }
         self.ents.get(id).map(|m| m.liv())
     }
+    /// The player as a living target; its eye height is EntityDimensions' float (1.62F: a mob's pitch at a player, unit deaths).
     pub fn player_liv(&self, pi: usize) -> Liv {
         let p = &self.players[pi];
-        Liv { id: p.eid, pos: p.pos, eye: if p.sneak { super::players::EYE_SNEAK } else { super::players::EYE }, w: 0.6, h: p.height() as f32, alive: !p.dead && p.hp > 0.0, player: Some(pi),
+        Liv { id: p.eid, pos: p.pos, eye: (if p.sneak { super::players::EYE_SNEAK } else { super::players::EYE }) as f32 as f64, w: 0.6, h: p.height() as f32, alive: !p.dead && p.hp > 0.0, player: Some(pi),
             spectator: p.gm == 3, creative: p.gm == 1, sneak: p.sneak, kind: None, baby: false }
     }
     /// The entities whose box meets `b` (Level.getEntities: sections from x - 2 to x + 2 in EntitySectionStorage order, each section in
@@ -1189,7 +1190,9 @@ impl Server {
                         if !m.removed && self.chunk_loaded(m.pos) {
                             m.old = m.pos; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
                             m.tick_count += 1;
+                            self.ents.deaths.ticking = Some((id, m.kind.name()));   // the attacker's kind for the death line (deaths.rs)
                             self.mob_tick(&mut m);
+                            self.ents.deaths.ticking = None;
                             ticked = true;
                         }
                     }
@@ -1921,9 +1924,42 @@ impl Server {
                 let g = (1.0 / f).min(1.0);
                 d *= g; e *= g; d *= 0.05f32 as f64; e *= 0.05f32 as f64;
                 if l.player.is_none() { let climb = self.ents.get(l.id).map_or(true, |o| self.bf_climb(o)); if let Some(o) = self.ents.get_mut(l.id) { if !climb { o.vel[0] -= d; o.vel[2] -= e; o.impulse = true; } } }
+                // a player is pushed too (Player.isPushable: alive, not a spectator, not on a climbable; unit deaths, dd_zombie_player)
+                else if let Some(pi) = l.player { if !self.players[pi].dead && !self.player_climbing(pi) { let p = &mut self.players[pi]; p.vel[0] -= d; p.vel[2] -= e; } }
                 if !self.on_climbable(m) { m.vel[0] += d; m.vel[2] += e; m.impulse = true; }
                 self.cave_pushed(m, &l);
             }
+        }
+    }
+    /// LivingEntity.pushEntities of a server player (ServerPlayer.doTick -> LivingEntity.aiStep, after travel; unit deaths): every pushable
+    /// entity meeting the player's box is pushed away from it (Entity.push: 0.05 x 1/sqrt(absMax) along the axes) and the player away from
+    /// it. Before this the player only took part when a mob's own aiStep met it, so a zombie at a player's side was pushed back half as much
+    /// and hit sooner (dd_zombie_player, dd_two_zombies). Not modelled: vehicles (Boat/AbstractMinecart.push) and cramming (24 entities).
+    pub(crate) fn player_push_entities(&mut self, pi: usize) {
+        let p = &self.players[pi];
+        if p.dead || p.gm == 3 { return; }
+        let (eid, bb) = (p.eid, self.player_liv(pi).bb());
+        let list: Vec<Liv> = self.entities_in(bb, Some(eid)).into_iter().filter(|l| l.alive && !l.spectator && l.kind != Some(Kind::Bat) && l.kind != Some(Kind::ArmorStand))
+            .filter(|l| l.player.is_some() || self.ents.get(l.id).is_some_and(|o| o.hb.is_none() || self.passengers_of(o.id).is_empty())).collect();
+        let root = self.root_vehicle(eid);
+        for l in list {
+            if self.root_vehicle(l.id) == root { continue; }
+            // l.push(player): l moves away from the player by (d, e), the player the other way
+            let me = self.players[pi].pos;
+            let (mut d, mut e) = (me[0] - l.pos[0], me[2] - l.pos[2]);
+            let mut f = d.abs().max(e.abs());
+            if f < 0.01f32 as f64 { continue; }
+            f = f.sqrt(); d /= f; e /= f;
+            let g = (1.0 / f).min(1.0);
+            d *= g; e *= g; d *= 0.05f32 as f64; e *= 0.05f32 as f64;
+            match l.player {
+                None => {
+                    let pushable = self.ents.get(l.id).is_some_and(|o| !self.on_climbable(o) && self.passengers_of(o.id).is_empty());
+                    if pushable { if let Some(o) = self.ents.get_mut(l.id) { o.vel[0] -= d; o.vel[2] -= e; o.impulse = true; } }
+                }
+                Some(q) => { if !self.players[q].dead && !self.player_climbing(q) { let o = &mut self.players[q]; o.vel[0] -= d; o.vel[2] -= e; } }
+            }
+            if !self.player_climbing(pi) { let p = &mut self.players[pi]; p.vel[0] += d; p.vel[2] += e; }
         }
     }
     fn bf_climb(&self, o: &Mob) -> bool { self.ents.table.get(self.s.blk(o.cell()[0], o.cell()[1], o.cell()[2]).unwrap_or(self.d.air)).climbable }
@@ -2148,7 +2184,7 @@ impl Server {
         if self.players[pi].hp <= 0.0 { self.die(pi); }
         true
     }
-    /// LivingEntity.knockback on a player: the server's motion of the player (taken as still) and ServerEntity's hurtMarked velocity packet
+    /// LivingEntity.knockback on a player: the server's motion of the player and ServerEntity's hurtMarked velocity packet
     /// to the player and its watchers.
     pub fn player_knockback(&mut self, pi: usize, d: f64, x: f64, z: f64) {
         let d = d * (1.0 - self.players[pi].inv[5..9].iter().flatten().map(|i| armor_of(&i.id).2).sum::<f64>().min(1.0));
@@ -2157,8 +2193,11 @@ impl Server {
         while x * x + z * z < 1.0E-5f32 as f64 { x = (rand_f() - rand_f()) * 0.01; z = (rand_f() - rand_f()) * 0.01; }
         let l = (x * x + z * z).sqrt();
         let (vx, vz) = (x / l * d, z / l * d);
-        let ground = self.players[pi].ground;
-        let v = [-vx, if ground { 0.4f64.min(d) } else { 0.0 }, -vz];
+        // the player's own server motion counts (halved), and the result is its motion (unit deaths: the travel then moves it, so its
+        // pushEntities in the same tick no longer meets the attacker; dd_zombie_player)
+        let (ground, w) = (self.players[pi].ground, self.players[pi].vel);
+        let v = [w[0] / 2.0 - vx, if ground { 0.4f64.min(w[1] / 2.0 + d) } else { w[1] }, w[2] / 2.0 - vz];
+        self.players[pi].vel = v;
         let eid = self.players[pi].eid;
         self.ents.ev.push(track::Ev::Velocity(eid, v));
     }

@@ -10,9 +10,9 @@ use super::super::Server;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit { pub tick: i64, pub day: i64, pub ty: String, pub by: Option<&'static str>, pub dealt: f32, pub hp: f32, pub pos: [f64; 3] }
 
-/// The record per player name (cleared at each death).
+/// The record per player name (cleared at each death); `ticking` = the mob whose tick runs (it is out of the table meanwhile).
 #[derive(Default)]
-pub struct Log { pub hits: Vec<(String, Hit)>, pub deaths: Vec<(String, Hit, usize)> }
+pub struct Log { pub hits: Vec<(String, Hit)>, pub deaths: Vec<(String, Hit, usize)>, pub ticking: Option<(i32, &'static str)> }
 
 /// DamageType's death message id for the damage types a walking player meets (death.attack.<id>), as the vanilla log words it.
 pub fn message(name: &str, ty: &str, by: Option<&str>) -> String {
@@ -41,7 +41,7 @@ pub fn trace() -> bool { static T: std::sync::OnceLock<bool> = std::sync::OnceLo
 impl Server {
     /// A damage the player took: `dealt` is what came off the health (after armour and enchantments), `by` the attacking entity.
     pub fn note_hurt(&mut self, pi: usize, ty: &str, by: Option<i32>, dealt: f32) {
-        let by = by.and_then(|a| self.ents.get(a)).map(|m| m.kind.name());
+        let by = by.and_then(|a| self.ents.get(a).map(|m| m.kind.name()).or(self.ents.deaths.ticking.filter(|t| t.0 == a).map(|t| t.1)));
         let p = &self.players[pi];
         let h = Hit { tick: self.now, day: self.day, ty: ty.to_string(), by, dealt, hp: (p.hp as f32 - dealt).max(0.0), pos: p.pos };
         if trace() { eprintln!("[sim] hurt t{} day {} {} {} by {} dealt {:.2} hp {:.2} at {:.1},{:.1},{:.1}", h.tick, h.day.rem_euclid(24000), p.name, h.ty, h.by.unwrap_or("-"), h.dealt, h.hp, h.pos[0], h.pos[1], h.pos[2]); }
@@ -78,5 +78,50 @@ mod tests {
         assert_eq!(message("MvN3", "explosion", Some("creeper")), "MvN3 was blown up by Creeper");
         assert_eq!(message("MvW4", "drown", None), "MvW4 drowned");
         assert_eq!(pretty("minecraft:cave_spider"), "Cave Spider");
+    }
+    use crate::serve::tests::{cmd, world};
+    use crate::serve::mob::Kind;
+    fn zombie(s: &crate::serve::Server) -> (i32, [f64; 3]) { let m = s.ents.mobs.iter().flatten().find(|m| m.kind == Kind::Zombie).expect("a zombie"); (m.id, m.vel) }
+    /// LivingEntity.pushEntities of the server player (dd_zombie_player): a zombie overlapping the player on its +x side is pushed to +x,
+    /// the player to -x, by Entity.push's 0.05 / sqrt(absMax).
+    #[test]
+    fn deaths094_player_pushes_a_zombie() {
+        let mut s = world();
+        cmd(&mut s, "summon minecraft:zombie 0.9 64 0.5 {NoAI:1b}");
+        let (_, v0) = zombie(&s);
+        s.players[0].vel = [0.0; 3];
+        s.player_push_entities(0);
+        let (_, v1) = zombie(&s);
+        let d = 0.4f64; let g = (1.0 / d.sqrt()).min(1.0); let k = d / d.sqrt() * g * 0.05f32 as f64;
+        assert!((v1[0] - v0[0] - k).abs() < 1e-12, "{:?} {:?}", v0, v1);
+        assert!((s.players[0].vel[0] + k).abs() < 1e-12, "{:?}", s.players[0].vel);
+        assert_eq!(v1[2], v0[2]);
+    }
+    /// LivingEntity.knockback on a player keeps half of its server motion and sets the result as its motion (dd_zombie_player step 9).
+    #[test]
+    fn deaths094_knockback_keeps_half_the_motion() {
+        let mut s = world();
+        s.players[0].vel = [0.2, -0.0784, 0.0]; s.players[0].ground = true;
+        s.player_knockback(0, 0.4, 1.0, 0.0);
+        let v = s.players[0].vel;
+        assert!((v[0] - (0.1 - 0.4)).abs() < 1e-12 && v[1] == 0.4f64.min(-0.0392 + 0.4) && v[2] == 0.0, "{:?}", v);
+    }
+    /// The death line's record: a mob's hit names it, also while the mob itself is ticking (out of the table), and a death clears the hits.
+    #[test]
+    fn deaths094_death_names_the_attacker() {
+        let mut s = world();
+        cmd(&mut s, "summon minecraft:zombie 3.5 64 0.5 {NoAI:1b}");
+        let (zid, _) = zombie(&s);
+        s.note_hurt(0, "mob_attack", Some(zid), 3.0);
+        s.ents.deaths.ticking = Some((zid + 1000, "skeleton"));
+        s.note_hurt(0, "arrow", Some(zid + 1000), 2.0);
+        s.ents.deaths.ticking = None;
+        s.die(0);
+        let (name, last, n) = s.ents.deaths.deaths.last().cloned().expect("a death");
+        assert_eq!((name.as_str(), last.ty.as_str(), last.by, n), ("A", "arrow", Some("skeleton"), 2));
+        assert_eq!(message(&name, &last.ty, last.by), "A was shot by Skeleton");
+        assert!(s.ents.deaths.hits.is_empty());
+        // a mob aims at the player's eye as EntityDimensions holds it: the float 1.62F
+        assert_eq!(s.player_liv(0).eye, 1.62f32 as f64);
     }
 }

@@ -406,6 +406,7 @@ act("n2_pumpkin_carve", "Shears carving a pumpkin (seeds pop), a flower pot fill
 import catalogue_n3; catalogue_n3.add(sc, T, R)  # unit DT11: player movement
 import catalogue_n4; catalogue_n4.add(sc, T, R)  # unit DT14: item frames, paintings, armor stands
 import catalogue_fid; catalogue_fid.add(sc, T, R)  # unit fid (TASK-094): spreadplayers, entity selectors
+import catalogue_deaths; catalogue_deaths.add(sc, T, R)  # unit deaths (TASK-094): a player next to zombie, skeleton, creeper
 for s in S:
     with open(os.path.join(OUT, s["id"] + ".json"), "w") as f: json.dump(s, f); f.write("\n")
 print(len(S))

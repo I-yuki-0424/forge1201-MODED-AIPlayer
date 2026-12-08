@@ -36,6 +36,8 @@ pub struct Keys {
     pub orb_fall: HashMap<i32, f32>,
     /// Unit DT10: the firework rockets among the snowball store's projectiles: life, lifetime.
     pub rockets: HashMap<i32, (i32, i32)>,
+    /// Unit deaths: AbstractArrow.firedFromWeapon of a mob's arrow (the bow), saved as `weapon`, by arrow id.
+    pub weapons: HashMap<i32, Item>,
 }
 
 /// The 1.21.1 cooking recipes (data/minecraft/recipe, from the server jar): furnace type (0 smelting, 1 blasting, 2 smoking), recipe id,
@@ -283,6 +285,7 @@ impl Server {
             if pickup != 0 || (it.id != "arrow" && it.id != "trident") { self.ents.disp.arrows.insert(id, (pickup, it)); }
         }
         if self.ents.arrows[i].owner.is_none() { if let Some(u) = uuid_ints_read(t.get("Owner")) { self.keys.owners.insert(id, u); } }
+        if let Some(w) = t.get("weapon").and_then(|e| Item::from_nbt(&super::saved::to_item_nbt(e), &d)) { self.keys.weapons.insert(id, w); }
     }
     /// Projectile.getOwner for an arrow whose owner was not loaded: found by UUID once it is.
     pub fn arrow_owner_resolve(&mut self, i: usize) {
