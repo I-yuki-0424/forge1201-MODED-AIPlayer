@@ -7,6 +7,9 @@ harness clock (`scripts/sim/front/follow.js`) let the time of its packets depend
 gave one hash in 6 of 6 runs (three under 8 to 12 extra busy cores). Two full simulated CI runs gave the same `[det]` on all 11 tests,
 with the same verdicts as the base commit.
 
+The bc17fcd8/affd2f4e pair of the lat runs (base commits eaba6baa and b3d23c6d) was never traced. Its link to these causes is inferred:
+the same client, and those runs part before t=2400, around Sh0's phase (t656 to t700). The traces below are on this branch (base 7b823ee5).
+
 ## 1. How it was found
 
 Two new diagnostics, both off by default:
@@ -50,7 +53,7 @@ fallback and its log line still apply if the event never came.
 
 ### Cause 2: one tick's bytes in one TCP read or in two
 
-With fix 1, five runs (`-0252` to `-0255`, `pcdet-a1`..`a4`) gave 64a49214 and `[det-late]` 0. Run `-0256-f748bc0c-pcdet-a5`, under 8
+With fix 1, four runs (`-0252` to `-0255`, `pcdet-a1`..`a4`) gave 64a49214 and `[det-late]` 0. Run `-0256-f748bc0c-pcdet-a5`, under 8
 extra busy cores, gave 4da75e39, still with 0 late bytes. The traced loaded run `-0257-f748bc0c-pcdet-l1` (4da75e39) parts from x1 at t661, in Sh0's
 packet order inside one tick:
 
@@ -78,7 +81,7 @@ A socket that has ended gets what it has.
   connection's counts. (2) A tick's bytes split over two writes reach the client as one data event, and only once all have arrived. Both fail on the old follow.js and pass now.
 
 The game, the server and the bots are unchanged. Only the harness's timing of the outside client changed, so place_c's hash moves
-(64a49214 or 4da75e39 before, depending on the run, and now always 4da75e39). Its verdict does not change.
+(before: 64a49214, 50b0ea00 or 4da75e39, depending on the run; now always 4da75e39). Its verdict does not change.
 
 ## 3. Acceptance
 
@@ -111,7 +114,7 @@ They differ from the base only in place_c:
 | place_c | FAIL, 1156 wrong cells | 64a492144a71232e (one of its two) | **4da75e3927de620a** |
 | tags | PASS 2/2 | e4726cc9aa106986 | same |
 
-Checks: `tests/test_t26_clock_pure.js` passes. aipbot `cargo fmt --check` passes except for one diff at mem.rs:240 (`batch_model`), which main 7b823ee5 already has (unit chunks), and `clippy --all-targets -D warnings` is clean
+Checks: `tests/test_t26_clock_pure.js` passes. aipbot `cargo +1.99.1 fmt --check` passes except for one diff at mem.rs:240 (`batch_model`), which main 7b823ee5 already has (unit chunks). No Rust test suite was run: only clippy and the CI builds, and `clippy --all-targets -D warnings` is clean
 (`scripts/pc/rust.sh`). `scripts/sim/wallclock_lint.sh` reports ok.
 
 ## 4. Open
