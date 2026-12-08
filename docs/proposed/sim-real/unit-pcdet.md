@@ -111,7 +111,7 @@ They differ from the base only in place_c:
 | place_c | FAIL, 1156 wrong cells | 64a492144a71232e (one of its two) | **4da75e3927de620a** |
 | tags | PASS 2/2 | e4726cc9aa106986 | same |
 
-Checks: `tests/test_t26_clock_pure.js` passes. aipbot `cargo fmt` is clean on the changed files, and `clippy --all-targets -D warnings` is clean
+Checks: `tests/test_t26_clock_pure.js` passes. aipbot `cargo fmt --check` passes except for one diff at mem.rs:240 (`batch_model`), which main 7b823ee5 already has (unit chunks), and `clippy --all-targets -D warnings` is clean
 (`scripts/pc/rust.sh`). `scripts/sim/wallclock_lint.sh` reports ok.
 
 ## 4. Open
