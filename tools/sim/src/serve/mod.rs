@@ -47,6 +47,7 @@ mod hopper;
 mod items;
 mod moving;
 mod tracking;
+pub mod chunk_send;
 mod place;
 mod players;
 mod world;

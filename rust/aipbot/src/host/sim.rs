@@ -115,6 +115,8 @@ impl WorldOpts {
         let (cx, cz) = self.spawn.map_or((0, 0), |s| {
             ((s[0].floor() as i32) >> 4, (s[2].floor() as i32) >> 4)
         });
+        // SIM_PROFILE (unit chunks): a bad value stops the run here
+        forgeaip_sim::serve::chunk_send::SimProfile::global()?;
         let srv = serve::open(d, &self.regions, "", cx, cz, self.r)?;
         let cap = Capture::load(&self.capture)?;
         let l = mem::listen(&self.addr).map_err(|e| format!("listen {}: {e}", self.addr))?;
@@ -359,6 +361,7 @@ impl Lockstep {
             let a = self.front.tick_answer();
             Prof::add(&mut p.srv_tick, t);
             self.front.deliver(&a);
+            self.front.end_tick();
             Prof::add(&mut p.deliver, t);
         } else {
             self.front.tick();
@@ -1099,6 +1102,7 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
         ls.front.det(),
         ls.counts.ticks
     );
+    println!("[chunks] {}", ls.front.chunk_report());
     ls.close_all();
     svc.shutdown();
     let _ = svc.save();
