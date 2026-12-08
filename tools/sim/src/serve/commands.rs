@@ -10,7 +10,9 @@ use crate::json::J;
 
 /// The command source: position (execute positioned / at) and the executing player (execute as).
 #[derive(Clone, Copy)]
-pub struct Ctx { pub pos: [f64; 3], pub who: Option<usize> }
+pub struct Ctx { pub pos: [f64; 3], pub who: Option<usize>,
+    /// The executing mob (execute as a mob; unit fid, selector.rs).
+    pub mob: Option<i32> }
 
 /// The centre and radius of an item selector `@e[type=item,x=..,y=..,z=..,distance=..R]` (None: no distance limit).
 pub fn item_sel(sel: &str, pos: [f64; 3]) -> ([f64; 3], Option<f64>) {
@@ -55,7 +57,7 @@ impl Server {
     pub fn command(&mut self, line: &str) -> String {
         // every level's players and `execute in` (dims.rs)
         if let Some(o) = self.dims_command(line) { return o; }
-        let ctx = Ctx { pos: self.world_spawn(), who: None };
+        let ctx = Ctx { pos: self.world_spawn(), who: None, mob: None };
         let w = split(line.trim().trim_start_matches('/'));
         self.run_cmd(&w, ctx)
     }
@@ -238,28 +240,21 @@ impl Server {
                     let n = self.kill_items(at, r);
                     return if n == 0 { "No entity was found".into() } else { format!("Killed {} entities", n) };
                 }
-                // the modelled mobs: @e (all of them) or type=<mob> (KillCommand -> Entity.kill: genericKill)
-                let mob_type = sel.split("type=").nth(1).map(|r| r.split(|c| c == ',' || c == ']').next().unwrap_or("").trim_start_matches("minecraft:").to_string());
-                let mobs: Vec<i32> = if sel.starts_with("@e") { self.ents.live().filter(|m| mob_type.as_deref().map_or(true, |t| t == m.kind.name())).map(|m| m.id).collect() } else { vec![] };
-                for &id in &mobs { self.hurt_mob_id(id, f32::MAX, super::mob::Src::env("generic_kill")); }
-                if mob_type.as_deref().map_or(false, |t| t != "player") { return if mobs.is_empty() { "No entity was found".into() } else if mobs.len() == 1 { "Killed 1 entity".into() } else { format!("Killed {} entities", mobs.len()) }; }
-                let ts = self.targets(sel, ctx);
-                if ts.is_empty() && mobs.is_empty() { return "No entity was found".into(); }
-                if ts.is_empty() { return format!("Killed {} entities", mobs.len()); }
-                for &t in &ts { if !self.players[t].dead { self.players[t].hp = 0.0; self.die(t); } }
-                if ts.len() == 1 { format!("Killed {}", self.players[ts[0]].name) } else { format!("Killed {} entities", ts.len()) }
+                // KillCommand over EntitySelector (selector.rs, unit fid): players die, mobs get Entity.kill (genericKill)
+                let ts = self.entities(sel, ctx);
+                if ts.is_empty() { return "No entity was found".into(); }
+                let first = self.ent_name(ts[0]);
+                for &t in &ts {
+                    match t {
+                        super::selector::Ent::P(p) => if !self.players[p].dead { self.players[p].hp = 0.0; self.die(p); },
+                        super::selector::Ent::M(id) => { self.hurt_mob_id(id, f32::MAX, super::mob::Src::env("generic_kill")); }
+                    }
+                }
+                if ts.len() == 1 { format!("Killed {}", first) } else { format!("Killed {} entities", ts.len()) }
             }
             "tp" | "teleport" => self.tp(w, ctx),
-            "spreadplayers" => {
-                let (x, z) = (coord(a(1), ctx.pos[0]).unwrap_or(0.0), coord(a(2), ctx.pos[2]).unwrap_or(0.0));
-                let ts = self.targets(w.last().map(|s| s.as_str()).unwrap_or(""), ctx);
-                if ts.is_empty() { return "No entity was found".into(); }
-                let (cx, cz) = (x.floor() as i32, z.floor() as i32);
-                if self.s.blk(cx, 0, cz).is_none() { return "That position is not loaded".into(); }
-                let y = self.top(cx, cz);
-                for &t in &ts { self.teleport(t, cx as f64 + 0.5, y as f64, cz as f64 + 0.5, None, None); }
-                format!("Spread {} player(s) around {:.2}, {:.2} with an average distance of 0.00 block(s) apart", ts.len(), x, z)
-            }
+            // SpreadPlayersCommand (spread.rs, unit fid)
+            "spreadplayers" => self.spreadplayers(w, ctx),
             "locate" => format!("Could not find a {} of type \"{}\" within reasonable distance", a(1), a(2)),
             // SummonCommand: a modelled mob at the position (the source's by default), finalizeSpawn(COMMAND); primed TNT
             "summon" => {
@@ -298,8 +293,21 @@ impl Server {
             match a(i) {
                 "in" => { if let Err(e) = self.dims_exec_in(a(i + 1)) { return e; } i += 2 }
                 "align" | "anchored" => i += 2,
-                "as" => { ctx.who = self.targets(a(i + 1), ctx).first().copied(); if ctx.who.is_none() { return String::new(); } i += 2; }
-                "at" => { match self.targets(a(i + 1), ctx).first() { Some(&t) => { ctx.pos = self.players[t].pos; self.dims_exec_at(t); } None => return String::new() } i += 2; }
+                // ExecuteCommand's as / at fork: the rest of the command once per entity (selector.rs, unit fid)
+                k @ ("as" | "at") => {
+                    let ts = self.entities(a(i + 1), ctx);
+                    if ts.is_empty() { return String::new(); }
+                    let rest: Vec<String> = std::iter::once("execute".to_string()).chain(w[i + 2..].iter().cloned()).collect();
+                    let mut outs = vec![];
+                    for t in ts {
+                        let mut c = ctx;
+                        if k == "as" { match t { super::selector::Ent::P(p) => { c.who = Some(p); c.mob = None; } super::selector::Ent::M(id) => { c.who = None; c.mob = Some(id); } } }
+                        else { let Some(p) = self.sel_pos(t) else { continue }; c.pos = p; if let super::selector::Ent::P(pi) = t { self.dims_exec_at(pi); } }
+                        let o = self.execute(&rest, c);
+                        if !o.is_empty() { outs.push(o); }
+                    }
+                    return outs.join("\n");
+                }
                 "positioned" => {
                     if a(i + 1) == "as" { match self.targets(a(i + 2), ctx).first() { Some(&t) => ctx.pos = self.players[t].pos, None => return String::new() } i += 3; }
                     else { match (coord(a(i + 1), ctx.pos[0]), coord(a(i + 2), ctx.pos[1]), coord(a(i + 3), ctx.pos[2])) { (Some(x), Some(y), Some(z)) => ctx.pos = [x, y, z], _ => return "Expected double".into() } i += 4; }
@@ -315,7 +323,7 @@ impl Server {
                             _ => return "Expected integer".into(),
                         },
                         "entity" if a(i + 2).contains("type=item") || a(i + 2).contains("type=minecraft:item") => { let n = self.sel_items(a(i + 2), ctx.pos).len(); (n > 0, Some(n), 2) }
-                        "entity" => { let n = self.targets(a(i + 2), ctx).len(); (n > 0, Some(n), 2) }
+                        "entity" => { let n = self.entities(a(i + 2), ctx).len(); (n > 0, Some(n), 2) }
                         "predicate" => (self.predicate(a(i + 2), ctx), None, 2),
                         "loaded" => match self.cell(w, i + 2, ctx) { Some(c) => (self.s.blk(c[0], c[1], c[2]).is_some(), None, 4), None => return "Expected integer".into() },
                         "dimension" => (self.dims_is(a(i + 2)), None, 2),

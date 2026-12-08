@@ -30,6 +30,8 @@
 //! moving.rs (handleMovePlayer: speed and collision checks, teleports and their confirmation, the connection tick, the floating kick).
 mod burn;
 mod commands;
+pub mod selector;
+pub mod spread;
 mod containers;
 mod craft;
 mod crafter;
@@ -71,6 +73,7 @@ mod dt10;
 mod wgen_tests;
 #[cfg(test)] mod save_tests;
 #[cfg(test)] mod save_p03_tests;
+#[cfg(test)] mod fid_tests;
 #[cfg(test)] mod mfin_tests;
 #[cfg(test)] mod dims_tests;
 #[cfg(test)] mod dtr_tests;
@@ -601,10 +604,18 @@ pub fn open(d: Rc<Data>, regions: &str, trace: &str, cx: i32, cz: i32, r: i32) -
     if trace.is_empty() { srv.open_saved(regions, cx, cz, r); srv.dims_open(regions, cx, cz, r); }
     // world generation of the chunks no region file holds (wgen.rs): only for a world opened from a folder
     if trace.is_empty() && !srv.dims.root.is_empty() { let (root, d) = (srv.dims.root.clone(), srv.dims.dim); srv.gen_enable(&root, d); }
+    // the day time (unit fid, D3): a world folder's level.dat DayTime; a new world (no level.dat or no DayTime) starts at 0 as vanilla
+    // (PrimaryLevelData's dayTime of a new world); the game time keeps 6000 (tick-based state of the tests)
+    if trace.is_empty() && !srv.dims.root.is_empty() { srv.day = world_day_time(&srv.dims.root); }
     // saving (save.rs): only with SIM_SAVE; then level.dat's times, rules, difficulty and spawn are read too
     srv.save = save::SaveCfg::from_env();
     if srv.save.dir.is_some() && !srv.dims.root.is_empty() { let root = srv.dims.root.clone(); srv.load_level_extra(&root); srv.load_saved_chunks(); }
     Ok(srv)
+}
+
+/// level.dat's Data.DayTime of a world folder, 0 when the world has none (a new world: PrimaryLevelData starts at day time 0).
+pub fn world_day_time(root: &str) -> i64 {
+    crate::rsupport::read_gz_nbt(&format!("{}/level.dat", root)).and_then(|l| l.get("Data").and_then(|d| d.get("DayTime")).map(|t| t.int())).unwrap_or(0)
 }
 
 /// The pipe of `serve`: one JSON request per line in, one answer per line out (module doc).
