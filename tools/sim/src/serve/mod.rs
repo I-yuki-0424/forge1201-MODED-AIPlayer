@@ -413,6 +413,7 @@ impl Server {
         let dmg = mob::enchant::after_magic_absorb(dmg, &p.inv[5..9], &mob::enchant::DmgTags::of_ty(cause));
         let ma = p.attrs.max_absorption.value() as f32;
         let dmg = p.fx.absorb(dmg, ma);
+        self.note_hurt(pi, cause, None, dmg); let p = &mut self.players[pi];
         p.hp = (p.hp as f32 - dmg).max(0.0) as f64;
         self.exhaust(pi, Player::damage_exhaustion(cause));
         if self.players[pi].hp <= 0.0 { self.die(pi); }
@@ -420,6 +421,7 @@ impl Server {
     /// ServerPlayer.die: health 0 (the client's death screen; mineflayer emits `death` and sends the respawn), deathCount scores, the pack
     /// dropped (keepInventory false: Inventory.dropAll), the open menu closed.
     pub fn die(&mut self, pi: usize) {
+        self.log_death(pi);
         self.close_menu(pi, true);
         // tellNeutralMobsThatIDied (forgiveDeadPlayers): the iron golems angry at the player calm down (mob/golem.rs)
         self.neutral_player_died(pi);

@@ -12,6 +12,7 @@
 //! Every mob owns its own random (Entity.random, a LegacyRandomSource; vanilla seeds it from the clock, here from a seed sequence), and the
 //! level's draws (spawn rolls, drops) use Level.random (`s.rt.random`).
 pub mod attr;
+pub mod deaths;
 pub mod blocks;
 pub mod goals;
 pub mod path;
@@ -608,6 +609,8 @@ pub struct Ents {
     pub seed: i64, pub on: bool, pub spawning: Option<spawn::State>,
     /// Packets the phase made for the clients: (kind, payload) in order (track.rs turns them into packets).
     pub ev: Vec<track::Ev>,
+    /// The players' damage record and deaths (deaths.rs, unit deaths).
+    pub deaths: deaths::Log,
     /// Sensor.RANDOM: the one random all sensors draw their initial offset from (vanilla: a static thread-safe RandomSource).
     pub sensor_rng: JRandom,
     /// The counter each new ShufflingList's random is made from (vanilla: RandomSource.create(); the DT mod's fourth counter, seed + 4000).
@@ -651,7 +654,7 @@ pub struct Ents {
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: Default::default(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default(), hang: Default::default() }
+            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], deaths: Default::default(), sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default(), hang: Default::default() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -2126,6 +2129,7 @@ impl Server {
             dmg = damage_after_absorb(dmg, armor as f32, tough as f32);
         }
         dmg = enchant::after_magic_absorb(dmg, &self.players[pi].inv[5..9], &enchant::DmgTags::of(&src));
+        self.note_hurt(pi, src.ty, src.attacker, dmg);
         let p = &mut self.players[pi];
         p.hp = (p.hp as f32 - dmg).max(0.0) as f64;
         self.exhaust(pi, src.exhaustion());
