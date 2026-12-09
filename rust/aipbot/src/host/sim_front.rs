@@ -385,7 +385,7 @@ pub fn from_notch(reg: &Registry, s: &Json) -> J {
 /// One column of serve's world as `map_chunk` chunk data (1.21.1: per section the non-air count, the block states, the biomes), the
 /// paletted containers as vanilla writes them (single value, indirect 4..8 bits, direct at the registry's width); biomes all 0 as the
 /// JS front end's prismarine-chunk sends them. None when serve has no such chunk.
-fn column(srv: &Server, cx: i32, cz: i32, state_bits: u32) -> Option<Vec<u8>> {
+fn column(srv: &Server, cx: i32, cz: i32, state_bits: u32, biome: i32) -> Option<Vec<u8>> {
     srv.s.blk(cx * 16, MINY, cz * 16)?;
     let mut out = Vec::with_capacity(16 * 1024);
     let mut cells = vec![0u32; 4096];
@@ -433,9 +433,9 @@ fn column(srv: &Server, cx: i32, cz: i32, state_bits: u32) -> Option<Vec<u8>> {
                 pack(&mut out, cells.iter().copied(), state_bits);
             }
         }
-        // biomes: one value (0)
+        // biomes: one value (0 = the captured registry's first, badlands; SIM_HUMAN: plains, see Front::human)
         out.push(0);
-        out.w_varint(0);
+        out.w_varint(biome);
         out.w_varint(0);
     }
     Some(out)
@@ -498,6 +498,28 @@ pub struct Stats {
     pub bad: u64,
 }
 
+/// The real-time path for a person's own client (SIM_HUMAN=1, scripts/sim/human.sh): off in every test and CI run, so their packet
+/// streams (`[det]`) are unchanged. On: play `keep_alive` every 300 game ticks (15 s at --speed 1, as ServerCommonPacketListenerImpl),
+/// login success without strict error handling (a packet the client cannot apply is logged, not a disconnect), and the chunks' one biome
+/// is plains (registry index 39 of the captured biome list) instead of index 0 (badlands tints). The status ping is answered always (no
+/// bot or test ever asks for it).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Human {
+    pub on: bool,
+    pub biome: i32,
+}
+
+impl Human {
+    pub const KEEPALIVE_TICKS: u64 = 300;
+    pub fn from_env() -> Human {
+        let on = std::env::var("SIM_HUMAN").is_ok_and(|v| v == "1");
+        Human {
+            on,
+            biome: if on { 39 } else { 0 },
+        }
+    }
+}
+
 pub struct Front {
     pub srv: Server,
     cap: Capture,
@@ -526,6 +548,8 @@ pub struct Front {
     pub lat_held: u64,
     /// keep a hash of every client's outbound packet stream (the determinism check)
     pub hash: bool,
+    /// SIM_HUMAN=1 (scripts/sim/human.sh, docs/proposed/sim-real/unit-human.md): what a vanilla client needs beyond the bots
+    pub human: Human,
     hashes: BTreeMap<String, (u64, u64)>,
     /// with `hash` on: the same per client of everything serve sent it (the server's side of the run; `[det]`, unit SIMDET)
     down: BTreeMap<String, (u64, u64)>,
@@ -780,6 +804,7 @@ impl Front {
             stamp: 0,
             lat_held: 0,
             hash: false,
+            human: Human::from_env(),
             hashes: BTreeMap::new(),
             down: BTreeMap::new(),
             trace: std::env::var("SIM_TRACE").is_ok_and(|v| v == "1" || v == "2"),
@@ -1072,13 +1097,34 @@ impl Front {
                     State::Status
                 };
             }
+            // the server list ping (ServerStatusPacketListenerImpl): never asked by a bot
+            Packet::StatS(crate::proto::v767::stat_s::Packet::PingStart(_)) => {
+                use crate::proto::v767::stat_c;
+                let r = format!(
+                    r#"{{"version":{{"name":"1.21.1","protocol":767}},"players":{{"max":20,"online":{},"sample":[]}},"description":{{"text":"forgeaip Rust server (tools/sim)"}},"enforcesSecureChat":false}}"#,
+                    self.clients.iter().filter(|c| c.joined).count()
+                );
+                self.send(
+                    ci,
+                    &Packet::StatC(stat_c::Packet::ServerInfo(stat_c::ServerInfo {
+                        response: r,
+                    })),
+                );
+            }
+            Packet::StatS(crate::proto::v767::stat_s::Packet::Ping(p)) => {
+                use crate::proto::v767::stat_c;
+                self.send(
+                    ci,
+                    &Packet::StatC(stat_c::Packet::Ping(stat_c::Ping { time: p.time })),
+                );
+            }
             Packet::LogiS(logi_s::Packet::LoginStart(l)) => {
                 self.clients[ci].name = l.username.clone();
                 let s = Packet::LogiC(logi_c::Packet::Success(logi_c::Success {
                     uuid: l.player_uuid,
                     username: l.username,
                     properties: Vec::new(),
-                    strict_error_handling: true,
+                    strict_error_handling: !self.human.on,
                 }));
                 self.send(ci, &s);
             }
@@ -1112,6 +1158,13 @@ impl Front {
                 self.sync.receive(&who, &c.data);
                 self.flush_sync();
             }
+            // SIM_HUMAN: a person's `/command` runs as the console's (the front end has no permission model; `@s` is the sender), so the
+            // owner can /gamemode, /tp, /time from the client; its answer text is not sent back (serve's packets of it are)
+            Packet::PlayS(crate::proto::v767::play_s::Packet::ChatCommand(c)) if self.human.on => {
+                let line = c.command.replace("@s", &self.clients[ci].name);
+                eprintln!("[sim] {} ran /{line}", self.clients[ci].name);
+                let _ = self.rcon(&line);
+            }
             Packet::PlayS(p) => {
                 use crate::proto::v767::play_s;
                 let name = p.name();
@@ -1143,6 +1196,16 @@ impl Front {
         self.send(ci, &Packet::PlayC(play_c::Packet::Login(login)));
         self.clients[ci].joined = true;
         self.deliver(&a);
+        // PlayerList.sendLevelInfo ends with ClientboundGameEventPacket LEVEL_CHUNKS_LOAD_START (the capture: after spawn_position): the
+        // vanilla client's loading screen waits for it (else 30 s). serve's join does not send it; on the human path only, so the bots'
+        // streams stay as they are
+        if self.human.on {
+            let e = play_c::GameStateChange {
+                reason: play_c::GameStateChangeReason::LEVEL_CHUNKS_LOAD_START,
+                game_mode: 0.0,
+            };
+            self.send(ci, &Packet::PlayC(play_c::Packet::GameStateChange(e)));
+        }
         // the Syncmatica server greets the player after its join (server.js: `p.chain.then(() => this.sync.join(p.name))`)
         self.sync.join(&name);
         self.flush_sync();
@@ -1387,6 +1450,19 @@ impl Front {
     /// The end of a server tick (MinecraftServer.tickChildren): the chunks whose loading or generation ends now become FULL and pending
     /// for every player whose view holds them (ChunkMap.onChunkReadyToSend), then each player's PlayerChunkSender.sendNextChunks.
     pub fn end_tick(&mut self) {
+        if self.human.on && self.now > 0 && self.now.is_multiple_of(Human::KEEPALIVE_TICKS) {
+            let id = self.now as i64;
+            for ci in 0..self.clients.len() {
+                if self.clients[ci].joined {
+                    self.send(
+                        ci,
+                        &Packet::PlayC(play_c::Packet::KeepAlive(play_c::KeepAlive {
+                            keep_alive_id: id,
+                        })),
+                    );
+                }
+            }
+        }
         let views: Vec<(u8, View)> = self
             .clients
             .iter()
@@ -1451,11 +1527,11 @@ impl Front {
             Some(Some(d)) => Some(d.clone()),
             _ => {
                 let lv = self.srv.level(dim).unwrap_or(&self.srv);
-                let mut d = column(lv, k.0, k.1, self.state_bits).map(Rc::new);
+                let mut d = column(lv, k.0, k.1, self.state_bits, self.human.biome).map(Rc::new);
                 if d.is_none() {
                     self.srv.with_level(dim, |s| s.gen_chunks(&[k]));
                     let lv = self.srv.level(dim).unwrap_or(&self.srv);
-                    d = column(lv, k.0, k.1, self.state_bits).map(Rc::new);
+                    d = column(lv, k.0, k.1, self.state_bits, self.human.biome).map(Rc::new);
                 }
                 if d.is_some() {
                     self.cols.insert((dim, k.0, k.1), d.clone());

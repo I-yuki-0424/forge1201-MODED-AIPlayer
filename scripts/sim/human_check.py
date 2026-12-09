@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""scripts/sim/human_check.py HOST PORT [SECONDS=75]: a protocol-level 1.21.1 client that is as strict as the vanilla client where the Rust
+server's front end could differ (docs/proposed/sim-real/unit-human.md): every configuration and chunk packet parsed to its last byte
+(vanilla's PacketDecoder refuses a packet with bytes left over), every registry_data entry must carry its NBT (no select_known_packs means
+the client has no pack to fill a bare entry from), the 11 synced registries present, the play login, a position (answered with
+accept_teleportation + a move as the client does), game event 13, chunk batches answered with chunk_batch_received, keep_alive answered,
+and no 30 s silence (the client's ReadTimeoutHandler). Exit 0 when everything held. Stdlib only."""
+import socket, struct, sys, time, uuid
+
+HOST, PORT = sys.argv[1], int(sys.argv[2])
+SECS = float(sys.argv[3]) if len(sys.argv) > 3 else 75.0
+SYNCED = {"minecraft:worldgen/biome", "minecraft:chat_type", "minecraft:trim_pattern", "minecraft:trim_material", "minecraft:wolf_variant",
+          "minecraft:painting_variant", "minecraft:dimension_type", "minecraft:damage_type", "minecraft:banner_pattern", "minecraft:enchantment",
+          "minecraft:jukebox_song"}
+fails, notes = [], []
+
+
+def vi(n):
+    n &= 0xffffffff
+    o = b""
+    while True:
+        b = n & 0x7f; n >>= 7
+        o += bytes([b | (0x80 if n else 0)])
+        if not n:
+            return o
+
+
+def st(s):
+    b = s.encode(); return vi(len(b)) + b
+
+
+class R:
+    def __init__(s, b): s.b, s.i = b, 0
+    def take(s, n):
+        if s.i + n > len(s.b): raise ValueError(f"read past the end ({s.i}+{n} > {len(s.b)})")
+        v = s.b[s.i:s.i + n]; s.i += n; return v
+    def vi(s):
+        n = k = 0
+        while True:
+            c = s.take(1)[0]; n |= (c & 0x7f) << (7 * k); k += 1
+            if c < 0x80: return n - (1 << 32) if n >= 1 << 31 else n
+            if k > 5: raise ValueError("varint too long")
+    def u(s, f): return struct.unpack(">" + f, s.take(struct.calcsize(f)))[0]
+    def s(s): return s.take(s.vi()).decode()
+    def left(s): return len(s.b) - s.i
+
+
+def nbt_payload(r, t, d=0):
+    if d > 512: raise ValueError("nbt too deep")
+    if t == 0: return
+    if t in (1, 2, 3, 4, 5, 6): r.take({1: 1, 2: 2, 3: 4, 4: 8, 5: 4, 6: 8}[t]); return
+    if t == 7: r.take(r.u("i")); return
+    if t == 8: r.take(r.u("H")); return
+    if t == 9:
+        et, n = r.u("b"), r.u("i")
+        for _ in range(n): nbt_payload(r, et, d + 1)
+        return
+    if t == 10:
+        while True:
+            et = r.u("b")
+            if et == 0: return
+            r.take(r.u("H")); nbt_payload(r, et, d + 1)
+    if t == 11: r.take(4 * r.u("i")); return
+    if t == 12: r.take(8 * r.u("i")); return
+    raise ValueError(f"nbt tag type {t}")
+
+
+def nbt(r):  # network NBT (1.20.2+): the root's type, no name
+    t = r.u("b"); nbt_payload(r, t); return t
+
+
+def container(r, single_max, direct_bits, cells, what):
+    bits = r.u("B")
+    if bits == 0:
+        v = r.vi()
+        if not 0 <= v < single_max: raise ValueError(f"{what} single value {v}")
+        n = r.vi()
+        if n != 0: raise ValueError(f"{what}: single value with {n} longs")
+        return
+    if (what == "blocks" and bits <= 8) or (what == "biomes" and bits <= 3):
+        bits = max(bits, 4) if what == "blocks" else bits
+        for _ in range(r.vi()):
+            v = r.vi()
+            if not 0 <= v < single_max: raise ValueError(f"{what} palette value {v}")
+    else:
+        bits = direct_bits
+    per = 64 // bits; need = (cells + per - 1) // per; n = r.vi()
+    if n != need: raise ValueError(f"{what}: {n} longs for {bits} bits, vanilla expects {need}")
+    r.take(8 * n)
+
+
+def chunk(b):
+    r = R(b); x, z = r.u("i"), r.u("i"); nbt(r)
+    d = R(r.take(r.vi()))
+    for _ in range(24):
+        d.u("h"); container(d, 1 << 15, 15, 4096, "blocks"); container(d, 64, 6, 64, "biomes")
+    if d.left(): raise ValueError(f"chunk {x},{z}: {d.left()} bytes after 24 sections")
+    for _ in range(r.vi()): r.u("B"); r.u("h"); r.vi(); nbt(r)
+    for _ in range(4): r.take(8 * r.vi())
+    for _ in range(2):
+        for _ in range(r.vi()):
+            if r.vi() != 2048: raise ValueError("light array not 2048 bytes")
+            r.take(2048)
+    if r.left(): raise ValueError(f"chunk {x},{z}: {r.left()} bytes left over")
+    return x, z
+
+
+s = socket.create_connection((HOST, PORT), 10)
+s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+buf = b""
+
+
+def send(pid, body=b""):
+    p = vi(pid) + body; s.sendall(vi(len(p)) + p)
+
+
+def frame(timeout):
+    global buf
+    s.settimeout(timeout)
+    while True:
+        r = R(buf)
+        try:
+            n = r.vi()
+            if r.left() >= n:
+                f = buf[r.i:r.i + n]; buf = buf[r.i + n:]; return f
+        except ValueError:
+            pass
+        d = s.recv(1 << 16)
+        if not d: raise EOFError("server closed the connection")
+        buf += d
+
+
+name = "HumanCheck"
+send(0x00, vi(767) + st(HOST) + struct.pack(">H", PORT) + vi(2))
+send(0x00, st(name) + uuid.uuid3(uuid.NAMESPACE_OID, "OfflinePlayer:" + name).bytes)
+state, t0 = "login", time.time()
+regs, packs_asked, tags_n, got = {}, False, 0, {}
+login = pos = ev13 = False
+chunks, batches, kas, last, gap, tp = set(), 0, 0, time.time(), 0.0, 0
+next_move = 0.0
+cmd_sent = False
+seq = []
+try:
+    while time.time() - t0 < SECS:
+        try:
+            f = frame(1.0)
+        except socket.timeout:
+            f = None
+        now = time.time()
+        if state == "play" and pos and now > next_move:
+            send(0x1A, struct.pack(">dddB", *pos, 1)); next_move = now + 1
+            if not cmd_sent and now - t0 > 5: send(0x04, st("gamemode creative @s")); cmd_sent = True
+        if f is None:
+            if now - last > 30: fails.append(f"silence of {now - last:.0f} s: the vanilla client's 30 s read timeout disconnects"); break
+            continue
+        gap, last = max(gap, now - last), now
+        r = R(f); pid = r.vi()
+        got[(state, pid)] = got.get((state, pid), 0) + 1
+        if state == "login":
+            if pid == 0x02:
+                r.take(16); r.s()
+                for _ in range(r.vi()):
+                    r.s(); r.s()
+                    if r.u("?"): r.s()
+                strict = r.u("?"); notes.append(f"login success, strict_error_handling={strict}")
+                if r.left(): fails.append("login success: bytes left")
+                send(0x03); state = "config"
+            elif pid == 0x00: fails.append("login disconnect: " + r.s()); break
+            else: fails.append(f"login packet {pid:#x} not expected (offline mode, no compression)"); break
+        elif state == "config":
+            if pid == 0x07:
+                rid = r.s(); n = r.vi(); bare = 0
+                for _ in range(n):
+                    r.s()
+                    if r.u("?"): nbt(r)
+                    else: bare += 1
+                regs[rid] = n
+                if bare and not packs_asked: fails.append(f"registry_data {rid}: {bare} entries without data and no select_known_packs")
+            elif pid == 0x0E:
+                packs_asked = True
+                for _ in range(r.vi()): r.s(); r.s(); r.s()
+                send(0x07, vi(1) + st("minecraft") + st("core") + st("1.21.1"))
+            elif pid == 0x0C:
+                notes.append("feature_flags " + ",".join(r.s() for _ in range(r.vi())))
+            elif pid == 0x0D:
+                for _ in range(r.vi()):
+                    r.s()
+                    for _ in range(r.vi()):
+                        r.s(); tags_n += 1
+                        for _ in range(r.vi()): r.vi()
+            elif pid == 0x04: send(0x04, r.take(8))
+            elif pid == 0x05: send(0x05, r.take(4))
+            elif pid == 0x01: r.s(); r.take(r.left())
+            elif pid == 0x02: fails.append("config disconnect"); break
+            elif pid == 0x03:
+                miss = SYNCED - set(regs)
+                if miss: fails.append(f"registries never sent: {sorted(miss)}")
+                notes.append(f"configuration: {len(regs)} registries ({sum(regs.values())} entries), {tags_n} tags, known packs asked: {packs_asked}")
+                send(0x03); state = "play"
+                # the client's settings and brand go in configuration on a real client; here after finish too (harmless, play ids)
+            else:
+                notes.append(f"config packet {pid:#x} not parsed"); r.take(r.left())
+            if r.left(): fails.append(f"config packet {pid:#x}: {r.left()} bytes left over")
+        else:
+            if len(seq) < 40 and pid not in seq: seq.append(pid)
+            try:
+                if pid == 0x2B: login = True; r.take(r.left())
+                elif pid == 0x40:
+                    x, y, z, yaw, pitch, fl, tp = r.u("d"), r.u("d"), r.u("d"), r.u("f"), r.u("f"), r.u("b"), r.vi()
+                    if fl: fails.append(f"position flags {fl} (relative) on the first teleport")
+                    pos = (x, y, z); send(0x00, vi(tp)); send(0x1B, struct.pack(">dddffB", x, y, z, yaw, pitch, 0))
+                    notes.append(f"position {x:.2f} {y:.2f} {z:.2f} (teleport {tp}) at {now - t0:.1f} s")
+                elif pid == 0x22:
+                    e = r.u("B"); v = r.u("f"); ev13 |= e == 13
+                    if e == 3: notes.append(f"game mode changed to {v:.0f} at {now - t0:.1f} s (after /gamemode creative @s)")
+                elif pid == 0x27: chunks.add(chunk(f[r.i:])); r.i = len(f)
+                elif pid == 0x0C: r.vi(); batches += 1; send(0x08, struct.pack(">f", 20.0))
+                elif pid == 0x26: send(0x18, r.take(8)); kas += 1
+                elif pid == 0x1D: fails.append("play disconnect"); break
+                else: r.take(r.left())
+                if r.left(): fails.append(f"play packet {pid:#x}: {r.left()} bytes left over")
+            except ValueError as e:
+                fails.append(f"play packet {pid:#x}: {e}")
+except (EOFError, ConnectionError) as e:
+    fails.append(f"connection ended after {time.time() - t0:.0f} s: {e}")
+dur = time.time() - t0
+if not login: fails.append("no play login")
+if not pos: fails.append("no position")
+if not ev13: fails.append("no game event 13 (level_chunks_load_start): the loading screen waits 30 s")
+if not chunks: fails.append("no chunks")
+if kas == 0 and dur > 40: fails.append("no keep_alive in 40 s")
+for n in notes: print("note:", n)
+print(f"connected {dur:.0f} s, {len(chunks)} chunks in {batches} batches, keep_alive answered {kas}, longest silence {gap:.1f} s, packet kinds {len(got)}")
+print("first play packet ids:", " ".join(f"{p:#04x}" for p in seq))
+for f_ in fails: print("FAIL:", f_)
+print("RESULT:", "OK" if not fails else f"{len(fails)} failure(s)")
+sys.exit(1 if fails else 0)
