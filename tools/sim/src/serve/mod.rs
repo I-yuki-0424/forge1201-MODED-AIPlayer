@@ -33,6 +33,7 @@ mod commands;
 pub mod selector;
 pub mod spread;
 mod join_spawn;
+pub mod ops;
 #[cfg(test)]
 mod join_spawn_tests;
 mod containers;
@@ -201,6 +202,8 @@ pub struct Server {
     pub dt9: dt9::Store,
     /// A served world scatters joins and respawns around the spawn (join_spawn.rs, unit spawn): each name's spawns so far; None = off.
     pub scatter: Option<HashMap<String, u32>>,
+    /// The operators (ops.rs, unit h-op).
+    pub ops: ops::Ops,
 }
 
 impl Server {
@@ -221,7 +224,7 @@ impl Server {
         Server { d, s, players: vec![], next_eid: 100, bes: HashMap::new(), out: vec![], day: 6000, daylight: true, spawn: [8.0, f64::NAN, 8.0], difficulty: 2, seed: "0".into(), rules,
             item_tags: HashMap::new(), block_tags: HashMap::new(), objectives: HashMap::new(), scores: HashMap::new(), entity_tags: HashSet::new(), forced: HashSet::new(),
             ent_items: HashMap::new(), sent_ents: HashMap::new(), sent_falling: HashMap::new(), signals, be_dirty: false, furn: HashMap::new(), hop: HashMap::new(), keys: Default::default(), rng: 0x9E3779B97F4A7C15, frozen: false, now: 0,
-            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, w10: Default::default(), crafters: HashMap::new(), scatter: None, dt9: Default::default() }
+            allow_flight: std::env::var("SIM_ALLOW_FLIGHT").map_or(true, |v| v != "0"), ents: mob::Ents::new(&d2), saved: Default::default(), player_sections: Default::default(), obj_sent: HashMap::new(), dims: Default::default(), save: Default::default(), wgen: None, w10: Default::default(), crafters: HashMap::new(), scatter: None, dt9: Default::default(), ops: ops::Ops::from_env() }
     }
     pub fn changes(&mut self) -> J {
         let j = self.s.journal.take().unwrap_or_default();
@@ -472,7 +475,7 @@ impl Server {
             }
             "spawn" => { self.spawn = [q.get("x").f(), if q.get("y").is_null() { f64::NAN } else { q.get("y").f() }, q.get("z").f()]; if !q.get("seed").is_null() { self.seed = q.get("seed").s().to_string(); if let Ok(v) = self.seed.trim().parse::<i64>() { self.set_world_seed(v); } } }
             "tick" => { for _ in 0..q.get("n").i().max(1) { self.tick(); } }
-            "cmd" => { let o = self.command(q.get("line").s()); extra.push(("out_text", J::st(&o))); }
+            "cmd" => { let o = if q.get("as").s().is_empty() { self.command(q.get("line").s()) } else { self.player_command(q.get("as").s(), q.get("line").s()) }; extra.push(("out_text", J::st(&o))); }
             "join" => { self.gen_join(); let p = self.join(q.get("p").s()); let e = self.players[p].eid; extra.push(("eid", J::n(e))); self.mech_join_dimension(e); }
             "leave" => if let Some(p) = pi { self.player_gone(p); self.ride_leave(p); self.close_menu(p, false); self.info_leave(p); self.players.remove(p); },
             op => {

@@ -1078,11 +1078,17 @@ impl Front {
 
     /// An RCON command: the line to serve as it is; its answer text back (server.js `rcon`).
     pub fn rcon(&mut self, line: &str) -> String {
+        self.rcon_as(line, "")
+    }
+
+    /// `rcon`, typed by the person `who` (unit h-op: checked against the operators' list, tools/sim serve/ops.rs); "" = the console.
+    fn rcon_as(&mut self, line: &str, who: &str) -> String {
         self.stats.rcon += 1;
-        let a = self.srv.handle(&J::o(vec![
-            ("op", J::st("cmd")),
-            ("line", J::st(line.trim())),
-        ]));
+        let mut q = vec![("op", J::st("cmd")), ("line", J::st(line.trim()))];
+        if !who.is_empty() {
+            q.push(("as", J::st(who)));
+        }
+        let a = self.srv.handle(&J::o(q));
         self.deliver(&a);
         a.get("out_text").s().to_string()
     }
@@ -1163,7 +1169,8 @@ impl Front {
             Packet::PlayS(crate::proto::v767::play_s::Packet::ChatCommand(c)) if self.human.on => {
                 let line = c.command.replace("@s", &self.clients[ci].name);
                 eprintln!("[sim] {} ran /{line}", self.clients[ci].name);
-                let _ = self.rcon(&line);
+                let who = self.clients[ci].name.clone();
+                let _ = self.rcon_as(&line, &who);
             }
             Packet::PlayS(p) => {
                 use crate::proto::v767::play_s;
@@ -1205,6 +1212,7 @@ impl Front {
                 game_mode: 0.0,
             };
             self.send(ci, &Packet::PlayC(play_c::Packet::GameStateChange(e)));
+            self.send_permission_level(ci);
         }
         // the Syncmatica server greets the player after its join (server.js: `p.chain.then(() => this.sync.join(p.name))`)
         self.sync.join(&name);
@@ -1609,7 +1617,24 @@ impl Front {
                 self.clients[ci].tview = None;
             }
             self.deliver_one(ci, name, params, &mut last);
+            // PlayerList.respawn (a new LocalPlayer after a death or a change of level) ends with sendPlayerPermissionLevel
+            if self.human.on && name == "respawn" {
+                self.send_permission_level(ci);
+            }
         }
+    }
+
+    /// PlayerList.sendPlayerPermissionLevel: ClientboundEntityEventPacket 24 + the player's level (ops list, unit h-op), for a person's client
+    /// only (the bots' streams stay as they are). The command tree that vanilla sends with it is not modelled (docs/proposed/sim-real/unit-human.md).
+    fn send_permission_level(&mut self, ci: usize) {
+        let Some(pi) = self.srv.pidx(&self.clients[ci].name) else {
+            return;
+        };
+        let e = play_c::EntityStatus {
+            entity_id: self.srv.players[pi].eid,
+            entity_status: Server::perm_event(self.srv.op_level(&self.clients[ci].name)),
+        };
+        self.send(ci, &Packet::PlayC(play_c::Packet::EntityStatus(e)));
     }
 
     /// The block changes of one level to the clients in it that have the chunk.
