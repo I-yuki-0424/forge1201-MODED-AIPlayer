@@ -4,11 +4,14 @@
 #   name test seed x,z [NAME=value ...] [@vps|@pc]    one line on that seed, x,z = the world spawn (scripts/sim/seed_run.sh's format); @host pins it
 #   test xN [NAME=value ...] [@vps|@pc]               N lines on seeds drawn from SWEEP_SEED (deterministic: the same SWEEP_SEED gives the same seeds), spawn SWEEP_XZ (0,0)
 # test = a scripts/t26/<test>.js, a name of scripts/ci/plan.txt (tags -> ../ci/tags.js), or a path ending in .js relative to scripts/t26/; CAP=<wall minutes> per line
-# (default: the CI plan's cap for that test, else CAP, else 9). Every line runs in its own container (1 cpu, 2 GB), wrapped by scripts/sim/seed_probe.js, with its own
+# (default: the CI plan's cap for that test, else CAP, else 9; an explicit CAP env beats the plan's cap, a CAP=n on the line beats both). Every line runs in its own container (1 cpu, LINE_MEM), wrapped by scripts/sim/seed_probe.js, with its own
 # /out, so its result JSON is its own: OUT/lines/<name>/{log,status,out/sweep/<test>-w0.json}. OUT = /mnt/data/forgeaip-play/t26/out/sweep-LABEL (replaced).
 # Env: REF (origin/main; the commit is fetched and built in the simulated CI's clone, as scripts/sim/ci.sh does, under its lock, then copied, so a CI run can go on
 # meanwhile), JOBS (VPS containers, nproc-3), PC_JOBS (14), SWEEP_PC=0 (VPS only), MEM_FLOOR_GB (12: a VPS line starts only while MemAvailable stays above it after
-# its 2 GB), SWEEP_SEED (1), SWEEP_XZ (0,0), CAP (9). The PC (WSL2, docker) gets the tree with its prebuilt binaries, node_modules and the capture once per commit
+# its own memory), LINE_MEM (a container's memory, e.g. 3g: default 2g, but 4g for move_a and mine_a, which reached 1.6-2 GB; set, it applies to every line),
+# SWEEP_SEED (1), SWEEP_XZ (0,0), CAP (9). The PC takes lines only while its WSL MemAvailable stays 3 GB above the line's memory, and no more slots than (its MemTotal - 3 GB)
+# / the mean line memory. SIM_GEN_CACHE_DIR (/mnt/data/forgeaip-play/sim/gencache, empty = none): the per-seed world-generation cache, mounted as /gencache as scripts/sim/ci.sh
+# does (the PC: $PCGEN = /root/aip-sweep/gencache in WSL). The PC (WSL2, docker) gets the tree with its prebuilt binaries, node_modules and the capture once per commit
 # (never builds); when it cannot be reached everything runs on the VPS and summary.txt says so. Result: OUT/summary.txt, last line
 # `SWEEP-OK results=<lines with a result> vps=<n> pc=<n> wall_s=<n>` (SWEEP-INCOMPLETE when a line did not run at all).
 set -uo pipefail
@@ -18,6 +21,9 @@ LABEL=${1:?label}; PLANF=${2:?plan file}
 [ -f "$PLANF" ] || { echo "no plan file $PLANF" >&2; exit 2; }
 REF=${REF:-origin/main}; [[ $REF =~ ^[A-Za-z0-9._/-]{1,80}$ ]] || { echo "bad REF" >&2; exit 2; }
 JOBS=${JOBS:-$(( $(nproc) - 3 ))}; PC_JOBS=${PC_JOBS:-14}; USE_PC=${SWEEP_PC:-1}; FLOOR=${MEM_FLOOR_GB:-12}
+[[ ${LINE_MEM:-2g} =~ ^[0-9]{1,3}[gm]$ ]] || { echo "bad LINE_MEM (like 3g or 1536m)" >&2; exit 2; }
+GENC=${SIM_GEN_CACHE_DIR-/mnt/data/forgeaip-play/sim/gencache}; [[ $GENC =~ ^(/[A-Za-z0-9_.-]+){1,8}$|^$ ]] || { echo "bad SIM_GEN_CACHE_DIR" >&2; exit 2; }
+PCGEN=/root/aip-sweep/gencache
 [[ $JOBS =~ ^[0-9]{1,2}$ && $PC_JOBS =~ ^[0-9]{1,2}$ && $USE_PC =~ ^[01]$ && $FLOOR =~ ^[0-9]{1,3}$ && $JOBS -ge 1 ]] || { echo "bad JOBS, PC_JOBS, SWEEP_PC or MEM_FLOOR_GB" >&2; exit 2; }
 OUTROOT=/mnt/data/forgeaip-play/t26/out; OUT=$OUTROOT/sweep-$LABEL
 SIMCI=/mnt/data/forgeaip-play/simci; SRC=${CI_SRC:-$SIMCI/repo}; CI_HOME=${CI_HOME:-$OUTROOT/simci}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
@@ -81,13 +87,16 @@ SIM_GAME_PORT=127.0.0.1:25565
 EOF
 cp "$HERE/scripts/sim/sweep_line.sh" "$B/sweep_line.sh"
 # 2. the plan, expanded: name script seed x,z cap pin args...
-python3 -I "$HERE/scripts/sim/sweep.py" expand "$B/tree" "$OUT/plan.in" "${SWEEP_SEED:-1}" "${SWEEP_XZ:-0,0}" "${CAP:-9}" > "$OUT/lines.txt" || { echo "SWEEP-FAIL plan" > "$OUT/summary.txt"; exit 2; }
+python3 -I "$HERE/scripts/sim/sweep.py" expand "$B/tree" "$OUT/plan.in" "${SWEEP_SEED:-1}" "${SWEEP_XZ:-0,0}" "${CAP:-9}" ${CAP:+force} > "$OUT/lines.txt" || { echo "SWEEP-FAIL plan" > "$OUT/summary.txt"; exit 2; }
 NL=$(wc -l < "$OUT/lines.txt")
-# memory: every VPS line may take its 2 GB, so no more slots than fit above the floor now (each start checks again)
-MEMJ=$(awk -v f="$FLOOR" '/^MemAvailable:/ { j = int(($2 / 1048576 - f) / 2); print (j < 1 ? 1 : j) }' /proc/meminfo)
-[ "$MEMJ" -lt "$JOBS" ] && { echo "$JOBS -> $MEMJ (MemAvailable above the $FLOOR GB floor)" > "$OUT/jobs.cut"; JOBS=$MEMJ; }
+# memory: a line's container gets linemem <script> (LINE_MEM, else 4g for move_a and mine_a, else 2g); no more slots than the mean line fits above the floor now (each VPS start checks again, with its own)
+mem_gb() { awk -v m="$1" 'BEGIN { n = m + 0; print (m ~ /m$/ ? n / 1024 : n) }'; }
+linemem() { local s=${1##*/}; s=${s%.js}; if [ -n "${LINE_MEM:-}" ]; then echo "$LINE_MEM"; else case $s in move_a|mine_a) echo 4g;; *) echo 2g;; esac; fi; }
+MEAN_GB=$(while read -r _ sc _; do mem_gb "$(linemem "$sc")"; done < "$OUT/lines.txt" | awk '{ t += $1 } END { printf "%.2f", NR ? t / NR : 2 }')
+MEMJ=$(awk -v f="$FLOOR" -v m="$MEAN_GB" '/^MemAvailable:/ { j = int(($2 / 1048576 - f) / m); print (j < 1 ? 1 : j) }' /proc/meminfo)
+[ "$MEMJ" -lt "$JOBS" ] && { echo "$JOBS -> $MEMJ (MemAvailable above the $FLOOR GB floor, mean line $MEAN_GB GB)" > "$OUT/jobs.cut"; JOBS=$MEMJ; }
 awk '{print "sweep-'"$LABEL"'-" $1}' "$OUT/lines.txt" > "$OUT/containers"
-log "commit ${SHA:0:8} ($REF), $NL lines, VPS $JOBS jobs, PC ${PC_JOBS} jobs (SWEEP_PC=$USE_PC)"
+log "commit ${SHA:0:8} ($REF), $NL lines (mean $MEAN_GB GB each), VPS $JOBS jobs, PC ${PC_JOBS} jobs (SWEEP_PC=$USE_PC)"
 : > "$OUT/claimed"; echo pending > "$OUT/pc.state"
 
 # 3. the PC: reachable? image, tree, node_modules, capture once per commit / lock hash
@@ -111,6 +120,10 @@ pc_setup() {
   local want; want=$(sha256sum "$B/tree/rust/aipbot/bin/aipbot" | cut -c1-64)
   local got; got=$(printf '%s\n' "cd $P && ln -sfn $PCROOT/nm-$nmh/node_modules nm && ln -sfn $PCROOT/cap/$(basename "$CAPTURE") capture.jsonl && touch . && sha256sum tree/rust/aipbot/bin/aipbot | cut -c1-64" | timeout 120 "${PCSH[@]}" 2>/dev/null | tr -d '\r' | tail -1)
   [ "$got" = "$want" ] || { echo "down: the tree on the PC does not match (aipbot ${got:0:12} vs ${want:0:12})" > "$OUT/pc.state"; return; }
+  # the WSL memory: slots = (MemTotal - 3 GB) / the mean line memory, at most PC_JOBS (each start also waits for 3 GB + its memory of MemAvailable)
+  local tot; tot=$(echo "awk '/^MemTotal:/ { print int(\$2 / 1048576) }' /proc/meminfo" | timeout 60 "${PCSH[@]}" 2>/dev/null | tr -d '\r' | tail -1)
+  [[ $tot =~ ^[0-9]{1,4}$ ]] || { echo "down: no MemTotal from WSL" > "$OUT/pc.state"; return; }
+  PCN=$(awk -v t="$tot" -v m="$MEAN_GB" -v j="$PC_JOBS" 'BEGIN { n = int((t - 3) / m); n = n > j ? j : n; print (n < 1 ? 1 : n) }'); echo "$PCN" > "$OUT/pc.slots"
   echo ok > "$OUT/pc.state"
 }
 
@@ -131,19 +144,23 @@ claim() {   # claim <host>: prints the line or nothing (none left for this host)
     exit $((waiting ? 3 : 0))
   ) 8>"$OUT/queue.lock"
 }
-memok() { awk -v f="$FLOOR" '/^MemAvailable:/ { exit !($2 / 1048576 - 2 >= f) }' /proc/meminfo; }
-run_vps() {   # run_vps <line>: starts once MemAvailable stays above the floor after its 2 GB
-  local name script seed xz cap pin args; read -r name script seed xz cap pin args <<< "$1"
-  while ! memok; do [ -e "$OUT/stop" ] && return; sleep 15; done
+memok() { awk -v f="$FLOOR" -v m="$1" '/^MemAvailable:/ { exit !($2 / 1048576 - m >= f) }' /proc/meminfo; }
+run_vps() {   # run_vps <line>: starts once MemAvailable stays above the floor after its own memory
+  local name script seed xz cap pin args mem; read -r name script seed xz cap pin args <<< "$1"
+  mem=$(linemem "$script")
+  while ! memok "$(mem_gb "$mem")"; do [ -e "$OUT/stop" ] && return; sleep 15; done
   # shellcheck disable=SC2086
-  NODE_IMG=$NODE_IMG bash "$B/sweep_line.sh" "$B/vps" "$OUT/lines/$name" "$name" "$script" "$seed" "$xz" "$cap" "sweep-$LABEL-$name" $args
+  NODE_IMG=$NODE_IMG SWEEP_MEM=$mem SWEEP_GENCACHE=$GENC bash "$B/sweep_line.sh" "$B/vps" "$OUT/lines/$name" "$name" "$script" "$seed" "$xz" "$cap" "sweep-$LABEL-$name" $args
   echo vps > "$OUT/lines/$name/host"
 }
 run_pc() {   # run_pc <line>: one ssh per line; the line dir comes back as a base64 tar on stdout (wsl.exe's stdout is not binary-safe)
-  local name script seed xz cap pin args; read -r name script seed xz cap pin args <<< "$1"
+  local name script seed xz cap pin args mem; read -r name script seed xz cap pin args <<< "$1"
+  mem=$(linemem "$script")
   local d=$OUT/lines/$name r=$PCROOT/runs/$LABEL/$name; mkdir -p "$d"
-  printf '%s\n' "NODE_IMG=$NODE_IMG bash $PCROOT/$SHA/sweep_line.sh $PCROOT/$SHA $r $name $script $seed $xz $cap sweep-$LABEL-$name $args >/dev/null 2>&1" \
-    "tar -C $r -cf - . | gzip -1 | base64 -w0; rm -rf $r" | timeout $((cap * 60 + 300)) "${PCSH[@]}" 2>/dev/null | tr -d '\r\n' | base64 -d 2>/dev/null | tar -xzf - -C "$d" 2>/dev/null
+  # the line waits (at most 20 min, then goes anyway) until WSL's MemAvailable holds its memory plus 3 GB
+  printf '%s\n' "for i in \$(seq 1 80); do awk -v m=$(mem_gb "$mem") '/^MemAvailable:/ { exit !(\$2 / 1048576 - m >= 3) }' /proc/meminfo && break; sleep 15; done" \
+    "NODE_IMG=$NODE_IMG SWEEP_MEM=$mem SWEEP_GENCACHE=$PCGEN bash $PCROOT/$SHA/sweep_line.sh $PCROOT/$SHA $r $name $script $seed $xz $cap sweep-$LABEL-$name $args >/dev/null 2>&1" \
+    "tar -C $r -cf - . | gzip -1 | base64 -w0; rm -rf $r" | timeout $((cap * 60 + 1500)) "${PCSH[@]}" 2>/dev/null | tr -d '\r\n' | base64 -d 2>/dev/null | tar -xzf - -C "$d" 2>/dev/null
   if [ -f "$d/status" ]; then echo pc > "$d/host"; return 0; fi
   # one such line at a time on the VPS (beyond its JOBS slots)
   log "line $name: no answer from the PC, run on the VPS instead"; ( flock 7; run_vps "$1" ) 7>"$OUT/fallback.lock"; echo "vps (PC failed)" > "$d/host"
@@ -170,7 +187,7 @@ mkdir -p "$B/vps"; ln -sfn "$B/tree" "$B/vps/tree"; ln -sfn "$(readlink -f "$NM"
 pids=()
 if [ "$USE_PC" = 1 ] && [ "$PC_JOBS" -ge 1 ]; then
   ( pc_setup; log "PC: $(cat "$OUT/pc.state")"
-    if [ "$(cat "$OUT/pc.state")" = ok ]; then for i in $(seq 1 "$PC_JOBS"); do slot pc "$i" & done; wait; fi ) &
+    if [ "$(cat "$OUT/pc.state")" = ok ]; then for i in $(seq 1 "$(cat "$OUT/pc.slots")"); do slot pc "$i" & done; wait; fi ) &
   pids+=($!)
 else echo "down: SWEEP_PC=0" > "$OUT/pc.state"; fi
 for i in $(seq 1 "$JOBS"); do slot vps "$i" & pids+=($!); done

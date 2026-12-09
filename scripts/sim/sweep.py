@@ -1,6 +1,6 @@
 """scripts/sim/sweep.py: the plan and the table of scripts/sim/sweep.sh (docs/proposed/sim-real/unit-sweep.md). Standard library only, run with python3 -I.
 
-  expand TREE PLAN SWEEP_SEED X,Z CAP   the plan -> one line per run: `name script seed x,z cap pin [NAME=value ...]` (pin any|vps|pc)
+  expand TREE PLAN SWEEP_SEED X,Z CAP [force]   the plan -> one line per run: `name script seed x,z cap pin [NAME=value ...]` (pin any|vps|pc); `force` = CAP was given explicitly: it beats the CI plan's per-test cap
   report OUT                            OUT/lines/*/{status,host,log,out/sweep/*.json} -> the summary (stdout), last line SWEEP-OK|SWEEP-INCOMPLETE
 """
 import glob, hashlib, json, math, os, re, statistics, sys
@@ -41,7 +41,7 @@ def drawn_seed(sweep_seed, test, i):
     return int.from_bytes(hashlib.sha256(f'{sweep_seed}:{test}:{i}'.encode()).digest()[:8], 'big', signed=True)
 
 
-def expand(tree, planf, sweep_seed, xz0, cap0):
+def expand(tree, planf, sweep_seed, xz0, cap0, force=False):
     plan, lines, names, drawn = ci_plan(tree), [], set(), {}
     for n, raw in enumerate(open(planf), 1):
         f = raw.split('#', 1)[0].split()
@@ -69,7 +69,7 @@ def expand(tree, planf, sweep_seed, xz0, cap0):
         else:
             raise bad('expected `name test seed x,z [args]` or `test xN [args]`')
         script, cap = resolve(tree, plan, test)
-        cap = cap or cap0
+        cap = cap0 if force else (cap or cap0)
         keep = []
         for a in args:
             if not ARG.fullmatch(a):
@@ -264,8 +264,8 @@ def report(out):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 7 and sys.argv[1] == 'expand':
-        expand(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]))
+    if len(sys.argv) in (7, 8) and sys.argv[1] == 'expand' and sys.argv[7:] in ([], ['force']):
+        expand(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]), sys.argv[7:] == ['force'])
     elif len(sys.argv) == 3 and sys.argv[1] == 'report':
         report(sys.argv[2])
     else:
