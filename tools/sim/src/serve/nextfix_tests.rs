@@ -21,6 +21,12 @@ fn nextfix_scenarios_inside_the_reset() {
         let sc = json::parse(&std::fs::read_to_string(&p).expect("scenario")).expect("json");
         let b: Vec<i32> = sc.get("box").arr().iter().map(|x| x.i() as i32).collect();
         assert_eq!(b.len(), 6, "{:?}", p);
+        // unit unload: a `wide` scenario's box reaches the unforced chunks 3 and 4; it may only summon entities (the reset discards them all)
+        if !sc.get("wide").is_null() {
+            let ok = sc.get("setup").arr().is_empty() && sc.get("steps").arr().iter().all(|st| !st.get("ticks").is_null() || st.get("run").arr().iter().all(|c| c.s().starts_with("summon ")));
+            assert!(ok, "{:?}: a wide scenario changes more than entities", p);
+            n += 1; continue;
+        }
         assert!(b[0] >= RESET[0] && b[1] >= RESET[1] && b[2] >= RESET[2] && b[3] <= RESET[3] && b[4] <= RESET[4] && b[5] <= RESET[5],
             "{:?}: box {:?} leaves the real side's reset volume {:?}: what it changes there leaks into the next scenario", p, b, RESET);
         n += 1;

@@ -80,7 +80,31 @@ forceload holds now tick entities and blocks, count toward the mob cap, or join 
 
 ## Speed and verdicts on the Rust server
 
-RESULTS
+A/B on the same commit (5567fd6e on `refs/heads/stage-sim-unload`), both runs at the same time. The off run used
+`CI_ENV="SIM_PROF=1 SIM_TICKETS=0"`, the on run `SIM_TICKETS=1`. Command: `CAP=25 scripts/sim/seed_run.sh unl-t1|unl-t0
+origin/stage-sim-unload "mna mine_a 7231798053515843605 -4,7" "mva move_a -3948922381433624433 0,0 DIST=2000"`. The VPS ran at load
+13-14 on 12 cores because other sweeps were running. Runs: simci-1210-0408-5567fd6e-unl-t1 / -unl-t0.
+
+| run | game s / wall s | verdict | deaths | mobs ms per game s | `[det]` |
+| --- | --- | --- | --- | --- | --- |
+| mine_a, tickets off | 1794 / 666 = 2.69x | 4/4 | 0 | 128 | 743067f2d502ab94 |
+| mine_a, tickets on | 1293 / 508 = 2.55x | 4/4 | 0 | 95 (-26 %) | 58d6afc160f4c507 |
+| move_a DIST=2000, tickets off | 1385 / 756 = 1.83x | 2/4 (N, W fail) | 2 + 2 (N, W) | 215 | 7ee911793d16a8ca (= unit speed's) |
+| move_a DIST=2000, tickets on | 1670 / 959 = 1.74x | 2/4 (N, W fail) | 2 + 2 (N, W) | 161 (-25 %) | 0c53c1794d400e64 |
+
+Earlier references, measured under other load: unit speed's warm runs gave mine_a 2.84x and move_a 2.00x.
+
+**The speed did not improve.** The mob tick costs about 25 % less per game second, but the overall game-per-wall rate is the same
+within noise. The reason:
+- Four bots 2000 blocks apart hold 4 x 17 x 17 = 1156 entity-ticking chunks at simulation distance 8. Vanilla ticks those too.
+- Hiding the rest of the ~1800 loaded chunks therefore removes less than half of the mob work, and the spawning work (only near players)
+  is unchanged.
+- With tickets on, the move_a run also generated more chunks: 10929 against 8650, and 3835 cache misses against 1024, because the bots'
+  paths differ.
+- So the wall times compare different runs, not the same work.
+
+**Verdicts and deaths did not change** in these two tests. The fidelity change shows in the outputs: the `[det]` hashes differ, and
+mine_a needed 1293 game s instead of 1794 s.
 
 ## Not done / open
 
