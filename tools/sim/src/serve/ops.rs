@@ -120,7 +120,7 @@ mod tests {
         let mut s = world();
         s.ops = Ops::with_file(f.clone());
         q(&mut s, r#"{"op":"join","p":"Seia_Y"}"#);
-        let eid = s.players[0].eid as i64;
+        let eid = s.players[s.pidx("Seia_Y").expect("joined")].eid as i64;
         assert_eq!(s.op_level("Seia_Y"), 0);
         let a = q(&mut s, r#"{"op":"cmd","line":"op Seia_Y"}"#);
         assert_eq!(a.get("out_text").s(), "Made Seia_Y a server operator");
@@ -139,7 +139,9 @@ mod tests {
         // a name that is not online is listed without a packet; `@a` reaches the players
         let a = q(&mut s, r#"{"op":"cmd","line":"op Later"}"#);
         assert!(status(&a).is_empty() && s.op_level("Later") == 4);
-        assert_eq!(cmd(&mut s, "op @a"), "Made Seia_Y a server operator");
+        // the world's player A comes first (the message names the first target, as OpCommand does)
+        assert_eq!(cmd(&mut s, "op @a"), "Made A a server operator");
+        assert_eq!(s.op_level("Seia_Y"), 4);
         let _ = std::fs::remove_file(&f);
     }
 
@@ -150,13 +152,14 @@ mod tests {
         // the console (no `as`) is level 4; a person is 0 until opped
         let a = q(&mut s, r#"{"op":"cmd","as":"Seia_Y","line":"gamemode creative Seia_Y"}"#);
         assert_eq!(a.get("out_text").s(), UNKNOWN);
-        assert_eq!(s.players[0].gm, 0, "no effect");
+        let pi = s.pidx("Seia_Y").expect("joined");
+        assert_eq!(s.players[pi].gm, 0, "no effect");
         assert!(a.get("out").arr().iter().any(|p| p.at(1).s() == "system_chat"), "the refusal is told to the person");
-        assert!(q(&mut s, r#"{"op":"cmd","as":"Seia_Y","line":"list"}"#).get("out_text").s().starts_with("There are 1"), "list needs no level");
+        assert!(q(&mut s, r#"{"op":"cmd","as":"Seia_Y","line":"list"}"#).get("out_text").s().starts_with("There are"), "list needs no level");
         assert_eq!(q(&mut s, r#"{"op":"cmd","as":"Seia_Y","line":"op Seia_Y"}"#).get("out_text").s(), UNKNOWN, "op needs 3");
         cmd(&mut s, "op Seia_Y");
         q(&mut s, r#"{"op":"cmd","as":"Seia_Y","line":"gamemode creative Seia_Y"}"#);
-        assert_eq!(s.players[0].gm, 1);
+        assert_eq!(s.players[pi].gm, 1);
         // op-permission-level 2: commands of level 2 only
         s.ops.list.insert("Seia_Y".into(), 2);
         assert_eq!(q(&mut s, r#"{"op":"cmd","as":"Seia_Y","line":"deop Seia_Y"}"#).get("out_text").s(), UNKNOWN);
