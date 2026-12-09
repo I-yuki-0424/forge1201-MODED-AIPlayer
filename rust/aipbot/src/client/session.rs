@@ -396,7 +396,8 @@ impl Session {
             height,
             widths: Widths {
                 state_bits: needed_bits(self.reg.state_count().saturating_sub(1)),
-                biome_bits: needed_bits(biomes as u32),
+                // PalettedContainer.Strategy.SECTION_BIOMES: the global palette is Mth.ceillog2(registry size) wide (64 entries: 6, not 7)
+                biome_bits: needed_bits((biomes as u32).saturating_sub(1)),
             },
         }
     }

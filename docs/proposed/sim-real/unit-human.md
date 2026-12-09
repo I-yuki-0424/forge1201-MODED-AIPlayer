@@ -33,7 +33,7 @@ With the switch off, every test and CI run sends the same packet stream as befor
 | `keep_alive` every 300 game ticks (15 s at `--speed 1`) | This is what a real server sends. The client answers it, and it guards against silence. |
 | Game event 13 `level_chunks_load_start` after the join | `PlayerList.sendLevelInfo` sends it. It is line 50 of the real capture. Without it the client's loading screen waits 30 s. Serve's join does not send it. |
 | `strict_error_handling: false` in login success | A packet the client cannot apply is logged instead of ending the connection. |
-| Chunk biome = plains (index 39 of the captured biome list) instead of 0 (badlands) | Fixes the grass, foliage, water and sky colours. |
+| ~~Chunk biome = plains (index 39)~~ replaced by the chunk's real biomes for every client | See unit-h-biome.md. |
 | Chat `/command` runs as a console command (`@s` = the sender) | `/gamemode creative`, `/tp` and `/time` from the client. The answer text is not sent back. |
 
 ## Verified (2026-12-09, from the host, over 100.77.246.23:25632)

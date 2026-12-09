@@ -36,6 +36,9 @@ pub struct Capture {
     login: play_c::Login,
     chunk: play_c::MapChunk,
     tags: Option<Json>,
+    /// The captured `worldgen/biome` registry_data's entries in packet order (names without `minecraft:`): a biome's id on the wire is its
+    /// index here (the client numbers registry entries by their order in the packet), so chunk biomes are written through this list.
+    biomes: Vec<String>,
 }
 
 /// The capture's JSON (scripts/sim/capture.js: buffers as `{b64}`, BigInts as `{big}`) in the codec's shape (base64 strings, decimal strings).
@@ -70,6 +73,7 @@ impl Capture {
     }
     pub fn parse(text: &str) -> Result<Capture, String> {
         let (mut config, mut login, mut chunk, mut tags) = (Vec::new(), None, None, None);
+        let mut biomes: Vec<String> = Vec::new();
         for l in text.lines() {
             // only the few packets needed are parsed (a capture is ~35 MB of chunks and entities)
             let want = [
@@ -89,7 +93,20 @@ impl Capture {
                 V767::from_json(st, Dir::ToClient, name, &p).map_err(|e| format!("{name}: {}", e.0))
             };
             match name {
-                "registry_data" | "feature_flags" => config.push(body(&pk(State::Configuration)?)),
+                "registry_data" | "feature_flags" => {
+                    if name == "registry_data"
+                        && p.get("id").str() == Some("minecraft:worldgen/biome")
+                    {
+                        biomes = p
+                            .get("entries")
+                            .items()
+                            .iter()
+                            .filter_map(|e| e.get("key").str())
+                            .map(|k| k.trim_start_matches("minecraft:").to_string())
+                            .collect();
+                    }
+                    config.push(body(&pk(State::Configuration)?))
+                }
                 "tags" if j.get("st").str() == Some("configuration") => {
                     config.push(body(&pk(State::Configuration)?));
                     tags = Some(p.clone());
@@ -114,6 +131,7 @@ impl Capture {
             login,
             chunk,
             tags,
+            biomes,
         })
     }
 
@@ -383,10 +401,28 @@ pub fn from_notch(reg: &Registry, s: &Json) -> J {
 // ---- chunks ------------------------------------------------------------------------------------------------------------------------------
 
 /// One column of serve's world as `map_chunk` chunk data (1.21.1: per section the non-air count, the block states, the biomes), the
-/// paletted containers as vanilla writes them (single value, indirect 4..8 bits, direct at the registry's width); biomes all 0 as the
-/// JS front end's prismarine-chunk sends them. None when serve has no such chunk.
-fn column(srv: &Server, cx: i32, cz: i32, state_bits: u32, biome: i32) -> Option<Vec<u8>> {
+/// paletted containers as vanilla writes them (single value, indirect 4..8 bits, direct at the registry's width); the biomes are the
+/// chunk's own quart grid (`srv.ents.biomes`, what ChunkAccess.getNoiseBiome reads) numbered by `biome_reg` (see [`Capture::biomes`]).
+/// None when serve has no such chunk.
+fn column(
+    srv: &Server,
+    cx: i32,
+    cz: i32,
+    state_bits: u32,
+    biome_reg: &[String],
+) -> Option<Vec<u8>> {
     srv.s.blk(cx * 16, MINY, cz * 16)?;
+    // serve's biome name index -> the registry id the client knows; plains where serve has no grid or the name is not in the registry
+    // (Biomes::at's default)
+    let reg_id = |n: &str| biome_reg.iter().position(|b| b == n).map(|i| i as u32);
+    let plains = reg_id("plains").unwrap_or(0);
+    let bm = &srv.ents.biomes;
+    let ids: Vec<u32> = bm
+        .names
+        .iter()
+        .map(|n| reg_id(n).unwrap_or(plains))
+        .collect();
+    let grid = bm.map.get(&(cx, cz));
     let mut out = Vec::with_capacity(16 * 1024);
     let mut cells = vec![0u32; 4096];
     for sy in 0..HEIGHT / 16 {
@@ -433,18 +469,67 @@ fn column(srv: &Server, cx: i32, cz: i32, state_bits: u32, biome: i32) -> Option
                 pack(&mut out, cells.iter().copied(), state_bits);
             }
         }
-        // biomes: one value (0 = the captured registry's first, badlands; SIM_HUMAN: plains, see Front::human)
-        out.push(0);
-        out.w_varint(biome);
-        out.w_varint(0);
+        // biomes: PalettedContainer(SECTION_BIOMES), 4 x 4 x 4 cells, index y << 4 | z << 2 | x as serve keeps them
+        let cells: Vec<u32> = (0..64)
+            .map(|i| {
+                grid.and_then(|g| g.get(sy as usize))
+                    .and_then(|s| ids.get(s[i] as usize))
+                    .copied()
+                    .unwrap_or(plains)
+            })
+            .collect();
+        biome_container(&mut out, &cells, biome_reg.len());
     }
     Some(out)
 }
 
+/// PalettedContainer.write of a biome container (Strategy.SECTION_BIOMES): one value = 0 bits; 2..=8 values = a linear palette of 1..3
+/// bits (`ceillog2` of the palette size); more = the global palette at Mth.ceillog2(registry size) bits with the registry ids as values.
+/// The palette is in first-occurrence order of the cells.
+fn biome_container(out: &mut Vec<u8>, cells: &[u32], registry_size: usize) {
+    let mut pal: Vec<u32> = Vec::new();
+    for c in cells {
+        if !pal.contains(c) {
+            pal.push(*c);
+        }
+    }
+    if pal.len() == 1 {
+        out.push(0);
+        out.w_varint(pal[0] as i32);
+        out.w_varint(0);
+        return;
+    }
+    let need = 32 - (pal.len() as u32 - 1).leading_zeros();
+    if need <= 3 {
+        out.push(need as u8);
+        out.w_varint(pal.len() as i32);
+        for p in &pal {
+            out.w_varint(*p as i32);
+        }
+        pack_n(
+            out,
+            cells
+                .iter()
+                .map(|c| pal.iter().position(|p| p == c).unwrap_or(0) as u32),
+            need,
+            cells.len(),
+        );
+    } else {
+        let bits = 32 - (registry_size.max(1) as u32 - 1).leading_zeros();
+        out.push(bits as u8);
+        pack_n(out, cells.iter().copied(), bits, cells.len());
+    }
+}
+
 /// 4096 values packed into longs without spanning (1.16+), the long count first.
 fn pack(out: &mut Vec<u8>, vals: impl Iterator<Item = u32>, bits: u32) {
+    pack_n(out, vals, bits, 4096)
+}
+
+/// `count` values packed into longs without spanning (SimpleBitStorage), the long count first.
+fn pack_n(out: &mut Vec<u8>, vals: impl Iterator<Item = u32>, bits: u32, count: usize) {
     let per = (64 / bits) as usize;
-    let n = 4096usize.div_ceil(per);
+    let n = count.div_ceil(per);
     out.w_varint(n as i32);
     let mut longs = vec![0u64; n];
     for (i, v) in vals.enumerate() {
@@ -500,23 +585,18 @@ pub struct Stats {
 
 /// The real-time path for a person's own client (SIM_HUMAN=1, scripts/sim/human.sh): off in every test and CI run, so their packet
 /// streams (`[det]`) are unchanged. On: play `keep_alive` every 300 game ticks (15 s at --speed 1, as ServerCommonPacketListenerImpl),
-/// login success without strict error handling (a packet the client cannot apply is logged, not a disconnect), and the chunks' one biome
-/// is plains (registry index 39 of the captured biome list) instead of index 0 (badlands tints). The status ping is answered always (no
-/// bot or test ever asks for it).
+/// login success without strict error handling (a packet the client cannot apply is logged, not a disconnect). The status ping is
+/// answered always (no bot or test ever asks for it). Chunk biomes are the chunks' own for every client (unit h-biome).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Human {
     pub on: bool,
-    pub biome: i32,
 }
 
 impl Human {
     pub const KEEPALIVE_TICKS: u64 = 300;
     pub fn from_env() -> Human {
         let on = std::env::var("SIM_HUMAN").is_ok_and(|v| v == "1");
-        Human {
-            on,
-            biome: if on { 39 } else { 0 },
-        }
+        Human { on }
     }
 }
 
@@ -1535,11 +1615,11 @@ impl Front {
             Some(Some(d)) => Some(d.clone()),
             _ => {
                 let lv = self.srv.level(dim).unwrap_or(&self.srv);
-                let mut d = column(lv, k.0, k.1, self.state_bits, self.human.biome).map(Rc::new);
+                let mut d = column(lv, k.0, k.1, self.state_bits, &self.cap.biomes).map(Rc::new);
                 if d.is_none() {
                     self.srv.with_level(dim, |s| s.gen_chunks(&[k]));
                     let lv = self.srv.level(dim).unwrap_or(&self.srv);
-                    d = column(lv, k.0, k.1, self.state_bits, self.human.biome).map(Rc::new);
+                    d = column(lv, k.0, k.1, self.state_bits, &self.cap.biomes).map(Rc::new);
                 }
                 if d.is_some() {
                     self.cols.insert((dim, k.0, k.1), d.clone());
@@ -2383,6 +2463,89 @@ mod tests {
                 assert_eq!(v as u32, i as u32 % n);
             }
         }
+    }
+
+    /// Unit h-biome: a biome container (one value, a linear palette of 1..3 bits, the global palette at ceillog2(64) = 6 bits) decodes to the
+    /// cells it was written from, in the bot's world decoder at the width Strategy.SECTION_BIOMES uses.
+    #[test]
+    fn biomeh_container_round_trips() {
+        let w = crate::world::decode::Widths {
+            state_bits: 15,
+            biome_bits: 6,
+        };
+        for k in [1u32, 2, 3, 4, 8, 9, 20, 64] {
+            let cells: Vec<u32> = (0..64).map(|i| (i * 7 + i / 5) % k * 3 % 64).collect();
+            let want: std::collections::BTreeSet<u32> = cells.iter().copied().collect();
+            let mut out = Vec::new();
+            biome_container(&mut out, &cells, 64);
+            let bits = out[0];
+            let n = want.len();
+            assert_eq!(
+                bits,
+                if n == 1 {
+                    0
+                } else if n <= 8 {
+                    (32 - (n as u32 - 1).leading_zeros()) as u8
+                } else {
+                    6
+                },
+                "{n} values"
+            );
+            let c = crate::world::decode::biomes(&out, 1, w).unwrap();
+            for (i, v) in cells.iter().enumerate() {
+                assert_eq!(c[0].get(i as u32), Some(*v), "{n} values, cell {i}");
+            }
+        }
+    }
+
+    /// Unit h-biome: a chunk's packet carries its own quart grid numbered by the registry the client got (here a taiga cell at the front of
+    /// serve's names but id 2 in the registry), cells without a grid go to plains.
+    #[test]
+    fn biomeh_column_carries_the_chunks_biomes() {
+        use forgeaip_sim::tile::{Chunk, Section, Tile, SECS};
+        let d = Rc::new(forgeaip_sim::data::Data::load());
+        let chunks = (0..2)
+            .map(|_| {
+                Some(Chunk {
+                    secs: (0..SECS).map(|_| Section::Uniform(0)).collect(),
+                })
+            })
+            .collect();
+        let tile = Rc::new(Tile {
+            name: "t".into(),
+            site: [8, 64, 8],
+            cx0: 0,
+            cz0: 0,
+            w: 2,
+            h: 1,
+            chunks,
+            extra: Default::default(),
+        });
+        let mut srv = Server::new(d.clone(), forgeaip_sim::sim::Sim::new(d, tile, 1));
+        let reg: Vec<String> = ["badlands", "plains", "taiga"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        srv.ents.biomes.names = vec!["taiga".into(), "desert".into()];
+        let mut grid = vec![[0u16; 64]; SECS];
+        grid[8][5] = 1; // section 8, quart 5: desert, not in the registry: plains
+        srv.ents.biomes.map.insert((0, 0), grid);
+        let state_bits = 15;
+        let w = crate::world::decode::Widths {
+            state_bits,
+            biome_bits: 2,
+        };
+        let cells = |cx: i32, sy: usize| {
+            let data = column(&srv, cx, 0, state_bits, &reg).unwrap();
+            let c = crate::world::decode::column(&data, SECS, w).unwrap();
+            (0..64)
+                .map(|i| c.biomes[sy].get(i).unwrap())
+                .collect::<Vec<u32>>()
+        };
+        assert_eq!(cells(0, 0), vec![2; 64]);
+        let s8 = cells(0, 8);
+        assert_eq!((s8[5], s8[4], s8[6]), (1, 2, 2));
+        assert_eq!(cells(1, 3), vec![1; 64]); // no grid: plains
     }
 
     /// serve's `windowTitle` is the one that reaches the client: a barrel and a dropper are not the chest and dispenser of their menus; a title the
