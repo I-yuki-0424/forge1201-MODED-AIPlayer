@@ -41,3 +41,9 @@ every line's result (`<test>-w0.json`). Simulated CI on 6cfdbb9d (1209-2336-6cfd
 Running (jobd): a1210-0047-7f3f3024 branch sim-sweep (scripts/sim/sweep.sh: unique results, all VPS cores + PC shard, aggregate table, unit-sweep.md);
 a1210-0047-2a6ee6cf branch sim-speed (profile + speed up one full test, outputs identical, unit-speed.md). Then: land both, run the B2 sweep
 (move_a/move_b/mine_a/mine_b/place_a/place_b, dozens of seeds, real B2 seeds from simci-seed-b2fit-*/plan.txt) and compare to the real B2 runs in /mnt/data/forgeaip-play/b2.
+2026-12-10 03:10: landed sim-sweep (scripts/sim/sweep.sh, VPS+PC, cross-host [det] equal) and sim-speed (SIM_PROF, per-seed gen cache; mine_a 2.8x, move_a 2.0x warm).
+B2 sweep sweep-b2a (152 lines, 81 min, PC 101 / VPS 38): sim vs real rates mine_a 78 % vs 76 % (both unreachable), move_a 52 % vs 51 % (both deaths:
+skeleton/creeper/drowned; 13 lines OOM at 2 GB), move_b 63 % vs 58 %, place_a 100 vs 100, place_b 50 % vs 100 % (sim-only timeouts: investigate),
+mine_b 37 % vs 23 % (sim timeout vs real dirty_layer). Real table: /mnt/data/forgeaip-play/t26/out/real-b2.tsv.
+Running: a1210-0307-83635883 sim-unload (vanilla chunk unloading/entity-ticking/spawn range; speed + likely mob-cap fidelity),
+a1210-0308-27c75e0c sweep-mem (LINE_MEM, CAP override, gen cache in sweeps), a1210-0308-25f77d98 placeb/mine_b gap investigation.
