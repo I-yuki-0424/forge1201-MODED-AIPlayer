@@ -62,6 +62,8 @@ pub struct Rt {
     pub bells: Vec<P>,
     /// A non-spectator position that counts as a player for the chunk loop (the differential test's phantom, serve/dt.rs).
     pub phantom: Option<[f64; 3]>,
+    /// Unit unload: the level's chunk ticket levels (tickets.rs).
+    pub tickets: crate::tickets::Tickets,
     /// A player's dig pops its drops into the world (Block.popResource) instead of the pack (the test worlds' auto-pickup mod); the
     /// differential test's vanilla server has no such mod.
     pub pop_drops: bool,
@@ -74,7 +76,7 @@ pub struct Rt {
 impl Default for Rt {
     fn default() -> Rt {
         Rt { on: false, random: JRandom::new(0x2545F491), rand_value: JRandom::new(0x9E3779B9).next_int(), speed: 3, fire_tick: true, difficulty: 2, day: 6000, entity_drops: true,
-            players: vec![], sections: Default::default(), fluid: vec![], built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, item_seed: 0x1D3A_17E5, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, pop_drops: false, near_box: None, near_cs: vec![] }
+            players: vec![], sections: Default::default(), fluid: vec![], built: false, light: Default::default(), poi: Default::default(), falling: vec![], fev: vec![], entity_seed: 0x5851F42D, item_seed: 0x1D3A_17E5, tnt_lit: vec![], queue: Default::default(), spawned: false, spawning: false, wx: Default::default(), bells: vec![], phantom: None, tickets: Default::default(), pop_drops: false, near_box: None, near_cs: vec![] }
     }
 }
 impl Rt {
@@ -200,17 +202,22 @@ fn close_enough(rt: &Rt, cx: i32, cz: i32) -> bool {
     if rt.near_cs.len() == rt.players.len() { return rt.players.iter().zip(&rt.near_cs).any(|(q, &c)| near(q, c)); }
     rt.players.iter().any(|q| near(q, ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4)))
 }
+/// ServerChunkCache.tickChunks' test of a listed chunk: ServerLevel.isNaturalSpawningAllowed (its entity sections TICKING; unit unload)
+/// and anyPlayerCloseEnoughForSpawning.
+fn allowed(rt: &Rt, cx: i32, cz: i32) -> bool { rt.tickets.entity_listed((cx, cz)) && close_enough(rt, cx, cz) }
 /// ServerChunkCache.tickChunks' chunk loop: the loaded chunks shuffled with Level.random, ServerLevel.tickChunk for each one near a player.
 pub fn tick_chunks(s: &mut Sim) {
     chunks_begin(s);
     let speed = s.rt.speed;
-    while let Some((cx, cz)) = s.rt.queue.pop_front() { if close_enough(&s.rt, cx, cz) { tick_chunk(s, cx, cz, speed); } }
+    while let Some((cx, cz)) = s.rt.queue.pop_front() { if allowed(&s.rt, cx, cz) && s.rt.tickets.block_range((cx, cz)) { tick_chunk(s, cx, cz, speed); } }
 }
 /// The chunk list of ServerChunkCache.tickChunks, shuffled with Level.random, into `queue`.
 pub fn chunks_begin(s: &mut Sim) {
     if !s.rt.built { build(s); }
     let t = s.tile.clone();
     let mut list: Vec<(i32, i32)> = t.loaded();                              // unit W10: the window's chunks, then the extra ones by load
+    // unit unload: only the BLOCK_TICKING chunks (ChunkHolder.getTickingChunk) are in the list vanilla shuffles
+    if s.rt.tickets.on { let tk = &s.rt.tickets; list.retain(|&c| tk.listed(c)); }
     jrand::shuffle(&mut list, &mut s.rt.random);
     s.rt.near_cs = s.rt.players.iter().map(|q| ((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4)).collect();
     s.rt.near_box = s.rt.near_cs.iter().copied()
@@ -222,8 +229,10 @@ pub fn chunks_begin(s: &mut Sim) {
 pub fn chunks_next(s: &mut Sim) -> Option<(i32, i32, bool)> {
     loop {
         let &(cx, cz) = s.rt.queue.front()?;
-        if !close_enough(&s.rt, cx, cz) { s.rt.queue.pop_front(); continue; }
+        if !allowed(&s.rt, cx, cz) { s.rt.queue.pop_front(); continue; }
         if s.rt.spawning && !s.rt.spawned { s.rt.spawned = true; return Some((cx, cz, true)); }
+        // unit unload: tickChunk only where ServerLevel.shouldTickBlocksAt (the ticking tracker's BLOCK_TICKING)
+        if !s.rt.tickets.block_range((cx, cz)) { s.rt.queue.pop_front(); s.rt.spawned = false; continue; }
         // tickChunk's thunder: a strike goes to the server (level.rs Step::Thunder) before the rest of the chunk's tick (weather.rs)
         if !s.rt.wx.thunder_rolled { s.rt.wx.thunder_rolled = true; if let Some(p) = crate::weather::thunder_roll(s, cx, cz) { s.rt.wx.strike = Some(p); return Some((cx, cz, false)); } }
         s.rt.queue.pop_front(); s.rt.spawned = false; s.rt.wx.thunder_rolled = false;

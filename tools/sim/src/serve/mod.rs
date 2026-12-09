@@ -279,6 +279,7 @@ impl Server {
     pub(super) fn tick_level(&mut self, first: bool) {
         let mut tp = crate::tprof::mark();
         self.w10_tick();                                                        // unit W10: chunks beyond the window (wgen_w10.rs)
+        self.tickets_refresh();                                                 // unit unload: the chunk ticket levels (tickets.rs)
         crate::tprof::add(0, &mut tp);
         if self.wgen.is_some() { self.gen_tick(); }                             // the missing chunks the level needs (wgen.rs)
         crate::tprof::add(1, &mut tp);

@@ -19,10 +19,13 @@ use std::rc::Rc;
 pub const DIRS: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
 
 /// The real side's flat world: 5 x 5 chunks around (0, 0), stone below y 0.
-pub fn world(d: Rc<Data>) -> Server {
+pub fn world(d: Rc<Data>) -> Server { world_r(d, 2) }
+/// The scenario world of chunks -r..r (unit unload: `wide` scenarios load the real side's FULL ring around the forced -2..2 too).
+pub fn world_r(d: Rc<Data>, r: i32) -> Server {
     let stone = d.bid("stone");
-    let chunks = (0..25).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|s| Section::Uniform(if (s as i32) * 16 + MINY < 0 { stone } else { 0 })).collect() })).collect();
-    let tile = Rc::new(Tile { extra: Default::default(), name: "dt".into(), site: [0, 0, 0], cx0: -2, cz0: -2, w: 5, h: 5, chunks });
+    let n = (2 * r + 1) as usize;
+    let chunks = (0..n * n).map(|_| Some(Chunk { secs: (0..crate::tile::SECS).map(|s| Section::Uniform(if (s as i32) * 16 + MINY < 0 { stone } else { 0 })).collect() })).collect();
+    let tile = Rc::new(Tile { extra: Default::default(), name: "dt".into(), site: [0, 0, 0], cx0: -r, cz0: -r, w: n as i32, h: n as i32, chunks });
     let mut s = Sim::new(d.clone(), tile, 1);
     s.hostile_scale = 0.0; s.tick = 6000; s.journal = Some(vec![]);
     let mut srv = Server::new(d, s);
@@ -163,7 +166,14 @@ fn nearest(srv: &Server, ty: &str, p: [f64; 3]) -> Option<i32> {
 
 /// One scenario: the dumps after the setup and after every step.
 pub fn run_one(d: Rc<Data>, sc: &J) -> J {
-    let mut srv = world(d);
+    // unit unload: `wide` N = chunks -N..N loaded and the ticket levels on, as the real side holds them (forceload -2..2: FULL to 4,
+    // block ticking to 3, entity ticking -2..2; the chunk list cut to -2..2 by dt-mod ChunkTickOrder)
+    let wide = if sc.get("wide").is_null() { 0 } else { sc.get("wide").i() as i32 };
+    let mut srv = if wide > 2 { world_r(d, wide) } else { world(d) };
+    if wide > 2 {
+        for x in -2..=2 { for z in -2..=2 { srv.forced.insert((x, z)); } }
+        srv.s.rt.tickets.want = Some(true); srv.s.rt.tickets.area = Some([-2, -2, 2, 2]);
+    }
     let b = bx(sc);
     super::dt11::reset();
     for c in ["gamerule doMobSpawning false", "gamerule doWeatherCycle false", "gamerule doDaylightCycle false", "gamerule doTraderSpawning false",

@@ -1177,6 +1177,7 @@ impl Server {
         self.ride_cooldowns();
         for e in order {
             if self.w10.follow && self.w11_skip(e) { continue; }               // unit W11: HIDDEN entity sections do not tick (serve/wgen_w11.rs)
+            if self.s.rt.tickets.on && self.tickets_skip(e) { continue; }         // unit unload: not in the entityTickList (tickets.rs)
             match e {
                 Ent::Mob(id) => {
                     // a passenger ticks inside its vehicle's tick (ride/)
@@ -1187,7 +1188,7 @@ impl Server {
                     if !m.removed {
                         if self.difficulty == 0 && m.kind.monster() && m.kind != Kind::EnderDragon { m.removed = true; }
                         else { self.check_despawn(&mut m); }
-                        if !m.removed && self.chunk_loaded(m.pos) {
+                        if !m.removed && self.chunk_loaded(m.pos) && self.s.rt.tickets.entity_range(crate::tickets::of(m.pos)) {
                             m.old = m.pos; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
                             m.tick_count += 1;
                             self.ents.deaths.ticking = Some((id, m.kind.name()));   // the attacker's kind for the death line (deaths.rs)

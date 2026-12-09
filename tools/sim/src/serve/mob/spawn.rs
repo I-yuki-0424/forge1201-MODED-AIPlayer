@@ -101,7 +101,7 @@ impl Server {
         for (cat, pos, persistent) in mobs {
             if persistent || cat == Cat::Misc { continue; }
             let (cx, cz) = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
-            if self.s.blk(cx * 16, 0, cz * 16).is_none() { continue; }
+            if self.s.blk(cx * 16, 0, cz * 16).is_none() || !self.s.rt.tickets.full((cx, cz)) { continue; }   // getFullChunk (unit unload: FULL only)
             for &pid in self.players_near(&mut st, cx, cz).iter() { *st.per_player.entry(pid).or_default().entry(cat).or_insert(0) += 1; }
             *st.counts.entry(cat).or_insert(0) += 1;
         }

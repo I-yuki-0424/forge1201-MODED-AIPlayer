@@ -1,0 +1,1 @@
+{"id": "ul_border_cross", "doc": "A pig with motion crosses from chunk 2 (entity ticking) into chunk 3 and stops there, its last motion kept.", "box": [32, -1, 0, 63, 4, 15], "setup": [], "steps": [{"run": ["summon minecraft:pig 46.5 0 8.5 {Motion:[1.5d,0.0d,0.0d],NoAI:1b}"]}, {"ticks": 1}, {"ticks": 5}, {"ticks": 20}], "wide": 4}
