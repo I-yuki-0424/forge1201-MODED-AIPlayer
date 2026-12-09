@@ -23,6 +23,12 @@ The owner saw one grass colour everywhere, the light-green plains tint, where th
 - `scripts/sim/human_check.py` decodes the biomes (ids must be below the registry size) and prints the biome histogram of all chunks, of the chunks within 3 of the
   spawn, and the biome at the spawn position.
 
+## Verified end to end (2026-12-09)
+
+`aipbot sim serve` with `SIM_HUMAN=1` on the cached seed -3948922381433624433 (container-less, loopback) and `scripts/sim/human_check.py`: `RESULT: OK`, 453 chunks, every
+biome id below the registry size. Biome at the spawn position: taiga. Within 3 chunks of the spawn: snowy_taiga 40000 cells, taiga 29949, lush_caves 4451, frozen_river 864
+(all chunks: taiga, snowy_taiga, frozen_river, snowy_plains, lush_caves, snowy_beach). A real-server comparison was not run (the generator is checked by `wg7_oracle`).
+
 ## Effect on bots
 
 The bots' packet streams change (chunk data bytes: real biomes instead of one constant), so `[det]` hashes differ from before this unit. This is the vanilla behaviour.
