@@ -49,6 +49,10 @@ pub struct FChunk {
     pub carving: Vec<bool>,
     /// ProtoChunk.markPosForPostprocessing, in call order with repeats (its ShortLists; unit W6 reads them per section in this order)
     pub post: Vec<(i32, i32, i32)>,
+    /// ProtoChunkTicks of the fluids: WorldGenRegion.scheduleTick(pos, fluid, 0) during generation (SpringFeature, GeodeFeature's cracks,
+    /// StructurePiece.placeBlock), as SavedTick with delay 0, once per (position, fluid) in call order; LevelChunkTicks.unpack schedules
+    /// them when the chunk starts ticking (unit r5fluid). Fluid index: 0 water, 1 flowing_water, 2 lava, 3 flowing_lava.
+    pub fluid_ticks: Vec<((i32, i32, i32), u8)>,
     pub decorated: bool,
 }
 impl FChunk {
@@ -59,18 +63,18 @@ impl FChunk {
         let map: Vec<S> = p.palette.iter().map(|s| b.from_str(s).unwrap_or(b.air)).collect();
         let blocks = p.blocks.iter().map(|&i| map.get(i as usize).copied().unwrap_or(b.air)).collect();
         let mut c = FChunk { cx: p.cx, cz: p.cz, min_y: p.min_y, height: p.height, blocks, biomes: p.biomes.iter().map(|s| biome_id(s)).collect(),
-            hm: [None, None, None, None, None, None], carving, post: vec![], decorated: false };
+            hm: [None, None, None, None, None, None], carving, post: vec![], fluid_ticks: vec![], decorated: false };
         c.prime(&[Hm::WorldSurfaceWg, Hm::OceanFloorWg]);
         c
     }
     /// Unit speed (wg/gcache.rs): a chunk at CARVERS from its stored parts, nothing primed (the caller primes as `from_proto` does).
     pub fn from_parts(cx: i32, cz: i32, min_y: i32, height: i32, blocks: Vec<S>, biomes: Vec<u16>, carving: Vec<bool>) -> FChunk {
-        FChunk { cx, cz, min_y, height, blocks, biomes, hm: [None, None, None, None, None, None], carving, post: vec![], decorated: false }
+        FChunk { cx, cz, min_y, height, blocks, biomes, hm: [None, None, None, None, None, None], carving, post: vec![], fluid_ticks: vec![], decorated: false }
     }
     /// Unit DT2: a decorated chunk over the rows min_y .. min_y + height filled with `fill`, no heightmaps primed yet (a window of the live
     /// level that a feature is placed into: grow.rs).
     pub fn window(cx: i32, cz: i32, min_y: i32, height: i32, fill: S) -> FChunk {
-        FChunk { cx, cz, min_y, height, blocks: vec![fill; (height.max(0) * 256) as usize], biomes: vec![], hm: [None, None, None, None, None, None], carving: vec![], post: vec![], decorated: true }
+        FChunk { cx, cz, min_y, height, blocks: vec![fill; (height.max(0) * 256) as usize], biomes: vec![], hm: [None, None, None, None, None, None], carving: vec![], post: vec![], fluid_ticks: vec![], decorated: true }
     }
     fn idx(&self, x: i32, y: i32, z: i32) -> Option<usize> {
         if y < self.min_y || y >= self.min_y + self.height { return None; }
@@ -146,6 +150,14 @@ impl FChunk {
     pub fn mark_post(&mut self, x: i32, y: i32, z: i32) { if y >= self.min_y && y < self.min_y + self.height { self.post.push((x, y, z)); } }
 }
 
+/// FluidState.getType of a block state as the server's fluid index (0 water, 1 flowing_water, 2 lava, 3 flowing_lava; waterlogged and
+/// always-water blocks hold a water source); None without a fluid.
+pub fn fluid_type(s: S) -> Option<u8> {
+    let b = bs();
+    let flowing = !b.source(s) as u8;
+    if b.water(s) { Some(flowing) } else if b.lava(s) { Some(2 + flowing) } else { None }
+}
+
 /// The chunks of a world being decorated, and WorldGenRegion around `center`.
 pub struct World<'a> {
     pub wg: &'a WorldGen,
@@ -188,6 +200,12 @@ impl<'a> World<'a> {
     /// A LevelChunkSection write (BulkSectionAccess): no heightmaps, no marks.
     pub fn set_raw(&mut self, p: (i32, i32, i32), s: S) { if let Some(c) = self.chunks.get_mut(&(p.0 >> 4, p.2 >> 4)) { c.set_raw(p.0, p.1, p.2, s); } }
     pub fn mark_post(&mut self, p: (i32, i32, i32)) { if let Some(c) = self.chunks.get_mut(&(p.0 >> 4, p.2 >> 4)) { c.mark_post(p.0, p.1, p.2); } }
+    /// LevelAccessor.scheduleTick(pos, state.getFluidState().getType(), 0) through WorldGenTickAccess: into the ProtoChunkTicks of the chunk
+    /// holding `p` (no write-radius check), dropped when that (position, fluid) waits already; nothing for a state without a fluid.
+    pub fn schedule_fluid(&mut self, p: (i32, i32, i32), s: S) {
+        let Some(ty) = fluid_type(s) else { return };
+        if let Some(c) = self.chunks.get_mut(&(p.0 >> 4, p.2 >> 4)) { if !c.fluid_ticks.contains(&(p, ty)) { c.fluid_ticks.push((p, ty)); } }
+    }
     /// WorldGenRegion.getHeight(type, x, z): the chunk's getHeight + 1.
     pub fn height(&mut self, t: Hm, x: i32, z: i32) -> i32 {
         let min = self.min_y();

@@ -355,3 +355,62 @@ fn wg6_oracle_served_chunks() {
     let _ = out.flush();
     if !lines.is_empty() && std::env::args().skip(1).any(|a| a.starts_with("wg6_oracle")) { std::process::exit(0); }
 }
+
+/// Unit r5fluid (docs/proposed/sim-real/unit-r5fluid.md): the fluid cells of mine_b's box + ring (x, z -1..16, y bottom..top) of a fresh
+/// server on `seed` with a player at 0, 0, before and after `ticks` game ticks: (lava, water) by block name, as mine_b's scan counts kinds.
+fn r5_fluids(seed: i64, top: i32, ticks: i64) -> ((u32, u32), (u32, u32), usize) {
+    let world = tmp(&format!("r5f{seed}"));
+    let regions = world.join("region").display().to_string();
+    let mut s = super::open(d(), &regions, "", 0, 0, 4).expect("open");
+    s.set_world_seed(seed);
+    let root = world.display().to_string();
+    s.gen_enable(&root, 0);
+    if let Some(g) = s.wgen.as_mut() { g.radius = Some(3); g.per_tick = Some(usize::MAX); }
+    s.w10.radius = Some(3);
+    s.spawn = [0.5, f64::NAN, 0.5];
+    q(&mut s, r#"{"op":"join","p":"A"}"#);
+    let dd = d();
+    let count = |s: &mut Server| {
+        let (mut lava, mut water) = (0, 0);
+        for y in -59..=top { for x in -1..=16 { for z in -1..=16 {
+            let Some(st) = s.s.blk(x, y, z) else { continue };
+            match dd.block(st).name.as_str() { "lava" => lava += 1, "water" => water += 1, _ => {} }
+        } } }
+        (lava, water)
+    };
+    let before = count(&mut s);
+    let waiting = s.s.fl.ticks.of_chunk(0, 0).len() + s.s.fl.ticks.of_chunk(0, 1).len() + s.s.fl.ticks.of_chunk(1, 0).len();
+    let mut after = before;
+    for k in 0..ticks / 100 {
+        // only the level's scheduled fluid ticks (ServerLevel.tick's fluidTicks.tick), 100 game ticks: the rest of a server tick is not the question
+        for _ in 0..100 {
+            s.s.rs.time = s.s.rs.time.max(s.s.tick) + 1;
+            s.s.tick = s.s.rs.time;
+            let t = s.s.rs.time;
+            s.s.fl.ticks.collect(t, 65536);
+            while let Some((p, ty)) = s.s.fl.ticks.next() { crate::fluid::tick_scheduled(&mut s.s, p, ty); }
+        }
+        after = count(&mut s);
+        println!("  r5fluid {seed} tick {} lava {} water {} fluid ticks waiting {}", (k + 1) * 100, after.0, after.1, s.s.fl.ticks.count());
+    }
+    let _ = std::fs::remove_dir_all(&world);
+    (before, after, waiting)
+}
+
+#[test]
+fn r5fluid_generation_fluid_ticks_flow() {
+    // seed 9208748567382084859 (B2 line real-mnb-q6): fresh generation holds lava 739 / water 19 in the box + ring, as the real server's
+    // generation (wg-oracle features dump) does; the real test world scanned lava 666 / water 140 after its springs had flowed
+    let (before, after, waiting) = r5_fluids(9208748567382084859, 72, 600);
+    println!("R5FLUID q6 generated lava {} water {}, after 600 ticks lava {} water {} (generation fluid ticks waiting at join: {waiting})", before.0, before.1, after.0, after.1);
+    assert_eq!(before, (739, 19), "fresh generation = the real server's (oracle) counts");
+    assert!(waiting > 0, "springs schedule their fluid ticks");
+    // the real test world's scan, exactly (mine_b-b2v-1207-2152/mine_b-w6.json): the springs' fluid ticks were all it lacked
+    assert_eq!(after, (666, 140), "after the generation fluid ticks = the real scan");
+    // seed 6787335518947524859 (real-mnb-r5, top 131): the real scan's ring held lava 1; the lava spring at 11, 22, 18 flows into the ring
+    // (the water pool at 3, 31, -1 depends on the decoration order: in 3 of 7 orders of the oracle, so it is no server gap)
+    let (b5, a5, _) = r5_fluids(6787335518947524859, 131, 600);
+    println!("R5FLUID r5 generated lava {} water {}, after 600 ticks lava {} water {}", b5.0, b5.1, a5.0, a5.1);
+    assert_eq!(b5.0, 0, "no lava in the box + ring at generation");
+    assert!(a5.0 >= 1, "the lava spring reaches the ring");
+}

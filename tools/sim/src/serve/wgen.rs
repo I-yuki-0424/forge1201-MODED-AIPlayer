@@ -35,6 +35,8 @@ pub mod w10;
 pub mod w11;
 pub use w8::be_type;
 
+/// The fluid index of FChunk.fluid_ticks as the registry names ticks are saved with.
+const FLUID_NAMES: [&str; 4] = ["minecraft:water", "minecraft:flowing_water", "minecraft:lava", "minecraft:flowing_lava"];
 const RAW: &str = include_str!("../../data/wg6-1.21.1.json");
 /// data/wg6-1.21.1.json (gen_wg6.py): the biomes' creature_spawn_probability, the noise settings' disable_mob_generation, the flat default.
 pub fn data() -> &'static crate::json::J {
@@ -258,7 +260,7 @@ impl Server {
                 let t0 = std::time::Instant::now(); // wall: profiling only (generation timing stats)
                 let n = todo.len();
                 for &c in &todo { let ch = self.gen_simple(&src, c); self.put_chunk(&mut g, c, ch, None); }
-                for &c in &todo { self.finish_chunk(&g, c, vec![], None); self.w8_full(&mut g, c); }
+                for &c in &todo { self.finish_chunk(&g, c, vec![], None, vec![]); self.w8_full(&mut g, c); }
                 g.ms[3] += t0.elapsed().as_secs_f64() * 1000.0;
                 n
             }
@@ -301,7 +303,7 @@ impl Server {
         let present: Vec<bool> = self.s.tile.chunks.iter().map(|c| c.is_some()).collect();
         let extra: crate::wg::fx::FxSet<(i32, i32)> = self.s.tile.extra.map.keys().copied().collect();   // unit W10
         let saved = |c: (i32, i32)| -> bool { if c.0 >= cx0 && c.1 >= cz0 && c.0 < cx0 + w && c.1 < cz0 + h { present[((c.1 - cz0) * w + c.0 - cx0) as usize] } else { extra.contains(&c) } };
-        type Made = ((i32, i32), Chunk, (i32, i32, Vec<String>), Vec<(i32, i32, i32)>, Vec<i32>);
+        type Made = ((i32, i32), Chunk, (i32, i32, Vec<String>), Vec<(i32, i32, i32)>, Vec<i32>, Vec<((i32, i32, i32), u8)>);
         let mut made: Vec<Made> = vec![];
         // unit W8: what the decoration wrote into saved FULL neighbours (WorldGenRegion.setBlock into a LevelChunk), and those chunks
         let (mut writes, mut neighbours): (Vec<([i32; 3], u16)>, Vec<(i32, i32)>) = (vec![], vec![]);
@@ -362,7 +364,7 @@ impl Server {
                 let ch = self.tile_chunk(&f);
                 let biomes: Vec<String> = f.biomes.iter().map(|&b| crate::wg::surface::biome_table().0.get(b as usize).map_or("plains".to_string(), |i| i.name.trim_start_matches("minecraft:").to_string())).collect();
                 let hm = f.heightmap(Hm::MotionBlockingNoLeaves);
-                made.push((c, ch, (f.min_y, f.height, biomes), std::mem::take(&mut f.post), hm));
+                made.push((c, ch, (f.min_y, f.height, biomes), std::mem::take(&mut f.post), hm, std::mem::take(&mut f.fluid_ticks)));
             }
             for &c in &loaded { if let Some(f) = dec.w.chunks.get(&c) { writes.extend(self.w8_diff(f, c)); } }
             for c in loaded { dec.w.chunks.remove(&c); neighbours.push(c); }
@@ -371,10 +373,10 @@ impl Server {
         // FULL: the chunks into the tile, their structures, then light, spawn and post in the same order
         let t2 = std::time::Instant::now(); // wall: profiling only (generation timing stats)
         let mut rest = vec![];
-        for (c, ch, bio, post, hm) in made { self.put_chunk(g, c, ch, Some(bio)); rest.push((c, post, hm)); }
-        if g.features { if let Some(st) = g.st() { for (c, _, _) in &rest { add_structs(&mut self.saved.structs, st, *c); } } }
+        for (c, ch, bio, post, hm, ft) in made { self.put_chunk(g, c, ch, Some(bio)); rest.push((c, post, hm, ft)); }
+        if g.features { if let Some(st) = g.st() { for (c, _, _, _) in &rest { add_structs(&mut self.saved.structs, st, *c); } } }
         let n = rest.len();
-        for (c, post, hm) in rest { self.finish_chunk(g, c, post, Some(hm)); self.w8_full(g, c); }
+        for (c, post, hm, ft) in rest { self.finish_chunk(g, c, post, Some(hm), ft); self.w8_full(g, c); }
         g.ms[3] += t2.elapsed().as_secs_f64() * 1000.0;
         n
     }
@@ -449,8 +451,11 @@ impl Server {
         g.full.push(c);
         g.full_set.insert(c);
     }
-    /// LIGHT (when the level's light is already built: otherwise its build lights every chunk), SPAWN, then the post-processing.
-    fn finish_chunk(&mut self, g: &Gen, c: (i32, i32), post: Vec<(i32, i32, i32)>, hm: Option<Vec<i32>>) {
+    /// LIGHT (when the level's light is already built: otherwise its build lights every chunk), SPAWN, then the post-processing and
+    /// ServerLevel.startTickingChunk (ChunkMap.prepareTickingChunk runs it right after postProcessGeneration): LevelChunkTicks.unpack of the
+    /// fluid ticks generation scheduled (`ft`, ProtoChunkTicks order, delay 0: due at the current game time). Vanilla gives them the
+    /// sub-tick orders -n..-1; the level's counter is unsigned here, so they take the next ones (as ticks read from a saved chunk do).
+    fn finish_chunk(&mut self, g: &Gen, c: (i32, i32), post: Vec<(i32, i32, i32)>, hm: Option<Vec<i32>>, ft: Vec<((i32, i32, i32), u8)>) {
         crate::light::add_chunk(&mut self.s, c.0, c.1);
         crate::ticking::add_chunk(&mut self.s, c.0, c.1);                      // unit W10: its sections in the random tick index
         if let (Source::Noise(set), Some(hm)) = (&g.source, hm) {
@@ -458,6 +463,11 @@ impl Server {
             if !off { self.spawn_original_mobs(g, c, &hm); }
         }
         self.post_process(g, post);
+        let now = self.s.rs.time.max(self.s.tick);
+        for ((x, y, z), ty) in ft {
+            let sub = self.s.rs.next_sub();
+            self.s.fl.ticks.schedule([x, y, z], ty, now, 0, sub);
+        }
     }
     /// LevelChunk.postProcessGeneration: the marks section by section in their order; a cell holding a fluid ticks it, a cell that is not
     /// a LiquidBlock gets Block.updateFromNeighbourShapes, set with flags 20.
@@ -618,6 +628,11 @@ impl Server {
                     ("LastUpdate", N::Long(self.s.tick)), ("InhabitedTime", N::Long(0)),
                     ("Status", N::Str(if f.decorated { "minecraft:features" } else { "minecraft:carvers" }.into())), ("sections", N::List(secs)),
                     ("Heightmaps", comp(hms)), ("PostProcessing", N::List(post.into_iter().map(N::List).collect())), ("structures", g.structures_tag(c.0, c.1))];
+                // ProtoChunkTicks.save: the fluid ticks generation scheduled (SavedTick: i, x, y, z, t = 0, p = 0); written only when there are some
+                if !f.fluid_ticks.is_empty() {
+                    v.push(("fluid_ticks", N::List(f.fluid_ticks.iter().map(|&((x, y, z), k)| comp(vec![("i", N::Str(FLUID_NAMES[(k as usize).min(3)].into())),
+                        ("x", N::Int(x)), ("y", N::Int(y)), ("z", N::Int(z)), ("t", N::Int(0)), ("p", N::Int(0))])).collect())));
+                }
                 if !f.decorated {
                     let mut words = vec![0i64; f.carving.len().div_ceil(64)];
                     for (k, &on) in f.carving.iter().enumerate() { if on { words[k / 64] |= 1 << (k % 64); } }
@@ -682,6 +697,13 @@ impl Server {
                 bio.get(si).and_then(|s| names.get(s[k] as usize)).map_or(u16::MAX, |nm| crate::wg::surface::biome_id(&format!("minecraft:{nm}")))
             }).collect();
             if let Some(N::Comp(hm)) = root.get("Heightmaps") { for (k, v) in hm { if let (Some(t), N::Longs(l)) = (Hm::parse(k), v) { f.set_hm(t, unpack_heightmap(l, min_y, h)); } } }
+            f.fluid_ticks.clear();
+            for e in root.get("fluid_ticks").map_or(&[][..], |l| l.list()) {
+                let (Some(i), Some(x), Some(y), Some(z)) = (e.get("i"), e.get("x"), e.get("y"), e.get("z")) else { continue };
+                let Some(k) = FLUID_NAMES.iter().position(|n| *n == i.str()) else { continue };
+                let t = ((x.int() as i32, y.int() as i32, z.int() as i32), k as u8);
+                if !f.fluid_ticks.contains(&t) { f.fluid_ticks.push(t); }
+            }
             f.post.clear();
             for (si, l) in root.get("PostProcessing").map_or(&[][..], |l| l.list()).iter().enumerate() {
                 for v in l.list() { let k = v.int() as i32; f.post.push((c.0 * 16 + (k & 15), (min_y >> 4) * 16 + si as i32 * 16 + ((k >> 4) & 15), c.1 * 16 + ((k >> 8) & 15))); }

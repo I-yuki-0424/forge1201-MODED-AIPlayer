@@ -26,6 +26,8 @@ impl Sp {
         if !inside(b, p) || !can(w, p) { return; }
         let s = rotate(mirror(s, self.mirror), self.rot);
         w.set(p, s);
+        let fs = w.get(p);                                              // getFluidState(pos) after the write: scheduleTick(pos, type, 0)
+        w.schedule_fluid(p, fs);
         if SHAPE_CHECK.contains(&bs().name(s)) { w.mark_post(p); }
     }
     pub fn place(&self, w: &mut World, s: S, i: i32, j: i32, k: i32, b: &BB) { self.place_if(w, s, i, j, k, b, &|_, _| true) }

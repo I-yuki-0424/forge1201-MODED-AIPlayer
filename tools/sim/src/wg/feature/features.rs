@@ -204,7 +204,7 @@ fn place_inner(c: &Conf, w: &mut World, r: &mut Rng, p: P) -> bool {
             let order = [Dir::West, Dir::East, Dir::North, Dir::South, Dir::Down];
             let j = order.iter().filter(|&&d| holds(valid, w.get(rel(p, d)))).count() as i32;
             let k = order.iter().filter(|&&d| w.is_empty(rel(p, d))).count() as i32;
-            if j == *rock && k == *hole { w.set(p, *state); true } else { false }
+            if j == *rock && k == *hole { w.set(p, *state); w.schedule_fluid(p, *state); true } else { false }   // + level.scheduleTick(pos, fluid, 0)
         }
         (Cfg::Other(c2), kind) => super::features2::place2(c2, kind, &c.cfg, w, r, p),
         (Cfg::None, "minecraft:kelp") => kelp(w, r, p),

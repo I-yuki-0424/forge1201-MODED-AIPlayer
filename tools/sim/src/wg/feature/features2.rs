@@ -129,6 +129,12 @@ fn geode(g: &Geode, w: &mut World, r: &mut Rng, p: P) -> bool {
         if s < h { continue; }
         if bl && t >= l && s < e {
             safe_set(w, q, b.air, cr);
+            // the crack's neighbours in Direction order (down, up, north, south, west, east): a fluid there gets scheduleTick(pos, type, 0)
+            for d in [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)] {
+                let n = (q.0 + d.0, q.1 + d.1, q.2 + d.2);
+                let fs = w.get(n);
+                w.schedule_fluid(n, fs);
+            }
         } else if s >= e {
             let st = g.filling.get(w, r, q); safe_set(w, q, st, cr);
         } else if s >= f {
