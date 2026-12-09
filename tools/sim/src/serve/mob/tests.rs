@@ -299,3 +299,29 @@ fn kinds_registry_covers_every_mob() {
     assert!(Kind::Phantom.undead() && Kind::Phantom.fall_immune() && !Kind::Hoglin.undead() && Kind::Hoglin.animal() && Kind::Cod.breathes_water());
     assert_eq!((Kind::Bat.family(), Kind::Strider.family(), Kind::Ravager.family(), Kind::SnowGolem.family()), (super::Fam::Cave, super::Fam::Nether, super::Fam::Illager, super::Fam::Pet));
 }
+
+/// Unit unload (tickets.rs): with the ticket levels on (view 10, simulation 8, spawnChunkRadius 0) a cow 13 chunks from the player (not
+/// FULL) neither ticks nor counts for the mob cap; one 9 chunks away (in the entity tick list, outside inEntityTickingRange) counts but
+/// does not move; one beside the player ticks and counts.
+#[test]
+fn tickets_unload_freeze_and_mob_cap() {
+    let mut s = flat(31);
+    put(&mut s, 0, 8.5, 64.0, 8.5);
+    q(&mut s, r#"{"op":"cmd","line":"gamerule spawnChunkRadius 0"}"#);
+    s.s.rt.tickets.want = Some(true); s.s.rt.tickets.view = 10; s.s.rt.tickets.sim = 8;
+    let near = spawn::summon(&mut s, Kind::Zombie, [24.5, 70.0, 8.5]);
+    let ring = spawn::summon(&mut s, Kind::Zombie, [9.0 * 16.0 + 8.5, 70.0, 8.5]);
+    let far = spawn::summon(&mut s, Kind::Zombie, [13.0 * 16.0 + 8.5, 70.0, 8.5]);
+    for m in [near, ring, far] { s.ents.get_mut(m).unwrap().persistent = true; }
+    for _ in 0..3 { tick(&mut s); }
+    let y = |s: &Server, id| s.ents.get(id).unwrap().pos[1];
+    assert!(y(&s, near) < 70.0, "the near zombie falls");
+    assert_eq!(y(&s, ring), 70.0, "the ring zombie does not tick");
+    assert_eq!(y(&s, far), 70.0, "the far zombie does not tick");
+    for m in [near, ring, far] { s.ents.get_mut(m).unwrap().persistent = false; }
+    s.spawn_state();
+    assert_eq!(s.ents.spawning.as_ref().unwrap().counts.get(&Cat::Monster).copied(), Some(2), "near and ring count, the far one is not FULL");
+    s.s.rt.tickets.want = Some(false); s.tickets_refresh();
+    s.spawn_state();
+    assert_eq!(s.ents.spawning.as_ref().unwrap().counts.get(&Cat::Monster).copied(), Some(3), "off: every loaded mob counts");
+}
