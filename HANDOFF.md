@@ -47,3 +47,7 @@ skeleton/creeper/drowned; 13 lines OOM at 2 GB), move_b 63 % vs 58 %, place_a 10
 mine_b 37 % vs 23 % (sim timeout vs real dirty_layer). Real table: /mnt/data/forgeaip-play/t26/out/real-b2.tsv.
 Running: a1210-0307-83635883 sim-unload (vanilla chunk unloading/entity-ticking/spawn range; speed + likely mob-cap fidelity),
 a1210-0308-27c75e0c sweep-mem (LINE_MEM, CAP override, gen cache in sweeps), a1210-0308-25f77d98 placeb/mine_b gap investigation.
+2026-12-10 06:30: all four server units landed (sweep, speed, worldspawn, unload, r5fluid; main 28a6c062+). B2 fitness measured:
+docs/proposed/sim-real/B2-FITNESS.md (sweep-b2b: failure classes match real on all six B2 tests; rates need one same-commit real run; move_a 1.2x/line).
+validate.sh sim 39 running (jobd j1210-0625-6de93d35, log /mnt/data/forgeaip-play/t26/out/validate-1210.log): push main only on VERDICT OK.
+NEXT: B2 bot work on the Rust server with sweeps (journey deaths, mine_a unreachable, mine_b water pits/rescue loop, builder tidy pass extras_of).
