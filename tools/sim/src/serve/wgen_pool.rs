@@ -74,7 +74,7 @@ impl Gen {
     pub(super) fn ask_carvers(&mut self, chunks: &[(i32, i32)]) {
         let (Some(pool), Some(dec)) = (self.pool.as_mut(), self.dec.as_ref()) else { return };
         for &c in chunks {
-            if dec.w.chunks.contains_key(&c) || pool.has(c) { continue; }
+            if dec.w.chunks.contains_key(&c) || pool.has(c) || dec.cache.as_ref().is_some_and(|k| k.has(c)) { continue; }   // unit speed: a cached one is read by `ensure`
             if !pool.ask(c, dec.beards.get(&c).cloned().unwrap_or_default()) { return; }
         }
     }
@@ -88,6 +88,7 @@ impl Gen {
             let Some((_, Ok((p, mask, post)))) = pool.take(c) else { continue };
             let mut f = FChunk::from_proto(&p, mask);
             for (x, y, z) in post { f.mark_post(x, y, z); }
+            if let Some(k) = &dec.cache { k.put(&f, &dec.beards.get(&c).cloned().unwrap_or_default()); }   // unit speed (wg/gcache.rs)
             dec.w.chunks.insert(c, f);
         }
     }

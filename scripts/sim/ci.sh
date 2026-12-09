@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 NM=${NODE_MODULES:-$HERE/node_modules}
 [ -n "${NODE_MODULES:-}" ] || [ -d "$NM/mineflayer" ] || NM=$(git -C "$HERE" worktree list --porcelain | awk 'NR==1{print $2}')/node_modules
 [ -d "$NM/mineflayer" ] || { echo "no usable node_modules at $NM (npm ci in the main checkout, or NODE_MODULES=)" >&2; exit 2; }
-OUTROOT=/mnt/data/forgeaip-play/t26/out; CI_HOME=${CI_HOME:-$OUTROOT/simci}; WORLDS=${SIM_WORLDS:-/mnt/data/forgeaip-play/sim/worlds}
+GENC=${SIM_GEN_CACHE_DIR-/mnt/data/forgeaip-play/sim/gencache}; OUTROOT=/mnt/data/forgeaip-play/t26/out; CI_HOME=${CI_HOME:-$OUTROOT/simci}; WORLDS=${SIM_WORLDS:-/mnt/data/forgeaip-play/sim/worlds}
 SRC=${CI_SRC:-/mnt/data/forgeaip-play/simci/repo}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
 REF=${REF:-origin/main}; LABEL=${LABEL:-}; JOBS=${JOBS:-3}; SPEED=${SIM_SPEED:-20}; NAME=${NAME:-}; WHY=${WHY:-manual}
 [[ $REF =~ ^[A-Za-z0-9._/-]{1,80}$ ]] || { echo "bad REF" >&2; exit 2; }
@@ -70,8 +70,11 @@ one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its 
     env+=(-e AIPBOT_BIN=/app/rust/aipbot/bin/aipbot -e RCON_PORT=25575 -e "SIM_PACE=$PACE" -e SIM_GAME_PORT=127.0.0.1:25565); cmd=(bash scripts/bot/sim_run.sh "scripts/t26/$script"); xh=(--add-host sim:127.0.0.1)
   fi
   local a; for a in $CI_ENV "$@"; do env+=(-e "$a"); done
+  # unit speed (docs/proposed/sim-real/unit-speed.md): the persistent CARVERS cache per seed (tools/sim wg/gcache.rs; bit-identical by key:
+  # code hash, seed, dimension, settings, chunk, beard); SIM_GEN_CACHE_DIR= (empty) turns it off
+  local gc=(); if [ -n "$GENC" ]; then mkdir -p "$GENC" && gc=(-v "$GENC":/gencache -e SIM_GEN_CACHE=/gencache); fi
   timeout --kill-after=30 "$((cap * 60))" docker run --rm --name "sim-ci-$ID-$name" --network none --cpus "${CI_CPUS:-1}" --memory "${CI_MEM:-2g}" "${xh[@]}" \
-    -v "$SRC":/app:ro -v "$NM":/app/node_modules:ro -v "$w":/world:ro -v "$OUTROOT":/out -w /app "${env[@]}" \
+    -v "$SRC":/app:ro -v "$NM":/app/node_modules:ro -v "$w":/world:ro -v "$OUTROOT":/out "${gc[@]}" -w /app "${env[@]}" \
     "$NODE_IMG" "${cmd[@]}" > "$OUT/$name-fixed.log" 2>&1; local rc=$?
   docker kill "sim-ci-$ID-$name" >/dev/null 2>&1
   echo "ran $name fixed $seed $(( $(date +%s) - t0 )) $rc $SPEED" >>"$OUT/tests.txt"

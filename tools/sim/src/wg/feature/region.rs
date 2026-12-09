@@ -63,6 +63,10 @@ impl FChunk {
         c.prime(&[Hm::WorldSurfaceWg, Hm::OceanFloorWg]);
         c
     }
+    /// Unit speed (wg/gcache.rs): a chunk at CARVERS from its stored parts, nothing primed (the caller primes as `from_proto` does).
+    pub fn from_parts(cx: i32, cz: i32, min_y: i32, height: i32, blocks: Vec<S>, biomes: Vec<u16>, carving: Vec<bool>) -> FChunk {
+        FChunk { cx, cz, min_y, height, blocks, biomes, hm: [None, None, None, None, None, None], carving, post: vec![], decorated: false }
+    }
     /// Unit DT2: a decorated chunk over the rows min_y .. min_y + height filled with `fill`, no heightmaps primed yet (a window of the live
     /// level that a feature is placed into: grow.rs).
     pub fn window(cx: i32, cz: i32, min_y: i32, height: i32, fill: S) -> FChunk {

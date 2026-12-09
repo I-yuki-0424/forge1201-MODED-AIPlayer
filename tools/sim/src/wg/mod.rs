@@ -9,6 +9,7 @@ pub mod chunk;
 pub mod density;
 pub mod feature;
 pub mod fx;
+pub mod gcache;
 pub mod noise;
 pub mod rand;
 pub mod structure;

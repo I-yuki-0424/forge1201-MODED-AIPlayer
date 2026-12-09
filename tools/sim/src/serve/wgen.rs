@@ -118,6 +118,7 @@ impl Gen {
         // one pipeline with the library (wg7's oracle): the decorator places the structures of its own Placer (W5), whose starts give the
         // beards, the chunk's structures and the saved starts (generate_features false: no structures)
         let mut dec = Decorator::new(wg)?;
+        dec.cache = crate::wg::gcache::Cache::open(self.seed, self.dim_key(), s);   // unit speed: SIM_GEN_CACHE (wg/gcache.rs)
         if self.features { dec.structures = Some(crate::wg::structure::place::Placer::new(wg)); }
         self.dec = Some(dec);
         self.pool = pool::Pool::new(self.threads.unwrap_or_else(pool::threads), self.seed, self.dim_key(), s.clone());
@@ -126,6 +127,8 @@ impl Gen {
         Ok(())
     }
     pub fn is_generated(&self, c: (i32, i32)) -> bool { self.full_set.contains(&c) }
+    /// Unit speed: the CARVERS cache's (hits, misses) so far (SIM_PROF report).
+    pub fn cache_stats(&self) -> (u64, u64) { self.dec.as_ref().and_then(|d| d.cache.as_ref()).map_or((0, 0), |k| (k.hits, k.misses)) }
     /// The level's structure state (the decorator's Placer).
     fn st(&self) -> Option<&Structures<'static>> { self.dec.as_ref().and_then(|d| d.structures.as_ref()).map(|p| &p.st) }
     /// The generated block entities of chunk (cx, cz) (None: the chunk was not generated here or has none).

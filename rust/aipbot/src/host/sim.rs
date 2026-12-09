@@ -1135,13 +1135,14 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             if let Some(p) = ls.prof {
                 let g = ls.front.srv.wgen.as_ref();
                 println!(
-                    "[prof] t={:.1}s stepMs={:.0} svcPassMs={:.0} {} wgen chunks={} ms={:?} tick: {}",
+                    "[prof] t={:.1}s stepMs={:.0} svcPassMs={:.0} {} wgen chunks={} ms={:?} cache={:?} tick: {}",
                     t0.elapsed().as_secs_f64(),
                     step_ns as f64 / 1e6,
                     pass_ns as f64 / 1e6,
                     p.json(),
                     g.map_or(0, |g| g.chunks),
                     g.map_or([0.0; 4], |g| g.ms).map(|v| v.round()),
+                    g.map_or((0, 0), |g| g.cache_stats()),
                     forgeaip_sim::tprof::report()
                 );
             }

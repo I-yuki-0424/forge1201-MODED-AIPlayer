@@ -121,20 +121,37 @@ pub struct Decorator<'a> {
     pub beards: HashMap<(i32, i32), Beard>,
     /// The structures whose pieces the features stage places (unit W5); None places none.
     pub structures: Option<crate::wg::structure::place::Placer<'a>>,
+    /// Unit speed: the persistent CARVERS cache (wg/gcache.rs, SIM_GEN_CACHE); None makes every chunk.
+    pub cache: Option<crate::wg::gcache::Cache>,
 }
 impl<'a> Decorator<'a> {
     pub fn new(wg: &'a WorldGen) -> Result<Decorator<'a>, String> {
         let steps = features_per_step(&possible_biomes(wg))?;
-        Ok(Decorator { w: World::new(wg), steps, beards: HashMap::new(), structures: None })
+        Ok(Decorator { w: World::new(wg), steps, beards: HashMap::new(), structures: None, cache: None })
     }
     /// The chunk at CARVERS (generated when missing).
     pub fn ensure(&mut self, cx: i32, cz: i32) {
         if self.w.chunks.contains_key(&(cx, cz)) { return; }
         let beard = self.beards.get(&(cx, cz)).cloned().unwrap_or_default();
+        let hit = self.cache.as_mut().and_then(|k| k.get((cx, cz), &beard));
+        if let Some(h) = hit {
+            if self.cache.as_ref().is_some_and(|k| k.check()) {
+                let made = self.make((cx, cz), beard);
+                assert!(crate::wg::gcache::same(&h, &made), "SIM_GEN_CACHE_CHECK: cached chunk {cx},{cz} differs from a fresh one");
+            }
+            self.w.chunks.insert((cx, cz), h);
+            return;
+        }
+        let c = self.make((cx, cz), beard.clone());
+        if let Some(k) = &self.cache { k.put(&c, &beard); }
+        self.w.chunks.insert((cx, cz), c);
+    }
+    /// A chunk at CARVERS made by the generator (`ensure`'s work without the cache).
+    fn make(&self, (cx, cz): (i32, i32), beard: Beard) -> FChunk {
         let (p, mask, post) = self.w.wg.generate_carved_post(cx, cz, beard);
         let mut c = FChunk::from_proto(&p, mask);
         for (x, y, z) in post { c.mark_post(x, y, z); }
-        self.w.chunks.insert((cx, cz), c);
+        c
     }
     /// ChunkStatusTasks.generateFeatures for chunk (cx, cz): its 3 x 3 at CARVERS, the final heightmaps primed, applyBiomeDecoration.
     pub fn decorate(&mut self, cx: i32, cz: i32) {
