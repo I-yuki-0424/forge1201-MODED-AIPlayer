@@ -256,7 +256,7 @@ fn water_at_state(s: &Sim, id: u16) -> bool {
 pub fn tick_entities(s: &mut Sim) {
     if s.rt.falling.is_empty() { return; }
     let mut list = std::mem::take(&mut s.rt.falling);
-    for e in list.iter_mut() { if !e.gone { tick_one(s, e); } }
+    for e in list.iter_mut() { if !e.gone && (!s.rt.tickets.on || s.rt.tickets.ticks_at(e.pos)) { tick_one(s, e); } }   // unit unload: tickets.rs
     let mut ev = std::mem::take(&mut s.rt.fev);
     list.retain(|e| { if e.gone { ev.push(FallEv::Gone(e.id)); } !e.gone });
     // entities made during this phase (none today) stay after the old ones

@@ -748,6 +748,8 @@ pub(crate) fn items_next(s: &mut Sim) -> Option<u32> {
     if s.fl.mid.is_some() { let i = s.fl.cursor; tick_b(&r, s, i); s.fl.cursor += 1; }
     while s.fl.cursor < s.fl.end.min(s.fl.items.len()) {
         let i = s.fl.cursor;
+        // unit unload: an item outside the entity tick list or inEntityTickingRange does not tick (tickets.rs)
+        if s.rt.tickets.on && !s.rt.tickets.ticks_at(s.fl.items[i].pos) { s.fl.cursor += 1; continue; }
         if s.fl.items[i].n > 0 && tick_a(&r, s, i) { return Some(s.fl.items[i].id); }
         tick_b(&r, s, i);
         s.fl.cursor += 1;

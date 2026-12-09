@@ -60,8 +60,9 @@ one() {   # one <name> <script> <seed> <cap minutes> [args...]: one test on its 
   local env=(-e MC_PLATFORM=fabric -e "MC_VERSION=$TW_BOT" -e BOT_REGISTRY=vanilla -e TEMP_BLOCK=pumpkin -e T26_WORLD=0 -e "TW_PROFILE=$TW_PROFILE" -e RCON_PASSWORD=sim
              -e REGIONS=/world/region -e "SIM_SPAWN=$spawn" -e "SIM_SEED=$seed" -e "SIM_SPEED=$SPEED" -e "SIM_R=$rad" -e SIM_BIN=/app/tools/sim/target/bookworm/release/forgeaip-sim
              -e CAPTURE=/out/simrec/capture-1.21.1.jsonl -e "RUN=ci-$ID-fixed" -e REPLAY=0 -e "RUN_SHA=$SHA"
-             -e "SIM_VIEW=${SIM_VIEW:-10}")   # the test worlds' view-distance (docker/tw/compose.yaml VIEW_DISTANCE 10; unit fid): chunks loaded and generated, so natural spawning
+             -e "SIM_VIEW=${SIM_VIEW:-10}" -e "SIM_TICKETS=${SIM_TICKETS:-1}" -e "SIM_SIM_DIST=${SIM_SIM_DIST:-8}")   # the test worlds' view-distance (docker/tw/compose.yaml VIEW_DISTANCE 10; unit fid): chunks loaded and generated, so natural spawning
                                               # has the real worlds' ticking chunks (their simulation-distance 8 = NaturalSpawner's fixed 8); CI_ENV="SIM_VIEW=4" for the old
+                                              # unit unload: SIM_TICKETS=1 = vanilla's chunk ticket levels (tools/sim/src/tickets.rs), SIM_SIM_DIST = simulation-distance
   local req="--require ./scripts/sim/front.js"; [ "${RECORD:-0}" = 1 ] && { req="--require ./scripts/sim/record.js $req"; env+=(-e "SIMREC_DIR=/out/simrec/simci-$ID-$name"); }
   local cmd=(node $req "scripts/t26/$script") xh=()
   [ "$RUST" = 1 ] || env+=(-e BOT_RUNTIME=js)
