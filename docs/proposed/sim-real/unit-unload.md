@@ -85,16 +85,16 @@ A/B on the same commit (5567fd6e on `refs/heads/stage-sim-unload`), both runs at
 origin/stage-sim-unload "mna mine_a 7231798053515843605 -4,7" "mva move_a -3948922381433624433 0,0 DIST=2000"`. The VPS ran at load
 13-14 on 12 cores because other sweeps were running. Runs: simci-1210-0408-5567fd6e-unl-t1 / -unl-t0.
 
-| run | game s / wall s | verdict | deaths | mobs ms per game s | `[det]` |
+| run | game s / wall s | verdict | deaths | mobs ms per game s (cumulative `[prof] mobs=` at a comparable game time) | `[det]` |
 | --- | --- | --- | --- | --- | --- |
-| mine_a, tickets off | 1794 / 666 = 2.69x | 4/4 | 0 | 128 | 743067f2d502ab94 |
-| mine_a, tickets on | 1293 / 508 = 2.55x | 4/4 | 0 | 95 (-26 %) | 58d6afc160f4c507 |
-| move_a DIST=2000, tickets off | 1385 / 756 = 1.83x | 2/4 (N, W fail) | 2 + 2 (N, W) | 215 | 7ee911793d16a8ca (= unit speed's) |
-| move_a DIST=2000, tickets on | 1670 / 959 = 1.74x | 2/4 (N, W fail) | 2 + 2 (N, W) | 161 (-25 %) | 0c53c1794d400e64 |
+| mine_a, tickets off | 1794 / 666 = 2.69x | 4/4 | 0 | 139 (interpolated to game 1196 s) | 743067f2d502ab94 |
+| mine_a, tickets on | 1293 / 508 = 2.55x | 4/4 | 0 | 95 at game 1196 s (-32 %) | 58d6afc160f4c507 |
+| move_a DIST=2000, tickets off | 1385 / 756 = 1.83x | 2/4 (N, W fail) | 2 + 2 (N, W) | 231 at game 1100 s | 7ee911793d16a8ca (= unit speed's) |
+| move_a DIST=2000, tickets on | 1670 / 959 = 1.74x | 2/4 (N, W fail) | 2 + 2 (N, W) | 178 at game 1076 s (-23 %) | 0c53c1794d400e64 |
 
 Earlier references, measured under other load: unit speed's warm runs gave mine_a 2.84x and move_a 2.00x.
 
-**The speed did not improve.** The mob tick costs about 25 % less per game second, but the overall game-per-wall rate is the same
+**The speed did not improve.** The mob tick costs 23-32 % less per game second (one seed each, VPS at load 13-14), but the overall game-per-wall rate is the same
 within noise. The reason:
 - Four bots 2000 blocks apart hold 4 x 17 x 17 = 1156 entity-ticking chunks at simulation distance 8. Vanilla ticks those too.
 - Hiding the rest of the ~1800 loaded chunks therefore removes less than half of the mob work, and the spawning work (only near players)
@@ -106,6 +106,16 @@ within noise. The reason:
 **Verdicts and deaths did not change** in these two tests. The fidelity change shows in the outputs: the `[det]` hashes differ, and
 mine_a needed 1293 game s instead of 1794 s.
 
+**Whole simulated CI** (`REF=origin/stage-sim-unload LABEL=unl-ci scripts/sim/ci.sh`, tickets on by ci.sh's default):
+- **Same as before or better:** move_b, place_b, build_t and build_ci better; tags, place_a, mine_b, move_a, container_b same.
+- **Fails, as before:** place_c (1156 wrong cells, was 1159).
+- **move_n:** 4/4, no baseline.
+- Worse: none.
+
+**Sweeps do not get the change yet.** `scripts/sim/sweep.sh` writes its own `env.list` (SIM_VIEW=10, ...) and does not go through
+`ci.sh`'s environment. Its sweeps therefore still run with tickets OFF until `SIM_TICKETS=1` and `SIM_SIM_DIST=8` are added there. That
+file is another unit's and was not edited here. `scripts/sim/human.sh` (the owner's play server) is unchanged too.
+
 ## Not done / open
 
 - **Scheduled block and fluid ticks, block entities and block events** in hidden window chunks still run. Vanilla's LevelTicks checks
@@ -115,5 +125,13 @@ mine_a needed 1293 game s instead of 1794 s.
 - **Not proven by the differential test:** the mob-cap count and the ring between simulation and view distance (checkDespawn without a
   tick). The dt runner has no real player with tickets, and its forced chunks put both trackers at the same level. Both are covered only
   by the unit test above and the source reading.
+- **Entities still ticked without a ticket check:**
+  - `Ent::Thrown`.
+  - Everything ticked after the entity loop: llama spit, fireballs, shulker bullets, wither skulls, end crystals, leash knots, item
+    frames and paintings, armor stands (`tick_hangs`).
+- **The FULL ring is mostly missing.** W10 makes chunks only within the generation radius (`SIM_GEN_RADIUS`, default `SIM_VIEW`) and
+  unloads them beyond radius + 2. The ring at view + 1 and view + 2, which vanilla holds FULL and counts toward the cap, exists here only
+  where a player has been. Its animals are missing from the cap.
+- **Two radii:** tickets use `SIM_VIEW`, while loading uses `SIM_GEN_RADIUS` when that is set.
 - **No ticket timing:** the player ticket throttling (`ticketThrottler`) and the one-tick delay of a new player ticket are not modelled.
   Levels follow positions in the same tick.
