@@ -17,3 +17,10 @@ NEXT (B2, per REMAINING-WORK): iterate on the Rust server only (scripts/sim/ci.s
 B2's single confirmation. Open sim gaps: place_c 2 stuck units then `stalled` in the sim (123 vs 688 right cells), move_b/place_a starts differ (pin starts;
 check the real view distance 4 vs 10 claim), host does not log a bot's close reason, deaths per night need more seeds.
 Open (unit pages): move_b fragile at view 10 (bot), D8 done, deaths gap 6/8 9 vs real 5/8 7 measured before the last fixes, loaded profile harsh (move_a 0/8).
+
+## 2026-12-09 16:10 JST: Rust server for the owner's own client (unit human)
+Running: container `aipsim-human` (`scripts/sim/human.sh up|down|status|rcon`), `aipbot sim serve --speed 1` = 20 ticks/s, tailnet 100.77.246.23:25632, seed -3948922381433624433,
+schedule hold sch_OwP-z3Il4VtSw2FT (ends 2026-12-10 15:58). Verified by protocol checker + mineflayer only; owner's GUI check pending. Gaps: no light data, one heightmap
+for all chunks, no block entities, no command tree/recipes/abilities/world border at join, chat text not shown (docs/proposed/sim-real/unit-human.md).
+Branch: cf6c64be..4c953869 on local main, pushed only to refs/heads/stage-human; push to main after `scripts/pc/validate.sh` VERDICT OK (deferred: it would load the
+VPS while the owner plays). SIM_HUMAN=1 gates every change except the status ping; sim CI [det] equality not yet run.
