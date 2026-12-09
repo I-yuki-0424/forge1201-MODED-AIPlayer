@@ -17,6 +17,9 @@ pub struct Open { pub id: u8, pub kind: Kind, pub cells: Vec<[i32; 3]>, pub grid
 pub struct Conn {
     pub tick: i32, pub moves: i32, pub known: i32, pub first_good: [f64; 3], pub last_good: [f64; 3],
     pub awaiting: [f64; 3], pub tp_time: i32, pub floating: bool, pub air_ticks: i32, pub vcb: bool,
+    /// LivingEntity.yHeadRot of the player: Player.serverAiStep copies yRot into it once per doTick (`conn_tick`), so a look packet handled
+    /// later in the same tick does not move it (Direction.orderedByNearest reads it through getViewYRot; unit h-place). None: not ticked yet (the yaw).
+    pub head: Option<f64>,
 }
 
 pub struct Player {

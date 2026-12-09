@@ -54,6 +54,7 @@ mod moving;
 mod tracking;
 pub mod chunk_send;
 mod place;
+mod place_h;
 mod players;
 mod world;
 pub mod mob;

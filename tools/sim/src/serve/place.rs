@@ -17,7 +17,9 @@ impl Server {
         let cur = [q.get("cx").f(), q.get("cy").f(), q.get("cz").f()];
         self.ack(pi, q);
         let p = &self.players[pi];
-        if !p.can_reach(c, 1.0) || !(0..3).all(|k| (cur[k] - 0.5).abs() < 1.0000001) { return; }
+        // the hit location is rebuilt as BlockPos + the cursor floats in doubles (FriendlyByteBuf.readBlockHitResult) and compared with
+        // Vec3.atCenterOf(pos) (unit h-place: the same rounding far from the origin)
+        if !p.can_reach(c, 1.0) || !(0..3).all(|k| ((c[k] as f64 + cur[k]) - (c[k] as f64 + 0.5)).abs() < 1.0000001) { return; }
         let top = crate::tile::MINY + crate::tile::HEIGHT;
         let hand = q.get("hand").i() as usize;
         let too_high = |s: &mut Server| s.say(pi, "build.tooHigh", &format!("Height limit for building is {}", top - 1), true);
@@ -246,6 +248,8 @@ impl Server {
         let hy = cur[1];
         let Some(cb) = self.s.blk(c[0], c[1], c[2]) else { return false };
         let (yaw, pitch, sneak) = (self.players[pi].yaw, self.players[pi].pitch, self.players[pi].sneak);
+        // Direction.orderedByNearest(player) reads getViewYRot(1) = yHeadRot, the yaw of the player's last tick (unit h-place)
+        let head = self.players[pi].conn.head.unwrap_or(yaw);
         // SlabBlock.canBeReplaced: the same slab, single, clicked on its open half
         let slab_here = |s: &Server, b: u16, on_clicked: bool| -> bool {
             if s.d.block(b).name != item || !item.ends_with("_slab") { return false; }
@@ -302,8 +306,9 @@ impl Server {
         let sturdy = |dn: &str, centre: bool| { let v = DIRS.iter().find(|d| d.0 == dn).map(|d| d.1).unwrap_or([0, -1, 0]); self.face_sturdy([t[0] + v[0], t[1] + v[1], t[2] + v[2]], opp(dn), centre) };
         let Some((name, mut props)) = (if merge { Some((item.clone(), vec![("type".to_string(), "double".to_string())])) }
             else if grow { stack.map(|(p, _)| (item.clone(), vec![(p.to_string(), (self.prop(t, p).parse::<u32>().unwrap_or(1) + 1).to_string())])) }
-            else if let Some(r) = placement_attached(&item, clicked, replacing, yaw, pitch, &sturdy) { r }
-            else { placement(&item, clicked, hy, yaw, pitch, &solid) }) else { return false };
+            else if let Some(r) = super::place_h::placement_wall(&item, clicked, replacing, yaw, head, pitch, &solid, &sturdy, self.name_at(c) == item && self.prop(c, "facing") == clicked) { r }
+            else if let Some(r) = placement_attached_head(&item, clicked, replacing, yaw, head, pitch, &sturdy) { r }
+            else { placement_head(&item, clicked, hy, yaw, head, pitch, &solid) }) else { return false };
         if name == "chest" || name == "trapped_chest" { let ty = self.chest_type(t, &name, clicked, sneak, &props); props.push(("type".into(), ty.0)); if let Some(fc) = ty.1 { props.retain(|p| p.0 != "facing"); props.push(("facing".into(), fc)); } }
         let mut kv = if grow { self.d.props_of_state(tb) } else { self.d.props_of_state(self.d.bid(&name)) };
         // TrapDoorBlock.getStateForPlacement: a side click on a block in front keeps the face and takes the half from the hit point; a click that
@@ -527,20 +532,25 @@ pub fn is_bush(n: &str) -> bool {
 /// FaceAttachedHorizontalDirectionalBlock (lever, buttons) and LanternBlock getStateForPlacement: the nearest looking directions in order, the
 /// first the block can hold on to (`sturdy(direction, centre)`: the neighbour in that direction carries it) gives the state. None when the item is
 /// of another family; Some(None) when no direction holds it.
+#[cfg(test)]
 pub fn placement_attached(name: &str, clicked: &str, replacing: bool, yaw: f64, pitch: f64, sturdy: &dyn Fn(&str, bool) -> bool) -> Option<Option<(String, Vec<(String, String)>)>> {
+    placement_attached_head(name, clicked, replacing, yaw, yaw, pitch, sturdy)
+}
+/// The same with the looking order from the head yaw `head` (yHeadRot) and the facing from the body yaw `yaw` (getHorizontalDirection: yRot).
+pub fn placement_attached_head(name: &str, clicked: &str, replacing: bool, yaw: f64, head: f64, pitch: f64, sturdy: &dyn Fn(&str, bool) -> bool) -> Option<Option<(String, Vec<(String, String)>)>> {
     let lever = name == "lever" || name.ends_with("_button");
     let lantern = name == "lantern" || name == "soul_lantern";
     let p = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
     // TripWireHookBlock.getStateForPlacement: the first horizontal looking direction whose block carries it, facing away from that block
     if name == "tripwire_hook" {
-        for d in nearest_looking(yaw, pitch, clicked, replacing) {
+        for d in nearest_looking(head, pitch, clicked, replacing) {
             if axis(d) != 'y' && sturdy(d, false) { return Some(Some((name.to_string(), p(&[("attached", "false"), ("facing", opp(d)), ("powered", "false")])))); }
         }
         return Some(None);
     }
     if !lever && !lantern { return None; }
     let facing = dir_of_yrot(yaw);
-    for d in nearest_looking(yaw, pitch, clicked, replacing) {
+    for d in nearest_looking(head, pitch, clicked, replacing) {
         if axis(d) == 'y' {
             if lever && sturdy(d, false) { return Some(Some((name.to_string(), p(&[("face", if d == "up" { "ceiling" } else { "floor" }), ("facing", facing)])))); }
             if lantern && sturdy(d, true) { return Some(Some((name.to_string(), p(&[("hanging", if d == "up" { "true" } else { "false" })])))); }
@@ -551,13 +561,17 @@ pub fn placement_attached(name: &str, clicked: &str, replacing: bool, yaw: f64, 
 
 /// Block.getStateForPlacement per family (orient.js model): (block name, properties) or None when the game refuses.
 pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid: &dyn Fn(&str) -> bool) -> Option<(String, Vec<(String, String)>)> {
+    placement_head(name, clicked, hy, yaw, yaw, pitch, solid)
+}
+/// The same with getNearestLookingDirection from the head yaw `head` (yHeadRot); getHorizontalDirection and getRotation stay on `yaw` (yRot).
+pub fn placement_head(name: &str, clicked: &str, hy: f64, yaw: f64, head: f64, pitch: f64, solid: &dyn Fn(&str) -> bool) -> Option<(String, Vec<(String, String)>)> {
     let facing = dir_of_yrot(yaw);
     // SkullBlock.getStateForPlacement on a top face: RotationSegment.convertToSegment(the player's yaw) (unit DT8)
     if (name.ends_with("_skull") || (name.ends_with("_head") && name != "piston_head")) && clicked == "up" {
         return Some((name.to_string(), vec![("rotation".to_string(), ((yaw as f32 / 22.5 + 0.5).floor() as i64 & 15).to_string())]));
     }
     // BlockPlaceContext.getNearestLookingDirection: Direction.orderedByNearest(player)[0]
-    let look = ordered_by_nearest(yaw, pitch)[0];
+    let look = ordered_by_nearest(head, pitch)[0];
     let top = clicked == "down" || (horiz(clicked) && hy > 0.5);
     let p = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
     let n = name.to_string();
@@ -592,7 +606,9 @@ pub fn placement(name: &str, clicked: &str, hy: f64, yaw: f64, pitch: f64, solid
         "shulker" => (n, p(&[("facing", clicked)])),
         "gate" => (n, p(&[("facing", facing)])),
         "bed" => (n, p(&[("facing", facing), ("part", "foot")])),
-        "door" => if clicked == "down" { return None } else { (n, p(&[("facing", facing)])) },
+        // DoorBlock.getStateForPlacement refuses only by the cell above (checked by the caller); a click on a bottom face that does not replace
+        // the clicked block has that block above (unit h-place: a replaced cell clicked on its bottom face is placed)
+        "door" => (n, p(&[("facing", facing)])),
         "pillar" => (n, p(&[("axis", if clicked == "up" || clicked == "down" { "y" } else if clicked == "east" || clicked == "west" { "x" } else { "z" })])),
         "ladder" => if horiz(clicked) { (n, p(&[("facing", clicked)])) } else { return None },
         // RedStoneWireBlock.canSurvive: what is below, whatever face was clicked (as the diode)
