@@ -80,7 +80,9 @@ impl Server {
         let ev = if open && n == 1 { super::boss::vibration::Ge::ContainerOpen } else if !open && n <= 0 { super::boss::vibration::Ge::ContainerClose } else { return };
         let eid = self.players[pi].eid;
         self.game_event_by(ev, super::boss::vibration::center(c), Some(eid));
-        let _pitch = self.s.rt.random.next_float();
+        // level.playSound(null, worldPosition, SHULKER_BOX_OPEN / CLOSE, BLOCKS, 0.5, nextFloat * 0.1 + 0.9) at the block's centre (unit h-sound)
+        let pitch = self.s.rt.random.next_float() * 0.1f32 + 0.9f32;
+        self.play_sound(None, [c[0] as f64 + 0.5, c[1] as f64 + 0.5, c[2] as f64 + 0.5], if open { "block.shulker_box.open" } else { "block.shulker_box.close" }, super::super::sound::BLOCKS, 0.5, pitch);
     }
 
     /// AbstractArrow.doKnockback with punch from the owner's bow, for a player hit: Entity.push adds to the velocity the hurt sends.

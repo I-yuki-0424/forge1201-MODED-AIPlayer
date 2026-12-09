@@ -1806,16 +1806,20 @@ impl Shaper<'_> {
                 let snd = a.get("sound");
                 let sound = match snd {
                     J::Num(n) => obj(vec![("soundId", num(*n))]),
-                    _ => obj(vec![(
-                        "data",
-                        obj(vec![(
-                            "soundName",
-                            Json::Str(format!(
-                                "minecraft:{}",
-                                snd.s().trim_start_matches("minecraft:")
-                            )),
+                    // a built-in sound is the registry holder (index + 1 on the wire, as vanilla's wrapAsHolder); an unknown name stays inline
+                    _ => match forgeaip_sim::sounds::sound_id(snd.s()) {
+                        Some(id) => obj(vec![("soundId", num(id as f64))]),
+                        None => obj(vec![(
+                            "data",
+                            obj(vec![(
+                                "soundName",
+                                Json::Str(format!(
+                                    "minecraft:{}",
+                                    snd.s().trim_start_matches("minecraft:")
+                                )),
+                            )]),
                         )]),
-                    )]),
+                    },
                 };
                 let fixed = |k: &str| num((a.get(k).f() * 8.0) as i32 as f64);
                 (
@@ -1943,7 +1947,7 @@ impl Shaper<'_> {
                     ),
                 ]),
             ),
-            // ClientboundExplodePacket: the particles and the sound are vanilla's defaults
+            // ClientboundExplodePacket: the particles and the sound are vanilla's defaults (Explosion: GENERIC_EXPLODE, by its registry index)
             "explosion" => (
                 "explosion",
                 with(
@@ -1957,7 +1961,14 @@ impl Shaper<'_> {
                             "large_explosion_particle",
                             obj(vec![("type", Json::Str("explosion_emitter".into()))]),
                         ),
-                        ("sound", obj(vec![("soundId", num(1.0))])),
+                        (
+                            "sound",
+                            obj(vec![(
+                                "soundId",
+                                num(forgeaip_sim::sounds::sound_id("entity.generic.explode")
+                                    .unwrap_or(-1) as f64),
+                            )]),
+                        ),
                     ],
                 ),
             ),
@@ -2627,10 +2638,38 @@ mod tests {
         let (_, j) = sh.shape("sound_effect", &a);
         assert_eq!(j.get("x").int(), Some(102));
         assert_eq!(j.get("z").int(), Some(-25));
-        assert_eq!(
-            j.get("sound").get("data").get("soundName").str(),
-            Some("minecraft:event.raid.horn")
-        );
+        // a built-in sound is its registry holder (event.raid.horn = 1152 in vanilla's own order), not an inline event
+        assert_eq!(j.get("sound").get("soundId").int(), Some(1152));
+    }
+
+    /// Unit h-sound: the wire holds registry index + 1 for the sound of a ClientboundSoundPacket and of a ClientboundExplodePacket
+    /// (entity.generic.explode = 576, block.chest.open = 302), so a vanilla client plays the right file.
+    #[test]
+    fn soundh_wire_holds_the_registry_index_plus_one() {
+        let reg = reg();
+        let login = play_c::Login::default();
+        let sh = Shaper {
+            reg: &reg,
+            login: &login,
+            item_type: 1,
+            falling_type: 2,
+            player_type: 3,
+        };
+        let a = forgeaip_sim::json::parse(
+            r#"{"sound":"block.chest.open","soundCategory":4,"x":1.5,"y":64.5,"z":0.5,"volume":0.5,"pitch":0.95,"seed":7}"#,
+        )
+        .unwrap();
+        let (n, j) = sh.shape("sound_effect", &a);
+        let p = V767::from_json(State::Play, Dir::ToClient, n, &j).unwrap();
+        let mut bytes = Vec::new();
+        V767::write(&p, &mut bytes);
+        assert_eq!(&bytes[0..2], &[0xaf, 0x02], "varint 303");
+        let e = forgeaip_sim::json::parse(
+            r#"{"x":1,"y":2,"z":3,"radius":3,"affectedBlockOffsets":[],"playerMotionX":0,"playerMotionY":0,"playerMotionZ":0,"block_interaction_type":1}"#,
+        )
+        .unwrap();
+        let (_, j) = sh.shape("explosion", &e);
+        assert_eq!(j.get("sound").get("soundId").int(), Some(576));
     }
 
     /// Entity data values: an optional unsigned int as id + 1 (0 empty), the wolf variant as a registry holder id, an optional UUID as

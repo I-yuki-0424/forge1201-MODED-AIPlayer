@@ -681,6 +681,7 @@ impl Server {
         }
         // the grid without its result slot goes back (CraftingMenu.removed -> clearContainer)
         for it in o.carried.into_iter().chain(o.grid.into_iter().skip(1).flatten()) { if let Some(left) = self.players[pi].add(it, &d) { self.throw(pi, left); } }
+        self.mech_ender_closed(pi, &o.cells);   // PlayerEnderChestContainer.stopOpen (unit h-sound)
         // ChestMenu.removed -> stopOpen: the openers counter (a container already broken is not counted)
         // decrementOpeners: GameEvent.CONTAINER_CLOSE when the count reaches 0 (mob/boss/vibration.rs)
         if self.players[pi].gm != 3 { for c in &o.cells {

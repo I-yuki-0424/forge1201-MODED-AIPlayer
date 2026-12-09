@@ -783,6 +783,30 @@ pub(super) fn daylight_tick(s: &mut Sim, p: P) { if s.rs.time % 20 == 0 { let st
 // ---- containers' openers (ContainerOpenersCounter of chests, trapped chests and barrels) ----
 /// onOpen / onClose: a barrel's OPEN (BarrelBlockEntity.updateBlockState, flags 3); chests only play a sound.
 fn openers_state(s: &mut Sim, p: P, open: bool) { let st = get(s, p); if nm(&s.d, st) == "barrel" { let u = with(&s.d, st, "open", tf(open)); set_block(s, p, u, 3, REC); } }
+/// onOpen / onClose's sound (unit h-sound): ChestBlockEntity.playSound (not the LEFT half; the RIGHT half at the middle of the two: the connected
+/// direction), BarrelBlockEntity.playSound (half a block out of the facing side), each `level.playSound(null, ..., BLOCKS, 0.5F, level.random.nextFloat() * 0.1F + 0.9F)`.
+fn openers_sound(s: &mut Sim, p: P, st: u16, open: bool) {
+    let d = s.d.clone();
+    let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
+    let step = |dir: usize| { let q = off(p, dir); [(q[0] - p[0]) as f64, (q[1] - p[1]) as f64, (q[2] - p[2]) as f64] };
+    let (pos, name) = match nm(&d, st) {
+        "chest" | "trapped_chest" => {
+            let ty = pr(&d, st, "type");
+            if ty == "left" { return; }
+            let mut pos = c;
+            if ty == "right" { let v = step(ccw(facing(&d, st))); pos[0] += v[0] * 0.5; pos[2] += v[2] * 0.5; }   // ChestBlock.getConnectedDirection
+            (pos, if open { "block.chest.open" } else { "block.chest.close" })
+        }
+        "barrel" => { let v = step(facing(&d, st)); ([c[0] + v[0] / 2.0, c[1] + v[1] / 2.0, c[2] + v[2] / 2.0], if open { "block.barrel.open" } else { "block.barrel.close" }) }
+        _ => return,
+    };
+    container_sound(s, pos, name);
+}
+/// A container's open or close sound at `pos`: volume 0.5, the pitch drawn now, or (drops waiting in `out`) when the server pops the effect.
+pub fn container_sound(s: &mut Sim, pos: [f64; 3], name: &'static str) {
+    let pitch = if s.rs.out.iter().any(|e| matches!(e, Effect::Drop(..))) { None } else { Some(s.rt.random.next_float() * 0.1f32 + 0.9f32) };
+    s.rs.out.push(Effect::Sound { pos, name, vol: 0.5, pitch });
+}
 /// openerCountChanged: ChestBlockEntity.signalOpenCount (block event 1 with the count); a trapped chest also updates itself and the cell below.
 fn openers_changed(s: &mut Sim, p: P, st: u16, i: i32, j: i32) {
     let d = s.d.clone();
@@ -799,8 +823,8 @@ pub fn openers(s: &mut Sim, p: P, open: bool) {
     let i = s.rs.openers.get(&p).copied().unwrap_or(0);
     let j = if open { i + 1 } else { i - 1 };
     s.rs.openers.insert(p, j);
-    if open && i == 0 { openers_state(s, p, true); schedule(s, p, st, 5, NORMAL); }
-    if !open && j == 0 { openers_state(s, p, false); }
+    if open && i == 0 { openers_sound(s, p, st, true); openers_state(s, p, true); schedule(s, p, st, 5, NORMAL); }
+    if !open && j == 0 { openers_sound(s, p, st, false); openers_state(s, p, false); }
     let st = get(s, p);
     openers_changed(s, p, st, i, j);
 }
@@ -809,7 +833,7 @@ fn openers_recheck(s: &mut Sim, p: P, st: u16) {
     let i = s.rs.viewers.get(&p).copied().unwrap_or(0);
     let j = s.rs.openers.get(&p).copied().unwrap_or(0);
     if j != i {
-        if i != 0 && j == 0 { openers_state(s, p, true); } else if i == 0 { openers_state(s, p, false); }
+        if i != 0 && j == 0 { openers_sound(s, p, st, true); openers_state(s, p, true); } else if i == 0 { openers_sound(s, p, st, false); openers_state(s, p, false); }
         s.rs.openers.insert(p, i);
     }
     let now = get(s, p);

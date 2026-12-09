@@ -77,7 +77,10 @@ pub enum Effect { Drop(P, u16), Fire(P), Craft(P), LevelEvent(i32, P, u16), Gole
     /// A mob out of a hatching block (serve/mob/hatch.rs): its kind code, position, yaw and the block's cell.
     Hatch { kind: u8, pos: [f64; 3], yaw: f32, home: P },
     /// A Level.random.nextFloat (a sound's pitch) made while drops wait in `out`: drawn after them, in the order vanilla draws (components.rs).
-    Draw }
+    Draw,
+    /// Level.playSound(null, x, y, z, sound, BLOCKS, volume, pitch) of a block entity (unit h-sound): the container openers' sounds, sent to the
+    /// players near it (serve/sound.rs). `pitch` None = the Level.random draw (`nextFloat() * 0.1 + 0.9`) still to make, behind the drops waiting.
+    Sound { pos: [f64; 3], name: &'static str, vol: f32, pitch: Option<f32> } }
 
 /// PistonMovingBlockEntity.
 #[derive(Clone, Copy, Debug)]
