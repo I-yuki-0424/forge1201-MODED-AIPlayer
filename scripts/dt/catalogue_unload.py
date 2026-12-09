@@ -8,7 +8,8 @@ def add(sc, T, R):
     sc("ul_border_frozen", "Entities in a FULL chunk next to the forced ones (chunk 3: BLOCK_TICKING, not ENTITY_TICKING) do not tick: a pig hangs in the air; a pig in chunk 1 falls.",
        [0, -1, 0, 63, 6, 15], [],
        [R("summon minecraft:pig 56.5 4 8.5", "summon minecraft:pig 24.5 4 8.5"), T(1), T(30)], wide=4)
-    # a falling pig teleported from chunk 2 into chunk 3 stops there (its motion kept), and ticks again once teleported back
-    sc("ul_border_tp", "A pig falling in chunk 2 is teleported into chunk 3 (stops ticking, mid-air) and back (falls on).",
-       [32, -1, 0, 63, 6, 15], [],
-       [R("summon minecraft:pig 40.5 5 8.5"), T(2), R("tp @e[type=minecraft:pig] 56.5 5 8.5"), T(10), R("tp @e[type=minecraft:pig] 40.5 5 8.5"), T(10)], wide=4)
+    # the whole ring: chunks -3 (BLOCK_TICKING) and 4 (FULL, level 33), a corner (-3, -3); a pig in chunk 2 (entity ticking) falls.
+    # (A teleport across the border is not here: the Rust /tp moves players only; the real side zeroes the pig's motion and sets OnGround.)
+    sc("ul_border_ring", "Pigs in the air in chunks -3, 4 and (-3, -3) around the forced -2..2 hang there; the one in chunk 2 falls.",
+       [-48, -1, -48, 79, 6, 15], [],
+       [R("summon minecraft:pig -40.5 4 8.5", "summon minecraft:pig 72.5 4 8.5", "summon minecraft:pig -40.5 4 -40.5", "summon minecraft:pig 40.5 4 8.5"), T(1), T(20)], wide=4)
