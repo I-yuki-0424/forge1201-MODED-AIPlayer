@@ -34,6 +34,8 @@ PACE=${SIM_PACE:-follow}; [[ $PACE =~ ^(follow|speed)$ ]] || { echo "bad SIM_PAC
 [ "$RUST" = 1 ] && [ "${RECORD:-0}" = 1 ] && { echo "RECORD=1 records the JS bot (scripts/sim/record.js): not with BOT_RUNTIME=rust" >&2; exit 2; }
 mkdir -p "$CI_HOME/runs"
 exec 9>"$CI_HOME/lock"; flock -n 9 || { echo "a simulated CI run is already going" >&2; exit 75; }
+# unit speed: generation cache folders (one per tools/sim source hash, seed, dimension) that no run wrote to for 14 days go
+if [ -n "$GENC" ] && [ -d "$GENC" ]; then find "$GENC" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true; fi
 
 # the commit under test: its own clone (never the main checkout), the main checkout's node_modules read-only
 export GIT_LFS_SKIP_SMUDGE=1
