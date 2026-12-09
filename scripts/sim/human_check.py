@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""scripts/sim/human_check.py HOST PORT [SECONDS=75]: a protocol-level 1.21.1 client that is as strict as the vanilla client where the Rust
+"""scripts/sim/human_check.py HOST PORT [SECONDS=75] [--respawn near|far]: a protocol-level 1.21.1 client that is as strict as the vanilla client where the Rust
 server's front end could differ (docs/proposed/sim-real/unit-human.md): every configuration and chunk packet parsed to its last byte
 (vanilla's PacketDecoder refuses a packet with bytes left over), every registry_data entry must carry its NBT (no select_known_packs means
 the client has no pack to fill a bare entry from), the 11 synced registries present, the play login, a position (answered with
 accept_teleportation + a move as the client does), game event 13, chunk batches answered with chunk_batch_received, keep_alive answered,
-and no 30 s silence (the client's ReadTimeoutHandler). Exit 0 when everything held. Stdlib only."""
+and no 30 s silence (the client's ReadTimeoutHandler). Exit 0 when everything held. Stdlib only.
+--respawn (unit h-respawn, docs/proposed/sim-real/unit-h-respawn.md): at 8 s `/kill @s` (`far`: first `/tp` 400 blocks away, beyond the view),
+health 0 answered with client_command PERFORM_RESPAWN, then the time until the vanilla client's ReceivingLevelScreen closes: the respawn packet,
+game event 13 after it (LevelLoadStatusManager.loadingPacketsReceived) and the chunk at the new position held (WAITING_FOR_PLAYER_CHUNK; the
+client keeps its chunks on a respawn in the same level, forget_level_chunk drops one); without event 13 the screen stays its 30 s.
+Needs SIM_HUMAN=1 (chat commands run)."""
 import socket, struct, sys, time, uuid
 
 HOST, PORT = sys.argv[1], int(sys.argv[2])
-SECS = float(sys.argv[3]) if len(sys.argv) > 3 else 75.0
+ARGS = [a for a in sys.argv[3:] if not a.startswith("--")]
+SECS = float(ARGS[0]) if ARGS else 75.0
+RESPAWN = sys.argv[sys.argv.index("--respawn") + 1] if "--respawn" in sys.argv else None
 SYNCED = {"minecraft:worldgen/biome", "minecraft:chat_type", "minecraft:trim_pattern", "minecraft:trim_material", "minecraft:wolf_variant",
           "minecraft:painting_variant", "minecraft:dimension_type", "minecraft:damage_type", "minecraft:banner_pattern", "minecraft:enchantment",
           "minecraft:jukebox_song"}
@@ -154,6 +161,8 @@ chunks, batches, kas, last, gap, tp = set(), 0, 0, time.time(), 0.0, 0
 next_move = 0.0
 cmd_sent = False
 seq = []
+held = set()                               # the chunks the client holds (chunk data adds, forget_level_chunk drops)
+rs = {"stage": 0}                          # respawn: 0 wait, 1 tp sent, 2 kill sent, 3 respawn asked, 4 ready
 try:
     while time.time() - t0 < SECS:
         try:
@@ -163,7 +172,14 @@ try:
         now = time.time()
         if state == "play" and pos and now > next_move:
             send(0x1A, struct.pack(">dddB", *pos, 1)); next_move = now + 1
-            if not cmd_sent and now - t0 > 5: send(0x04, st("gamemode creative @s")); cmd_sent = True
+            if RESPAWN is None and not cmd_sent and now - t0 > 5: send(0x04, st("gamemode creative @s")); cmd_sent = True
+            if RESPAWN and rs["stage"] == 0 and now - t0 > 8:
+                if RESPAWN == "far": send(0x04, st(f"tp @s {pos[0] + 400:.1f} {pos[1] + 30:.1f} {pos[2]:.1f}")); rs["stage"] = 1; rs["tp"] = now
+                else: rs["stage"] = 1; rs["tp"] = now - 5
+            if RESPAWN and rs["stage"] == 1 and now - rs["tp"] > 5: send(0x04, st("kill @s")); rs["stage"] = 2; rs["kill"] = now; rs["held"] = len(held); rs["home"] = rs.get("home0") in held
+        if rs["stage"] == 3 and "pos" in rs and "chunk" not in rs and (int(rs["at"][0]) >> 4, int(rs["at"][1]) >> 4) in held: rs["chunk"] = now
+        if rs["stage"] == 3 and "ev13" in rs and "chunk" in rs: rs["stage"] = 4; rs["ready"] = now
+        if rs["stage"] == 4 and now - rs["ready"] > 3: break
         if f is None:
             if now - last > 30: fails.append(f"silence of {now - last:.0f} s: the vanilla client's 30 s read timeout disconnects"); break
             continue
@@ -223,12 +239,26 @@ try:
                 elif pid == 0x40:
                     x, y, z, yaw, pitch, fl, tp = r.u("d"), r.u("d"), r.u("d"), r.u("f"), r.u("f"), r.u("b"), r.vi()
                     if fl: fails.append(f"position flags {fl} (relative) on the first teleport")
+                    rs.setdefault("home0", (int(x) >> 4, int(z) >> 4))
+                    if rs["stage"] == 3 and "respawn" in rs and "pos" not in rs: rs["pos"] = now; rs["at"] = (x, z)
                     pos = (x, y, z); send(0x00, vi(tp)); send(0x1B, struct.pack(">dddffB", x, y, z, yaw, pitch, 0))
                     notes.append(f"position {x:.2f} {y:.2f} {z:.2f} (teleport {tp}) at {now - t0:.1f} s")
                 elif pid == 0x22:
                     e = r.u("B"); v = r.u("f"); ev13 |= e == 13
+                    if e == 13 and rs["stage"] == 3 and "respawn" in rs and "ev13" not in rs: rs["ev13"] = now
                     if e == 3: notes.append(f"game mode changed to {v:.0f} at {now - t0:.1f} s (after /gamemode creative @s)")
-                elif pid == 0x27: chunks.add(chunk(f[r.i:])); r.i = len(f)
+                elif pid == 0x27: c = chunk(f[r.i:]); chunks.add(c); held.add(c); r.i = len(f)
+                elif pid == 0x21: v = r.u("q"); held.discard((((v & 0xffffffff) ^ 0x80000000) - 0x80000000, v >> 32))
+                elif pid == 0x5D:
+                    hp = r.u("f"); r.vi(); r.u("f")
+                    if hp <= 0 and rs["stage"] == 2:
+                        rs["dead"] = now; send(0x09, vi(0)); rs["stage"] = 3; rs["asked"] = now
+                elif pid == 0x47:
+                    r.take(r.left())
+                    if rs["stage"] == 3: rs["respawn"] = now
+                elif pid == 0x3C:
+                    r.take(r.left())
+                    if rs["stage"] >= 2: rs.setdefault("combat_kill", now)
                 elif pid == 0x0C: r.vi(); batches += 1; send(0x08, struct.pack(">f", 20.0))
                 elif pid == 0x26: send(0x18, r.take(8)); kas += 1
                 elif pid == 0x1D: fails.append("play disconnect"); break
@@ -244,6 +274,18 @@ if not pos: fails.append("no position")
 if not ev13: fails.append("no game event 13 (level_chunks_load_start): the loading screen waits 30 s")
 if not chunks: fails.append("no chunks")
 if kas == 0 and dur > 40: fails.append("no keep_alive in 40 s")
+if RESPAWN:
+    a = rs.get("asked")
+    def at(k): return f"{rs[k] - a:.2f} s" if k in rs and a else "never"
+    if "kill" not in rs: fails.append("respawn: /kill never sent")
+    elif a is None: fails.append("respawn: no health 0 after /kill @s")
+    else:
+        notes.append(f"respawn ({RESPAWN}): killed after {rs['dead'] - rs['kill']:.2f} s; from PERFORM_RESPAWN: respawn {at('respawn')}, position {at('pos')}, "
+                     f"game event 13 {at('ev13')}, the chunk at the position held {at('chunk')}, level ready (event 13 + the chunk at the position) {at('ready')}; combat kill packet {'yes' if 'combat_kill' in rs else 'no'}; "
+                     f"at the kill the client held {rs['held']} chunks, the join's chunk {'among them' if rs['home'] else 'not among them'}")
+        if "ev13" not in rs: fails.append("respawn: no game event 13 after the respawn packet: the client's terrain screen stays 30 s")
+        if "ready" not in rs: fails.append("respawn: the level never became ready")
+        elif rs["ready"] - a > 5: fails.append(f"respawn: level ready only after {rs['ready'] - a:.1f} s")
 for n in notes: print("note:", n)
 if BIOMES and BIOME_NAMES:
     # the biome histogram (quart cells, all sections) of every chunk, and of the chunks within 3 of the spawn (the first teleport)

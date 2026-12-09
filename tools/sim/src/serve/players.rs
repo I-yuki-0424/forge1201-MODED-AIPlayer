@@ -351,8 +351,10 @@ impl Server {
         if free(c) && free([c[0], c[1] + 1, c[2]]) { Some(([c[0] as f64 + 0.5, c[1] as f64 + 0.1, c[2] as f64 + 0.5], angle)) } else { None }
     }
     /// handleClientCommand(PERFORM_RESPAWN) -> PlayerList.respawn: the respawn point as above (a missing bed clears the point and sends game event 0
-    /// NO_RESPAWN_BLOCK_AVAILABLE), then in the game's order: respawn, the teleport, the default spawn, difficulty, experience, and the new inventory menu
-    /// (health follows on the connection's tick). The new player has 60 ticks of spawn protection and no hurt cooldown.
+    /// NO_RESPAWN_BLOCK_AVAILABLE), then in the game's order: respawn, the teleport, the default spawn, difficulty, experience, the active effects (none:
+    /// a respawn keeps none), PlayerList.sendLevelInfo (time, default spawn, weather, LEVEL_CHUNKS_LOAD_START: the vanilla client's terrain screen waits
+    /// for it, else 30 s; unit h-respawn), and the new inventory menu (health follows on the connection's tick). The new player has 60 ticks of spawn
+    /// protection and no hurt cooldown.
     pub fn respawn_player(&mut self, pi: usize) {
         if !self.players[pi].dead { return; }
         self.mobs_forget_respawned(pi);                                       // the old ServerPlayer is gone (mob/deaths.rs)
@@ -386,6 +388,9 @@ impl Server {
         let diff = self.difficulty as f64;
         self.send(pi, "difficulty", J::o(vec![("difficulty", J::n(diff)), ("difficultyLocked", J::Bool(false))]));
         self.send(pi, "experience", J::o(vec![("experienceBar", J::n(0)), ("level", J::n(0)), ("totalExperience", J::n(0))]));
+        // PlayerList.respawn: sendActivePlayerEffects, sendLevelInfo (dims.rs; sendPlayerPermissionLevel is not modelled)
+        self.send_effects(pi);
+        self.level_info(pi);
         self.health(pi);
         self.full_state(pi);
     }
@@ -522,5 +527,38 @@ mod tests {
         assert!(s.players[0].spawn.is_none() && !s.players[0].dead && s.players[0].spawn_invulnerable == 60);
         assert!(!names.contains(&"system_chat".to_string()));
         let _ = q(&mut s, r#"{"op":"tick"}"#);
+    }
+    /// Unit h-respawn: PlayerList.respawn in the game's order through sendLevelInfo: respawn, the teleport, the default spawn, difficulty,
+    /// experience, (no effects), then update_time, the default spawn again and LEVEL_CHUNKS_LOAD_START (game event 13), which the vanilla
+    /// client's ReceivingLevelScreen waits for (else it closes only after 30 s); the weather in between while it rains.
+    #[test]
+    fn respawnh_respawn_sends_level_info_with_event_13() {
+        for rain in [false, true] {
+            let mut s = world();
+            // the rain level climbs 0.01 a tick: raining (above 0.2) after 21 ticks
+            if rain { cmd(&mut s, "weather rain 100000"); for _ in 0..25 { let _ = q(&mut s, r#"{"op":"tick"}"#); } assert!(s.s.rt.wx.is_raining()); }
+            s.die(0);
+            s.out.clear();
+            s.respawn_player(0);
+            let names: Vec<String> = s.out.iter().map(|p| p.at(1).s().to_string()).collect();
+            let mut want = vec!["respawn", "position", "spawn_position", "difficulty", "experience", "update_time", "spawn_position"];
+            if rain { want.extend(["game_state_change"; 3]); }
+            want.push("game_state_change");
+            assert_eq!(&names[..want.len()], &want[..], "{:?}", names);
+            let g = &s.out[want.len() - 1];
+            assert_eq!((g.at(2).get("reason").s(), g.at(2).get("gameMode").f()), ("level_chunks_load_start", 0.0));
+            if rain { assert_eq!(s.out[7].at(2).get("reason").s(), "start_raining"); }
+            assert_eq!(names.iter().filter(|n| n.as_str() == "game_state_change").count(), if rain { 4 } else { 1 });
+        }
+    }
+    /// Unit h-respawn: PlayerList.placeNewPlayer's sendLevelInfo ends with LEVEL_CHUNKS_LOAD_START, sent once to the joining player (every
+    /// client, not only a person's: the vanilla server does not tell them apart).
+    #[test]
+    fn respawnh_join_sends_event_13_once() {
+        let mut s = world();
+        s.out.clear();
+        let a = q(&mut s, r#"{"op":"join","p":"B"}"#);
+        let ev: Vec<&J> = a.get("out").arr().iter().filter(|p| p.at(0).s() == "B" && p.at(1).s() == "game_state_change" && p.at(2).get("reason").s() == "level_chunks_load_start").collect();
+        assert_eq!(ev.len(), 1, "{:?}", a.get("out"));
     }
 }

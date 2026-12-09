@@ -335,7 +335,7 @@ impl Server {
         self.pair_items(pi);
     }
     /// PlayerList.sendLevelInfo: the time, the default spawn, the weather while it rains, LEVEL_CHUNKS_LOAD_START.
-    fn level_info(&mut self, pi: usize) {
+    pub(super) fn level_info(&mut self, pi: usize) {
         let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]);
         self.send(pi, "update_time", t);
         let sp = self.world_spawn();
@@ -344,7 +344,7 @@ impl Server {
         self.send(pi, "game_state_change", J::o(vec![("reason", J::st("level_chunks_load_start")), ("gameMode", J::n(0))]));
     }
     /// PlayerList.sendActivePlayerEffects.
-    fn send_effects(&mut self, pi: usize) {
+    pub(super) fn send_effects(&mut self, pi: usize) {
         let eid = self.players[pi].eid;
         let list: Vec<J> = self.players[pi].fx.list.iter().map(|i| J::o(vec![("entityId", J::n(eid)), ("effectId", J::n(i.eff.id())), ("amplifier", J::n(i.amp)), ("duration", J::n(i.dur)), ("flags", J::n(i.flags(false)))])).collect();
         for j in list { self.send(pi, "entity_effect", j); }
