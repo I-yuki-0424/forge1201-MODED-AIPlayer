@@ -931,6 +931,12 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
     let mut ls = Lockstep::new(wo.open(reg)?);
     // the determinism check (unit SIMDET): every client's packet streams, both directions, hashed; `[det]` lines on the game clock and at stop
     ls.front.hash = true;
+    // SIM_PROF=1 (unit speed): the phase timers and the generation's own counters in the minute report (wall: profiling only)
+    let sim_prof = std::env::var("SIM_PROF").is_ok_and(|v| v == "1");
+    if sim_prof {
+        ls.prof = Some(Prof::default());
+    }
+    let (mut step_ns, mut pass_ns) = (0u64, 0u64);
     // SIM_DET_EVERY=N (unit SIMDET2): a `[det] t=` line every N ticks instead of DET_EVERY, to bisect the first tick two runs part at
     let det_every = std::env::var("SIM_DET_EVERY")
         .ok()
@@ -1104,7 +1110,12 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
             }
             continue;
         }
+        // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
+        let t_step = sim_prof.then(Instant::now);
         ls.step();
+        if let Some(t) = t_step {
+            step_ns += t.elapsed().as_nanos() as u64;
+        }
         if ls.counts.ticks.is_multiple_of(det_every) {
             println!("[det] t={} {:016x}", ls.counts.ticks, ls.front.det());
         }
@@ -1121,9 +1132,26 @@ fn serve_inner(a: &[String]) -> Result<(), String> {
                 ls.counts.rounds,
                 ls.counts.capped
             );
+            if let Some(p) = ls.prof {
+                let g = ls.front.srv.wgen.as_ref();
+                println!(
+                    "[prof] t={:.1}s stepMs={:.0} svcPassMs={:.0} {} wgen chunks={} ms={:?}",
+                    t0.elapsed().as_secs_f64(),
+                    step_ns as f64 / 1e6,
+                    pass_ns as f64 / 1e6,
+                    p.json(),
+                    g.map_or(0, |g| g.chunks),
+                    g.map_or([0.0; 4], |g| g.ms).map(|v| v.round())
+                );
+            }
         }
         if follow && ls.counts.ticks.is_multiple_of(pass_ticks) {
+            // wall: profiling only (SIM_PROF phase timers, the run's load and wall time, the minute report)
+            let t_pass = sim_prof.then(Instant::now);
             svc.pass();
+            if let Some(t) = t_pass {
+                pass_ns += t.elapsed().as_nanos() as u64;
+            }
         }
         if let Some(u) = grant {
             raced += 1;
