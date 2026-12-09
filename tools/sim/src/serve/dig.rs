@@ -217,11 +217,30 @@ pub fn destroy_progress(d: &Data, bid: u16, tool: &str, eff: i32, wet: bool, gro
     if !b.diggable || b.hard < 0.0 { return None; }
     if b.hard == 0.0 { return Some((f32::INFINITY, true)); }
     let harvest = match &b.harvest { None => true, Some(list) => !tool.is_empty() && list.iter().any(|x| x == tool) };
-    let mut speed = if tool.is_empty() { 1.0 } else { b.mult.iter().find(|m| m.0 == tool).map(|m| m.1 as f32).unwrap_or(1.0) };
+    let mut speed = tool_speed(b, tool);
     if speed > 1.0 && eff > 0 { speed += (eff * eff + 1) as f32; }
     if wet { speed *= 0.2; }
     if !ground { speed /= 5.0; }
     Some((speed / b.hard as f32 / if harvest { 30.0 } else { 100.0 }, harvest))
+}
+/// Tool.getMiningSpeed of the held item on block `b` (ItemStack.getDestroySpeed; 1 by hand or with no matching rule): the block's multiplier
+/// for that tool. Unit h-ore: minecraft-data 1.21.1, from which the block table comes, files the 101 blocks of #needs_stone_tool,
+/// #needs_iron_tool and #needs_diamond_tool (iron, copper, gold, diamond, lapis, redstone, emerald ores, their blocks, copper building blocks,
+/// obsidian, ancient debris, the crafter ...) under the material `incorrect_for_wooden_tool` (the wooden tools' deniesDrops tag) instead of
+/// mineable/pickaxe, so its multipliers are 2 for the four wooden tools and nothing else. In the game (VanillaBlockTagsProvider) every one of
+/// them is in #mineable/pickaxe and in no other mineable tag, and a pickaxe's Tool is [deniesDrops(tier.getIncorrectBlocksForDrops()),
+/// minesAndDrops(#mineable/pickaxe, tier.getSpeed())] (DiggerItem.createToolProperties -> Tier.createToolProperties): the deniesDrops rule
+/// has no speed, so every pickaxe mines them at its tier's speed (Tiers: wood 2, stone 4, iron 6, diamond 8, netherite 9, gold 12) and
+/// every other tool at 1. Without this a client with a stone pickaxe finished iron ore in 23 ticks, the server counted 1 / 3 / 30 per tick
+/// (0.26 < 0.7 at STOP), sent the ore back and broke it by the delayed destroy at tick 90.
+pub fn tool_speed(b: &crate::data::Block, tool: &str) -> f32 {
+    if tool.is_empty() { return 1.0; }
+    let mut keys: Vec<&str> = b.mult.iter().map(|m| m.0.as_str()).collect();
+    keys.sort_unstable();
+    if keys == ["wooden_axe", "wooden_hoe", "wooden_pickaxe", "wooden_shovel"] {
+        return match tool { "wooden_pickaxe" => 2.0, "stone_pickaxe" => 4.0, "iron_pickaxe" => 6.0, "diamond_pickaxe" => 8.0, "netherite_pickaxe" => 9.0, "golden_pickaxe" => 12.0, _ => 1.0 };
+    }
+    b.mult.iter().find(|m| m.0 == tool).map(|m| m.1 as f32).unwrap_or(1.0)
 }
 /// destroy_progress on the ground and dry, as f64 (the value of the f32).
 pub fn break_progress(d: &Data, bid: u16, tool: &str, eff: i32) -> Option<(f64, bool)> { destroy_progress(d, bid, tool, eff, false, true).map(|(p, h)| (p as f64, h)) }
@@ -303,6 +322,44 @@ mod tests {
         // a second START elsewhere sends the first cell back (isDestroyingBlock)
         let a = q(&mut s, r#"{"op":"dig","p":"A","status":0,"x":3,"y":64,"z":0,"face":1,"seq":8}"#);
         assert_eq!(names(&a), ["block_change"]);
+    }
+    /// Unit h-ore: the blocks that need a stone (iron, diamond) pickaxe are mined at the pickaxe tier's speed, as the client counts them: iron and
+    /// copper ore with a stone pickaxe in 23 ticks like coal ore (not 90), with an iron pickaxe in 15; a wooden shovel gets no speed on them
+    /// (300 ticks, not 150); the crafter (needs a stone tool, drops by hand) with a wooden pickaxe in 23. Every block of the bogus wooden-only
+    /// multiplier set is pickaxe-mined.
+    #[test]
+    fn oreh_needs_tool_blocks_take_the_pickaxe_speed() {
+        let d = d();
+        let ticks = |b: &str, t: &str| (1.0 / destroy_progress(&d, d.bid(b), t, 0, false, true).unwrap().0).ceil() as i64;
+        assert_eq!((ticks("iron_ore", "stone_pickaxe"), ticks("copper_ore", "stone_pickaxe"), ticks("coal_ore", "stone_pickaxe")), (23, 23, 23));
+        assert_eq!((ticks("iron_ore", "iron_pickaxe"), ticks("deepslate_iron_ore", "stone_pickaxe"), ticks("diamond_ore", "diamond_pickaxe")), (15, 34, 12));
+        assert_eq!((ticks("iron_ore", "wooden_pickaxe"), ticks("iron_ore", "wooden_shovel"), ticks("iron_ore", "")), (150, 300, 300));
+        assert_eq!((ticks("crafter", "wooden_pickaxe"), ticks("obsidian", "diamond_pickaxe")), (23, 188));
+        assert!(destroy_progress(&d, d.bid("iron_ore"), "stone_pickaxe", 0, false, true).unwrap().1);
+        assert!(!destroy_progress(&d, d.bid("iron_ore"), "wooden_pickaxe", 0, false, true).unwrap().1);
+        // Efficiency applies on top of the tier's speed (speed > 1): stone pickaxe Efficiency II on iron ore = (4 + 5) / 3 / 30
+        assert_eq!(destroy_progress(&d, d.bid("iron_ore"), "stone_pickaxe", 2, false, true).unwrap().0, 9.0f32 / 3.0 / 30.0);
+    }
+    /// Unit h-ore, the owner's report: the client's START then its STOP on the tick its own progress reaches 1 (23 ticks for iron and copper ore
+    /// with a stone pickaxe) breaks the ore at the STOP (>= 70 %), with no block_change sending the ore back and the raw ore in the pack, exactly as
+    /// coal ore did.
+    #[test]
+    fn oreh_client_stop_breaks_ore_at_once() {
+        let mut s = world();
+        s.players[0].ground = true;
+        cmd(&mut s, "give A minecraft:stone_pickaxe");
+        for (k, (ore, drop)) in [("iron_ore", "raw_iron"), ("copper_ore", "raw_copper"), ("coal_ore", "coal")].into_iter().enumerate() {
+            let x = 1 + k as i32;
+            cmd(&mut s, &format!("setblock {x} 64 0 minecraft:{ore}"));
+            q(&mut s, &format!(r#"{{"op":"dig","p":"A","status":0,"x":{x},"y":64,"z":0,"face":1,"seq":{}}}"#, 10 + 2 * k));
+            for _ in 0..22 { q(&mut s, r#"{"op":"tick"}"#); }
+            s.out.clear();
+            let a = q(&mut s, &format!(r#"{{"op":"dig","p":"A","status":2,"x":{x},"y":64,"z":0,"face":1,"seq":{}}}"#, 11 + 2 * k));
+            assert_eq!(s.name_at([x, 64, 0]), "air", "{ore}: the STOP after 23 ticks breaks it");
+            assert!(!names(&a).contains(&"block_change".to_string()), "{ore}: no state sent back: {:?}", names(&a));
+            assert!(s.players[0].delayed.is_none());
+            assert!(s.players[0].inv.iter().flatten().any(|i| i.id == drop), "{ore}: {drop} in the pack");
+        }
     }
     /// Spectators cannot drop or swap hands; adventure and spectator START sends the cell back instead of digging.
     #[test]
