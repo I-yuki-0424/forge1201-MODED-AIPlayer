@@ -34,6 +34,7 @@ pub mod scan;
 pub mod scenario;
 pub mod serve;
 pub mod sim;
+pub mod sounds;
 pub mod ticking;
 pub mod tile;
 pub mod weather;

@@ -222,6 +222,8 @@ impl Server {
                 // turtle eggs, frogspawn, sniffer eggs (mob/hatch.rs)
                 Effect::Hatch { kind, pos, yaw, home } => self.hatch_spawn(kind, pos, yaw, home),
                 Effect::Draw => { let _ = self.s.rt.random.next_float(); }
+                // a container's open / close sound (components.rs container_sound); the pitch is drawn here when drops were waiting
+                Effect::Sound { pos, name, vol, pitch } => { let pitch = pitch.unwrap_or_else(|| self.s.rt.random.next_float() * 0.1f32 + 0.9f32); self.play_sound(None, pos, name, super::sound::BLOCKS, vol, pitch); }
                 Effect::Note(c) => { self.game_event(super::mob::boss::vibration::Ge::NoteBlockPlay, super::mob::boss::vibration::center(c), None, None); }
             }
         }

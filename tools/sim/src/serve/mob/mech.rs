@@ -57,6 +57,8 @@ pub struct Per {
 pub struct Store { pub per: HashMap<i32, Per>,
     /// PlayerEnderChestContainer.activeChest of the players with the ender chest menu open (by entity id).
     pub ender_at: HashMap<i32, P>,
+    /// EnderChestBlockEntity.openersCounter's openCount of each ender chest block (unit h-sound).
+    pub ender_opens: HashMap<P, i32>,
     /// Players whose saved data is of another level: (level, position, yaw, pitch), applied once they joined.
     pub pending_dim: HashMap<i32, (u8, [f64; 3], f64, f64)> }
 /// The cell the ender chest menu of a player keeps its slots under in `Server.bes` (no block: a virtual cell, as the vehicles').
@@ -304,12 +306,31 @@ impl Server {
     }
     /// EnderChestBlock.useWithoutItem: the player's ender chest (27 slots) in a 9 x 3 menu, the chest its active one.
     pub fn mech_open_ender(&mut self, pi: usize, c: P) {
+        if self.players[pi].open.is_some() { self.close_menu(pi, true); }   // ServerPlayer.openMenu closes the open one first (before setActiveChest's stopOpen would run on the new chest)
         let eid = self.players[pi].eid;
         let cell = ender_cell(eid);
         let inv = self.players[pi].ender.clone();
         self.bes.insert(cell, inv);
         self.ents.mech.ender_at.insert(eid, c);
+        // ChestMenu's constructor: PlayerEnderChestContainer.startOpen -> EnderChestBlockEntity.startOpen (not for a spectator): the opener count, onOpen at 0
+        if self.players[pi].gm != 3 { self.ender_openers(c, true); }
         self.open_menu_as(pi, crate::serve::containers::Kind::Chest(3), vec![cell], Some("Ender Chest".into()), None);
+    }
+    /// ContainerOpenersCounter.incrementOpeners / decrementOpeners of an ender chest: onOpen / onClose play ENDER_CHEST_OPEN / CLOSE at the block's
+    /// centre (BLOCKS, volume 0.5, pitch `level.random.nextFloat() * 0.1F + 0.9F`) when the count leaves or reaches 0 (unit h-sound).
+    fn ender_openers(&mut self, c: P, open: bool) {
+        let n = self.ents.mech.ender_opens.entry(c).or_insert(0);
+        let was = *n;
+        *n = if open { was + 1 } else { (was - 1).max(0) };
+        if !(if open { was == 0 } else { was == 1 }) { return; }
+        let pitch = self.s.rt.random.next_float() * 0.1f32 + 0.9f32;
+        self.play_sound(None, [c[0] as f64 + 0.5, c[1] as f64 + 0.5, c[2] as f64 + 0.5], if open { "block.ender_chest.open" } else { "block.ender_chest.close" }, crate::serve::sound::BLOCKS, 0.5, pitch);
+    }
+    /// ChestMenu.removed of the ender chest menu: PlayerEnderChestContainer.stopOpen (the active chest's stopOpen, then activeChest = null).
+    pub fn mech_ender_closed(&mut self, pi: usize, cells: &[P]) {
+        let eid = self.players[pi].eid;
+        if cells.first() != Some(&ender_cell(eid)) { return; }
+        if let Some(c) = self.ents.mech.ender_at.remove(&eid) { if self.players[pi].gm != 3 { self.ender_openers(c, false); } }
     }
     /// PlayerEnderChestContainer.stillValid: the active chest is still there and within reach (4); None for other menus.
     pub fn mech_ender_menu_valid(&self, pi: usize, cells: &[P]) -> Option<bool> {

@@ -57,6 +57,9 @@ pub mod chunk_send;
 mod place;
 mod place_h;
 mod players;
+mod sound;
+#[cfg(test)]
+mod sound_tests;
 mod world;
 pub mod mob;
 pub mod loot; pub mod loot_fill; pub mod saved; pub mod structs;
