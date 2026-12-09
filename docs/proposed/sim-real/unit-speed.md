@@ -20,7 +20,7 @@ shared with other jobs (load 8-10 of 12), so wall seconds carry that noise; `per
 `ls.step()` is 99 % of the host's wall: the harness (node) and the service pass cost almost nothing (svcPass < 1 s per run), the bots'
 own thinking is small (poll + step + brain + rest about 2-4 % of the run).
 
-| part (whole run) | mine_a (670 s wall) | move_a DIST=2000 (1020 s wall, loaded box) |
+| part (whole run; generation rows from the cold-cache run, which includes the cache writes: the uncached run had 143.8 s of generation in mine_a by wall 600 s, about 22 %) | mine_a (670 s wall) | move_a DIST=2000 (cold run, 1020 s wall, loaded box) |
 | --- | --- | --- |
 | world generation, total (`Gen.ms` sum; in the server tick's `gen` and in the front end's `deliver`) | 185 s (28 %) | 414 s (41 %) |
 | ... of it NOISE + SURFACE + CARVERS (+ structures, beards) | about 145 s | about 330 s |
@@ -65,7 +65,7 @@ whose entities all tick; nothing unloads). move_a keeps walking into new terrain
 | cold cache (writes it) | 770 s = 2.33x (box loaded by the gate) | 1026 s = 1.35x (same) | 184,991 | 413,999 |
 | warm cache | 631 s = 2.84x | 692 s = 2.00x | 42,589 (-77 %) | 96,091 (-77 %) |
 
-Game seconds per wall second: mine_a 2.75 -> 2.84 (+3 %), move_a 1.62 -> 2.00 (+23 %) with a warm cache. The generation part itself falls
+Game seconds per wall second: mine_a 2.75 -> 2.84 (+3 %, inside the load noise), move_a 1.62 -> 2.00 (+23 %) with a warm cache. The generation part itself falls
 by 77 % in both (NOISE/SURFACE/CARVERS gone; FEATURES 20-38 s and FULL 18-51 s remain). mine_a gains little because after its first
 minutes it is bound by the server tick, not generation (table above). Writing the cache costs a cold run CPU (zlib in tools/sim's own
 deflater); the cold row was also measured while the 25-minute gate ran on 6 cores, so its excess over "before" is part load.
@@ -81,7 +81,7 @@ deflater); the cold row was also measured while the 25-minute gate ran on 6 core
 - `SIM_GEN_CACHE_CHECK=1` mine_a on the warm cache: 4718 hits, every one equal to a fresh chunk, `[det]` unchanged.
 - Simulated CI `REF=origin/stage-sim-speed TESTS="move_a mine_b place_a" scripts/sim/ci.sh` (1210-0230-8b604612-spd-ci, cold for these
   seeds): 3/3 PASS, `[det]` move_a 3dc58176f8b69321, mine_b ad66fdf2f3fc888f, place_a 0a5609dc87ab9762, equal to
-  1209-2336-6cfdbb9d-b2fit on main 6cfdbb9d. The warm rerun is `spd-ci2`.
+  1209-2336-6cfdbb9d-b2fit on main 6cfdbb9d. A warm rerun (`spd-ci2`) was broken by an in-place edit of ci.sh while it ran (bash read the changed file): not evidence, to be repeated.
 - `scripts/pc/gate.sh sim 1`: ok (38 tests match `sim`, among them `sim_speed_gcache_roundtrip`: a stored chunk reads back with the same
   blocks, biomes, mask, marks and primed heightmaps; another beard and a damaged file are misses).
 - The server bench digests (E3) and the oracles do not pass through `Decorator::ensure` with a cache (`SIM_GEN_CACHE` unset: `cache` None,
@@ -98,3 +98,11 @@ deflater); the cold row was also measured while the 25-minute gate ran on 6 core
 - **Generation that remains**: FEATURES (decoration) and FULL (light, spawn, post) per chunk; the W8 worker pool cannot run in the CI's
   one-core containers (`--cpus 1` gives `available_parallelism` 1, so 0 workers). `CI_CPUS=4` would give 3 CARVERS workers on a first
   run (not measured here; it cuts wall, not CPU, and a warm cache already removes that stage).
+
+## Not done / open
+
+- A fresh seed (empty cache) is not faster: the cache helps reruns only. Fresh-seed speed needs CPUs (W8 workers with `CI_CPUS>1`).
+  A check of the worker path with the cache (`CI_CPUS=4`, cache folder `gencache-pooltest`, then `SIM_GEN_CACHE_CHECK=1` on it: labels
+  `spd-pool`, `spd-pchk`) was started at the end of this unit; its result was not read here. Until it is, the pool's cache writes
+  (`wgen_pool.rs`) are unverified on a real run (the CI's one-core containers never start workers).
+- mine_a's main cost, the server tick (about 65 %: mobs, spawning, random ticks), is unchanged.
