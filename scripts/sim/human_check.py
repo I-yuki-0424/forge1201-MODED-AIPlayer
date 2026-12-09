@@ -138,6 +138,8 @@ regs, packs_asked, tags_n, got = {}, False, 0, {}
 login = pos = ev13 = False
 chunks, batches, kas, last, gap, tp = set(), 0, 0, time.time(), 0.0, 0
 next_move = 0.0
+cmd_sent = False
+seq = []
 try:
     while time.time() - t0 < SECS:
         try:
@@ -145,9 +147,10 @@ try:
         except socket.timeout:
             f = None
         now = time.time()
+        if state == "play" and pos and now > next_move:
+            send(0x1A, struct.pack(">dddB", *pos, 1)); next_move = now + 1
+            if not cmd_sent and now - t0 > 5: send(0x04, st("gamemode creative @s")); cmd_sent = True
         if f is None:
-            if state == "play" and pos and now > next_move:
-                send(0x1A, struct.pack(">dddB", *pos, 1)); next_move = now + 1
             if now - last > 30: fails.append(f"silence of {now - last:.0f} s: the vanilla client's 30 s read timeout disconnects"); break
             continue
         gap, last = max(gap, now - last), now
@@ -199,6 +202,7 @@ try:
                 notes.append(f"config packet {pid:#x} not parsed"); r.take(r.left())
             if r.left(): fails.append(f"config packet {pid:#x}: {r.left()} bytes left over")
         else:
+            if len(seq) < 40 and pid not in seq: seq.append(pid)
             try:
                 if pid == 0x2B: login = True; r.take(r.left())
                 elif pid == 0x40:
@@ -207,7 +211,8 @@ try:
                     pos = (x, y, z); send(0x00, vi(tp)); send(0x1B, struct.pack(">dddffB", x, y, z, yaw, pitch, 0))
                     notes.append(f"position {x:.2f} {y:.2f} {z:.2f} (teleport {tp}) at {now - t0:.1f} s")
                 elif pid == 0x22:
-                    e = r.u("B"); r.u("f"); ev13 |= e == 13
+                    e = r.u("B"); v = r.u("f"); ev13 |= e == 13
+                    if e == 3: notes.append(f"game mode changed to {v:.0f} at {now - t0:.1f} s (after /gamemode creative @s)")
                 elif pid == 0x27: chunks.add(chunk(f[r.i:])); r.i = len(f)
                 elif pid == 0x0C: r.vi(); batches += 1; send(0x08, struct.pack(">f", 20.0))
                 elif pid == 0x26: send(0x18, r.take(8)); kas += 1
@@ -226,6 +231,7 @@ if not chunks: fails.append("no chunks")
 if kas == 0 and dur > 40: fails.append("no keep_alive in 40 s")
 for n in notes: print("note:", n)
 print(f"connected {dur:.0f} s, {len(chunks)} chunks in {batches} batches, keep_alive answered {kas}, longest silence {gap:.1f} s, packet kinds {len(got)}")
+print("first play packet ids:", " ".join(f"{p:#04x}" for p in seq))
 for f_ in fails: print("FAIL:", f_)
 print("RESULT:", "OK" if not fails else f"{len(fails)} failure(s)")
 sys.exit(1 if fails else 0)

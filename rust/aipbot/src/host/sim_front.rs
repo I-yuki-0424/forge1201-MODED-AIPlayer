@@ -1158,6 +1158,13 @@ impl Front {
                 self.sync.receive(&who, &c.data);
                 self.flush_sync();
             }
+            // SIM_HUMAN: a person's `/command` runs as the console's (the front end has no permission model; `@s` is the sender), so the
+            // owner can /gamemode, /tp, /time from the client; its answer text is not sent back (serve's packets of it are)
+            Packet::PlayS(crate::proto::v767::play_s::Packet::ChatCommand(c)) if self.human.on => {
+                let line = c.command.replace("@s", &self.clients[ci].name);
+                eprintln!("[sim] {} ran /{line}", self.clients[ci].name);
+                let _ = self.rcon(&line);
+            }
             Packet::PlayS(p) => {
                 use crate::proto::v767::play_s;
                 let name = p.name();
