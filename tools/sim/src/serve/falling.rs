@@ -32,7 +32,11 @@ impl Server {
                 FallEv::Spawn(id) => if let Some(e) = self.s.rt.falling.iter().find(|e| e.id == id).cloned() {
                     self.sent_falling.insert(id, (e.pos, e.vel));
                     let eid = J::n((ITEM_EID + id as i64) as f64);
-                    self.all("spawn_entity", J::o(vec![("entityId", eid), ("x", J::n(e.pos[0])), ("y", J::n(e.pos[1])), ("z", J::n(e.pos[2])), ("velocity", vel_json(e.vel)), ("falling", J::n(e.state as f64))]));
+                    // ServerEntity.addPairing: one bundle of the add packet and the motion (trackDeltas; the client ignores the add packet's velocity)
+                    self.all("bundle_delimiter", J::o(vec![]));
+                    self.all("spawn_entity", J::o(vec![("entityId", eid.clone()), ("x", J::n(e.pos[0])), ("y", J::n(e.pos[1])), ("z", J::n(e.pos[2])), ("velocity", vel_json(e.vel)), ("falling", J::n(e.state as f64))]));
+                    self.all("entity_velocity", J::o(vec![("entityId", eid), ("velocity", vel_json(e.vel))]));
+                    self.all("bundle_delimiter", J::o(vec![]));
                 },
                 FallEv::Gone(id) => if self.sent_falling.remove(&id).is_some() { self.all("entity_destroy", J::o(vec![("entityIds", J::Arr(vec![J::n((ITEM_EID + id as i64) as f64)]))])); },
             }

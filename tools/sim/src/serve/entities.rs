@@ -97,7 +97,7 @@ impl Server {
     /// ServerEntity.sendPairingData for one item to one player (a join sees the items already there).
     pub fn pair_items(&mut self, pi: usize) {
         let ids: Vec<u32> = self.s.fl.items.iter().filter(|e| e.n > 0).map(|e| e.id).collect();
-        for id in ids { if let Some((it, pos, vel)) = self.item_of(id) { for (name, p) in spawn_packets(id, &it, pos, vel) { self.send(pi, name, p); } } }
+        for id in ids { if let Some((it, pos, vel)) = self.item_of(id) { for (name, p) in spawn_packets(id, &it, pos, vel) { self.send(pi, name, p); } } }   // spawn_packets: one bundle
     }
     /// fluid.rs's events since the last call as packets: spawn, count, gone.
     pub fn flush_items(&mut self) {
@@ -105,7 +105,9 @@ impl Server {
             match ev {
                 ItemEv::Spawn(id) => if let Some((it, pos, vel)) = self.item_of(id) {
                     self.sent_ents.insert(id, (pos, vel));
-                    for (name, p) in spawn_packets(id, &it, pos, vel) { self.to_all(name, p); }
+                    // ServerEntity.addPairing for every player: one bundle each (ChunkMap.TrackedEntity.updatePlayers)
+                    let pk = spawn_packets(id, &it, pos, vel);
+                    for pi in 0..self.players.len() { for (name, p) in pk.iter() { self.send(pi, name, p.clone()); } }
                 },
                 ItemEv::Count(id, _) => if let Some((it, ..)) = self.item_of(id) { self.to_all("entity_metadata", J::o(vec![("entityId", J::n((ITEM_EID + id as i64) as f64)), ("item", it.json())])); },
                 ItemEv::Gone(id) => {
@@ -324,12 +326,16 @@ impl Server {
     pub(super) fn prop_at(&self, c: [i32; 3], k: &str) -> String { self.s.blk(c[0], c[1], c[2]).and_then(|b| self.d.prop_any(b, k)).unwrap_or_default() }
 }
 
-/// spawn_entity (ClientboundAddEntityPacket: the item's position and motion; the front end adds the uuid and the entity type) and its stack
-/// (SynchedEntityData DATA_ITEM).
+/// ServerEntity.addPairing of an item as one bundle: spawn_entity (ClientboundAddEntityPacket: the item's position and motion; the front end
+/// adds the uuid and the entity type), its stack (SynchedEntityData DATA_ITEM) and ClientboundSetEntityMotionPacket (sendPairingData, trackDeltas:
+/// the 1.21.1 client takes the motion only from this packet, Entity.recreateFromPacket ignores the one in the add packet; unit h-proj).
 fn spawn_packets(id: u32, it: &Item, pos: [f64; 3], vel: [f64; 3]) -> Vec<(&'static str, J)> {
     let eid = J::n((ITEM_EID + id as i64) as f64);
-    vec![("spawn_entity", J::o(vec![("entityId", eid.clone()), ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])), ("velocity", vel_json(vel))])),
-         ("entity_metadata", J::o(vec![("entityId", eid), ("item", it.json())]))]
+    vec![("bundle_delimiter", J::o(vec![])),
+         ("spawn_entity", J::o(vec![("entityId", eid.clone()), ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])), ("velocity", vel_json(vel))])),
+         ("entity_metadata", J::o(vec![("entityId", eid.clone()), ("item", it.json())])),
+         ("entity_velocity", J::o(vec![("entityId", eid), ("velocity", vel_json(vel))])),
+         ("bundle_delimiter", J::o(vec![]))]
 }
 
 #[cfg(test)]

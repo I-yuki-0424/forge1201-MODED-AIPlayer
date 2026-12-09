@@ -2103,7 +2103,8 @@ impl Shaper<'_> {
 
 /// The packet names serve sends as they are (a closed list: an unknown one is not sent).
 fn static_name(n: &str) -> &'static str {
-    const NAMES: [&str; 33] = [
+    const NAMES: [&str; 34] = [
+        "bundle_delimiter",
         "animation",
         "attach_entity",
         "block_break_animation",
@@ -2147,7 +2148,7 @@ fn static_name(n: &str) -> &'static str {
 
 /// Every packet name tools/sim's serve sends to players (`Server.send`, `to_watchers`, `to_all` and the tracking lists); `kick` is the
 /// disconnect (handled in [`Front::deliver`]), the others go through [`Shaper::shape`].
-pub const SERVE_PACKETS: [&str; 53] = [
+pub const SERVE_PACKETS: [&str; 54] = [
     "abilities",
     "acknowledge_player_digging",
     "animation",
@@ -2155,6 +2156,7 @@ pub const SERVE_PACKETS: [&str; 53] = [
     "block_break_animation",
     "block_change",
     "boss_bar",
+    "bundle_delimiter",
     "close_window",
     "collect",
     "craft_progress_bar",
@@ -2439,6 +2441,7 @@ mod tests {
             "boss_bar" => {
                 r#"{"entityUUID":"d7a90000000040008000000000000e0d","action":0,"title":{"translate":"event.minecraft.raid","extra":[{"text":" - "},{"translate":"event.minecraft.raid.raiders_remaining","with":["3"]}]},"health":0.5,"color":2,"dividers":2,"flags":0}"#
             }
+            "bundle_delimiter" => "{}",
             "close_window" => r#"{"windowId":2}"#,
             "collect" => r#"{"collectedEntityId":9,"collectorEntityId":1,"pickupItemCount":1}"#,
             "craft_progress_bar" => r#"{"windowId":2,"property":0,"value":120}"#,

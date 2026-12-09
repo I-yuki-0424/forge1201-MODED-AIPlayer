@@ -345,7 +345,13 @@ impl Server {
             }
             for &(id, pos, vel, yaw, pitch, owner) in &balls {
                 let (w, has) = (self.watches(v, pos, 4), self.players[v].tracking.contains(&id));
-                if w && !has { self.spawn_object_to(v, id, "snowball", pos, vel, yaw, pitch, owner.map_or(0, |o| o as i64)); } else if !w && has { self.destroy_for(v, id); }
+                // ThrowableItemProjectile.DATA_ITEM_STACK (setItem(itemStack) of SnowballItem / EggItem / ExperienceBottleItem: one of the stack);
+                // an egg or an experience bottle is the entity type of its own (dt10.rs keeps them in this store)
+                if w && !has {
+                    let ty = self.keys.thrown_as.get(&id).copied().unwrap_or("snowball");
+                    let meta = if self.keys.rockets.contains_key(&id) { None } else { Some(("entity_metadata", J::o(vec![("entityId", J::n(id)), ("item", super::super::super::items::Item::new(ty, 1).json())]))) };   // UNIT h-proj: a firework rocket stays a snowball here, as before
+                    self.spawn_object_with(v, id, ty, pos, vel, yaw, pitch, owner.map_or(0, |o| o as i64), meta);
+                } else if !w && has { self.destroy_for(v, id); }
             }
         }
         for (id, s) in std::mem::take(&mut self.ents.ill.statuses) { self.to_watchers(id, "entity_status", J::o(vec![("entityId", J::n(id)), ("entityStatus", J::n(s as f64))])); }

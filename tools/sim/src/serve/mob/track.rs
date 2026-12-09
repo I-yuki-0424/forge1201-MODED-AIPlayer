@@ -108,6 +108,7 @@ impl Server {
         let equip: Vec<J> = m.equip.iter().enumerate().filter_map(|(s, it)| it.as_ref().map(|it| J::o(vec![("slot", J::n(s as f64)), ("item", it.json())]))).collect();
         let speed = m.a.speed.value();
         let hp = m.a.max_health.value();
+        self.bundle_delimiter(v);   // ServerEntity.addPairing: ClientboundBundlePacket(sendPairingData)
         self.send(v, "mob_spawn", J::o(vec![("entityId", J::n(id)), ("type", J::st(kind.name())), ("uuid", J::st(&format!("{:032x}", uuid))), ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])),
             ("yaw", J::n(angle_i(yaw) as i8 as f64)), ("pitch", J::n(angle_i(pitch) as i8 as f64)), ("headPitch", J::n(angle_i(head) as i8 as f64)), ("velocity", vel_json(vel))]));
         let meta = self.mob_meta(id, true);
@@ -116,12 +117,30 @@ impl Server {
         self.send(v, "entity_attributes", J::o(vec![("entityId", J::n(id)), ("properties", J::Arr(vec![attr("generic.max_health", hp), attr("generic.movement_speed", speed)]))]));
         if !equip.is_empty() { self.send(v, "entity_equipment", J::o(vec![("entityId", J::n(id)), ("equipments", J::Arr(equip))])); }
         self.send(v, "entity_head_rotation", J::o(vec![("entityId", J::n(id)), ("headYaw", J::n(angle_i(head) as i8 as f64))]));
+        self.bundle_delimiter(v);
         self.players[v].tracking.insert(id);
     }
-    pub(crate) fn spawn_object_to(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64) {
+    /// The ClientboundBundlePacket's delimiter (one before and one after a pairing's packets: ServerEntity.addPairing).
+    pub(crate) fn bundle_delimiter(&mut self, v: usize) { self.send(v, "bundle_delimiter", J::o(vec![])); }
+    /// EntityType.trackDeltas (the kinds this server pairs as objects: end crystals, evoker fangs, leash knots, paintings and item frames are not).
+    pub(crate) fn track_deltas(kind: &str) -> bool { !matches!(kind, "end_crystal" | "evoker_fangs" | "leash_knot" | "painting" | "item_frame" | "glow_item_frame" | "llama_spit" | "wither" | "bat" | "player") }
+    /// ServerEntity.addPairing of a non-living entity: one bundle of ClientboundAddEntityPacket (the position base, the last sent rotation and
+    /// motion), `meta` (the entity data not at its default: ClientboundSetEntityDataPacket) and, for the kinds that track deltas,
+    /// ClientboundSetEntityMotionPacket(lastSentMovement) (ServerEntity.sendPairingData: `bl && !(entity instanceof LivingEntity)`). The 1.21.1
+    /// client does NOT read the packet's own velocity (Entity.recreateFromPacket): without the motion packet a thrown snowball stands still on
+    /// the client and falls until the next sendChanges (10 ticks later), the owner's report (unit h-proj).
+    pub(crate) fn spawn_object_with(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64, meta: Option<(&'static str, J)>) {
+        self.bundle_delimiter(v);
+        self.spawn_object_packet(v, id, kind, pos, vel, yaw, pitch, data);
+        if let Some((n, m)) = meta { self.send(v, n, m); }
+        if Self::track_deltas(kind) { self.send(v, "entity_velocity", J::o(vec![("entityId", J::n(id)), ("velocity", vel_json(vel))])); }
+        self.bundle_delimiter(v);
+        self.players[v].tracking.insert(id);
+    }
+    pub(crate) fn spawn_object_to(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64) { self.spawn_object_with(v, id, kind, pos, vel, yaw, pitch, data, None) }
+    fn spawn_object_packet(&mut self, v: usize, id: i32, kind: &str, pos: [f64; 3], vel: [f64; 3], yaw: f32, pitch: f32, data: i64) {
         self.send(v, "mob_spawn", J::o(vec![("entityId", J::n(id)), ("type", J::st(kind)), ("uuid", J::st(&format!("{:032x}", (id as u128) << 64 | 0x4000_8000_0000_0000_0000u128))), ("x", J::n(pos[0])), ("y", J::n(pos[1])), ("z", J::n(pos[2])),
             ("yaw", J::n(angle_i(yaw) as i8 as f64)), ("pitch", J::n(angle_i(pitch) as i8 as f64)), ("headPitch", J::n(0.0)), ("velocity", vel_json(vel)), ("data", J::n(data as f64))]));
-        self.players[v].tracking.insert(id);
     }
     pub(crate) fn destroy_for(&mut self, v: usize, id: i32) { if self.players[v].tracking.remove(&id) { self.send(v, "entity_destroy", J::o(vec![("entityIds", J::Arr(vec![J::n(id)]))])); } }
     /// The events of the entity phase and ServerEntity.sendChanges of every mob, arrow and primed TNT; then the pairing changes.
@@ -169,8 +188,7 @@ impl Server {
             for &(id, pos, vel, fuse) in &tnt {
                 let w = self.watches(v, pos, 10); let has = self.players[v].tracking.contains(&id);
                 if w && !has {
-                    self.spawn_object_to(v, id, "tnt", pos, vel, 0.0, 0.0, 0);
-                    self.send(v, "mob_meta", J::o(vec![("entityId", J::n(id)), ("metadata", J::Arr(vec![J::Arr(vec![J::n(8.0), J::st("int"), J::n(fuse as f64)])]))]));
+                    self.spawn_object_with(v, id, "tnt", pos, vel, 0.0, 0.0, 0, Some(("mob_meta", J::o(vec![("entityId", J::n(id)), ("metadata", J::Arr(vec![J::Arr(vec![J::n(8.0), J::st("int"), J::n(fuse as f64)])]))]))));
                 } else if !w && has { self.destroy_for(v, id); }
             }
         }
