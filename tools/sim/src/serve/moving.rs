@@ -175,6 +175,8 @@ impl Server {
     /// counted as known, and the floating check: a player hovering (clientIsFloating) for more than 80 ticks is kicked. False when it was kicked.
     pub fn conn_tick(&mut self, pi: usize) -> bool {
         self.reset_position(pi);
+        // ServerPlayer.doTick -> LivingEntity.aiStep -> Player.serverAiStep: yHeadRot = yRot (not while dead: isImmobile; unit h-place)
+        if let Some(p) = self.players.get_mut(pi) { if !p.dead { p.conn.head = Some(p.yaw); } }
         self.food_phase(pi);
         // absMoveTo(firstGood): the server's own move of doTick is undone, its motion and flags stay (unit DT11)
         if let Some(p) = self.players.get_mut(pi) { p.pos = p.conn.first_good; }
