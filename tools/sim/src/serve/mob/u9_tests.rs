@@ -48,7 +48,7 @@ fn u9fam_rain_events_to_players() {
     assert!(s.s.rt.wx.is_raining());
     let o = q(&mut s, r#"{"op":"join","p":"B"}"#);
     let r = reasons(&o);
-    assert_eq!(r.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["start_raining", "rain_level_change", "thunder_level_change"]);
+    assert_eq!(r.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), vec!["start_raining", "rain_level_change", "thunder_level_change", "level_chunks_load_start"]);
 }
 /// Level.isRainingAt: open sky over the ground rains (plains), a roof stops it, and the sky darkens with rain (skyDarken 3 at noon).
 #[test]

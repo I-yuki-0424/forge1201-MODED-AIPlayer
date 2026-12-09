@@ -376,6 +376,9 @@ impl Server {
         let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]);
         self.send(pi, "update_time", t);
         self.weather_join(pi);
+        // PlayerList.placeNewPlayer -> sendLevelInfo ends with LEVEL_CHUNKS_LOAD_START, to every client (the vanilla client's terrain screen
+        // waits for it, else 30 s; unit h-respawn moved it here from the front end's SIM_HUMAN path)
+        self.send(pi, "game_state_change", J::o(vec![("reason", J::st("level_chunks_load_start")), ("gameMode", J::n(0))]));
         self.health(pi);
         pi
     }

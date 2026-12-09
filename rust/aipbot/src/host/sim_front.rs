@@ -1196,16 +1196,7 @@ impl Front {
         self.send(ci, &Packet::PlayC(play_c::Packet::Login(login)));
         self.clients[ci].joined = true;
         self.deliver(&a);
-        // PlayerList.sendLevelInfo ends with ClientboundGameEventPacket LEVEL_CHUNKS_LOAD_START (the capture: after spawn_position): the
-        // vanilla client's loading screen waits for it (else 30 s). serve's join does not send it; on the human path only, so the bots'
-        // streams stay as they are
-        if self.human.on {
-            let e = play_c::GameStateChange {
-                reason: play_c::GameStateChangeReason::LEVEL_CHUNKS_LOAD_START,
-                game_mode: 0.0,
-            };
-            self.send(ci, &Packet::PlayC(play_c::Packet::GameStateChange(e)));
-        }
+        // PlayerList.sendLevelInfo's LEVEL_CHUNKS_LOAD_START comes in serve's join, to every client (unit h-respawn)
         // the Syncmatica server greets the player after its join (server.js: `p.chain.then(() => this.sync.join(p.name))`)
         self.sync.join(&name);
         self.flush_sync();
@@ -1596,14 +1587,18 @@ impl Front {
             let Some(ci) = found else {
                 continue;
             };
-            // a respawn into another level: its chunks from scratch
-            if name == "respawn" && !params.get("dimension").is_null() {
-                self.clients[ci].dim = match params.get("dimension").s() {
-                    "minecraft:the_nether" => 1,
-                    "minecraft:the_end" => 2,
-                    _ => 0,
-                };
-                // the client starts the new level empty: nothing of the old one stays pending or tracked
+            // a respawn: the view from scratch. PlayerList.respawn removes the old player (ChunkMap.removeEntity -> updatePlayerStatus(false):
+            // its view EMPTY; PlayerChunkSender.dropChunk sends no forget packet, the old player is not alive) and adds the new one
+            // (addRespawnedPlayer -> ChunkMap.addEntity -> updatePlayerStatus(true): the cache centre, every chunk in view pending again), so a
+            // respawn in the same level sends the whole view again too (unit h-respawn); into another level the client starts it empty
+            if name == "respawn" {
+                if !params.get("dimension").is_null() {
+                    self.clients[ci].dim = match params.get("dimension").s() {
+                        "minecraft:the_nether" => 1,
+                        "minecraft:the_end" => 2,
+                        _ => 0,
+                    };
+                }
                 self.clients[ci].sent.clear();
                 self.clients[ci].sender.clear_pending();
                 self.clients[ci].tview = None;
