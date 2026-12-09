@@ -314,19 +314,19 @@ impl Server {
     /// (ClientboundAddExperienceOrbPacket, interval 20); the orbs trading left first.
     pub fn track_thrown(&mut self) {
         self.trade_orbs();
-        let pots: Vec<(i32, [f64; 3], [f64; 3], f32, f32, Option<i32>)> = self.ents.thrown.potions.iter().filter(|p| !p.removed).map(|p| (p.id, p.pos, p.vel, p.yaw, p.pitch, p.owner)).collect();
+        let pots: Vec<(i32, [f64; 3], [f64; 3], f32, f32, Option<i32>, &'static str, bool)> = self.ents.thrown.potions.iter().filter(|p| !p.removed).map(|p| (p.id, p.pos, p.vel, p.yaw, p.pitch, p.owner, p.potion, p.lingering)).collect();
         let clouds: Vec<(i32, [f64; 3], f32, bool)> = self.ents.thrown.clouds.iter().filter(|c| !c.removed).map(|c| (c.id, c.pos, c.radius, c.radius != c.sent_radius)).collect();
         let orbs: Vec<(i32, [f64; 3], [f64; 3], i32)> = self.ents.thrown.orbs.iter().filter(|o| !o.removed).map(|o| (o.id, o.pos, o.vel, o.value)).collect();
         for v in 0..self.players.len() {
-            for &(id, pos, vel, yaw, pitch, owner) in &pots {
+            for &(id, pos, vel, yaw, pitch, owner, potion, lingering) in &pots {
                 let (w, has) = (self.watches(v, pos, 4), self.players[v].tracking.contains(&id));
-                if w && !has { self.spawn_object_to(v, id, "potion", pos, vel, yaw, pitch, owner.map_or(0, |o| o as i64)); } else if !w && has { self.destroy_for(v, id); }
+                // ThrowableItemProjectile.DATA_ITEM_STACK (setItem in ThrowablePotionItem.use): the potion stack the player threw, one of it
+                if w && !has { let it = potion::stack(if lingering { "lingering_potion" } else { "splash_potion" }, potion); self.spawn_object_with(v, id, "potion", pos, vel, yaw, pitch, owner.map_or(0, |o| o as i64), Some(("entity_metadata", J::o(vec![("entityId", J::n(id)), ("item", it.json())])))); } else if !w && has { self.destroy_for(v, id); }
             }
             for &(id, pos, r, _) in &clouds {
                 let (w, has) = (self.watches(v, pos, 10), self.players[v].tracking.contains(&id));
                 if w && !has {
-                    self.spawn_object_to(v, id, "area_effect_cloud", pos, [0.0; 3], 0.0, 0.0, 0);
-                    self.send(v, "mob_meta", J::o(vec![("entityId", J::n(id)), ("metadata", J::Arr(vec![J::Arr(vec![J::n(8.0), J::st("float"), J::n(r as f64)])]))]));
+                    self.spawn_object_with(v, id, "area_effect_cloud", pos, [0.0; 3], 0.0, 0.0, 0, Some(("mob_meta", J::o(vec![("entityId", J::n(id)), ("metadata", J::Arr(vec![J::Arr(vec![J::n(8.0), J::st("float"), J::n(r as f64)])]))]))));
                 } else if !w && has { self.destroy_for(v, id); }
             }
             for &(id, pos, _, value) in &orbs {

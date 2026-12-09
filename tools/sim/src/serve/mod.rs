@@ -44,6 +44,8 @@ mod dig;
 mod dispense;
 #[cfg(test)]
 mod dt3_tests;
+#[cfg(test)]
+mod projh_tests;
 pub mod effect;
 mod entities;
 mod falling;
