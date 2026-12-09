@@ -276,8 +276,11 @@ impl Server {
     }
     /// One level's part of the tick; `first`: the level that runs the clock (tickTime) and sends its own time (dims.rs for the others).
     pub(super) fn tick_level(&mut self, first: bool) {
+        let mut tp = crate::tprof::mark();
         self.w10_tick();                                                        // unit W10: chunks beyond the window (wgen_w10.rs)
+        crate::tprof::add(0, &mut tp);
         if self.wgen.is_some() { self.gen_tick(); }                             // the missing chunks the level needs (wgen.rs)
+        crate::tprof::add(1, &mut tp);
         if first && self.now % 20 == 0 { let t = J::o(vec![("age", J::nums(&[0.0, self.s.tick as f64])), ("time", J::nums(&[0.0, self.day as f64]))]); for pi in 0..self.players.len() { self.send(pi, "update_time", t.clone()); } }
         if !self.frozen {
             let mut ev = vec![];
@@ -291,7 +294,10 @@ impl Server {
             if first && self.daylight && self.rules.get("doDaylightCycle").map_or(true, |v| v == "true") { self.day += 1; }
             self.s.rs.day = self.day;
             crate::level::begin(&mut self.s);
+            crate::tprof::add(2, &mut tp);
             while let Some(step) = crate::level::next(&mut self.s) {
+                crate::tprof::add(3, &mut tp);
+                let k = match step { crate::level::Step::Ticker(_) => 4, crate::level::Step::Inside(_) => 5, crate::level::Step::Ran => 3, crate::level::Step::SpawnState => 6, crate::level::Step::Spawn(..) => 7, crate::level::Step::Mobs => 8, crate::level::Step::Custom => 9, crate::level::Step::Thunder(_) => 10 };
                 match step {
                     crate::level::Step::Ticker(p) => self.tick_block_entity(p),
                     // Entity.checkInsideBlocks of an item's move: entityInside of each hopper (HopperBlock), pressure plate and tripwire cell
@@ -313,16 +319,21 @@ impl Server {
                     // tickChunk's lightning strike (mob/lightning.rs)
                     crate::level::Step::Thunder(p) => self.thunder_strike(p),
                 }
+                crate::tprof::add(k, &mut tp);
                 self.lit_tnt();
                 self.bells_rung();
                 self.effects();
                 self.refresh_signals();
+                crate::tprof::add(11, &mut tp);
             }
+            crate::tprof::add(3, &mut tp);
             crate::fluid::sweep(&mut self.s);
+            crate::tprof::add(12, &mut tp);
             self.s.body_clock(1, &mut ev);
             self.track_items();
             self.track_falling();
             self.track_mobs();
+            crate::tprof::add(13, &mut tp);
         }
         self.pick_up();
         for pi in 0..self.players.len() {
@@ -344,6 +355,7 @@ impl Server {
             self.check_menu(pi);
         }
         self.track_players();
+        crate::tprof::add(14, &mut tp);
     }
 
     // ---- players ----
