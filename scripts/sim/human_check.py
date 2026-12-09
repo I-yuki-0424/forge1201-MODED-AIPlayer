@@ -13,6 +13,7 @@ SYNCED = {"minecraft:worldgen/biome", "minecraft:chat_type", "minecraft:trim_pat
           "minecraft:painting_variant", "minecraft:dimension_type", "minecraft:damage_type", "minecraft:banner_pattern", "minecraft:enchantment",
           "minecraft:jukebox_song"}
 fails, notes = [], []
+BIOME_NAMES, BIOMES = [], {}   # the worldgen/biome registry in packet order (a biome's wire id is its index); chunk (x, z) -> 24 sections x 64 ids
 
 
 def vi(n):
@@ -76,24 +77,37 @@ def container(r, single_max, direct_bits, cells, what):
         if not 0 <= v < single_max: raise ValueError(f"{what} single value {v}")
         n = r.vi()
         if n != 0: raise ValueError(f"{what}: single value with {n} longs")
-        return
+        return [v] * cells if what == "biomes" else None
+    pal = None
     if (what == "blocks" and bits <= 8) or (what == "biomes" and bits <= 3):
         bits = max(bits, 4) if what == "blocks" else bits
+        pal = []
         for _ in range(r.vi()):
             v = r.vi()
             if not 0 <= v < single_max: raise ValueError(f"{what} palette value {v}")
+            pal.append(v)
     else:
         bits = direct_bits
     per = 64 // bits; need = (cells + per - 1) // per; n = r.vi()
     if n != need: raise ValueError(f"{what}: {n} longs for {bits} bits, vanilla expects {need}")
-    r.take(8 * n)
+    if what != "biomes": r.take(8 * n); return None   # block states are only length-checked (450 chunks x 24 x 4096 cells is slow in Python)
+    longs = [r.u("Q") for _ in range(n)]
+    vals = [(longs[i // per] >> ((i % per) * bits)) & ((1 << bits) - 1) for i in range(cells)]
+    if pal is not None: vals = [pal[v] if v < len(pal) else -1 for v in vals]
+    if what == "biomes" and any(not 0 <= v < single_max for v in vals): raise ValueError("biome id outside the registry")
+    return vals
 
 
 def chunk(b):
     r = R(b); x, z = r.u("i"), r.u("i"); nbt(r)
     d = R(r.take(r.vi()))
+    secs = []
     for _ in range(24):
-        d.u("h"); container(d, 1 << 15, 15, 4096, "blocks"); container(d, 64, 6, 64, "biomes")
+        d.u("h"); container(d, 1 << 15, 15, 4096, "blocks")
+        # Strategy.SECTION_BIOMES: the global palette is Mth.ceillog2(registry size) wide, ids below the registry size
+        nb = max(len(BIOME_NAMES), 1)
+        secs.append(container(d, nb, max((nb - 1).bit_length(), 1), 64, "biomes"))
+    BIOMES[(x, z)] = secs
     if d.left(): raise ValueError(f"chunk {x},{z}: {d.left()} bytes after 24 sections")
     for _ in range(r.vi()): r.u("B"); r.u("h"); r.vi(); nbt(r)
     for _ in range(4): r.take(8 * r.vi())
@@ -171,7 +185,8 @@ try:
             if pid == 0x07:
                 rid = r.s(); n = r.vi(); bare = 0
                 for _ in range(n):
-                    r.s()
+                    k = r.s()
+                    if rid == "minecraft:worldgen/biome": BIOME_NAMES.append(k.removeprefix("minecraft:"))
                     if r.u("?"): nbt(r)
                     else: bare += 1
                 regs[rid] = n
@@ -230,6 +245,24 @@ if not ev13: fails.append("no game event 13 (level_chunks_load_start): the loadi
 if not chunks: fails.append("no chunks")
 if kas == 0 and dur > 40: fails.append("no keep_alive in 40 s")
 for n in notes: print("note:", n)
+if BIOMES and BIOME_NAMES:
+    # the biome histogram (quart cells, all sections) of every chunk, and of the chunks within 3 of the spawn (the first teleport)
+    def hist(keys):
+        h = {}
+        for k in keys:
+            for sec in BIOMES[k]:
+                for v in sec: h[BIOME_NAMES[v]] = h.get(BIOME_NAMES[v], 0) + 1
+        return h
+    show = lambda h: ", ".join(f"{k} {v}" for k, v in sorted(h.items(), key=lambda kv: -kv[1])[:8])
+    print("biomes, all chunks:", show(hist(BIOMES)))
+    if pos:
+        sx, sz = int(pos[0]) >> 4, int(pos[2]) >> 4
+        near = [k for k in BIOMES if abs(k[0] - sx) <= 3 and abs(k[1] - sz) <= 3]
+        print(f"biomes within 3 chunks of ({pos[0]:.0f}, {pos[2]:.0f}):", show(hist(near)))
+        sec = BIOMES.get((sx, sz))
+        if sec:
+            y = max(0, min(23, (int(pos[1]) + 64) >> 4)); q = (((int(pos[1]) + 64) & 15) >> 2) << 4 | ((int(pos[2]) & 15) >> 2) << 2 | ((int(pos[0]) & 15) >> 2)
+            print("biome at the spawn position:", BIOME_NAMES[sec[y][q]])
 print(f"connected {dur:.0f} s, {len(chunks)} chunks in {batches} batches, keep_alive answered {kas}, longest silence {gap:.1f} s, packet kinds {len(got)}")
 print("first play packet ids:", " ".join(f"{p:#04x}" for p in seq))
 for f_ in fails: print("FAIL:", f_)
