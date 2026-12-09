@@ -1,0 +1,15 @@
+# The self-test of scripts/sim/sweep.sh (docs/proposed/sim-real/unit-sweep.md): `scripts/sim/sweep.sh selftest scripts/sim/sweep-selftest.txt`.
+# The CI plan's short tests on their scripts/ci/plan.txt seeds, once pinned to the VPS and once to the PC (the [det] hashes must agree across hosts),
+# plus repeats on seeds drawn from SWEEP_SEED. name test seed x,z [NAME=value ...] [@vps|@pc]   |   test xN [NAME=value ...]
+tags-v     tags     1082013240725284109   0,0  LIMIT_MIN=6   @vps
+tags-p     tags     1082013240725284109   0,0  LIMIT_MIN=6   @pc
+place_a-v  place_a  -4868116279633443435  0,0  LIMIT_MIN=15  @vps
+place_a-p  place_a  -4868116279633443435  0,0  LIMIT_MIN=15  @pc
+place_b-v  place_b  -1779212649668294440  0,0  LIMIT_MIN=30  @vps
+place_b-p  place_b  -1779212649668294440  0,0  LIMIT_MIN=30  @pc
+move_b-v   move_b   7909747904445256419   0,0  LIMIT_MIN=15  @vps
+move_b-p   move_b   7909747904445256419   0,0  LIMIT_MIN=15  @pc
+tags     x2  LIMIT_MIN=6
+place_a  x3  LIMIT_MIN=15
+place_b  x2  LIMIT_MIN=30
+move_b   x3  LIMIT_MIN=15
