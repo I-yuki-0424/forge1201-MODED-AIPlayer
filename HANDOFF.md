@@ -24,3 +24,12 @@ schedule hold sch_OwP-z3Il4VtSw2FT (ends 2026-12-10 15:58). Verified by protocol
 for all chunks, no block entities, no command tree/recipes/abilities/world border at join, chat text not shown (docs/proposed/sim-real/unit-human.md).
 Branch: cf6c64be..4c953869 on local main, pushed only to refs/heads/stage-human; push to main after `scripts/pc/validate.sh` VERDICT OK (deferred: it would load the
 VPS while the owner plays). SIM_HUMAN=1 gates every change except the status ping; sim CI [det] equality not yet run.
+
+## 2026-12-09 20:40 JST: owner's first play test, 7 fixes landed (units h-*)
+Owner (Seia_Y, OP level 4 now, ops in /mnt/data/forgeaip-play/sim/human/ops/ops.json) reported 7 problems; all fixed on local main f624d55b+ (gate.sh h: ok 791 tests,
+scripts/bot/test.sh ok), redeployed to aipsim-human 2026-12-09 20:36, strict checker OK. Pages docs/proposed/sim-real/unit-h-{op,biome,sound,ore,respawn,proj,place}.md.
+Bot packet streams CHANGED (biomes, sounds, event 13 at join/respawn + view resend, bundles + motion at pairing, head-yaw placement, needs-tool mining speed):
+[det] hashes differ; run `scripts/pc/validate.sh` + `scripts/sim/ci.sh` before pushing main (deferred while the owner plays; pushed only to stage-human).
+B2 lead from h-ore: the bots read minecraft-data's wrong material `incorrect_for_wooden_tool` for 101 blocks (iron/copper/gold/diamond ores, obsidian...): they dig them
+up to 4x slower than a real client (90 vs 23 ticks) and build/mover.rs tool_for picks no pickaxe. Fix in the bot registry load (map to mineable/pickaxe).
+Unreproduced: Tweakeroo diagonal placement (owner to retry with Carpet accurate-placement protocol off).
