@@ -37,9 +37,10 @@ per-player scatter around the spawn (join_spawn.rs, [unit-spawn.md](unit-spawn.m
 `scripts/wg/spawn_oracle.sh SEED...` (new): per seed a throwaway real Fabric 1.21.1 server (docker, no network, the oracle's base install without mods,
 default server.properties apart from the seed), stopped once Done, prints level.dat's SpawnX/Y/Z. Run 2026-12-10 on the 40 seeds of
 `/mnt/data/forgeaip-play/t26/out/b2plan-1210.txt` and 8 others. The test `serve::world_spawn::tests::worldspawn_matches_real_server` holds the table and
-compares the Rust result (about 34 s for all 48 in release; `WS_SEED=<seed>` runs one): **48 / 48 exact (x, y and z)**. The x,z of the b2plan lines are
-where the bots stood in the real runs (scatter around the spawn), not level.dat's values; the real spawn of place_b's -2127548840023625897 is 272, 97, -224
-("about 280,-234").
+compares the Rust result (about 34 s for all 48 in release; `WS_SEED=<seed>` runs one): **48 / 48 exact (x, y and z)**. Against the x,z of the 40 b2plan lines: 17 equal level.dat's spawn,
+21 lie within 10 blocks of it (the bots' join scatter), and two carry 0,0 although the real spawn is far away: `real-pl-pa3`
+(-7817549791644433260, real 416, 69, 480) and `real-pl-pb4` (-2127548840023625897, real 272, 97, -224, the "about 280,-234" of the task). Those two plan
+entries are not the real spawns; they bear on the open place_a/place_b sim-vs-real gap.
 
 | seed | b2plan line (its x,z) | real SpawnX, Y, Z | sim | |
 |---|---|---|---|---|
