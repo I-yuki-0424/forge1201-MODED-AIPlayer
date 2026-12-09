@@ -33,3 +33,11 @@ Bot packet streams CHANGED (biomes, sounds, event 13 at join/respawn + view rese
 B2 lead from h-ore: the bots read minecraft-data's wrong material `incorrect_for_wooden_tool` for 101 blocks (iron/copper/gold/diamond ores, obsidian...): they dig them
 up to 4x slower than a real client (90 vs 23 ticks) and build/mover.rs tool_for picks no pickaxe. Fix in the bot registry load (map to mineable/pickaxe).
 Unreproduced: Tweakeroo diagonal placement (owner to retry with Carpet accurate-placement protocol off).
+
+## 2026-12-10 00:50 JST: is the Rust server usable for B2? (owner question; sweep + speed units running)
+Owner: B2 debugging made no progress; the Rust server must give wide, fast answers (many seeds on all cores: VPS 12 + PC 16 threads), not one slow test.
+Found: a JOBS=3 fitness check (killed agent a1209-2329) took >1 h: full T26 tests run at ~2.7x real time on one core (mine_a), and seed_run.sh overwrote
+every line's result (`<test>-w0.json`). Simulated CI on 6cfdbb9d (1209-2336-6cfdbb9d-b2fit): 73 s wall, verdicts as on 4d240534.
+Running (jobd): a1210-0047-7f3f3024 branch sim-sweep (scripts/sim/sweep.sh: unique results, all VPS cores + PC shard, aggregate table, unit-sweep.md);
+a1210-0047-2a6ee6cf branch sim-speed (profile + speed up one full test, outputs identical, unit-speed.md). Then: land both, run the B2 sweep
+(move_a/move_b/mine_a/mine_b/place_a/place_b, dozens of seeds, real B2 seeds from simci-seed-b2fit-*/plan.txt) and compare to the real B2 runs in /mnt/data/forgeaip-play/b2.
