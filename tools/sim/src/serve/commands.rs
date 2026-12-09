@@ -49,7 +49,7 @@ pub fn split(line: &str) -> Vec<String> {
 pub fn jd(x: f64) -> String { if x.fract() == 0.0 && x.abs() < 1e7 { format!("{:.1}", x) } else { format!("{}", x) } }
 /// The English name of an item (its id in title case: what `give` and `loot` print in brackets).
 fn display(id: &str) -> String { bare(id).split('_').map(|w| { let mut c = w.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str()) }).collect::<Vec<_>>().join(" ") }
-const UNKNOWN: &str = "Unknown or incomplete command, see below for error";
+pub(super) const UNKNOWN: &str = "Unknown or incomplete command, see below for error";
 
 enum Target { Block([i32; 3]), Ent(usize) }
 
@@ -62,7 +62,7 @@ impl Server {
         self.run_cmd(&w, ctx)
     }
     /// EntitySelector: a name, @a / @e (every player; `type=item` none: item entities are not modelled), @p (nearest), @s (the source).
-    fn targets(&self, sel: &str, ctx: Ctx) -> Vec<usize> {
+    pub(super) fn targets(&self, sel: &str, ctx: Ctx) -> Vec<usize> {
         if let Some(rest) = sel.strip_prefix('@') {
             if rest.contains("type=") && !rest.contains("type=player") && !rest.contains("type=minecraft:player") { return vec![]; }
             return match rest.chars().next() {
@@ -96,6 +96,8 @@ impl Server {
                 _ => "Expected integer".into(),
             },
             "execute" => self.execute(w, ctx),
+            // OpCommand / DeOpCommands (ops.rs, unit h-op)
+            "op" | "deop" => self.op_command(w, a(0) == "op", ctx),
             "seed" => format!("Seed: [{}]", self.seed),
             "list" => { let n: Vec<String> = self.players.iter().map(|p| p.name.clone()).collect(); format!("There are {} of a max of 20 players online: {}", n.len(), n.join(", ")) }
             "say" | "tellraw" | "tell" | "msg" | "w" | "me" | "title" | "playsound" | "particle" | "bossbar" | "attribute" | "xp" | "experience" | "advancement" | "recipe" | "stopsound" => String::new(),
