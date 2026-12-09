@@ -63,7 +63,7 @@ def expand(tree, planf, sweep_seed, xz0, cap0, force=False):
                 runs.append((f'{re.sub(r"[^A-Za-z0-9_-]", "_", test.split("/")[-1].removesuffix(".js"))}-s{i:03d}', drawn_seed(sweep_seed, test, i), xz0))
         elif len(f) >= 4:
             name, test, seed, xz, args = f[0], f[1], f[2], f[3], f[4:]
-            if not re.fullmatch(r'-?[0-9]{1,20}', seed) or not re.fullmatch(r'-?[0-9]{1,8},-?[0-9]{1,8}', xz):
+            if not re.fullmatch(r'-?[0-9]{1,20}', seed) or not re.fullmatch(r'-?[0-9]{1,8},-?[0-9]{1,8}|auto', xz):
                 raise bad('bad seed or x,z')
             runs = [(name, int(seed), xz)]
         else:

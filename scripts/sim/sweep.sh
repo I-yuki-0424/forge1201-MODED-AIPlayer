@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # scripts/sim/sweep.sh LABEL PLAN   a seed sweep on the Rust server over every core of the VPS AND the owner's PC, aggregated into ONE table
 # (TASK-20261208-094, docs/proposed/sim-real/unit-sweep.md). PLAN lines (# comments):
-#   name test seed x,z [NAME=value ...] [@vps|@pc]    one line on that seed, x,z = the world spawn (scripts/sim/seed_run.sh's format); @host pins it
-#   test xN [NAME=value ...] [@vps|@pc]               N lines on seeds drawn from SWEEP_SEED (deterministic: the same SWEEP_SEED gives the same seeds), spawn SWEEP_XZ (0,0)
+#   name test seed x,z [NAME=value ...] [@vps|@pc]    one line on that seed, x,z = the world spawn (scripts/sim/seed_run.sh's format; `auto` = vanilla's); @host pins it
+#   test xN [NAME=value ...] [@vps|@pc]               N lines on seeds drawn from SWEEP_SEED (deterministic: the same SWEEP_SEED gives the same seeds), spawn SWEEP_XZ
+#                                                     (default auto: the vanilla initial world spawn of the seed, SIM_SPAWN=auto, docs/proposed/sim-real/unit-worldspawn.md)
 # test = a scripts/t26/<test>.js, a name of scripts/ci/plan.txt (tags -> ../ci/tags.js), or a path ending in .js relative to scripts/t26/; CAP=<wall minutes> per line
 # (default: the CI plan's cap for that test, else CAP, else 9; an explicit CAP env beats the plan's cap, a CAP=n on the line beats both). Every line runs in its own container (1 cpu, LINE_MEM), wrapped by scripts/sim/seed_probe.js, with its own
 # /out, so its result JSON is its own: OUT/lines/<name>/{log,status,out/sweep/<test>-w0.json}. OUT = /mnt/data/forgeaip-play/t26/out/sweep-LABEL (replaced).
 # Env: REF (origin/main; the commit is fetched and built in the simulated CI's clone, as scripts/sim/ci.sh does, under its lock, then copied, so a CI run can go on
 # meanwhile), JOBS (VPS containers, nproc-3), PC_JOBS (14), SWEEP_PC=0 (VPS only), MEM_FLOOR_GB (12: a VPS line starts only while MemAvailable stays above it after
 # its own memory), LINE_MEM (a container's memory, e.g. 3g: default 2g, but 4g for move_a and mine_a, which reached 1.6-2 GB; set, it applies to every line),
-# SWEEP_SEED (1), SWEEP_XZ (0,0), CAP (9). The PC takes lines only while its WSL MemAvailable stays 3 GB above the line's memory, and no more slots than (its MemTotal - 3 GB)
+# SWEEP_SEED (1), SWEEP_XZ (auto, or x,z), CAP (9). The PC takes lines only while its WSL MemAvailable stays 3 GB above the line's memory, and no more slots than (its MemTotal - 3 GB)
 # / the mean line memory. SIM_GEN_CACHE_DIR (/mnt/data/forgeaip-play/sim/gencache, empty = none): the per-seed world-generation cache, mounted as /gencache as scripts/sim/ci.sh
 # does (the PC: $PCGEN = /root/aip-sweep/gencache in WSL). The PC (WSL2, docker) gets the tree with its prebuilt binaries, node_modules and the capture once per commit
 # (never builds); when it cannot be reached everything runs on the VPS and summary.txt says so. Result: OUT/summary.txt, last line
@@ -87,7 +88,7 @@ SIM_GAME_PORT=127.0.0.1:25565
 EOF
 cp "$HERE/scripts/sim/sweep_line.sh" "$B/sweep_line.sh"
 # 2. the plan, expanded: name script seed x,z cap pin args...
-python3 -I "$HERE/scripts/sim/sweep.py" expand "$B/tree" "$OUT/plan.in" "${SWEEP_SEED:-1}" "${SWEEP_XZ:-0,0}" "${CAP:-9}" ${CAP:+force} > "$OUT/lines.txt" || { echo "SWEEP-FAIL plan" > "$OUT/summary.txt"; exit 2; }
+python3 -I "$HERE/scripts/sim/sweep.py" expand "$B/tree" "$OUT/plan.in" "${SWEEP_SEED:-1}" "${SWEEP_XZ:-auto}" "${CAP:-9}" ${CAP:+force} > "$OUT/lines.txt" || { echo "SWEEP-FAIL plan" > "$OUT/summary.txt"; exit 2; }
 NL=$(wc -l < "$OUT/lines.txt")
 # memory: a line's container gets linemem <script> (LINE_MEM, else 4g for move_a and mine_a, else 2g); no more slots than the mean line fits above the floor now (each VPS start checks again, with its own)
 mem_gb() { awk -v m="$1" 'BEGIN { n = m + 0; print (m ~ /m$/ ? n / 1024 : n) }'; }

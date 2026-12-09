@@ -6,7 +6,7 @@ aggregated table, so a B2 question ("what fails on move_a over 40 seeds, and how
 ## Usage
 
 ```bash
-scripts/sim/sweep.sh LABEL PLAN          # REF=origin/main JOBS=$(nproc)-3 PC_JOBS=14 SWEEP_PC=1 MEM_FLOOR_GB=12 SWEEP_SEED=1 SWEEP_XZ=0,0 CAP=9
+scripts/sim/sweep.sh LABEL PLAN          # REF=origin/main JOBS=$(nproc)-3 PC_JOBS=14 SWEEP_PC=1 MEM_FLOOR_GB=12 SWEEP_SEED=1 SWEEP_XZ=auto CAP=9
 cat /mnt/data/forgeaip-play/t26/out/sweep-LABEL/summary.txt
 ```
 
@@ -69,6 +69,6 @@ A third selftest with the final code gave the same 18 hashes in 105 s, 14 lines 
 
 ## Limits
 
-- `xN` lines use one spawn (`SWEEP_XZ`, default 0,0) for every drawn seed. The Rust server's join scatter (unit spawn) applies around it, but no vanilla spawn search does, so a drawn seed can start in the sea (D2 of unit-base) and count against the test. Give real spawns as fixed lines when that matters.
+- `xN` lines start at the seed's vanilla initial world spawn since unit worldspawn (`SWEEP_XZ` default `auto` = `SIM_SPAWN=auto`, [unit-worldspawn.md](unit-worldspawn.md)); before it they all used 0,0, often open sea (D2 of unit-base). `SWEEP_XZ=x,z` still forces one spawn for every drawn seed.
 - The container's `/out` holds only the line's own files and the login capture. A test argument naming another `/out` file (container_b's `LITEMATIC=/out/bp-076/…`) does not resolve. Such lines still need `ci.sh`.
 - The PC is the owner's machine: `PC_JOBS` 14 of its 16 threads, capped to (WSL MemTotal − 3 GB) / the mean line memory, and a line waits (up to 20 min) until WSL's MemAvailable holds its memory plus 3 GB. Every sweep container has `--cpu-shares 256` (a quarter of the default weight) on both hosts, so other work there wins the CPU, but use `SWEEP_PC=0` while the owner needs the PC.

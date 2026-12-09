@@ -48,6 +48,7 @@ pub const ROUNDS: usize = 4;
 #[derive(Clone, Debug)]
 pub struct WorldOpts {
     pub regions: String,
+    /// x, y (NaN: the top block), z; None or all NaN (SIM_SPAWN unset or `auto`) = the world's vanilla spawn (unit worldspawn)
     pub spawn: Option<[f64; 3]>,
     pub seed: String,
     pub r: i32,
@@ -90,7 +91,10 @@ impl WorldOpts {
             }
             i += 2;
         }
-        if let Some(s) = spawn {
+        if spawn.as_deref().map(str::trim) == Some("auto") {
+            // the vanilla initial world spawn of the seed, computed in `open` (unit worldspawn)
+            o.spawn = Some([f64::NAN; 3]);
+        } else if let Some(s) = spawn {
             let v: Vec<f64> = s
                 .split(',')
                 .map(|x| x.trim().parse::<f64>().unwrap_or(f64::NAN))
@@ -113,7 +117,8 @@ impl WorldOpts {
     /// serve's world and the front end listening on the address.
     pub fn open(&self, reg: Arc<Registry>) -> Result<Front, String> {
         let d = Rc::new(Data::parse(serve::DATA_1211)?);
-        let (cx, cz) = self.spawn.map_or((0, 0), |s| {
+        let spawn = self.vanilla_spawn()?;
+        let (cx, cz) = spawn.map_or((0, 0), |s| {
             ((s[0].floor() as i32) >> 4, (s[2].floor() as i32) >> 4)
         });
         // SIM_PROFILE (unit chunks): a bad value stops the run here
@@ -121,7 +126,25 @@ impl WorldOpts {
         let srv = serve::open(d, &self.regions, "", cx, cz, self.r)?;
         let cap = Capture::load(&self.capture)?;
         let l = mem::listen(&self.addr).map_err(|e| format!("listen {}: {e}", self.addr))?;
-        Ok(Front::new(srv, cap, l, reg, self.spawn, &self.seed))
+        Ok(Front::new(srv, cap, l, reg, spawn, &self.seed))
+    }
+
+    /// The spawn to use: the given one, else (SIM_SPAWN unset or `auto`) the world's as vanilla has it: level.dat's SpawnX/Y/Z, or for a
+    /// new world MinecraftServer.setInitialSpawn of its seed and generator (forgeaip_sim::serve::world_spawn; flat and debug: the default).
+    fn vanilla_spawn(&self) -> Result<Option<[f64; 3]>, String> {
+        if self.spawn.is_some_and(|s| !s[0].is_nan()) {
+            return Ok(self.spawn);
+        }
+        let root = std::path::Path::new(&self.regions)
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let seed = self.seed.trim().parse::<i64>().unwrap_or(0);
+        let p = serve::world_spawn::vanilla_spawn(&root, seed)?;
+        if let Some(p) = p {
+            eprintln!("[sim] vanilla world spawn {},{},{}", p[0], p[1], p[2]);
+        }
+        Ok(p.map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]))
     }
 }
 
