@@ -620,6 +620,10 @@ impl SvcBrain {
                 } else {
                     String::new()
                 };
+                if crate::nav::shelter::night_trace() {
+                    let b = bot_state_line(d);
+                    eprintln!("[night] {me} reflex {kind}{b}");
+                }
                 ("warn", format!("{me}: reflex {kind}{drop}{bucket}{at}"))
             }
             "reflex_end" => (
@@ -950,5 +954,14 @@ mod tests {
         };
         let v = snap_json("Tag1", "online", &s);
         assert_eq!(v.get("spawnPoint").to_string(), "[12,70,-4]");
+    }
+}
+
+/// NIGHT_TRACE (unit b2night): the reflex event's mob and distance, for the trace line.
+fn bot_state_line(d: &Json) -> String {
+    match (d.get("mob").str(), d.get("dist").num()) {
+        (Some(m), Some(x)) => format!(" {m} at {x}"),
+        (Some(m), None) => format!(" {m}"),
+        _ => String::new(),
     }
 }

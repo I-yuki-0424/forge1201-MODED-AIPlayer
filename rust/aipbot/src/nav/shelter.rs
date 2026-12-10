@@ -17,6 +17,13 @@ pub const NIGHT_TO: f64 = 23400.0;
 /// The server difficulty, polled by the work service over RCON (process-wide in the JS module, kept so here).
 static DIFFICULTY: Mutex<Option<String>> = Mutex::new(None);
 
+/// NIGHT_TRACE=1 (unit b2night): the walker's night and the fight reflex print one line per event to stderr (diagnosis of a simulated run;
+/// nothing the bot does depends on it).
+pub fn night_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("NIGHT_TRACE").is_ok_and(|v| v == "1"))
+}
+
 /// shelter.js `setDifficulty(d)`
 pub fn set_difficulty(d: Option<&str>) {
     let v = d.filter(|s| !s.is_empty()).map(str::to_lowercase);
@@ -181,6 +188,7 @@ pub async fn shelter(
         }
         f = env.here();
         if !moved || !can_dig_in_env(env, f, dig) {
+            env.say(&format!("shelter: none ({} cells near, moved {moved})", near.len()));
             return Sheltered::no("no_shelter");
         }
     }
@@ -198,6 +206,7 @@ pub async fn shelter(
         )
         .await;
         if !m.ok && kind_env(env, c) == K::Solid {
+            env.say(&format!("shelter: dig {c:?} failed {:?}", m.reason));
             return Sheltered::no(m.reason.as_deref().unwrap_or("stuck"));
         }
         let mut i = 0;
@@ -228,6 +237,7 @@ pub async fn shelter(
         .await;
         covered = p.ok || kind_env(env, cover) == K::Solid;
     }
+    env.say(&format!("shelter: in, covered {covered}"));
     let t0 = env.now();
     while night_now(env) && env.now() - t0 < max_wait_ms {
         if env.cancel().is_set() {
@@ -248,6 +258,11 @@ pub async fn shelter(
         }
         env.sleep(2000.0).await;
     }
+    env.say(&format!(
+        "shelter: out after {} s (cancel {})",
+        round((env.now() - t0) / 1000.0),
+        env.cancel().is_set()
+    ));
     if covered {
         let m = exec(
             env,
