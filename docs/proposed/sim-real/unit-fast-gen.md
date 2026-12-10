@@ -13,11 +13,13 @@ Follows docs/proposed/sim-real/unit-speed.md ("Not done / open": the pool's cach
 | fg-pchk | 1 | the same folder, `SIM_GEN_CACHE_CHECK=1` | 25 min (finished) | 12 + final, all equal to fg-base | 486 (regenerates every hit) |
 | fg-pst4 / fg-pst2 (37ef0c94: the counters below) | 4 / 2 | off | 10 min (cut) | 4, equal to fg-base | 575 / 552 |
 
-- The pool wrote every entry: the old `spd-pool` label (6fe3b189) had been cut after 4 marks, and its check run was never started.
+- The pool wrote every entry. The old `spd-pool` label (6fe3b189) left a log that stops after 4 marks (its result JSON shows the test
+  itself finished), and its check run was never started.
 - The check run read all 10,456 entries: `cache=(10456, 0)`, every one regenerated and compared, no `SIM_GEN_CACHE_CHECK` stop.
   A wrong beard key would have shown up as a miss before 10,456; there were none. Misses start only beyond the area the pool run reached.
-- `[det]` is the same with 1, 2 and 4 cpus, with the cache off, written by the pool, and checked. So the CPUs and the cache leave the
-  bots' packet streams unchanged.
+- `[det]` is the same with 1, 2 and 4 cpus, with the cache off, written by the pool, and checked. Full-length runs prove it for
+  1 cpu against the check run (move_a) and for 1 against 2 cpus (the six sweep lines, section 3). The 4-cpu runs are proven only to
+  tick 9,600 (their wall cap). So the CPUs and the cache leave the bots' packet streams unchanged.
 - New unit test `sim_fastgen_gcache_pool_writes` (`tools/sim/src/serve/wgen_pool.rs`). Three workers make six chunks, which are taken
   in reverse order and stored the way `carvers_on_workers` stores them. Each stored chunk must equal the main thread's
   `generate_carved_post` and read back as a cache hit. The counters see every take.
@@ -54,14 +56,16 @@ wall times carry that noise.
 | mine_a-s000 (-3968678417258125525) | 1370 | 428 | 259 | 1.65x | `1ee883e0550acfb3` |
 | mine_a-s001 (-1156909621827801944) | 1090 | 407 | 236 | 1.72x | `988cca2b0b9efa90` |
 | mine_a-s002 (4152338947659118303) | 5886 | 1516 | 1301 | 1.17x | `f7189ca13329ed34` |
-| **sweep** (6 cores each) | 12,340 | **1521** (6 lines at once) | **2286** (3 at a time) | | game s per core-second: **1.35** vs **0.90** |
+| **sweep** (6 cores each) | 12,340 | **1521** (6 lines at once) | **2286** (3 at a time) | | game s per core-second of the sweep: **1.35** vs **0.90** |
+| per allocated core-second (sum of line walls x cpus: 5,728 vs 9,436) | | **2.15** | **1.31** | | (what carries over to a 150-line plan) |
 
 - Both arms gave the same results: on every line the final `[det]`, the game seconds and the verdicts (20/24 trials) are the same at 1
   and at 2 cpus.
 - Arm 2 had the quieter box (load 4-10, against 10-16 for arm 1), and 1 cpu per line still finished the plan 1.5x sooner.
-- Short mine_a lines gain the most from a second cpu (1.7x). Their first minutes generate the four spawn areas 2000 blocks apart in
-  large batches, and the pool can run large batches in parallel. Long lines gain 1.15x: walking makes chunks one at a time
-  (section 2). No `jobs.cut` in either arm: memory did not cut any slots.
+- The per-line speed-ups are mostly the load difference, not the second cpu. The process CPU in each line's last `[host]` line
+  shows this. In arm 1 the lines got 0.82-0.93 of a core (`--cpu-shares 256` on a box loaded beyond 12 cores). In arm 2 they used
+  1.0-1.1 cores, so the worker added at most about 0.1 core. Both totals include idle slots at the end (one long mine_a line runs
+  alone), so the per-allocated-core figure is the one to compare. No `jobs.cut` in either arm: memory did not cut any slots.
 
 ## Recommended setting
 
@@ -83,3 +87,10 @@ same either way (section 1).
 - The remaining cost on a fresh seed is FEATURES and FULL on the main thread (about 35 + 50 s per 600 s of move_a), and the server tick
   (mobs, spawning: unit-speed.md).
 - `CI_CPUS` in ci.sh is still 1 by default: correct for the CI's 3-6 parallel tests.
+- `LINE_CPUS` was run only on the VPS. On the PC path it is passed the same way (`SWEEP_CPUS`, `PC_JOBS / LINE_CPUS` slots), but it
+  was never run there.
+- Code touched: `wgen.rs` `pub mod pool` (for the counters' type), the `[prof]` line in `rust/aipbot/src/host/sim.rs` (adds `pool=`;
+  nothing parses that line).
+- Left on disk: the `stage-fast-gen` ref, the clone `/mnt/data/forgeaip-play/simci/repo-fastgen` (a separate clone, because another
+  unit's CI run had moved the shared one during a build), the cache folders `gencache-fastgen`, `gencache-fg-sw1` and `gencache-fg-sw2`
+  under `/mnt/data/forgeaip-play/sim/`, and `t26/out/fg-cihome`.
