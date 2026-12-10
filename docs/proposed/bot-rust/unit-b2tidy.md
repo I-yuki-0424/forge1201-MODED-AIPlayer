@@ -59,8 +59,15 @@ Before = `sweep-b2tidy-base` (main 2b2e9f6d). After = `sweep-b2tidy-after` (abce
   - The line logs are identical over the shared length; bt1 only got further before the cap.
   - Both were cut at the cap on the loaded PC.
 - build_t's timeout is pre-existing and unchanged by this unit.
+- The bt logs carry no `[build]` trace lines, so whether its ground was taken was not observed.
 
 ## Open
+
+- The half that still removes crew blocks outside the box is covered only by the unit test with a fake View. In every after line the filter dropped all extras as ground. place_c and build_t never reach the tidy (they time out on both commits). The first build that finishes with a temporary block outside the box should be checked with `BUILD_TRACE=1` (`tidy: N of M extras ... left alone` with N < M).
+- A job re-created after a host restart (`host/service/resume.rs`) starts with no ground and retakes it. Temporary blocks standing at that moment then count as ground and are left outside the box. The ground is not saved with the job.
+- The newest baseline `sweep-t095-exact` did not exist while this unit ran. `sweep-t095-base` had no summary, so its place_b lines were not checked.
+- Docs that describe the old tidy: `docs/LESSONS.md` "Tidy" (line 218) and the `plan.rs` row of `docs/proposed/bot-rust/builder.md`. They were not edited here (shared files).
+- `scripts/bot/test.sh` needs about 32 GB of `/mnt/data` for its debug target. Two agents running it at once fill the disk (ENOSPC, lost output).
 
 - A temporary block that a bot places outside the box on a cell that was solid at the start (it dug the cell first) stays after the tidy.
 - When the ground is taken, a bot far from the site sees the margin as unloaded, and the tidy then never digs outside the box. That is the safe side.
