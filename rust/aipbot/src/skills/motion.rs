@@ -817,7 +817,11 @@ pub const UNHITTABLE: [&str; 16] = [
 
 /// The bot's entities in `Object.values(bot.entities)` order, without the bot itself.
 pub fn entities(cx: &Ctx) -> Vec<Ent> {
-    let b = cx.bot();
+    entities_of(&cx.bot())
+}
+
+/// [`entities`] of a bot outside a command (the router's view).
+pub fn entities_of(b: &crate::bot::Bot) -> Vec<Ent> {
     let st = &b.session.state;
     let reg = &b.kit.reg;
     st.entities()
