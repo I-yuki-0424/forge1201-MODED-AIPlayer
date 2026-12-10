@@ -447,7 +447,7 @@ impl Server {
             sec[k] = ix(names.get((q * 4 + qz) * 4 + qx).map_or("plains", |s| s.as_str()));
         } }
         bm.map.insert(c, secs);
-        self.s.cols.borrow_mut().clear();
+        crate::serve::mob::spawn::forget_cols(&self.s, c);                             // unit fast-spawn: only this chunk's columns (was every column)
         g.full.push(c);
         g.full_set.insert(c);
     }

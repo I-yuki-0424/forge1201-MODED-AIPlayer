@@ -39,5 +39,6 @@ pub mod sounds;
 pub mod ticking;
 pub mod tile;
 pub mod tprof;
+pub mod fast;
 pub mod weather;
 pub mod wg;

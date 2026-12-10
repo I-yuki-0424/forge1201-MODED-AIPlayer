@@ -165,7 +165,7 @@ impl Server {
     /// index, its POI (from the blocks, the stored free tickets), and from the files its block entities' contents, scheduled ticks and
     /// entities (EntityStorage.loadEntities of the chunk).
     fn w10_attach(&mut self, c: (i32, i32), light: Option<Vec<(i32, Option<crate::light::Layer>, Option<crate::light::Layer>)>>, dir: Option<&str>) {
-        self.s.cols.borrow_mut().clear();
+        crate::serve::mob::spawn::forget_cols(&self.s, c);                             // unit fast-spawn: only this chunk's columns (was every column)
         crate::light::add_chunk_lit(&mut self.s, c.0, c.1, light);
         crate::ticking::add_chunk(&mut self.s, c.0, c.1);
         self.w8_poi(c);
@@ -275,8 +275,8 @@ impl Server {
             self.s.rt.poi.w10_unload(c.0, c.1);
             self.w10.seen.remove(&c);
             self.w10.unloads += 1;
+            crate::serve::mob::spawn::forget_cols(&self.s, c);                         // unit fast-spawn: only the unloaded chunks' columns (was every column)
         }
-        self.s.cols.borrow_mut().clear();
         n
     }
 }
