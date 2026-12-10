@@ -403,6 +403,10 @@ structure mobs exact; the level follows its players. What follows is what the do
   is the likeliest one removed). Left: net/mod.rs `batch_start` (unit chunks).
 - **B4 check 2026-12-09:** no NO_RESULT or other disagreement of the real run comes from a wall-clock dependency or from a game-time limit.
   The simulated CI on t094-b4diag keeps every `[det]` fingerprint of main except place_c's and build_ci's (the set_slot encoding fix).
+- **place_c fixed 2026-12-09 (unit pcdet, docs/proposed/sim-real/unit-pcdet.md):** the flapping hash came from its TCP sharing client. The
+  harness granted on the outside counts of the previous tick, because the clock moved on the other connection. A tick's bytes also reached
+  the client in one TCP read or in two. Both were fixed in `scripts/sim/front/follow.js`. place_c gave one hash in 6 of 6 runs, three of
+  them under load. Two full simulated CI runs were identical on all 11 tests, with the base's verdicts. A late outside byte is now logged (`[det-late]`).
 
 ### D2 The gates run by hand
 
