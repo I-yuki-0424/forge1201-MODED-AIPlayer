@@ -105,4 +105,6 @@ deflater); the cold row was also measured while the 25-minute gate ran on 6 core
   A check of the worker path with the cache (`CI_CPUS=4`, cache folder `gencache-pooltest`, then `SIM_GEN_CACHE_CHECK=1` on it: labels
   `spd-pool`, `spd-pchk`) was started at the end of this unit; its result was not read here. Until it is, the pool's cache writes
   (`wgen_pool.rs`) are unverified on a real run (the CI's one-core containers never start workers).
+  **Closed 2026-12-11 by unit-fast-gen.md**: the pool's cache entries are bit-identical (10,456 checked hits), `[det]` does not depend on
+  the CPUs, but the pool runs nearly serially (2 cpus = 1.07x), so sweeps stay at 1 cpu per line.
 - mine_a's main cost, the server tick (about 65 %: mobs, spawning, random ticks), is unchanged.

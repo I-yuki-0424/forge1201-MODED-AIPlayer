@@ -5,7 +5,7 @@
 #   test xN [NAME=value ...] [@vps|@pc]               N lines on seeds drawn from SWEEP_SEED (deterministic: the same SWEEP_SEED gives the same seeds), spawn SWEEP_XZ
 #                                                     (default auto: the vanilla initial world spawn of the seed, SIM_SPAWN=auto, docs/proposed/sim-real/unit-worldspawn.md)
 # test = a scripts/t26/<test>.js, a name of scripts/ci/plan.txt (tags -> ../ci/tags.js), or a path ending in .js relative to scripts/t26/; CAP=<wall minutes> per line
-# (default: the CI plan's cap for that test, else CAP, else 9; an explicit CAP env beats the plan's cap, a CAP=n on the line beats both). Every line runs in its own container (1 cpu, LINE_MEM), wrapped by scripts/sim/seed_probe.js, with its own
+# (default: the CI plan's cap for that test, else CAP, else 9; an explicit CAP env beats the plan's cap, a CAP=n on the line beats both). Every line runs in its own container (LINE_CPUS cpus, LINE_MEM), wrapped by scripts/sim/seed_probe.js, with its own
 # /out, so its result JSON is its own: OUT/lines/<name>/{log,status,out/sweep/<test>-w0.json}. OUT = /mnt/data/forgeaip-play/t26/out/sweep-LABEL (replaced).
 # Env: REF (origin/main; the commit is fetched and built in the simulated CI's clone, as scripts/sim/ci.sh does, under its lock, then copied, so a CI run can go on
 # meanwhile), JOBS (VPS containers, nproc-3), PC_JOBS (14), SWEEP_PC=0 (VPS only), MEM_FLOOR_GB (12: a VPS line starts only while MemAvailable stays above it after
