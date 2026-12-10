@@ -87,8 +87,11 @@ draw after > 600 idle ticks, mostly inactive), `fastact_far_undead_burn_by_day` 
 
 ## Open points
 
-- The simulated CI with `CI_ENV="SIM_FAST=1"` (`[det]` repeatability and verdicts vs off) on a staging ref: see the summary of this
-  unit's job; a full move_a run's `[prof]` mobs share is the real gain figure.
+- Simulated CI, move_a (CI seed, 6138 ticks), staging ref `stage-fast-act` (decc20a5): switch off `[det] 1ab0a6c86238ab9d`, the
+  same as main's last CI run of move_a (fc666178, `simci-1210-0445-fc666178-unl-ci`); `SIM_FAST=1` twice `[det] 431e4d6fc0b5c6e1`
+  (facton1, facton2: repeatable, different from off); verdict 4/4 in 306 game s in all three. The CI test is too short to show the
+  gain in wall time (61-73 s on vs 66 s off, load noise; its off `[prof]` at wall 60 s: srvTick 44.5 s, mobs 19.5 s). Open: a full
+  move_a (`scripts/sim/seed_run.sh ... DIST=2000`, about 700 s wall) with `SIM_PROF=1`, off vs on, for the `[prof]` mobs share.
 - Water mobs and bats stay fully active (about 120 of 430 mobs here); a swimming/flying idle variant could cut more.
 - `SIM_ACT_WAKE` exists but defaults to 0: the counts above show no need for wake-ups.
 - A mob in the 32-48 block ring strolls as vanilla; a fresh far mob may go inactive before its first stroll (vanilla: < 1 stroll
