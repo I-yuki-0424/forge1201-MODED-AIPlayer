@@ -28,7 +28,7 @@ mod w8;
 #[path = "wgen_w9.rs"]
 mod w9;
 #[path = "wgen_pool.rs"]
-mod pool;
+pub mod pool;
 #[path = "wgen_w10.rs"]
 pub mod w10;
 #[path = "wgen_w11.rs"]

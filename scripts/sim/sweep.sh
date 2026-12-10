@@ -10,7 +10,8 @@
 # Env: REF (origin/main; the commit is fetched and built in the simulated CI's clone, as scripts/sim/ci.sh does, under its lock, then copied, so a CI run can go on
 # meanwhile), JOBS (VPS containers, nproc-3), PC_JOBS (14), SWEEP_PC=0 (VPS only), MEM_FLOOR_GB (12: a VPS line starts only while MemAvailable stays above it after
 # its own memory), LINE_MEM (a container's memory, e.g. 3g: default 2g, but 4g for move_a and mine_a, which reached 1.6-2 GB; set, it applies to every line),
-# SWEEP_SEED (1), SWEEP_XZ (auto, or x,z), CAP (9). The PC takes lines only while its WSL MemAvailable stays 3 GB above the line's memory, and no more slots than (its MemTotal - 3 GB)
+# SWEEP_SEED (1), SWEEP_XZ (auto, or x,z), CAP (9), LINE_CPUS (1: a line container's --cpus; JOBS and PC_JOBS stay counted in cores, so a host runs
+# JOBS / LINE_CPUS lines at a time; with 2+ cpus the server starts LINE_CPUS - 1 world-generation workers, outputs unchanged: docs/proposed/sim-real/unit-fast-gen.md). The PC takes lines only while its WSL MemAvailable stays 3 GB above the line's memory, and no more slots than (its MemTotal - 3 GB)
 # / the mean line memory. SIM_GEN_CACHE_DIR (/mnt/data/forgeaip-play/sim/gencache, empty = none): the per-seed world-generation cache, mounted as /gencache as scripts/sim/ci.sh
 # does (the PC: $PCGEN = /root/aip-sweep/gencache in WSL). The PC (WSL2, docker) gets the tree with its prebuilt binaries, node_modules and the capture once per commit
 # (never builds); when it cannot be reached everything runs on the VPS and summary.txt says so. Result: OUT/summary.txt, last line
@@ -22,10 +23,13 @@ LABEL=${1:?label}; PLANF=${2:?plan file}
 [ -f "$PLANF" ] || { echo "no plan file $PLANF" >&2; exit 2; }
 REF=${REF:-origin/main}; [[ $REF =~ ^[A-Za-z0-9._/-]{1,80}$ ]] || { echo "bad REF" >&2; exit 2; }
 JOBS=${JOBS:-$(( $(nproc) - 3 ))}; PC_JOBS=${PC_JOBS:-14}; USE_PC=${SWEEP_PC:-1}; FLOOR=${MEM_FLOOR_GB:-12}
+LCPU=${LINE_CPUS:-1}; [[ $LCPU =~ ^[1-8]$ ]] || { echo "bad LINE_CPUS (1-8)" >&2; exit 2; }
 [[ ${LINE_MEM:-2g} =~ ^[0-9]{1,3}[gm]$ ]] || { echo "bad LINE_MEM (like 3g or 1536m)" >&2; exit 2; }
 GENC=${SIM_GEN_CACHE_DIR-/mnt/data/forgeaip-play/sim/gencache}; [[ $GENC =~ ^(/[A-Za-z0-9_.-]+){1,8}$|^$ ]] || { echo "bad SIM_GEN_CACHE_DIR" >&2; exit 2; }
 PCGEN=/root/aip-sweep/gencache
 [[ $JOBS =~ ^[0-9]{1,2}$ && $PC_JOBS =~ ^[0-9]{1,2}$ && $USE_PC =~ ^[01]$ && $FLOOR =~ ^[0-9]{1,3}$ && $JOBS -ge 1 ]] || { echo "bad JOBS, PC_JOBS, SWEEP_PC or MEM_FLOOR_GB" >&2; exit 2; }
+# unit fast-gen: JOBS and PC_JOBS are cores; a line takes LINE_CPUS of them
+JOBS=$(( JOBS / LCPU )); [ "$JOBS" -ge 1 ] || JOBS=1; PC_JOBS=$(( PC_JOBS / LCPU ))
 OUTROOT=/mnt/data/forgeaip-play/t26/out; OUT=$OUTROOT/sweep-$LABEL
 SIMCI=/mnt/data/forgeaip-play/simci; SRC=${CI_SRC:-$SIMCI/repo}; CI_HOME=${CI_HOME:-$OUTROOT/simci}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
 CAPTURE=$OUTROOT/simrec/capture-1.21.1.jsonl
@@ -99,7 +103,7 @@ MEAN_GB=$(while read -r _ sc _; do mem_gb "$(linemem "$sc")"; done < "$OUT/lines
 MEMJ=$(awk -v f="$FLOOR" -v m="$MEAN_GB" '/^MemAvailable:/ { j = int(($2 / 1048576 - f) / m); print (j < 1 ? 1 : j) }' /proc/meminfo)
 [ "$MEMJ" -lt "$JOBS" ] && { echo "$JOBS -> $MEMJ (MemAvailable above the $FLOOR GB floor, mean line $MEAN_GB GB)" > "$OUT/jobs.cut"; JOBS=$MEMJ; }
 awk '{print "sweep-'"$LABEL"'-" $1}' "$OUT/lines.txt" > "$OUT/containers"
-log "commit ${SHA:0:8} ($REF), $NL lines (mean $MEAN_GB GB each), VPS $JOBS jobs, PC ${PC_JOBS} jobs (SWEEP_PC=$USE_PC)"
+log "commit ${SHA:0:8} ($REF), $NL lines (mean $MEAN_GB GB each), VPS $JOBS jobs, PC ${PC_JOBS} jobs (SWEEP_PC=$USE_PC), $LCPU cpu(s) per line"
 : > "$OUT/claimed"; echo pending > "$OUT/pc.state"
 
 # 3. the PC: reachable? image, tree, node_modules, capture once per commit / lock hash
@@ -153,7 +157,7 @@ run_vps() {   # run_vps <line>: starts once MemAvailable stays above the floor a
   mem=$(linemem "$script")
   while ! memok "$(mem_gb "$mem")"; do [ -e "$OUT/stop" ] && return; sleep 15; done
   # shellcheck disable=SC2086
-  NODE_IMG=$NODE_IMG SWEEP_MEM=$mem SWEEP_GENCACHE=$GENC bash "$B/sweep_line.sh" "$B/vps" "$OUT/lines/$name" "$name" "$script" "$seed" "$xz" "$cap" "sweep-$LABEL-$name" $args
+  NODE_IMG=$NODE_IMG SWEEP_MEM=$mem SWEEP_GENCACHE=$GENC SWEEP_CPUS=$LCPU bash "$B/sweep_line.sh" "$B/vps" "$OUT/lines/$name" "$name" "$script" "$seed" "$xz" "$cap" "sweep-$LABEL-$name" $args
   echo vps > "$OUT/lines/$name/host"
 }
 run_pc() {   # run_pc <line>: one ssh per line; the line dir comes back as a base64 tar on stdout (wsl.exe's stdout is not binary-safe)
@@ -162,7 +166,7 @@ run_pc() {   # run_pc <line>: one ssh per line; the line dir comes back as a bas
   local d=$OUT/lines/$name r=$PCROOT/runs/$LABEL/$name; mkdir -p "$d"
   # the line waits (at most 20 min, then goes anyway) until WSL's MemAvailable holds its memory plus 3 GB
   printf '%s\n' "for i in \$(seq 1 80); do awk -v m=$(mem_gb "$mem") '/^MemAvailable:/ { exit !(\$2 / 1048576 - m >= 3) }' /proc/meminfo && break; sleep 15; done" \
-    "NODE_IMG=$NODE_IMG SWEEP_MEM=$mem SWEEP_GENCACHE=$PCGEN bash $PCROOT/$SHA/sweep_line.sh $PCROOT/$SHA $r $name $script $seed $xz $cap sweep-$LABEL-$name $args >/dev/null 2>&1" \
+    "NODE_IMG=$NODE_IMG SWEEP_MEM=$mem SWEEP_GENCACHE=$PCGEN SWEEP_CPUS=$LCPU bash $PCROOT/$SHA/sweep_line.sh $PCROOT/$SHA $r $name $script $seed $xz $cap sweep-$LABEL-$name $args >/dev/null 2>&1" \
     "tar -C $r -cf - . | gzip -1 | base64 -w0; rm -rf $r" | timeout $((cap * 60 + 1500)) "${PCSH[@]}" 2>/dev/null | tr -d '\r\n' | base64 -d 2>/dev/null | tar -xzf - -C "$d" 2>/dev/null
   if [ -f "$d/status" ]; then echo pc > "$d/host"; return 0; fi
   # one such line at a time on the VPS (beyond its JOBS slots)

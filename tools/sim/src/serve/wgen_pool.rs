@@ -19,7 +19,13 @@ pub struct Pool {
     /// asked and not yet taken; results that arrived before they were needed
     asked: HashSet<(i32, i32)>,
     ready: HashMap<(i32, i32), Done>,
+    /// unit fast-gen (SIM_PROF report only): chunks asked; takes found ready; takes that waited, their wall ms and the asked backlog
+    /// they waited behind; takes of a chunk never asked (left to `ensure`)
+    pub stats: PoolStats,
 }
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PoolStats { pub asked: u64, pub ready: u64, pub waited: u64, pub wait_ms: u64, pub backlog: u64, pub unasked: u64 }
 
 pub fn threads() -> usize {
     std::env::var("SIM_GEN_THREADS").ok().and_then(|v| v.parse().ok())
@@ -46,30 +52,38 @@ impl Pool {
             });
             if ok.is_err() { return None; }
         }
-        Some(Pool { jobs: jt, done: dr, asked: HashSet::new(), ready: HashMap::new() })
+        Some(Pool { jobs: jt, done: dr, asked: HashSet::new(), ready: HashMap::new(), stats: PoolStats::default() })
     }
     /// Hands chunk `c` with its beard to the workers (once).
     pub fn ask(&mut self, c: (i32, i32), beard: Beard) -> bool {
         if self.asked.contains(&c) || self.ready.contains_key(&c) { return true; }
         if self.jobs.send((c, beard)).is_err() { return false; }
         self.asked.insert(c);
+        self.stats.asked += 1;
         true
     }
     pub fn has(&self, c: (i32, i32)) -> bool { self.asked.contains(&c) || self.ready.contains_key(&c) }
     /// The result for `c`, waiting for it when it was asked; None when it was never asked or a worker failed.
     pub fn take(&mut self, c: (i32, i32)) -> Option<Done> {
-        if let Some(d) = self.ready.remove(&c) { return Some(d); }
-        if !self.asked.contains(&c) { return None; }
+        if let Some(d) = self.ready.remove(&c) { self.stats.ready += 1; return Some(d); }
+        if !self.asked.contains(&c) { self.stats.unasked += 1; return None; }
+        self.stats.waited += 1;
+        self.stats.backlog += self.asked.len() as u64;
+        let t = std::time::Instant::now(); // wall: profiling only (SIM_PROF pool stats; the result does not depend on it)
+        let mut out = None;
         while let Ok(d) = self.done.recv() {
             self.asked.remove(&d.0);
-            if d.0 == c { return Some(d); }
+            if d.0 == c { out = Some(d); break; }
             self.ready.insert(d.0, d);
         }
-        None
+        self.stats.wait_ms += t.elapsed().as_millis() as u64;
+        out
     }
 }
 
 impl Gen {
+    /// Unit fast-gen: the worker pool's counters (SIM_PROF report); None without workers.
+    pub fn pool_stats(&self) -> Option<PoolStats> { self.pool.as_ref().map(|p| p.stats) }
     /// Hands the CARVERS chunks of `chunks` the decorator does not hold yet to the workers (with the beards the decorator holds).
     pub(super) fn ask_carvers(&mut self, chunks: &[(i32, i32)]) {
         let (Some(pool), Some(dec)) = (self.pool.as_mut(), self.dec.as_ref()) else { return };
@@ -121,5 +135,47 @@ impl super::Server {
             g.ask_carvers(&ask);
         }
         self.wgen = Some(g);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wg::gcache::{same, Cache};
+
+    /// Unit fast-gen: a chunk the workers make, stored as `carvers_on_workers` stores it, reads back from the cache as the chunk the
+    /// main thread's `ensure` makes (blocks, biomes, carving mask, post marks), whatever order the workers finish in; the counters
+    /// see every take.
+    #[test]
+    fn sim_fastgen_gcache_pool_writes() {
+        let seed = 7231798053515843605;
+        let wg = crate::wg::WorldGen::new(seed, "minecraft:overworld", Some("minecraft:overworld")).expect("worldgen");
+        let dir = std::env::temp_dir().join(format!("gcache-pool-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut k = Cache::at(dir.clone(), false);
+        let mut pool = Pool::new(3, seed, "minecraft:overworld", "minecraft:overworld".into()).expect("pool");
+        let cs = [(0, 0), (1, 0), (-2, 5), (40, -40), (3, 3), (-7, -1)];
+        for &c in &cs { assert!(pool.ask(c, Beard::default())); }
+        assert!(pool.ask(cs[0], Beard::default()));   // asked once
+        // taken in another order than asked, as the batch takes them
+        for &c in cs.iter().rev() {
+            let Some((got, Ok((p, mask, post)))) = pool.take(c) else { panic!("no result for {c:?}") };
+            assert_eq!(got, c);
+            let mut f = FChunk::from_proto(&p, mask);
+            for (x, y, z) in post { f.mark_post(x, y, z); }
+            k.put(&f, &Beard::default());
+            let (p, mask, post) = wg.generate_carved_post(c.0, c.1, Beard::default());
+            let mut fresh = FChunk::from_proto(&p, mask);
+            for (x, y, z) in post { fresh.mark_post(x, y, z); }
+            assert!(same(&f, &fresh), "worker chunk {c:?} differs from the main thread's");
+            let r = k.get(c, &Beard::default()).expect("hit");
+            assert!(same(&r, &fresh), "cached worker chunk {c:?} differs from a fresh one");
+        }
+        assert!(pool.take((99, 99)).is_none());
+        let s = pool.stats;
+        assert_eq!((s.asked, s.ready + s.waited, s.unasked), (6, 6, 1));
+        assert_eq!((k.hits, k.misses), (6, 0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
