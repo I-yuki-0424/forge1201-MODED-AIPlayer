@@ -1,4 +1,4 @@
-# HANDOFF: current session state (TASK-20261208-094, updated 2026-12-08 22:00 JST)
+# HANDOFF: current session state (TASK-20261211-095 on top of TASK-20261208-094, updated 2026-12-11 03:30 JST)
 
 Goal (owner 2026-12-08): make the Rust server the place where bot behaviour is debugged at realistic conditions, so real-server testing drops to
 at most one run per large task; then resume B2 (docs/proposed/REMAINING-WORK-20261206.md). Schedule task `sch_pMx1I1BGT9ovpIPd`, VPS hold `sch_helof5h2leXMzDew`.
@@ -59,3 +59,17 @@ claude-fix-end-movement-bug-ViRg6,jules-ai-commands-mod-blocks}; all jobd/.claud
 despite the 12-09 note) merged now; GitHub CI's SIGABRT (test_core_crew_pure heap) fixed in the test. rust-toolchain.toml pins 1.99.1.
 validate.sh sim 39 on the merged main: jobd j1210-1245-694dc358 (log /mnt/data/forgeaip-play/t26/out/validate-1210b.log); push main after VERDICT OK.
 The repo is PUBLIC (the VPS-wide CLAUDE.md wrongly lists it as private).
+
+## 2026-12-11 03:30 JST: TASK-20261211-095 Rust-server fast mode, speed measurement, B2 resumed (schedule sch_XVzVjPq18Gc-rG5D, VPS hold sch_9w-8-0KPZG1sXmnt)
+Owner approved (chat 12-11): (1) Paper-style activation range for far idle mobs, (2) spawn cache + trimmed categories, (3) gen worker pool on spare cores;
+then measure the gain, then B2. The owner's branch fix/rust-server-slow (main checkout, uncommitted .vscode/settings.json) is theirs: untouched.
+Landed on main fa36159f (validate.sh fast 14: VERDICT OK, dt 372/374, wg 100 %, host_sim ok; log /mnt/data/forgeaip-play/t26/out/validate-1211.log), pushed:
+- fast-act (docs/proposed/sim-real/unit-fast-act.md): SIM_FAST=1 / SIM_ACT, idle mobs > 48 blocks from every player get an inactive tick; mob tick -61..-73 % in the bench, mob counts/turnover equal; off = main's hash.
+- fast-spawn (unit-fast-spawn.md): EXACT fixes always on (per-chunk column-height invalidation, air-section skip): spawn cost -60 % in moving runs, outputs identical. Its fast mode (bats off, water gate) gave no gain.
+- fast-gen (unit-fast-gen.md): pool + gen cache proven identical (10,456 checked hits, [det] equal 1/2/4 cpus); 2 cpus per line = 1.07x only, LINE_CPUS stays 1.
+Running: jobd j1211-0324-97fb5080 = /mnt/data/forgeaip-play/t095/measure.sh: three sweeps, gen cache off, VPS JOBS=6: t095-base (eb4fcebe = stage-t095-base, 12 move_a/mine_a real seeds @vps),
+t095-exact and t095-fast (full B2 plan on main, the same 12 lines @vps + SIM_PROF=1). Outputs /mnt/data/forgeaip-play/t26/out/sweep-t095-{base,exact,fast}/summary.txt.
+Speed = game/wall of the @vps lines across the three; fidelity of SIM_FAST = rates and failure classes exact vs fast on the same seeds.
+B2 units running (brief /mnt/data/forgeaip-play/t095/B2-COMMON.txt; sweeps @pc; branches b2night a1211-0325-4cf234a6 (move_a deaths), b2tidy a1211-0325-d3b1983b
+(builder tidy pass digs terrain), b2mineb a1211-0325-a06d18f8 (water pits, rescue loop), b2minea a1211-0325-3413bd25 (unreachable, ore tool material)).
+NEXT: read the three summaries, write docs/proposed/sim-real/unit-fast-measure.md; land B2 units that show A/B gains; validate; push; one full B2 sweep.
