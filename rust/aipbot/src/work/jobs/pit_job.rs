@@ -852,6 +852,8 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
     let d0 = |c: C3| hypot([f64::from(c[0] - f0[0]), f64::from(c[2] - f0[2])]);
     todo.sort_by(|a, b| super::pit::js_cmp(d0(a.0) - d0(b.0)));
     let mut retried: Vec<(C3, u32)> = Vec::new();
+    // B2 (unit b2mineb, diagnostics): the seals and fills broken here (where water came back into a finished box)
+    let mut held_broken: Vec<Json> = Vec::new();
     let mut i = 0usize;
     let solid = |env: &BotEnv, c: C3| env.kind(c) == K::Solid;
     while i < todo.len() {
@@ -949,7 +951,10 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                     f64::from(h[1]) + 1.62 - (f64::from(c[1]) + 0.5),
                     f64::from(h[2]) + 0.5 - (f64::from(c[2]) + 0.5),
                 ]);
-                if !(h[0] == c[0] && h[2] == c[2] && h[1] == c[1] + 1) {
+                // B2 (unit b2mineb): the trip may have changed what the block holds back; asked again before it is broken
+                if !(h[0] == c[0] && h[2] == c[2] && h[1] == c[1] + 1)
+                    && (!holds_back(&kind) || hnb(env, c))
+                {
                     m = PitEnv::exec(env, "mine", args(d <= 4.5), ExecOpt::default()).await;
                 }
             }
@@ -985,9 +990,13 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                     .map(|q| (q.0, q.1.clone()))
                     .collect();
                 near.sort_by(|a, b| b.0[1].cmp(&a.0[1]));
-                for (q, _) in near {
+                for (q, qk) in near {
                     if env.now() - t0 > o.max_ms {
                         break;
+                    }
+                    // B2 (unit b2mineb): a block of the cluster broken just before may have opened this one to a fluid
+                    if holds_back(&qk) && !hnb(env, q) {
+                        continue;
                     }
                     let a = j::o(vec![
                         ("x", j::i(q[0].into())),
@@ -1004,6 +1013,9 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                         write(&ws.temps).remove(&dim, (q[0], q[1], q[2]));
                         out.add("broken", 1.0);
                         out.add("cluster", 1.0);
+                        if holds_back(&qk) {
+                            held_broken.push(j::arr3(q));
+                        }
                     }
                 }
             }
@@ -1011,6 +1023,9 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
         if ok_of(&m) || !solid(env, c) {
             write(&ws.temps).remove(&dim, (c[0], c[1], c[2]));
             out.add("broken", 1.0);
+            if holds_back(&kind) {
+                held_broken.push(j::arr3(c));
+            }
             continue;
         }
         let rn = retried.iter().find(|e| e.0 == c).map_or(0, |e| e.1);
@@ -1056,6 +1071,9 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
         if reason_of(&m) == Some("protected") {
             write(&ws.temps).remove(&dim, (c[0], c[1], c[2]));
         }
+    }
+    if !held_broken.is_empty() {
+        out.set("heldBroken", Json::Arr(held_broken));
     }
     out.json()
 }
