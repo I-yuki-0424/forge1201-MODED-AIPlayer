@@ -1015,6 +1015,7 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
         let v = goal.is(&mut Wv::of(&b, &rules), h, NK::Stand);
         v
     };
+    let mut night_retries = 0u32;
     let mut seg = 0;
     while seg < max_seg {
         seg += 1;
@@ -1104,6 +1105,21 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
                 && ((sh.waited != 0.0 && !sh.waited.is_nan())
                     || sh.reason.as_deref() == Some("breached"))
             {
+                continue;
+            }
+            // unit b2night: a reflex (a creeper, a zombie) cancelled the digging: the walker waits until the reflex lets go and digs in
+            // again where the bot is, instead of walking on through the night (at most six times a walk)
+            if !sh.ok
+                && sh.reason.as_deref() == Some("cancelled")
+                && !env.cancel().is_set()
+                && night_retries < 6
+            {
+                night_retries += 1;
+                let mut i = 0;
+                while i < 150 && env.rules().preempted() {
+                    env.sleep(100.0).await;
+                    i += 1;
+                }
                 continue;
             }
         }

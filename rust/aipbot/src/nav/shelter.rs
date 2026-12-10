@@ -237,6 +237,24 @@ pub async fn shelter(
     let cover = [top[0], top[1] - 1, top[2]];
     // unit b2night: the bot must be at the bottom (feet three down) before it closes the hole; elsewhere the cover protects nothing
     let bottom = [top[0], top[1] - 3, top[2]];
+    // a bot that stood across a cell edge stays on the rim when the cell under it is dug: it steps into the hole
+    if env.here() != bottom {
+        let _ = exec(
+            env,
+            "move_to",
+            j::cell(bottom),
+            ExecO {
+                max_ticks: Some(100),
+                cancel: None,
+            },
+        )
+        .await;
+        let mut i = 0;
+        while i < 20 && env.here() != bottom {
+            env.sleep(100.0).await;
+            i += 1;
+        }
+    }
     if env.here() != bottom {
         env.say(&format!("shelter: not at the bottom {bottom:?}"));
         return Sheltered::no("not_down");
