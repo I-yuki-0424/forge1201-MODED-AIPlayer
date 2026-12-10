@@ -67,6 +67,27 @@ pub struct State { pub chunks: i32, pub counts: FxMap<Cat, i32>, pub per_player:
     pl: Vec<(i32, i32, i32, [f64; 3])> }
 type FxMap<K, V> = crate::wg::fx::FxMap<K, V>;
 
+// Unit fast-spawn (TASK-20261211-095, docs/proposed/sim-real/unit-fast-spawn.md): the spawner's own counters, kept only with SIM_PROF=1
+// (profiling only: no result reads them). Slots: 0 spawn_for_chunk ns, 1-7 ns per category (Cat::SPAWNING order), 8 category attempts,
+// 9 attempts refused before the pack loop (y, conductor), 10 pack tries, 11 mobs_at calls, 12 mobs spawned, 13 pack loop ns, 14 spawn_state ns,
+// 15 WORLD_SURFACE column scans (`surface` misses), 16-22 category attempts per category.
+thread_local! { static SP: std::cell::Cell<[u64; 24]> = const { std::cell::Cell::new([0; 24]) }; }
+pub fn sp_add(k: usize, v: u64) { if crate::tprof::on() { SP.with(|a| { let mut x = a.get(); x[k] += v; a.set(x); }); } }
+/// The ns since a mark (0 when SIM_PROF is off).
+// wall: profiling only (SIM_PROF)
+fn sp_ns(t: Option<std::time::Instant>) -> u64 { t.map_or(0, |t| t.elapsed().as_nanos() as u64) }
+/// The counters so far, reset.
+pub fn sp_take() -> [u64; 24] { SP.with(|a| a.replace([0; 24])) }
+/// Unit fast-spawn: a chunk came into or left the level: its columns' cached heights (`Sim.cols`: MOTION_BLOCKING top, WORLD_SURFACE)
+/// are forgotten. Each value reads only its own column, so the other columns keep theirs (the loaders cleared every column, and the
+/// spawner rescanned every column it drew from the top of the world down).
+pub fn forget_cols(s: &crate::sim::Sim, c: (i32, i32)) {
+    s.fastsp.chunk_changed(c);
+    let mut m = s.cols.borrow_mut();
+    if m.is_empty() { return; }
+    for x in 0..16 { for z in 0..16 { m.remove(&(c.0 * 16 + x, c.1 * 16 + z)); } }
+}
+
 /// ChunkMap.playerIsCloseEnoughForSpawning: not a spectator, within chunk distance 8 and under 128 blocks of the chunk centre.
 fn close_for_spawning(p: [f64; 3], (px, pz): (i32, i32), cx: i32, cz: i32) -> bool {
     let (dx, dz) = ((cx * 16 + 8) as f64 - p[0], (cz * 16 + 8) as f64 - p[2]);
@@ -84,6 +105,7 @@ impl Server {
     /// NaturalSpawner.createState with LocalMobCapCalculator; DistanceManager.getNaturalSpawnChunkCount: the chunks within 8 (Chebyshev) of
     /// any player.
     pub fn spawn_state(&mut self) {
+        let t0 = crate::tprof::mark();
         // unit E3: the chunks within 8 of a player counted on a grid over the players' box (was a set of every player's 17 x 17)
         let pc: Vec<(i32, i32)> = self.players.iter().map(|p| ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4)).collect();
         let chunks = match (pc.iter().map(|c| c.0).min(), pc.iter().map(|c| c.1).min(), pc.iter().map(|c| c.0).max(), pc.iter().map(|c| c.1).max()) {
@@ -106,6 +128,7 @@ impl Server {
             *st.counts.entry(cat).or_insert(0) += 1;
         }
         self.ents.spawning = Some(st);
+        sp_add(14, sp_ns(t0));
     }
     /// NaturalSpawner.spawnForChunk for one ticking chunk.
     pub fn spawn_for_chunk(&mut self, cx: i32, cz: i32) {
@@ -115,21 +138,92 @@ impl Server {
         // ServerChunkCache's spawnEnemies (MinecraftServer.isSpawningMonsters: not Peaceful) and spawnFriendlies (always on a dedicated
         // server), then spawnForChunk's filter on the categories
         let enemies = self.difficulty != 0;
-        for cat in Cat::SPAWNING {
+        let t0 = crate::tprof::mark();
+        let mut near: Option<std::rc::Rc<[i32]>> = None;
+        let fast = self.s.fastsp.fast();
+        for (ci, cat) in Cat::SPAWNING.into_iter().enumerate() {
             if (!enemies && !cat.friendly()) || (cat.persistent() && !persistent) { continue; }
+            // fast mode (SIM_FAST / SIM_SPAWNCACHE): no bats; the water categories only where water is within a pack's reach
+            if fast && (cat == Cat::Ambient || !self.water_allows(cat, cx, cz)) { continue; }
             // canSpawnForCategory: the global cap, then a nearby player under the local cap
             let cap = cat.max() * st.chunks / 289;
             if *st.counts.get(&cat).unwrap_or(&0) >= cap { continue; }
-            let near = self.players_near(&mut st, cx, cz);
+            let near = near.get_or_insert_with(|| self.players_near(&mut st, cx, cz));
             if !near.iter().any(|p| st.per_player.get(p).map_or(true, |c| *c.get(&cat).unwrap_or(&0) < cat.max())) { continue; }
+            sp_add(16 + ci, 1);
+            let t1 = crate::tprof::mark();
             self.spawn_category_for_chunk(&mut st, cat, cx, cz);
+            sp_add(1 + ci, sp_ns(t1));
         }
+        sp_add(0, sp_ns(t0));
         self.ents.spawning = Some(st);
+    }
+    /// Fast mode: whether a pack of a water category started in chunk (cx, cz) could place a mob, from the water near it (`water_near`) and
+    /// the types' spawn rules (water::spawn_rules: squid, dolphin, cod, salmon, pufferfish at y 50-63 between water cells; tropical fish
+    /// there or in lush caves; glow squids at y <= 30 in water). The other categories always: AXOLOTLS too, because this server places
+    /// axolotls ON_GROUND (on clay, out of water; vanilla: IN_WATER, an open point), so a water gate would change their count.
+    pub fn water_allows(&self, cat: Cat, cx: i32, cz: i32) -> bool {
+        use crate::fast::{W_ANY, W_DEEP, W_LUSH, W_SEA};
+        match cat {
+            Cat::WaterCreature => self.water_near(cx, cz) & W_SEA != 0,
+            Cat::WaterAmbient => { let w = self.water_near(cx, cz); w & W_SEA != 0 || w & (W_ANY | W_LUSH) == W_ANY | W_LUSH }
+            Cat::UndergroundWater => self.water_near(cx, cz) & W_DEEP != 0,
+            _ => true,
+        }
+    }
+    /// Fast mode: the `fast::W_*` bits of the chunks within `fast::WATER_R` of (cx, cz), or-ed (a pack walks at most 40 blocks).
+    pub fn water_near(&self, cx: i32, cz: i32) -> u8 {
+        if let Some(&v) = self.s.fastsp.water.borrow().get(&(cx, cz)) { return v; }
+        let r = crate::fast::WATER_R;
+        let mut v = 0;
+        for dx in -r..=r { for dz in -r..=r { v |= self.water_own(cx + dx, cz + dz); } }
+        self.s.fastsp.water.borrow_mut().insert((cx, cz), v);
+        v
+    }
+    /// One chunk's bits: a water fluid state (water, waterlogged, kelp ...) in the palette of a section, by height band; lush_caves in its
+    /// biomes; every bit when `set` wrote a cell of it (the edits are not looked at).
+    fn water_own(&self, cx: i32, cz: i32) -> u8 {
+        if let Some(&v) = self.s.fastsp.own.borrow().get(&(cx, cz)) { return v; }
+        use crate::fast::{W_ANY, W_DEEP, W_LUSH, W_SEA};
+        use crate::tile::Section;
+        let v = if self.s.fastsp.edit_chunks.contains(&(cx, cz)) { W_ANY | W_SEA | W_DEEP | W_LUSH } else {
+            let t = &self.ents.table;
+            let w = |b: &u16| t.get(*b).fluid == 1;
+            let mut v = 0;
+            if let Some(ch) = self.s.tile.chunk(cx, cz) {
+                for (si, s) in ch.secs.iter().enumerate() {
+                    if !match s { Section::Uniform(b) => w(b), Section::Pal(p, _) => p.iter().any(w), Section::Raw(v) => v.iter().any(w) } { continue; }
+                    let y0 = crate::tile::MINY + si as i32 * 16;
+                    v |= W_ANY;
+                    if y0 + 15 >= super::undead::SEA - 14 && y0 <= super::undead::SEA + 1 { v |= W_SEA; }
+                    if y0 <= super::undead::SEA - 33 { v |= W_DEEP; }
+                }
+            }
+            let lush = self.ents.biomes.names.iter().position(|n| n == "lush_caves");
+            if let (Some(i), Some(b)) = (lush, self.ents.biomes.map.get(&(cx, cz))) { if b.iter().any(|s| s.contains(&(i as u16))) { v |= W_LUSH; } }
+            v
+        };
+        self.s.fastsp.own.borrow_mut().insert((cx, cz), v);
+        v
     }
     /// The WORLD_SURFACE heightmap: the highest non-air cell of a column (MINY - 1 when none).
     pub fn surface(&self, x: i32, z: i32) -> i32 {
         if let Some(c) = self.s.cols.borrow().get(&(x, z)) { if c[1] != i32::MIN { return c[1]; } }
+        sp_add(15, 1);
         let mut y = crate::tile::MINY + crate::tile::HEIGHT - 1;
+        // unit fast-spawn: the sections at the top that are all air in the tile and that `set` never wrote are skipped whole (every cell
+        // of them reads air, as the cell loop below would find)
+        if let Some(ch) = self.s.tile.chunk(x >> 4, z >> 4) {
+            use crate::tile::Section;
+            let t = &self.ents.table;
+            let mut si = ch.secs.len() as i32 - 1;
+            while si >= 0 {
+                let air = match &ch.secs[si as usize] { Section::Uniform(b) => t.get(*b).air, Section::Pal(p, _) => p.iter().all(|b| t.get(*b).air), Section::Raw(_) => false };
+                if !air || self.s.fastsp.edit_secs.contains(&(x >> 4, si, z >> 4)) { break; }
+                si -= 1;
+            }
+            y = y.min(crate::tile::MINY + si * 16 + 15);
+        }
         while y >= crate::tile::MINY && self.bf([x, y, z]).air { y -= 1; }
         self.s.cols.borrow_mut().entry((x, z)).or_insert([i32::MIN; 2])[1] = y;
         y
@@ -140,18 +234,27 @@ impl Server {
         let j = cz * 16 + self.s.rt.random.next_int_b(16);
         let k = self.surface(i, j) + 1;
         let l = self.s.rt.random.next_int_b(k - crate::tile::MINY + 1) + crate::tile::MINY;
-        if l < crate::tile::MINY + 1 { return; }
+        sp_add(8, 1);
+        if l < crate::tile::MINY + 1 { sp_add(9, 1); return; }
         self.spawn_category_for_position(st, cat, cx, cz, [i, l, j]);
     }
     fn spawn_category_for_position(&mut self, st: &mut State, cat: Cat, cx: i32, cz: i32, p: [i32; 3]) {
+        if self.bf(p).conductor { sp_add(9, 1); return; }
+        let t0 = crate::tprof::mark();
+        self.pack_loop(st, cat, cx, cz, p);
+        sp_add(13, sp_ns(t0));
+    }
+    /// spawnCategoryForPosition's three packs from a start position that passed the conductor test.
+    fn pack_loop(&mut self, st: &mut State, cat: Cat, cx: i32, cz: i32, p: [i32; 3]) {
         let y = p[1];
-        if self.bf(p).conductor { return; }
         // Level.getSharedSpawnPos: one stored position (here computed once per call; no block changes inside the loop)
         let sp = self.world_spawn();
         let mut j = 0;
         for _ in 0..3 {
             let (mut l, mut m) = (p[0], p[2]);
-            let mut data: Option<(String, i32, i32, i32)> = None;
+            // unit fast-spawn: the picked entry with its Kind::of (pure; resolved once per pack instead of per try)
+            let mut data: Option<((String, i32, i32, i32), Option<Kind>)> = None;
+            let mut picked = false;
             let mut group: Option<Group> = None;
             let mut o = (self.s.rt.random.next_float() * 4.0).ceil() as i32;
             let mut q = 0;
@@ -159,6 +262,7 @@ impl Server {
                 l += self.s.rt.random.next_int_b(6) - self.s.rt.random.next_int_b(6);
                 m += self.s.rt.random.next_int_b(6) - self.s.rt.random.next_int_b(6);
                 q += 1;
+                sp_add(10, 1);
                 let (d, e) = (l as f64 + 0.5, m as f64 + 0.5);
                 // Level.getNearestPlayer(x, y, z, -1, false): non-spectators
                 let mut best: Option<f64> = None;
@@ -179,12 +283,15 @@ impl Server {
                     for e in &list { w -= e.1; if w < 0 { pick = Some(e.clone()); break; } }
                     let Some(e) = pick else { break };
                     o = e.2 + self.s.rt.random.next_int_b(1 + e.3 - e.2);
-                    data = Some(e);
+                    let k = Kind::of(&e.0);
+                    data = Some((e, k));
+                    picked = true;
                 }
-                let Some((ty, ..)) = data.clone() else { break };
-                // canSpawnMobAt: the entry is in the list at this position (no draw: checked ahead of the despawn distance)
-                if let Some(e) = &data { if !self.mobs_at(cat, [l, y, m]).contains(e) { continue; } }
-                let Some(kind) = Kind::of(&ty) else { continue };   // a type the server does not model
+                let Some((entry, k)) = &data else { break };
+                // canSpawnMobAt: the entry is in the list at this position (no draw: checked ahead of the despawn distance); on the try that
+                // picked it, the same list at the same position holds it (unit fast-spawn: not looked up again)
+                if !std::mem::take(&mut picked) && !self.with_mobs_at(cat, [l, y, m], |list| list.contains(entry)) { continue; }
+                let Some(kind) = *k else { continue };   // a type the server does not model
                 if !self.valid_spawn_position(kind, [l, y, m], f) { continue; }
                 // getMobForSpawn, moveTo(x + 0.5, y, z + 0.5, nextFloat * 360, 0)
                 let yaw = self.s.rt.random.next_float() * 360.0;
@@ -195,6 +302,7 @@ impl Server {
                 let mpos = mob.pos;
                 let lone = super::water::max_group_reached(&mob);
                 self.add_mob(mob);
+                sp_add(12, 1);
                 // afterSpawn
                 *st.counts.entry(cat).or_insert(0) += 1;
                 let (mx, mz) = ((mpos[0].floor() as i32) >> 4, (mpos[2].floor() as i32) >> 4);
@@ -204,8 +312,16 @@ impl Server {
             }
         }
     }
+    /// `mobs_at`'s list lent to `f` (unit fast-spawn: the biome's list without a copy, the biome's name without a String).
+    fn with_mobs_at<R>(&self, cat: Cat, p: [i32; 3], f: impl FnOnce(&[(String, i32, i32, i32)]) -> R) -> R {
+        sp_add(11, 1);
+        let bricks = self.s.name(p[0], p[1] - 1, p[2]) == "nether_bricks";
+        if let Some(l) = self.saved.structs.mobs_at(cat.name(), p, bricks) { return f(&l); }
+        match self.ents.data.spawners.get(self.ents.biomes.at(p)).and_then(|b| b.get(cat.name())) { Some(l) => f(l), None => f(&[]) }
+    }
     /// NaturalSpawner.mobsAt: a structure's spawn override (structs.rs) or the biome's list at the position (Level.getBiome, zoomed).
     pub fn mobs_at(&self, cat: Cat, p: [i32; 3]) -> Vec<(String, i32, i32, i32)> {
+        sp_add(11, 1);
         let bricks = self.s.name(p[0], p[1] - 1, p[2]) == "nether_bricks";
         if let Some(l) = self.saved.structs.mobs_at(cat.name(), p, bricks) { return l; }
         let biome = self.ents.biomes.at(p).to_string();

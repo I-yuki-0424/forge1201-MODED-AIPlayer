@@ -73,6 +73,8 @@ mod nether_tests;
 mod u9_tests;
 #[cfg(test)]
 mod u14_tests;
+#[cfg(test)]
+mod fastspawn_tests;
 
 use super::items::{Item, Slot};
 use super::Server;
