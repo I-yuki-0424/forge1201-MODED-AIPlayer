@@ -85,6 +85,18 @@ fn slot<T>(v: &mut Vec<Option<T>>, id: u32) -> &mut Option<T> {
     &mut v[id as usize]
 }
 
+/// minecraft-data 1.21.1 files the 101 blocks of `#needs_stone_tool`, `#needs_iron_tool` and `#needs_diamond_tool` (iron, copper, gold,
+/// diamond ... ores, obsidian) under `incorrect_for_wooden_tool`, the wooden tools' deniesDrops tag, which gives the wooden tools speed 2 and
+/// every other pickaxe nothing. Vanilla has all of them in `#mineable/pickaxe` only (VanillaBlockTagsProvider; the server side:
+/// docs/proposed/sim-real/unit-h-ore.md), so they take the pickaxe material: tier speed for dig time and the pickaxe class for `tool_for`.
+pub fn vanilla_material(m: String) -> String {
+    if m == "incorrect_for_wooden_tool" {
+        "mineable/pickaxe".to_string()
+    } else {
+        m
+    }
+}
+
 impl Registry {
     /// The vanilla tables of pc 1.21.1 (minecraft-data 3.119.0, see data/gen/STAMP). Parsing is about a millisecond; share one Registry between bots
     /// of the same server (an `Arc`), extend a private copy for a modded one.
@@ -148,7 +160,7 @@ impl Registry {
             let resistance = rd.f64()?;
             let stack_size = rd.u32()?;
             let diggable = rd.bool()?;
-            let material = rd.string()?;
+            let material = vanilla_material(rd.string()?);
             let transparent = rd.bool()?;
             let emit_light = rd.u8()?;
             let filter_light = rd.u8()?;
