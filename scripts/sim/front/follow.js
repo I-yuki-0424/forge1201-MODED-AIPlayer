@@ -46,15 +46,36 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     // The server's bytes for an outside client are handed to it only once the clock stands at the tick they were sent in: the host's
     // clock event of that tick (its `ext` bytes out) and the TCP bytes come on two sockets in either order, and a client that read them
     // before the clock moved started its timers (place_c: the sleep after the share) one tick earlier in some runs.
-    const outside = [], extAt = []; let hostExt = [0, 0, 0, 0], unsettled = 0, seq = 0, covered = 0;
+    // The counts come only on this connection's clock events, while the clock may move on the service connection's (`now`): a harness that
+    // acted at t (a timer, then a request) and granted before this connection's clock event of t was read compared its clients with the
+    // counts of t-1 and missed what the server sent at t; the client then read it and answered while the grant ran, at a wall-time tick
+    // (unit pcdet: place_c's sharing bot answered the chunk batch of t675 at t676 in one run and t677 in the next). So with an outside
+    // client, a grant waits for this connection's clock event of the current time too (`extT`).
+    const outside = [], extAt = []; let hostExt = [0, 0, 0, 0], extT = -1, unsettled = 0, seq = 0, covered = 0;
+    // All of it at once (unit pcdet): the bridge thread takes the server's bytes at wall times, so one tick's packets reached the client in
+    // one TCP read in one run and in two in the next. Handed over read by read, the client's answer to the first part (place_c: the
+    // Syncmatica custom_payload of t661) ran before or after its handling of the second (that tick's chunk batch), and its two packets went
+    // out in either order. So nothing is handed over until every byte up to the current tick's count has crossed the socket, and then each
+    // socket gets those bytes as ONE data event: what the client reads, and in what pieces, depends only on game time.
     const deliver = () => {
         while (extAt.length && extAt[0][0] <= clk.game) covered = extAt.shift()[1];
+        if (seq < covered && !outside.some((s) => s.simHeld.some((e) => e.end === null))) return;   // a socket that ended has nothing more to come
         for (const s of outside) {
+            const parts = [];
+            const flush = () => {
+                if (!parts.length) return;
+                const b = parts.length === 1 ? parts[0] : Buffer.concat(parts);
+                parts.length = 0; s.simRead += b.length;
+                s.simEmit.call(s, 'data', b);
+            };
             while (s.simHeld.length && (s.simHeld[0].end === null || s.simHeld[0].end <= covered)) {
                 const e = s.simHeld.shift();
+                if (e.ev === 'data' && Buffer.isBuffer(e.a[0])) { parts.push(e.a[0]); continue; }
+                flush();
                 if (e.ev === 'data') s.simRead += e.a[0].length;
                 s.simEmit.call(s, e.ev, ...e.a);
             }
+            flush();
         }
     };
     const origConnect = net.Socket.prototype.connect;
@@ -78,6 +99,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
     };
     const extReady = () => {
         if (!outside.length) return true;
+        if (extT < now()) return false;   // this connection's counts of the current time are not in yet (its clock event calls `later` again)
         const live = outside.filter((s) => s.simConnected || (s.connecting && !s.destroyed)), on = outside.filter((s) => s.simConnected);
         const ended = on.filter((s) => s.writableEnded || s.destroyed), open = on.length > ended.length;
         const wrote = on.reduce((a, s) => a + s.bytesWritten, 0), read = on.reduce((a, s) => a + s.simRead, 0);
@@ -116,7 +138,7 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
 
     // in-flight requests of the harness: RCON (src/rl/rcon.js) and the host's socket (src/work/service/remote.js)
     // SIM_TRACE=1: every request and grant with the game time (two runs that part show where the harness acted differently; unit SIMDET)
-    const trace = process.env.SIM_TRACE === '1' ? (m) => log(`[follow] t${Math.round(clk.game / 50)} ${m}`) : null;
+    const trace = ['1', '2', 'ext'].includes(process.env.SIM_TRACE) ? (m) => log(`[follow] t${Math.round(clk.game / 50)} ${m}`) : null;
     const counted = (fn) => function countedRequest(...a) {
         if (trace) trace(`req ${String(a[0]).slice(0, 80)}`);
         inflight++; stats.requests++; granted = 0;
@@ -153,9 +175,9 @@ function follow({ socket, speed = 20, log = (m) => console.log(m) }) {
             const line = buf.slice(0, k); buf = buf.slice(k + 1);
             let v; try { v = JSON.parse(line); } catch (_) { continue; }
             if (v.ev === 'clock' && v.d && Number.isFinite(v.d.t)) {
-                stats.events++; own = Math.max(own, v.d.t);
+                stats.events++; own = Math.max(own, v.d.t); extT = Math.max(extT, v.d.t);
                 // the outside clients' traffic moved: a grant that was running was cut there (sim.rs), grant again once settled
-                if (Array.isArray(v.d.ext) && v.d.ext.join() !== hostExt.join()) { hostExt = v.d.ext.map(Number); extAt.push([v.d.t, hostExt[3]]); granted = 0; }
+                if (Array.isArray(v.d.ext) && v.d.ext.join() !== hostExt.join()) { hostExt = v.d.ext.map(Number); extAt.push([v.d.t, hostExt[3]]); granted = 0; if (trace) trace(`ext ${v.d.t / 50} ${hostExt.join(',')}`); }
                 later();
             }
             // an event the harness may act on (a finished command, a script's end): the host withdrew the grant (clock.rs acts_on); grant again once parked
