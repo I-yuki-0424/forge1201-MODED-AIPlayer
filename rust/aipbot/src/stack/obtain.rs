@@ -741,7 +741,14 @@ pub fn obtain<'a>(deps: &'a mut dyn Goals, item: &'a str, n: i64, depth: u32) ->
                                 b.reason.map_or("", |r| r.as_str())
                             }
                         ));
-                        if !b.ok && missing(deps) > 0 {
+                        // a failed way back is no end of the step (unit b2minea: "back to the surface: stuck" ended 4-7 mine_a trials a sweep
+                        // with ore still below): the bot is at the ore level, so the next round prospects from where it is
+                        if !b.ok
+                            && missing(deps) > 0
+                            && b.reason.is_some_and(|r| {
+                                matches!(r, Reason::Cancelled | Reason::Died | Reason::Disconnected)
+                            })
+                        {
                             break;
                         }
                     }

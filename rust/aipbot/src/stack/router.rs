@@ -564,11 +564,19 @@ async fn decide_live(
         }
         let me = b.session.state.me.unwrap_or(i32::MAX);
         let mut w = Wv::of(&b, &rules);
-        cs.into_iter()
+        let clear: Vec<[i32; 3]> = cs
+            .iter()
+            .copied()
             .filter(|&c| {
                 !view_blocked(&mut w, &ents, c, [t.x, t.y, t.z]) && !yields_to(&ents, me, c)
             })
-            .collect()
+            .collect();
+        // every stance taken by entities now (a mob passing): the plain cells, as before, rather than `unreachable`
+        if clear.is_empty() {
+            cs
+        } else {
+            clear
+        }
     };
     let d = decide(
         &mut View {
