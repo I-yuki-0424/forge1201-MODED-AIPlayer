@@ -261,6 +261,21 @@ pub fn view_blocked(
         })
 }
 
+/// Two bots in one place make the same choices on the same tick (the same targets, the same stance) and block each other's aim for ever
+/// (unit b2minea, mine_a-s009: two bots left at one spawn). The tie is broken by the entity id: a bot gives up a stance within a body of a
+/// player whose id is lower than its own; that player keeps it.
+pub fn yields_to(ents: &[crate::skills::motion::Ent], me: i32, c: [i32; 3]) -> bool {
+    ents.iter().any(|e| {
+        e.name == "player"
+            && e.id < me
+            && aipcore::jsmath::hypot2(
+                f64::from(c[0]) + 0.5 - e.pos[0],
+                f64::from(c[2]) + 0.5 - e.pos[2],
+            ) < 1.2
+            && (f64::from(c[1]) - e.pos[1]).abs() < 1.5
+    })
+}
+
 /// [`stand_cells_of`] over any world view (the L3 fixtures).
 #[allow(clippy::too_many_arguments)]
 pub fn stand_cells_in(
@@ -547,9 +562,12 @@ async fn decide_live(
         if ents.is_empty() {
             return cs;
         }
+        let me = b.session.state.me.unwrap_or(i32::MAX);
         let mut w = Wv::of(&b, &rules);
         cs.into_iter()
-            .filter(|&c| !view_blocked(&mut w, &ents, c, [t.x, t.y, t.z]))
+            .filter(|&c| {
+                !view_blocked(&mut w, &ents, c, [t.x, t.y, t.z]) && !yields_to(&ents, me, c)
+            })
             .collect()
     };
     let d = decide(
