@@ -200,8 +200,11 @@ fn plan_glue_search_steps_shelter_ground() {
                         "{ctx} digCost: rust {d:?}, JS {jd:?}"
                     );
                     let mut k = |a: i32, b: i32, c: i32| keep.contains(&[a, b, c]);
+                    // unit b2night: Rust's canDigIn also wants the hole's walls solid (shelter::walled); JS is frozen, so the
+                    // oracle is JS's answer and that rule
+                    let walled = aipbot::nav::shelter::walled(&mut wv, [x, y, z]);
                     assert_eq!(
-                        q.get("canDigIn").bool(),
+                        q.get("canDigIn").bool().map(|v| v && walled),
                         Some(can_dig_in(&mut wv, [x, y, z], &mut dig, &mut k)),
                         "{ctx} canDigIn"
                     );

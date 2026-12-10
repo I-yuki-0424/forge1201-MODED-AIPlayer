@@ -1099,7 +1099,11 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
             info.add("nights", 1.0);
             info.add("waited", sh.waited);
             env.say(&format!("night: {:?}", sh));
-            if sh.ok && sh.waited != 0.0 && !sh.waited.is_nan() {
+            // (unit b2night: a breached shelter, however short, sends the walker back to dig in again)
+            if sh.ok
+                && ((sh.waited != 0.0 && !sh.waited.is_nan())
+                    || sh.reason.as_deref() == Some("breached"))
+            {
                 continue;
             }
         }
