@@ -153,6 +153,9 @@ function plain(out) {
         if (js.path) seen.found++; else seen[js.out.why]++;
         if (cs.o.flood) seen.flood++;
         checked++;
+        // (core.worlds holds each world's stateAt, which holds the case's bot and its cells: released here, else 1500 worlds stay live, about 1.4 MB each,
+        // and node's default 2 GB heap on the GitHub runner ran out, run 48413542416)
+        core.dropWorld(core.hostWorldOf(cs.w.bot));
     }
     assert.strictEqual(M.PLANS.rustTraps || 0, 0, 'no trap');
     console.log(`ok - ${checked} searches identical in JS and Rust (${JSON.stringify(seen)})`);
