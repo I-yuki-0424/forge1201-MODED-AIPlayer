@@ -15,6 +15,13 @@ JS runs as comparison experiments. A change to Rust behaviour may break a test t
 maintained only as far as Rust needs it: the web console and the test harness. Build behaviour is checked first on the Rust server (`scripts/sim/ci.sh`) and on a real world
 only for what it cannot model; a run is stopped as soon as the fault under study is visible (minutes, not hours).
 
+## The owner edits code too (owner 2026-12-10, binding)
+
+The owner now works on the code by hand; `CONTRIBUTING.md` is their guide. Branches `fix/*` and `owner/*` are theirs: Claude only reads them
+(no push, rebase, reset, delete or landing) unless the owner asks for that branch. Before editing the main checkout, check `git status`: uncommitted
+files Claude did not write belong to the owner, so leave them alone and work in a worktree. Unmerged history is kept as `archive/*` tags, not branches.
+When cleaning worktrees, never remove one that a running jobd job uses (land jobs use detached worktrees under ~/.local/state/jobd/jobs/l*/wt).
+
 ## Where the work stands and what is open
 
 `docs/proposed/REMAINING-WORK-20261206.md` is the ordered list of everything still to do (overview, scope, priority, failures caused, dependencies per item).
