@@ -954,10 +954,7 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                     f64::from(h[1]) + 1.62 - (f64::from(c[1]) + 0.5),
                     f64::from(h[2]) + 0.5 - (f64::from(c[2]) + 0.5),
                 ]);
-                // B2 (unit b2mineb): the trip may have changed what the block holds back; asked again before it is broken
-                if !(h[0] == c[0] && h[2] == c[2] && h[1] == c[1] + 1)
-                    && (!holds_back(&kind) || hnb(env, c))
-                {
+                if !(h[0] == c[0] && h[2] == c[2] && h[1] == c[1] + 1) {
                     m = PitEnv::exec(env, "mine", args(d <= 4.5), ExecOpt::default()).await;
                 }
             }
@@ -996,10 +993,6 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                 for (q, qk) in near {
                     if env.now() - t0 > o.max_ms {
                         break;
-                    }
-                    // B2 (unit b2mineb): a block of the cluster broken just before may have opened this one to a fluid
-                    if holds_back(&qk) && !hnb(env, q) {
-                        continue;
                     }
                     let a = j::o(vec![
                         ("x", j::i(q[0].into())),
