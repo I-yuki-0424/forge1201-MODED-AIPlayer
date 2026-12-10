@@ -659,10 +659,24 @@ impl<L: PitCrew + 'static> PitJob<L> {
         .await;
         // B2 (unit b2pittwo): the box's own scan by the grader's rule, and what it finds goes to the leftover pass before the end reports
         let left0 = box_left(&self.plan, super::pit_env::wv(env), 256);
-        let leftover = if left0.is_empty() {
-            Json::Null
+        let movement2: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
+        let (leftover, after) = if left0.is_empty() {
+            (Json::Null, Json::Null)
         } else {
-            leftover_at(env, &b, &left0).await
+            let l = leftover_at(env, &b, &left0).await;
+            // B2 (unit b2mineb): the leftover pass pillars and bridges with movement blocks; they go before the box is graded
+            let a = clean_temps(
+                env,
+                &CleanOpts {
+                    box_: Some(b),
+                    reach: true,
+                    max: 60,
+                    max_ms: 300000.0,
+                    kinds: movement2,
+                },
+            )
+            .await;
+            (l, a)
         };
         let box_n = box_left(&self.plan, super::pit_env::wv(env), 256).len();
         let terrain = to_terrain(env, &b, 120000.0).await;
@@ -673,6 +687,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
             ("hanging", hanging),
             ("seals", seals),
             ("leftover", leftover),
+            ("afterLeftover", after),
             ("boxLeft", j::i(box_n as i64)),
             ("terrain", terrain),
         ]);

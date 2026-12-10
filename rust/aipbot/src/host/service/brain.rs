@@ -616,7 +616,14 @@ impl SvcBrain {
                 let at = if d.has("at") {
                     let a: Vec<String> =
                         d.get("at").items().iter().map(|v| v.to_string()).collect();
-                    format!(" at {} by null last null", a.join(" "))
+                    let dug = if d.has("dug") && !d.get("dug").is_null() {
+                        let c: Vec<String> =
+                            d.get("dug").items().iter().map(|v| v.to_string()).collect();
+                        format!(" (last dug {})", c.join(","))
+                    } else {
+                        String::new()
+                    };
+                    format!(" at {} by null last null{dug}", a.join(" "))
                 } else {
                     String::new()
                 };

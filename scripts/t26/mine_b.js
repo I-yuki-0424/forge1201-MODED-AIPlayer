@@ -133,7 +133,7 @@ const LIMIT_MIN = Number(process.env.LIMIT_MIN || 240), DEPTH = Number(process.e
     // nothing else is left in it, each such cell confirmed by the server and listed in the verdict
     // the names come from the SERVER (`execute if block`, fixtures_kept.serverNameAt), never from the bot's chunks: this decides whether a dirty layer is clean
     const FK = require('./fixtures_kept');
-    const dl = await dirty(), refuseBot = (c, n) => { const b = (svc.bots.get(name) || {}).bot; return !!(b && require('../../src/skills/commands/block').refusal(b, c, n)); };
+    const dl = await dirty(), refuseBot = (c, n) => { if (T.isRust(svc) && svc.isFixture) return !!svc.isFixture(n, c.x, c.y, c.z); const b = (svc.bots.get(name) || {}).bot; return !!(b && require('../../src/skills/commands/block').refusal(b, c, n)); };
     const fk = await FK.fixturesKept(dl, box, FK.serverNameAt((c) => S.cmd(c)), refuseBot);
     if (process.env.READS_CROSSCHECK === '1' && !T.isRust(svc)) {          // the grader as it was (names from the bot's chunks) beside the server's names: the same layers, the same fixtures
         const { Vec3: V3 } = require('vec3'), b0 = (svc.bots.get(name) || {}).bot, old = await FK.fixturesKept(dl, box, (x, y, z) => { const k = b0 && b0.blockAt(new V3(x, y, z)); return k ? k.name : null; }, refuseBot);

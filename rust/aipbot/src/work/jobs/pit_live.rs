@@ -191,24 +191,28 @@ impl BotEnv {
     }
 
     /// pit.js `supportsBody(env, c)`: the body is held now (the fall guard's test) and is not with `c` gone.
+    /// B2 (unit b2mineb): a gravity block (sand, gravel ...) resting on `c` falls when `c` goes, so the whole falling column over `c`
+    /// counts as gone: a bot on gravel over a cave is held by the gravel only while the cell under the gravel stands.
     pub fn supports_body_at(&self, c: C3) -> bool {
         let b = self.io.bot();
         let p = b.act.body.entity.pos;
-        if f64::from(c[1]) > (p[1] + 1e-3).floor() - 1.0 || f64::from(c[1]) < p[1].floor() - 4.0 {
-            return false;
-        }
         let Some(world) = b.session.world() else {
             return false;
         };
         let reg = &b.kit.reg;
         let mut real = b.act.overlay.over(world.snapshot_for(b.session.bot));
+        let cells = falling_column(reg, &mut real, c, (p[1] + 1e-3).floor() as i32 - 1);
+        let top = cells.last().map_or(c[1], |q| q[1]);
+        if f64::from(c[1]) > (p[1] + 1e-3).floor() - 1.0 || f64::from(top) < p[1].floor() - 4.0 {
+            return false;
+        }
         let now = crate::act::fallguard::held(reg, &mut real, p[0], p[1], p[2], 3.0);
         if !now {
             return false;
         }
         let mut gone = Without {
             w: b.act.overlay.over(world.snapshot_for(b.session.bot)),
-            c,
+            cells,
         };
         !crate::act::fallguard::held(reg, &mut gone, p[0], p[1], p[2], 3.0)
     }
@@ -224,9 +228,13 @@ impl BotEnv {
             };
             let reg = &b.kit.reg;
             let mut w = Wv::of(&b, &self.rules);
+            let cells = {
+                let mut real = b.act.overlay.over(world.snapshot_for(b.session.bot));
+                falling_column(reg, &mut real, c, f[1] + 1)
+            };
             let mut gone = Without {
                 w: b.act.overlay.over(world.snapshot_for(b.session.bot)),
-                c,
+                cells,
             };
             for dx in -2..=2 {
                 for dz in -2..=2 {
@@ -277,18 +285,40 @@ impl BotEnv {
     }
 }
 
-/// A world with one cell taken away (air).
+/// A world with some cells taken away (air).
 struct Without<W> {
     w: W,
-    c: C3,
+    cells: Vec<C3>,
 }
 impl<W: aipcore::world::World> aipcore::world::World for Without<W> {
     fn state(&mut self, x: i32, y: i32, z: i32) -> Option<u32> {
-        if x == self.c[0] && y == self.c[1] && z == self.c[2] {
+        if self.cells.contains(&[x, y, z]) {
             return Some(0);
         }
         self.w.state(x, y, z)
     }
+}
+
+/// B2 (unit b2mineb): `c` and the gravity blocks stacked on it up to `y_max` (they fall when `c` is mined), bottom first.
+fn falling_column<W: aipcore::world::World + ?Sized>(
+    reg: &crate::data::Registry,
+    w: &mut W,
+    c: C3,
+    y_max: i32,
+) -> Vec<C3> {
+    let mut out = vec![c];
+    let mut y = c[1] + 1;
+    while y <= y_max {
+        let Some(s) = w.state(c[0], y, c[2]) else {
+            break;
+        };
+        if !crate::data::rules::is_falling(reg.state_name(s)) {
+            break;
+        }
+        out.push([c[0], y, c[2]]);
+        y += 1;
+    }
+    out
 }
 
 impl PitEnv for BotEnv {

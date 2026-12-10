@@ -607,6 +607,12 @@ impl Fall {
                             ("drop", j::i(i64::from(self.drop))),
                             ("bucket", j::b(self.bucket)),
                             ("at", j::a(p.iter().map(|v| j::n(round2(*v))).collect())),
+                            (
+                                "dug",
+                                cx.bot.act.digger.last_dug.map_or(Json::Null, |c| {
+                                    j::a(c.iter().map(|v| j::i(i64::from(*v))).collect())
+                                }),
+                            ),
                         ]),
                     );
                     if let Some((s, _)) = bucket {

@@ -37,6 +37,8 @@ pub struct Digger {
     active: Option<Active>,
     /// `bot.lastDigTime` (performance.now() of the last finish or stop)
     pub last_dig_time: Option<f64>,
+    /// B2 (unit b2mineb, diagnostics): the cell of the last dig that ended with the block gone (finish packet or the server's air)
+    pub last_dug: Option<[i32; 3]>,
 }
 
 /// mineflayer `bot.lookAt(point, force)`: from the eye at `bot.entity.eyeHeight`.
@@ -142,6 +144,7 @@ impl Digger {
             Some(a) => {
                 out.push(dig_packet(2, a.pos, a.face));
                 self.last_dig_time = Some(wall);
+                self.last_dug = Some(a.pos);
                 a.pos
             }
             None => [0; 3],
@@ -165,6 +168,7 @@ impl Digger {
             Some(a) if a.pos == pos && state == 0 => {
                 self.active = None;
                 self.last_dig_time = Some(wall);
+                self.last_dug = Some(pos);
                 Some(Done::Cleared)
             }
             _ => None,
