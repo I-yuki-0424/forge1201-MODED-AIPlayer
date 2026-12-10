@@ -197,4 +197,40 @@ mod tests {
             assert!(s.ents.get(z).map_or(true, |m| m.hp <= 0.0), "on={}: burnt to death", on);
         }
     }
+
+    fn prof_mobs() -> f64 { crate::tprof::report().split(' ').find_map(|kv| kv.strip_prefix("mobs=")).and_then(|v| v.parse().ok()).unwrap_or(f64::NAN) }
+    /// The bench (opt-in, run with SIM_PROF=1 for the mob-tick time): a cached CI world (FA_WORLD, default the move_a seed), FA_R chunks
+    /// loaded, 4 creative players standing at the corners (+-FA_SPREAD, +-FA_SPREAD) (default 112: four mob-cap groups as move_a's walkers), Normal, from dusk (13000) for FA_TICKS ticks (default 12000: a night and a morning), exact and fast.
+    /// Prints `BENCH fastact` lines: wall and mob-tick ms per game second, and the mob counts per category every 1200 ticks.
+    #[test]
+    #[ignore]
+    fn fastact_bench() {
+        let w = std::env::var("FA_WORLD").unwrap_or_else(|_| "/mnt/data/forgeaip-play/sim/worlds/-3948922381433624433".into());
+        let r: i32 = std::env::var("FA_R").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+        let n: i32 = std::env::var("FA_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(12000);
+        let sp: i32 = std::env::var("FA_SPREAD").ok().and_then(|v| v.parse().ok()).unwrap_or(112);
+        for on in [false, true] {
+            let d = std::rc::Rc::new(crate::data::Data::parse(crate::serve::DATA_1211).unwrap());
+            let mut s = crate::serve::open(d, &format!("{}/region", w), "", 0, 0, r).unwrap();
+            s.ents.act.on = on;
+            cmd(&mut s, "difficulty normal");
+            for i in 0..4 { let p = format!("B{}", i); q(&mut s, &format!(r#"{{"op":"join","p":"{}"}}"#, p)); q(&mut s, &format!(r#"{{"op":"confirm","p":"{}","tp":1}}"#, p)); cmd(&mut s, &format!("gamemode creative {}", p)); }
+            for (i, (x, z)) in [(sp, sp), (-sp, sp), (sp, -sp), (-sp, -sp)].into_iter().enumerate() { let y = crate::weather::motion_blocking(&s.s, x, z); put(&mut s, i, x as f64 + 0.5, y as f64, z as f64 + 0.5); }
+            cmd(&mut s, "time set 13000");
+            let (m0, t0) = (prof_mobs(), std::time::Instant::now());
+            let mode = if on { "fast" } else { "exact" };
+            for t in 1..=n {
+                tick(&mut s);
+                if t % 1200 == 0 {
+                    let mut c: std::collections::BTreeMap<String, usize> = Default::default();
+                    let mut far = 0;
+                    for m in s.ents.live() { *c.entry(format!("{:?}", m.kind.cat())).or_default() += 1; if s.players.iter().all(|p| { let (dx, dz) = (p.pos[0] - m.pos[0], p.pos[2] - m.pos[2]); dx * dx + dz * dz > 48.0 * 48.0 }) { far += 1; } }
+                    eprintln!("BENCH fastact {} t={} day={} mobs={} far48={} cats={:?} inactive={} woken={}", mode, t, s.day.rem_euclid(24000), s.ents.count(), far, c, s.ents.act.inactive, s.ents.act.woken);
+                }
+            }
+            let (wall, mobs) = (t0.elapsed().as_secs_f64() * 1e3, prof_mobs() - m0);
+            let gs = n as f64 / 20.0;
+            eprintln!("BENCH fastact {} ticks={} wall_ms_per_game_s={:.1} mob_ms_per_game_s={:.1} inactive={} woken={}", mode, n, wall / gs, mobs / gs, s.ents.act.inactive, s.ents.act.woken);
+        }
+    }
 }
