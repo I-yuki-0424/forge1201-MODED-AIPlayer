@@ -657,7 +657,9 @@ impl<L: PitCrew + 'static> PitJob<L> {
             },
         )
         .await;
-        // B2 (unit b2pittwo): the box's own scan by the grader's rule, and what it finds goes to the leftover pass before the end reports
+        // B2 (unit b2mineb): a seal broken above can still let water in a few seconds later (sweep b2mineb-2: q6's ring seal 16,6,0 let
+        // water down the box wall from y 6 to -9 after the box scan). The cells broken that hold fluid now are filled again, then the flow drains.
+        let resealed = reseal(&self.plan, &self.st, env, &seals).await;
         let left0 = box_left(&self.plan, super::pit_env::wv(env), 256);
         let movement2: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
         let (leftover, after) = if left0.is_empty() {
@@ -686,6 +688,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
             ("temps", t.clone()),
             ("hanging", hanging),
             ("seals", seals),
+            ("resealed", resealed),
             ("leftover", leftover),
             ("afterLeftover", after),
             ("boxLeft", j::i(box_n as i64)),
@@ -1417,6 +1420,48 @@ pub fn box_left(plan: &Plan, w: &dyn super::pit::PitWorld, max: usize) -> Vec<C3
     }
     out
 }
+
+/// B2 (unit b2mineb): after the end's seal pass, wait for the water to show where a broken seal held it back, fill those cells again
+/// (the lake fill's material rule: a dug block outside the box first) and wait for the flow in the box to drain. Null when nothing leaked.
+async fn reseal(plan: &Plan, st: &Shared, env: &mut BotEnv, seals: &Json) -> Json {
+    let held: Vec<C3> = seals
+        .get("heldBroken")
+        .items()
+        .iter()
+        .filter_map(|v| {
+            let a = v.items();
+            Some([
+                a.first()?.int()? as i32,
+                a.get(1)?.int()? as i32,
+                a.get(2)?.int()? as i32,
+            ])
+        })
+        .collect();
+    if held.is_empty() {
+        return Json::Null;
+    }
+    env.sleep_ms(RESEAL_WAIT_MS).await;
+    let leak: Vec<C3> = held
+        .into_iter()
+        .filter(|c| is_fluid(super::pit_env::wv(env), c[0], c[1], c[2]))
+        .collect();
+    if leak.is_empty() {
+        return Json::Null;
+    }
+    let r = fill_lake(env, &mut MoveTo, &LakeOpts::of(plan.box_), &leak).await;
+    for q in placed_of(&r) {
+        lk(st).lake_add(q);
+    }
+    env.sleep_ms(RESEAL_WAIT_MS).await;
+    j::o(vec![
+        ("leaks", j::i(leak.len() as i64)),
+        ("filled", r.get("filled").clone()),
+        ("left", r.get("left").clone()),
+    ])
+}
+
+/// B2 (unit b2mineb): how long the end waits for a leak to show, and for the flow to drain after the fill (game ms).
+const RESEAL_WAIT_MS: f64 = 6000.0;
 
 /// pit.js `cleanHanging(plan, env)`.
 pub async fn clean_hanging(plan: &Plan, st: &Shared, env: &mut dyn PitEnv) -> Json {
