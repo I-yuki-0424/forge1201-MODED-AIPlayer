@@ -51,3 +51,11 @@ a1210-0308-27c75e0c sweep-mem (LINE_MEM, CAP override, gen cache in sweeps), a12
 docs/proposed/sim-real/B2-FITNESS.md (sweep-b2b: failure classes match real on all six B2 tests; rates need one same-commit real run; move_a 1.2x/line).
 validate.sh sim 39 running (jobd j1210-0625-6de93d35, log /mnt/data/forgeaip-play/t26/out/validate-1210.log): push main only on VERDICT OK.
 NEXT: B2 bot work on the Rust server with sweeps (journey deaths, mine_a unreachable, mine_b water pits/rescue loop, builder tidy pass extras_of).
+
+## 2026-12-10 13:00 JST: git tidy, owner starts editing code (read CONTRIBUTING.md)
+Owner edits code by hand from now on: `fix/*` and `owner/*` branches are theirs (CLAUDE.md "The owner edits code too"). Git state: one branch (main) locally and on
+GitHub; 78 remote branches deleted (all merged or patch-equal); unmerged history kept as tags archive/{b2water,t090-a-ground,t090-r-rails,
+claude-fix-end-movement-bug-ViRg6,jules-ai-commands-mod-blocks}; all jobd/.claude worktrees removed. t094-pcdet (place_c repeatable, never landed
+despite the 12-09 note) merged now; GitHub CI's SIGABRT (test_core_crew_pure heap) fixed in the test. rust-toolchain.toml pins 1.99.1.
+validate.sh sim 39 on the merged main: jobd j1210-1245-694dc358 (log /mnt/data/forgeaip-play/t26/out/validate-1210b.log); push main after VERDICT OK.
+The repo is PUBLIC (the VPS-wide CLAUDE.md wrongly lists it as private).
