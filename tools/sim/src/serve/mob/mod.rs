@@ -58,6 +58,7 @@ pub mod sculk;
 pub mod u15;
 pub mod mech;
 pub mod armor_stand;
+pub mod fastact;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -650,11 +651,14 @@ pub struct Ents {
     pub mech: mech::Store,
     /// Item frames, paintings and the armour stands' own state (serve/hanging.rs, mob/armor_stand.rs; unit DT14).
     pub hang: crate::serve::hanging::Store,
+    /// Fast mode's entity activation range (fastact.rs; off unless SIM_FAST / SIM_ACT).
+    pub act: fastact::Act,
 }
 impl Ents {
     pub fn new(d: &crate::data::Data) -> Ents {
         Ents { mobs: vec![], ix: Default::default(), order: vec![], arrows: vec![], tnt: vec![], table: Rc::new(Table::build(d)), data: Rc::new(spawn::Tables::load()),
-            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], deaths: Default::default(), sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default(), hang: Default::default() }
+            biomes: spawn::Biomes::default(), sections: Default::default(), stamp: 0, seed: 0x2A, on: std::env::var("SIM_MOBS").map_or(true, |v| v != "0"), spawning: None, ev: vec![], deaths: Default::default(), sensor_rng: JRandom::new(0x5E45_0125), shuffle_seed: 0x5401_F11E, ride: ride::Rides::default(), thrown: Default::default(), spits: vec![], cave: Default::default(), neth: Default::default(), ill: Default::default(), pet: Default::default(), end: Default::default(), sky: Default::default(), traders: Default::default(), bells: Default::default(), boss: Default::default(), leash: Default::default(), sculk: Default::default(), u15: Default::default(), mech: Default::default(), disp: Default::default(), hang: Default::default(),
+            act: fastact::Act::from_env() }
     }
     pub fn get(&self, id: i32) -> Option<&Mob> { self.ix.get(&id).and_then(|&i| self.mobs.get(i)).and_then(|m| m.as_deref()) }
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Mob> { let i = *self.ix.get(&id)?; self.mobs.get_mut(i).and_then(|m| m.as_deref_mut()) }
@@ -1192,7 +1196,7 @@ impl Server {
                             m.old = m.pos; m.yaw_o = m.yaw; m.pitch_o = m.pitch;
                             m.tick_count += 1;
                             self.ents.deaths.ticking = Some((id, m.kind.name()));   // the attacker's kind for the death line (deaths.rs)
-                            self.mob_tick(&mut m);
+                            if self.ents.act.on && self.act_inactive(&m) { self.act_tick(&mut m); } else { self.mob_tick(&mut m); }   // unit fast-act (fastact.rs)
                             self.ents.deaths.ticking = None;
                             ticked = true;
                         }
