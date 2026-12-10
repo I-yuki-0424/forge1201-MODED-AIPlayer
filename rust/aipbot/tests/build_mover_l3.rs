@@ -639,6 +639,17 @@ fn leave_column_bridge_lean_tool_for_dig_ticks() {
             .collect();
         let sid = r.at(1).int().unwrap_or(0) as u32;
         let def = k.reg.block_of_state(sid).expect("state");
+        let wooden = k.reg.item_by_name("wooden_pickaxe").expect("item").id;
+        if def.material == "mineable/pickaxe"
+            && (def.name == "crafter"
+                || def
+                    .harvest_tools
+                    .as_ref()
+                    .is_some_and(|h| !h.contains(&wooden)))
+        {
+            // retired: the JS oracle reads minecraft-data's incorrect_for_wooden_tool for these blocks (unit b2minea, data_dig.rs)
+            continue;
+        }
         let idx = mv::tool_for(&items, &def.material, &def.name);
         let want_idx = r.at(2).int().map(|v| v as usize);
         if idx != want_idx {
