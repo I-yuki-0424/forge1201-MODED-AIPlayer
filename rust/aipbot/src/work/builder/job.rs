@@ -15,7 +15,7 @@ use super::plan::{self, needs_of, Plan};
 use super::posts::{self, Units};
 use super::run::{self, ok_of, travel, view};
 use super::trips::{self, RestockOpts};
-use super::P3;
+use super::{K, P3};
 use crate::nav::env::Step;
 use crate::proto::json::Json;
 use crate::skills::exec::Io;
@@ -64,6 +64,8 @@ pub struct Core {
     pub temp_try: Mutex<HashMap<String, f64>>,
     /// `bot.__bedsOwn === plan` per bot
     pub beds_own: Mutex<HashSet<String>>,
+    /// the tidy's ground (unit b2tidy, [`plan::tidy_ground`]): what stood round the box before the crew's first unit
+    pub ground: Mutex<Option<HashSet<P3>>>,
     pub clock: Clock,
     /// `env.others()` as a replay answers it (the recorded calls); None: the env's
     pub others: Option<Others>,
@@ -88,6 +90,7 @@ impl Core {
             ctx: Mutex::new(None),
             temp_try: Mutex::new(temp_try),
             beds_own: Mutex::new(beds_own),
+            ground: Mutex::new(None),
             clock: Arc::new(|| 0.0),
             others,
             trace: false,
@@ -252,6 +255,7 @@ pub fn create_build_job(
         ctx: Mutex::new(None),
         temp_try: Mutex::new(HashMap::new()),
         beds_own: Mutex::new(HashSet::new()),
+        ground: Mutex::new(None),
         clock,
         others: None,
         trace: std::env::var("BUILD_TRACE").is_ok_and(|v| !v.is_empty()),
@@ -345,6 +349,17 @@ impl Shared {
             if let Some(round) = go {
                 let p = env.io.bot().act.body.entity.pos;
                 let mut ex = view(env, |w| plan::extras_of(plan, w));
+                let all = ex.len();
+                ex = plan::tidy_extras(plan, lk(&self.core.ground).as_ref(), ex);
+                if ex.len() < all {
+                    self.core.trace(
+                        env,
+                        &format!(
+                            "tidy: {} of {all} extras were there before the build: left alone",
+                            all - ex.len()
+                        ),
+                    );
+                }
                 let d = |c: &(P3, String)| {
                     crate::work::js::hypot(f64::from(c.0[0]) - p[0], f64::from(c.0[2]) - p[2])
                 };
@@ -444,12 +459,40 @@ impl Shared {
         ])
     }
 
+    /// Takes the tidy's ground once, before the crew's first unit (unit b2tidy): skipped while the box's middle is not loaded.
+    pub fn note_ground(&self, env: &BotEnv) {
+        if lk(&self.core.ground).is_some() {
+            return;
+        }
+        let plan = &self.core.plan;
+        let b = plan.bx;
+        let g = view(env, |w| {
+            if super::View::kind(w, (b[0] + b[1]) / 2, plan.ground_top, (b[2] + b[3]) / 2)
+                == K::Unknown
+            {
+                return None;
+            }
+            Some(plan::tidy_ground(plan, w))
+        });
+        if let Some(g) = g {
+            let mut c = lk(&self.core.ground);
+            if c.is_none() {
+                self.core.trace(
+                    env,
+                    &format!("tidy ground: {} cells round the box", g.len()),
+                );
+                *c = Some(g);
+            }
+        }
+    }
+
     /// `job.idle(env, id, now)`: a bot with an area and nothing to claim fills its pack with the materials of its area's first open units
     /// (at most once every two minutes).
     pub async fn idle(&self, env: &mut BotEnv, id: &str, now: f64) {
         if env.sites.is_none() {
             return;
         }
+        self.note_ground(env);
         let plan = &self.core.plan;
         let snap = UnitsSnap::of(&lk(&self.ledger));
         let p = env.io.bot().act.body.entity.pos;
@@ -598,6 +641,7 @@ impl Job for BuildWorker {
         let sh = self.sh.clone();
         Box::pin(async move {
             let n = usize::try_from(u.unit).unwrap_or(usize::MAX);
+            sh.note_ground(env);
             run::run_unit(&sh, n, env).await
         })
     }

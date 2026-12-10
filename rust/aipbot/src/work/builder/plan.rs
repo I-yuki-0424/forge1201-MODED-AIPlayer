@@ -349,6 +349,45 @@ pub fn extras_of(plan: &Plan, w: &mut dyn View) -> Vec<(P3, String)> {
     out
 }
 
+/// Whether `p` lies in the plan's box (the region the tests compare block for block: everything there that no cell owns must go).
+pub fn in_box(plan: &Plan, p: P3) -> bool {
+    let b = plan.bx;
+    (b[0]..=b[1]).contains(&p[0]) && (b[4]..=b[5]).contains(&p[1]) && (b[2]..=b[3]).contains(&p[2])
+}
+
+/// The ground of the tidy (unit b2tidy): the cells of [`extras_of`]'s range OUTSIDE the box that hold something now or are not
+/// loaded. Taken once before the crew places anything, so a later extra outside the box counts only where this set has no cell
+/// (a cell that was air or fluid at the start: the crew put the block there). Natural terrain round the site is never dug.
+pub fn tidy_ground(plan: &Plan, w: &mut dyn View) -> HashSet<P3> {
+    let mut g = HashSet::new();
+    let b = plan.bx;
+    for y in plan.ground_top + 1..=b[5] + 6 {
+        for x in b[0] - 6..=b[1] + 6 {
+            for z in b[2] - 6..=b[3] + 6 {
+                if in_box(plan, [x, y, z]) {
+                    continue;
+                }
+                if matches!(w.kind(x, y, z), K::Solid | K::Partial | K::Unknown) {
+                    g.insert([x, y, z]);
+                }
+            }
+        }
+    }
+    g
+}
+
+/// The extras the tidy takes away: every one inside the box; outside it only those on cells the [`tidy_ground`] snapshot saw
+/// empty (no snapshot: none outside the box).
+pub fn tidy_extras(
+    plan: &Plan,
+    ground: Option<&HashSet<P3>>,
+    ex: Vec<(P3, String)>,
+) -> Vec<(P3, String)> {
+    ex.into_iter()
+        .filter(|(p, _)| in_box(plan, *p) || ground.is_some_and(|g| !g.contains(p)))
+        .collect()
+}
+
 /// `diffBuild(plan, w)`: the cells (indices) whose block or state is not the wanted one, in unit order.
 pub fn diff_build(plan: &Plan, w: &mut dyn View) -> Vec<usize> {
     let mut missing = Vec::new();
@@ -386,3 +425,83 @@ pub fn level_keys(l: &Levels) -> Vec<i32> {
 
 /// An ordered map of the plan's own (supply memory).
 pub type Mem = OrdMap<String, OrdMap<P3, ()>>;
+
+#[cfg(test)]
+mod tidy_tests {
+    use super::*;
+
+    /// A world of named blocks (`air` elsewhere): air is Air, everything else Solid.
+    struct W {
+        at: HashMap<P3, u32>,
+        names: Vec<&'static str>,
+    }
+    impl View for W {
+        fn sid(&mut self, x: i32, y: i32, z: i32) -> Option<u32> {
+            Some(self.at.get(&[x, y, z]).copied().unwrap_or(0))
+        }
+        fn kind_of(&self, s: u32) -> K {
+            if s == 0 {
+                K::Air
+            } else {
+                K::Solid
+            }
+        }
+        fn name_of(&self, s: u32) -> &str {
+            self.names[s as usize]
+        }
+        fn prop_of(&self, _s: u32, _k: &str) -> Option<&str> {
+            None
+        }
+    }
+
+    #[test]
+    fn tidy_leaves_natural_ground_alone() {
+        // the box: x 0..2, y 64..65, z 0..1; [2, 65, 1] is in it and no cell's
+        let at = [[0, 64, 0], [1, 64, 0], [2, 64, 0], [0, 64, 1], [0, 65, 1]];
+        let cells: Vec<Abs> = at
+            .iter()
+            .map(|&p| Abs {
+                p,
+                block: "minecraft:stone_bricks".into(),
+                props: Default::default(),
+            })
+            .collect();
+        let plan = plan_build(&cells, [0, 0, 0], &Opts::default()).expect("plan");
+        assert_eq!(plan.bx, [0, 2, 0, 1, 64, 65]);
+        let mut w = W {
+            at: HashMap::new(),
+            names: vec!["air", "grass_block", "pumpkin"],
+        };
+        // a natural slope east of the box before the build
+        for x in 4..8 {
+            for y in 64..64 + (x - 3) {
+                w.at.insert([x, y, 0], 1);
+            }
+        }
+        let ground = tidy_ground(&plan, &mut w);
+        // the crew's leftovers: two temporaries outside the box, one inside it (above the cells)
+        w.at.insert([-2, 65, 0], 2);
+        w.at.insert([1, 70, 2], 2);
+        let inside = [2, 65, 1];
+        w.at.insert(inside, 2);
+        let ex = extras_of(&plan, &mut w);
+        assert!(
+            ex.len() > 3,
+            "the slope counts as extras without the ground"
+        );
+        let mut got: Vec<P3> = tidy_extras(&plan, Some(&ground), ex.clone())
+            .into_iter()
+            .map(|e| e.0)
+            .collect();
+        got.sort_unstable();
+        let mut want = vec![[-2, 65, 0], [1, 70, 2], inside];
+        want.sort_unstable();
+        assert_eq!(got, want);
+        // no ground taken: only the box
+        let none: Vec<P3> = tidy_extras(&plan, None, ex)
+            .into_iter()
+            .map(|e| e.0)
+            .collect();
+        assert_eq!(none, vec![inside]);
+    }
+}
