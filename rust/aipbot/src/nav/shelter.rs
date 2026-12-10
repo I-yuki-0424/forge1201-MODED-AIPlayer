@@ -239,9 +239,20 @@ pub async fn shelter(
     }
     env.say(&format!("shelter: in, covered {covered}"));
     let t0 = env.now();
+    let mut seen = env.here();
+    env.say(&format!("shelter: bottom {seen:?}"));
     while night_now(env) && env.now() - t0 < max_wait_ms {
         if env.cancel().is_set() {
             break;
+        }
+        let h = env.here();
+        if h != seen {
+            env.say(&format!(
+                "shelter: moved {seen:?} -> {h:?} (cover {:?}, preempt {})",
+                kind_env(env, cover),
+                env.rules().preempted()
+            ));
+            seen = h;
         }
         let food = env.io().bot().session.state.food;
         if food.is_some_and(|f| f <= 14) {
