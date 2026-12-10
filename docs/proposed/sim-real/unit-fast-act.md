@@ -40,7 +40,14 @@ The inactive tick does:
 What is skipped for an inactive mob (does not reach bots, who are by definition more than 48 blocks away): look/head rotation, the
 first < 100 ticks of strolling of a fresh far mob (it can go inactive once it stands), animal ageing and breeding, chicken eggs,
 villager schedules / gossip / work, item pickup, zombie-to-drowned conversion (needs water: such a mob is active), the brain's memory
-timers, ambient sounds. When the mob comes back into range (a bot within 48 blocks), it resumes `Mob.tick` at once with its position,
+timers, ambient sounds. An inactive mob also does not run `Entity.baseTick` / `travel`, so it does not react to its surroundings changing until it is active
+again: its supporting block removed (it floats; `ground` stays true), water or lava flowing onto it, repeated contact or suffocation
+damage (the first hit makes it active through `hurt_time`/`invul`; once those lapse it is idle again), potion effects (`fx`) do not
+count down, the enderman's daylight teleport (customServerAiStep) does not happen. Such changes happen >48 blocks from every bot (a bot
+that digs or pours there is within range of it). `SIM_ACT_WAKE=K` bounds all of them to K ticks (test `fastact_wake_every_k`); it was
+not measured for speed.
+
+When the mob comes back into range (a bot within 48 blocks), it resumes `Mob.tick` at once with its position,
 old position, tick count and idle time in step (test `fastact_range`).
 
 ## Measurements (`fastact_bench`, `#[ignore]`; `SIM_PROF=1 FA_R=16 FA_TICKS=22800`)
@@ -54,7 +61,8 @@ nice 10 while other jobs ran. `mob ms` = the server tick's `mobs` part (tprof), 
 | exact (switch off) | 129.7 | 70.1 | 0 |
 | fast (SIM_ACT=1, R 48) | 56.1 | 18.8 (-73 %) | about 255 of about 430 mobs |
 
-The shorter night-only run (12000 ticks) gave 67.9 -> 23.5 mob ms (-65 %), wall 124.6 -> 70.8; with the four players at the spawn
+A second run of the same bench (the fastact tests built and run beside it, more load): exact 160.9 wall / 87.7 mob ms per game s, fast
+100.7 / 34.6 (-61 %). The shorter night-only run (12000 ticks) gave 67.9 -> 23.5 mob ms (-65 %), wall 124.6 -> 70.8; with the four players at the spawn
 (one cap group, 2400 ticks) 13.7 -> 6.5.
 
 Mob counts per category over time (every 1200 ticks; three samples shown, the rest alike):
@@ -64,6 +72,10 @@ Mob counts per category over time (every 1200 ticks; three samples shown, the re
 | 2400 (15400, night) | 232 / 33 / 50 / 63 / 354 | 232 / 33 / 49 / 66 / 339 |
 | 13200 (2200, morning) | 233 / 33 / 49 / 70 / 334 | 233 / 33 / 50 / 60 / 325 |
 | 22800 (11800, day) | 232 / 33 / 48 / 71 / 313 | 234 / 33 / 51 / 65 / 316 |
+
+Turnover and what bots meet (second run, 19 samples of 1200 ticks, the first excluded for turnover): mobs added per 1200 ticks
+271.3 exact vs 270.8 fast, removed alike (the cap slots free and refill at the same rate); mobs within 48 blocks of a player (what
+the bots meet, vanilla-ticked in both) 99.1 vs 102.6 on average (range 73-120 vs 90-120).
 
 The monster cap is full in both (232-235 of the groups' cap) through night and day (surface undead burn, the caves refill the cap),
 creatures and ambient equal, the water ambient within its own noise. The cap occupancy that decides natural spawning near bots is
@@ -82,7 +94,8 @@ unchanged. What remains in fast mode's mob time: the mobs within 48 blocks (vani
 
 `fastact_off_is_untouched`, `fastact_deterministic`, `fastact_range` (30 blocks active, 60 inactive, a spectator does not count, a
 target wakes, horizontal distance only, resume in step), `fastact_inactive_far_mob_despawns` (beyond 128 at once; at 60 by the idle
-draw after > 600 idle ticks, mostly inactive), `fastact_far_undead_burn_by_day` (on and off: set on fire and burnt to death),
+draw after > 600 idle ticks, mostly inactive), `fastact_far_undead_burn_by_day` (on and off: set on fire and burnt to death), `fastact_wake_every_k` (K = 21: 20 full ticks
+in 420),
 `fastact_bench` (ignored).
 
 ## Open points
@@ -93,6 +106,6 @@ draw after > 600 idle ticks, mostly inactive), `fastact_far_undead_burn_by_day` 
   gain in wall time (61-73 s on vs 66 s off, load noise; its off `[prof]` at wall 60 s: srvTick 44.5 s, mobs 19.5 s). Open: a full
   move_a (`scripts/sim/seed_run.sh ... DIST=2000`, about 700 s wall) with `SIM_PROF=1`, off vs on, for the `[prof]` mobs share.
 - Water mobs and bats stay fully active (about 120 of 430 mobs here); a swimming/flying idle variant could cut more.
-- `SIM_ACT_WAKE` exists but defaults to 0: the counts above show no need for wake-ups.
+- `SIM_ACT_WAKE` defaults to 0: the counts and turnover above show no need for wake-ups; its cost is not measured.
 - A mob in the 32-48 block ring strolls as vanilla; a fresh far mob may go inactive before its first stroll (vanilla: < 1 stroll
   on average before its idle time reaches 100).

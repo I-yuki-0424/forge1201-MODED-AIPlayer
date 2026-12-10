@@ -159,6 +159,22 @@ mod tests {
         assert!(m.no_action <= 3, "ticked as vanilla: {}", m.no_action);
     }
 
+    /// SIM_ACT_WAKE: with K = 21 a far idle mob gets a full tick once every 21 ticks (phase tick count + id) and the inactive tick otherwise.
+    #[test]
+    fn fastact_wake_every_k() {
+        let mut s = flat(11);
+        s.ents.act.on = true; s.ents.act.wake = 21;
+        cmd(&mut s, "gamemode creative A");
+        cmd(&mut s, "time set 13000");
+        cmd(&mut s, "gamerule doMobSpawning false");
+        let z = spawn::summon(&mut s, Kind::Zombie, [-60.5, 64.0, 0.5]);
+        s.ents.get_mut(z).unwrap().persistent = true;
+        for _ in 0..40 { tick(&mut s); }
+        let (i0, w0) = (s.ents.act.inactive, s.ents.act.woken);
+        for _ in 0..420 { tick(&mut s); }
+        assert_eq!((s.ents.act.inactive - i0, s.ents.act.woken - w0), (400, 20), "20 full ticks in 420");
+    }
+
     /// An inactive far mob despawns as vanilla's: past 128 blocks at once, between 32 and 128 by the 1 in 800 draw once its idle time is
     /// over 600 (which the inactive tick keeps counting).
     #[test]
@@ -201,7 +217,8 @@ mod tests {
     fn prof_mobs() -> f64 { crate::tprof::report().split(' ').find_map(|kv| kv.strip_prefix("mobs=")).and_then(|v| v.parse().ok()).unwrap_or(f64::NAN) }
     /// The bench (opt-in, run with SIM_PROF=1 for the mob-tick time): a cached CI world (FA_WORLD, default the move_a seed), FA_R chunks
     /// loaded, 4 creative players standing at the corners (+-FA_SPREAD, +-FA_SPREAD) (default 112: four mob-cap groups as move_a's walkers), Normal, from dusk (13000) for FA_TICKS ticks (default 12000: a night and a morning), exact and fast.
-    /// Prints `BENCH fastact` lines: wall and mob-tick ms per game second, and the mob counts per category every 1200 ticks.
+    /// Prints `BENCH fastact` lines: wall and mob-tick ms per game second, and every 1200 ticks the mob counts per category, within and
+    /// beyond 48 blocks of the players, and the mobs added and removed since the last line (the turnover that frees cap slots).
     #[test]
     #[ignore]
     fn fastact_bench() {
@@ -219,13 +236,17 @@ mod tests {
             cmd(&mut s, "time set 13000");
             let (m0, t0) = (prof_mobs(), std::time::Instant::now());
             let mode = if on { "fast" } else { "exact" };
+            let mut seen: std::collections::HashSet<i32> = s.ents.live().map(|m| m.id).collect();
             for t in 1..=n {
                 tick(&mut s);
                 if t % 1200 == 0 {
                     let mut c: std::collections::BTreeMap<String, usize> = Default::default();
                     let mut far = 0;
                     for m in s.ents.live() { *c.entry(format!("{:?}", m.kind.cat())).or_default() += 1; if s.players.iter().all(|p| { let (dx, dz) = (p.pos[0] - m.pos[0], p.pos[2] - m.pos[2]); dx * dx + dz * dz > 48.0 * 48.0 }) { far += 1; } }
-                    eprintln!("BENCH fastact {} t={} day={} mobs={} far48={} cats={:?} inactive={} woken={}", mode, t, s.day.rem_euclid(24000), s.ents.count(), far, c, s.ents.act.inactive, s.ents.act.woken);
+                    let now: std::collections::HashSet<i32> = s.ents.live().map(|m| m.id).collect();
+                    let (added, removed) = (now.difference(&seen).count(), seen.difference(&now).count());
+                    seen = now;
+                    eprintln!("BENCH fastact {} t={} day={} mobs={} near48={} far48={} added={} removed={} cats={:?} inactive={} woken={}", mode, t, s.day.rem_euclid(24000), s.ents.count(), s.ents.count() - far, far, added, removed, c, s.ents.act.inactive, s.ents.act.woken);
                 }
             }
             let (wall, mobs) = (t0.elapsed().as_secs_f64() * 1e3, prof_mobs() - m0);
