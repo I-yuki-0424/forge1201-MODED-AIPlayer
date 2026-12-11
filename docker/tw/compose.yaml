@@ -28,7 +28,7 @@ services:
       # no OPS: the image would resolve the name at Mojang; up.sh writes ops.json (the owner, offline-mode UUID) before the first start
       OP_PERMISSION_LEVEL: "4"
       SPAWN_PROTECTION: "0"
-      VIEW_DISTANCE: "10"
+      VIEW_DISTANCE: "${VIEW_DISTANCE:-10}"
       SIMULATION_DISTANCE: "8"
       MAX_PLAYERS: "${MAX_PLAYERS:-30}"          # MAX_PLAYERS=60 scripts/t26/up.sh N: the 50-bot runs (BOT-RUST-v1)
       ONLINE_MODE: "false"

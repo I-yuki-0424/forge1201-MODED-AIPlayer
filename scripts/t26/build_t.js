@@ -24,6 +24,8 @@ const P = require('../../src/build/pistons');
 const PZ = require('../../src/build/pauses');
 
 const FLAT = process.env.FLAT === '1', SITE_DY = Number(process.env.SITE_DY || 0);
+// PROGRESS_MS: wall ms between [progress] lines (default 60000; a long recorded build samples them more often)
+const PROGRESS_MS = Math.max(5000, Number(process.env.PROGRESS_MS || 60000));
 const NETHER = (process.env.DIM || 'overworld') === 'nether', BOTS = Math.min(12, Math.max(1, Number(process.env.BOTS || 8))), LIMIT_MIN = Number(process.env.LIMIT_MIN || 120);
 const FILE = process.env.LITEMATIC || '/app/tests/fixtures/iron-farm-34.litematic';
 // CREW=k (0..3): several crews build at once on one world, each its own site far from the others (sample efficiency, owner 2026-11-23 list 4 problem 9)
@@ -181,7 +183,8 @@ async function main() {
     if (Number(process.env.SCAFFOLDS || 0) > 0) items.set('scaffolding', (items.get('scaffolding') || 0) + Number(process.env.SCAFFOLDS));
     // tools by the work, not only by the crew: a diamond pickaxe lasts 1 561 blocks; a two-bot Nether crew had 6 for about 25 000 cells of netherrack and dug with bare hands
     // (owner 2026-11-23 V5). The box's volume bounds what is dug.
-    const vol = sx * sy * sz;
+    // TOOL_VOL=n: the volume the tool counts are drawn from (default the box's; a mostly-air box on flat ground, e.g. the owner's 369 x 57 x 369 main storage, asked for 5 000 pickaxes)
+    const vol = Number(process.env.TOOL_VOL || 0) > 0 ? Number(process.env.TOOL_VOL) : sx * sy * sz;
     for (const [tool, n] of [['diamond_pickaxe', BOTS * 3 + Math.ceil(vol / 1500)], ['diamond_shovel', BOTS * 2 + Math.ceil(vol / 8000)], ['diamond_axe', BOTS * 3]]) items.set(tool, n);
     // the Nether: a respawn anchor and glowstone (a bot that dies there respawns at the anchor, not in the Overworld: the crew of a Nether run was left behind there, owner 2026-11-23)
     if (NETHER) { items.set('respawn_anchor', 2); items.set('glowstone', 48); }
@@ -191,7 +194,8 @@ async function main() {
     const loose = stacks.filter((st) => SUP.SHULKER.test(st.it)), packed = stacks.filter((st) => !SUP.SHULKER.test(st.it));
     const boxes = []; for (let i = 0; i < packed.length; i += 27) boxes.push(packed.slice(i, i + 27));
     const chests = []; for (let i = 0; i < Math.ceil((boxes.length + loose.length) / 54); i++) chests.push({ x: C.x, y: C.y, z: C.z + i * 2 });
-    await srv.must(`forceload add ${M.x - 16} ${M.z - 16} ${M.x + sx + 16} ${M.z + sz + 16}`);
+    // (a box over 256 chunks with its margin is refused by the server: the caller force-loads it in parts first, e.g. /mnt/data/forgeaip-play/msbuild/start.sh)
+    { const o = strip(await srv.cmd(`forceload add ${M.x - 16} ${M.z - 16} ${M.x + sx + 16} ${M.z + sz + 16}`)); if (/too many/i.test(o)) console.log(`[build_t] forceload: ${o.slice(0, 120)}`); }
     for (const ch of chests) {
         await srv.must(`setblock ${ch.x} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=right] replace`);
         await srv.must(`setblock ${ch.x + 1} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=left] replace`);
@@ -252,7 +256,7 @@ async function main() {
             while (!limit.over()) {
                 const js = await jobState();
                 if (js === 'finished' || js === 'cancelled') { state = js; break; }
-                if (Date.now() - last > 60000) { last = Date.now(); const b = await B({ reset: true, sinceMs: 60000 }), s = b.status; const lagMs = (lag.max / 1e6).toFixed(0), lagP = (lag.percentile(99) / 1e6).toFixed(0); lag.reset(); console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] lag max ${lagMs} ms p99 ${lagP} ms stage ${s.stage} right ${s.right}/${s.total} work ${JSON.stringify(s.work)} claimed ${s.claimed} parked ${s.parked} frontier ${s.frontier} time ${JSON.stringify(s.time)} stats ${JSON.stringify(s.stats)} temps ${tempsLine(b.temps)}${b.pit ? ` pit ${JSON.stringify(b.pit)}` : ''}`); console.log(`[pauses ${Math.round((Date.now() - t0) / 60000)} min] ${JSON.stringify(b.pauses)}`); }
+                if (Date.now() - last > PROGRESS_MS) { last = Date.now(); const b = await B({ reset: true, sinceMs: 60000 }), s = b.status; const lagMs = (lag.max / 1e6).toFixed(0), lagP = (lag.percentile(99) / 1e6).toFixed(0); lag.reset(); console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] lag max ${lagMs} ms p99 ${lagP} ms stage ${s.stage} right ${s.right}/${s.total} work ${JSON.stringify(s.work)} claimed ${s.claimed} parked ${s.parked} frontier ${s.frontier} time ${JSON.stringify(s.time)} stats ${JSON.stringify(s.stats)} temps ${tempsLine(b.temps)}${b.pit ? ` pit ${JSON.stringify(b.pit)}` : ''} survey ${surveyLine(b.history)}`); console.log(`[pauses ${Math.round((Date.now() - t0) / 60000)} min] ${JSON.stringify(b.pauses)}`); }
                 await T.clock.sleep(2000);
             }
             if (state === 'control') state = 'timeout';
@@ -344,6 +348,13 @@ async function tempReport(svc, botName, target, M, size, read, scan0) {
     const table = d ? T.tempTable(d.classified) : null, L = d ? d.temps : null;
     const inBox = cells.filter((c) => target.inside(c.x, c.y, c.z)).length;
     return { cells, summary: { left: cells.length, inBox, outside: cells.length - inBox, unloaded: sc.unloaded, names: [...sc.names], table, ledger: L, peakByBot: d ? d.peakByBot : null, looseByBot: d ? d.looseByBot : null } };
+}
+
+/** The last survey of the build's history for the progress line: how many surveys, when (ms of the job), right, dynamic, unknown, parked. */
+function surveyLine(h) {
+    if (!Array.isArray(h) || !h.length) return 'null';
+    const l = h[h.length - 1];
+    return JSON.stringify({ n: h.length, t: l.t, why: l.why, right: l.right, dynamic: l.dynamic, unknown: l.unknown, parked: l.parked });
 }
 
 /** The ledger's minute for the progress line: blocks standing, due, the most one bot held at once in the last minute (and ever), placements and removals so far. `s`: the ledger's

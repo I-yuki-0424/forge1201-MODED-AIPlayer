@@ -105,7 +105,12 @@ impl ClientInfo {
     pub fn mineflayer_default() -> ClientInfo {
         ClientInfo {
             locale: "en_US".into(),
-            view_distance: 12,
+            // AIPBOT_VIEW_DISTANCE: a wider view for sites larger than 12 chunks (the owner's 369 x 369 main storage, 2026-12-12)
+            view_distance: std::env::var("AIPBOT_VIEW_DISTANCE")
+                .ok()
+                .and_then(|v| v.parse::<i8>().ok())
+                .filter(|v| (2..=32).contains(v))
+                .unwrap_or(12),
             ..ClientInfo::protocol_default()
         }
     }

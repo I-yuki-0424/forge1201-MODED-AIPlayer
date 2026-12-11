@@ -409,7 +409,8 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 p[0] - (f64::from(bx[0]) + f64::from(sz[0]) / 2.0),
                 p[2] - (f64::from(bx[2]) + f64::from(sz[2]) / 2.0),
             );
-            if d > 200.0 {
+            // 200 blocks beyond the site's half diagonal: a 369 x 369 site (the owner's main storage) puts its own chest 264 blocks from the centre
+            if d > 200.0 + js::hypot2(f64::from(sz[0]), f64::from(sz[2])) / 2.0 {
                 dx.say(&format!(
                     "{name} is {} blocks from the site (respawned far away): it leaves the crew",
                     js::num_str(aipcore::jsmath::round(d))
@@ -471,9 +472,24 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             }
         }
         if dx.crew.job().exhausted() {
+            // one survey per job every 5 s while it waits in Survey: every bot sees the stage exhausted, and a big site's survey is long
+            let recent = {
+                let job = dx.crew.job();
+                job.stage == Stage::Survey && job.survey_at > 0.0 && job.ms() - job.survey_at < 5000.0
+            };
+            if recent {
+                dx.sleep(1000.0, "wait: cells not loaded").await;
+                continue;
+            }
             let w = dx.pz_begin("cpu: survey");
             resurvey(dx, mv);
             dx.pz_end(w);
+            // still in Survey (cells not loaded, no known work): yield to the host before the next survey. Without an await here one bot
+            // resurveyed in a tight loop and starved every bot of the host: no packets applied, positions and chunks frozen (owner's
+            // 369 x 369 main storage on world 9, 2026-12-12)
+            if dx.crew.job().stage == Stage::Survey {
+                dx.sleep(1000.0, "wait: cells not loaded").await;
+            }
             continue;
         }
         if let Some(pw) = &o.pit_work {

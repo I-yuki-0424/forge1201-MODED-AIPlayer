@@ -56,7 +56,12 @@ pub const WORK_VIEW_DISTANCE: i8 = 4;
 pub fn work_link(server: &str, name: &str) -> Link {
     let mut link = Link::offline(server, name);
     if let Some(p) = link.cfg.info_play.as_mut() {
-        p.view_distance = WORK_VIEW_DISTANCE;
+        // AIPBOT_VIEW_DISTANCE (2..32): a wider view for a site larger than the default view (the owner's 369 x 369 main storage)
+        p.view_distance = std::env::var("AIPBOT_VIEW_DISTANCE")
+            .ok()
+            .and_then(|v| v.parse::<i8>().ok())
+            .filter(|v| (2..=32).contains(v))
+            .unwrap_or(WORK_VIEW_DISTANCE);
     }
     link
 }

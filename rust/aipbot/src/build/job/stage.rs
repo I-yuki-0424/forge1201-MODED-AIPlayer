@@ -271,8 +271,10 @@ impl BuildJob {
                 break;
             }
         }
+        // unknown cells (not loaded for the surveying bot) hold the job in Survey only while it has no known work: a site wider than the
+        // bots' view (the owner's 369 x 369 main storage, 2026-12-12) would otherwise never leave Survey; they still block the finish (Settle)
         if sv.unknown > 0 {
-            stage = if self.stage == Stage::Survey {
+            stage = if self.stage == Stage::Survey && self.tasks.is_empty() {
                 Stage::Survey
             } else {
                 stage
