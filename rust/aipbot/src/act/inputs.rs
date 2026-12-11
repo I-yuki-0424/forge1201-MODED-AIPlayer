@@ -429,9 +429,6 @@ fn pos(c: [i32; 3]) -> types::Position {
 }
 
 fn block_dig(status: i32, c: [i32; 3], face: i32) -> Out {
-    if crate::bot::fall_trace() {
-        eprintln!("[fall-trace] input dig status {status} at {c:?} face {face}");
-    }
     Out::BlockDig(play_s::BlockDig {
         status,
         location: pos(c),

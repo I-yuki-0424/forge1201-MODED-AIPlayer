@@ -547,15 +547,6 @@ impl BotEnv {
         cancel: Cancel,
         max_ticks: Option<u64>,
     ) -> Outcome {
-        if crate::bot::fall_trace() {
-            eprintln!(
-                "[fall-trace] {} exec {name} {} at {:?} act {:?}",
-                self.me,
-                args.to_string().chars().take(160).collect::<String>(),
-                self.feet(),
-                self.act
-            );
-        }
         let (body, cancel_at) = self.feed.exec(name, args);
         crate::skills::execute(
             self.io.clone(),
@@ -640,15 +631,6 @@ impl BotEnv {
     }
 
     async fn move_with(&mut self, name: &str, a: &Json, cancel: Cancel) -> Outcome {
-        if crate::bot::fall_trace() {
-            eprintln!(
-                "[fall-trace] {} move {name} {} at {:?} act {:?}",
-                self.me,
-                a.to_string().chars().take(160).collect::<String>(),
-                self.feet(),
-                self.act
-            );
-        }
         let (body, cancel_at) = self.feed.run(name, a);
         run_move(
             self.io.clone(),

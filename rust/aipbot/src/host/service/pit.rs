@@ -1950,15 +1950,10 @@ impl Service {
                     "audit" => todo.notes.push((
                         if d.get("gaveUp").num().unwrap_or(0.0) > 0.0 { "warn" } else { "info" },
                         format!(
-                            "{} range check: {} unit(s) sent back, {} given up on{}",
+                            "{} range check: {} unit(s) sent back, {} given up on",
                             txt(d.get("id")),
                             txt(d.get("reopened")),
-                            txt(d.get("gaveUp")),
-                            // B2 (unit b2mbfall): the first unit's cells, as the layer check names them
-                            {
-                                let f = d.get("first");
-                                if f.absent() || f.is_null() { String::new() } else { format!(", first {}", f.to_string().chars().take(200).collect::<String>()) }
-                            }
+                            txt(d.get("gaveUp"))
                         ),
                     )),
                     "layer_check"

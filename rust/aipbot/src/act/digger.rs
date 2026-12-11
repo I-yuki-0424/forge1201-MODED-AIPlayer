@@ -56,9 +56,6 @@ pub fn look_at(body: &mut Body, point: [f64; 3], force: bool) -> bool {
 }
 
 fn dig_packet(status: i32, pos: [i32; 3], face: i32) -> Out {
-    if crate::bot::fall_trace() {
-        eprintln!("[fall-trace] dig status {status} at {pos:?} face {face}");
-    }
     Out::BlockDig(play_s::BlockDig {
         status,
         location: types::Position {

@@ -208,43 +208,13 @@ impl BotEnv {
         }
         let now = crate::act::fallguard::held(reg, &mut real, p[0], p[1], p[2], 3.0);
         if !now {
-            if crate::bot::fall_trace() {
-                eprintln!("[fall-trace] supports {c:?} pos {p:?} not held now");
-            }
             return false;
         }
         let mut gone = Without {
             w: b.act.overlay.over(world.snapshot_for(b.session.bot)),
             cells,
         };
-        let r = !crate::act::fallguard::held(reg, &mut gone, p[0], p[1], p[2], 3.0);
-        if crate::bot::fall_trace() {
-            let mut col = Vec::new();
-            for dx in -1..=1 {
-                for dz in -1..=1 {
-                    for dy in 1..=5 {
-                        let q = [c[0] + dx, (p[1] + 1e-3).floor() as i32 - dy, c[2] + dz];
-                        if let Some(s) = aipcore::world::World::state(&mut real, q[0], q[1], q[2]) {
-                            if s != 0 {
-                                col.push(format!(
-                                    "{},{},{}:{}",
-                                    q[0],
-                                    q[1],
-                                    q[2],
-                                    reg.state_name(s)
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-            eprintln!(
-                "[fall-trace] supports {c:?} pos {p:?} ground {} -> {r} solid near {}",
-                b.act.body.entity.on_ground,
-                col.join(" ")
-            );
-        }
-        r
+        !crate::act::fallguard::held(reg, &mut gone, p[0], p[1], p[2], 3.0)
     }
 
     /// pit.js `stepOffSupport(env, c)`.
