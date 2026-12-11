@@ -1432,9 +1432,44 @@ impl Look for Leftover {
 /// `deep` (the job's end, B2 unit b2mbwater): a cell left high on the wall of the finished pit (mine_b q4: 76 blocks over the floor, s011:
 /// 118) has no ground within 64 cells, so no column was ever tried ("no standing column"); the end pillars from the floor of the box
 /// instead, with time for the climb and the way down.
+///
+/// With `deep` a cell with fluid beside or over it is a wall that holds water back (a seal or rescue block of the dig, or rock): the fluid
+/// outside the box is filled first (the lake fill, as [`clean_hanging`] does), and a cell that still has fluid beside it stays. Mining it
+/// let the water down the finished box (mine_b s015).
 pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3], deep: bool) -> Json {
+    let mut cells = cells.to_vec();
+    let mut held = 0usize;
+    let mut filled = Json::Null;
+    if deep {
+        let up5 = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]];
+        let mut seeds: Vec<C3> = Vec::new();
+        for c in &cells {
+            for d in up5 {
+                let q = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
+                let outside = q[0] < b.x0 || q[0] > b.x1 || q[2] < b.z0 || q[2] > b.z1;
+                if outside
+                    && is_fluid(super::pit_env::wv(env), q[0], q[1], q[2])
+                    && !seeds.contains(&q)
+                {
+                    seeds.push(q);
+                }
+            }
+        }
+        if !seeds.is_empty() {
+            let r = fill_lake(env, &mut MoveTo, &LakeOpts::of(*b), &seeds).await;
+            filled = r.get("filled").clone();
+        }
+        let n0 = cells.len();
+        cells.retain(|c| {
+            holds_nothing_back(
+                &|x, y, z| super::pit_env::kind_name(env.kind(x, y, z)),
+                (c[0], c[1], c[2]),
+            )
+        });
+        held = n0 - cells.len();
+    }
     let mut look = Leftover {
-        cells: cells.to_vec(),
+        cells: cells.clone(),
     };
     let o = if deep {
         TreeOpts {
@@ -1450,7 +1485,16 @@ pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3], deep: b
             ..TreeOpts::default()
         }
     };
-    clear_trees(env, b, &mut look, &o).await
+    let mut res = clear_trees(env, b, &mut look, &o).await;
+    if deep {
+        if let Json::Obj(v) = &mut res {
+            v.push(("held".to_string(), j::i(held as i64)));
+            if !filled.is_null() {
+                v.push(("ringFilled".to_string(), filled));
+            }
+        }
+    }
+    res
 }
 
 /// B2 (unit b2pittwo): the box's own scan, the grader's rule (every block not air, the cells left on purpose included): the cells left, at
