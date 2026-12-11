@@ -51,7 +51,7 @@ Every check has a time limit (npm test 45 min, bot tests 3 h, validate 5 h, simu
 
 - On GitHub: the commit's status `aip-gate` (its description names the check).
 - `/mnt/data/forgeaip-play/ops/gate/last.json`: sha, main, verdict, description, each check with result, seconds and detail.
-- `ops/gate/runs/<time>-<sha8>.log`: the whole run, plus `.npmtest.log`, `.audit.json`, `.bottest.log` and `.validate.log` next to it. The simulated CI's own folder is `/mnt/data/forgeaip-play/t26/out/simci-<id>-gate`.
+- `ops/gate/runs/<time>-<sha8>.log` (kept 90 days; deploy logs 30 days): the whole run, plus `.npmtest.log`, `.audit.json`, `.bottest.log` and `.validate.log` next to it. The simulated CI's own folder is `/mnt/data/forgeaip-play/t26/out/simci-<id>-gate`.
 - `ops/gate/state.json`: `judged` (sha -> verdict, description, report, published) and `baseline`.
 - `ops/gate/last-poll`: the last tick's decision.
 

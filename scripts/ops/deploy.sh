@@ -96,8 +96,9 @@ make_release() {   # make_release SHA -> the release dir (ready) or exit 1
     nice -n 10 timeout 20m docker run --rm --name "aip-deploy-npmci-$$" -v "$rel":/w -w /w "$NPM_IMG" npm ci --no-audit --no-fund >&2 || { docker kill "aip-deploy-npmci-$$" >/dev/null 2>&1; return 1; }
   fi
   nice -n 10 "$rel/scripts/bot/ensure.sh" >&2 || return 1
-  . "$rel/scripts/t26/profile.sh" >/dev/null 2>&1 || true
-  docker run --rm --network none -v "$rel":/w:ro -w /w "${NODE_IMG:-$NPM_IMG}" node tests/test_modules_load_pure.js >&2 || { say "release ${sha:0:8}: modules do not load" >&2; return 1; }
+  local img; img=$(sed -n 's/^NODE_IMG=//p' "$rel/scripts/t26/profile.sh" | head -1)      # the consoles' node image (pinned by digest)
+  [[ $img =~ ^node@sha256:[0-9a-f]{64}$ ]] || img=$NPM_IMG
+  docker run --rm --network none -v "$rel":/w:ro -w /w "$img" node tests/test_modules_load_pure.js >&2 || { say "release ${sha:0:8}: modules do not load" >&2; return 1; }
   date +%s > "$rel/.ready"
   st_jq --arg s "$sha" --argjson t "$(date +%s)" '.releases[$s] = {appeared: $t}'
   echo "$rel"
@@ -183,7 +184,7 @@ main() {
   mkdir -p "$DROOT/releases" "$OPS/runs" || die "cannot make $DROOT / $OPS"
   REPO=$DROOT/repo; STATE=$OPS/state.json; RESULT=ok
   exec 9>"$OPS/lock"; flock -n 9 || { say "another deploy run holds the lock: next time"; exit 0; }
-  st_init
+  st_init; find "$OPS/runs" -type f -mtime +30 -delete 2>/dev/null
   [ -d "$REPO/.git" ] || git clone -q --no-checkout "$URL" "$REPO" || die "clone failed"
   git -C "$REPO" fetch -q --prune origin '+refs/heads/main:refs/remotes/origin/main' || { say "fetch failed: next time"; exit 0; }
   local sha; sha=$(git -C "$REPO" rev-parse -q --verify 'origin/main^{commit}'); is_sha "$sha" || die "no origin/main"

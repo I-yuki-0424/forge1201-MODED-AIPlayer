@@ -197,7 +197,7 @@ main() {
   exec 9>"$ROOT/lock"; flock -n 9 || { say "another gate run holds the lock: next time"; exit 0; }
   local free; free=$(free_gb /)
   disk_ok "$free" "$MIN_FREE_GB" || { say "only ${free:-?} GB free on / (< $MIN_FREE_GB): next time"; echo "$(date +%s) disk ${free:-?}" > "$ROOT/last-poll"; exit 0; }
-  st_init
+  st_init; find "$ROOT/runs" -type f -mtime +90 -delete 2>/dev/null
   [ -d "$REPO/.git" ] || git clone -q --no-checkout "$URL" "$REPO" || die "clone failed"
   gitc fetch -q --prune origin '+refs/heads/*:refs/remotes/origin/*' || { say "fetch failed: next time"; exit 0; }
   S=$(git -C "$REPO" rev-parse -q --verify 'origin/main-stage^{commit}' || true)
