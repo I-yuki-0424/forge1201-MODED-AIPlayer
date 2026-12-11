@@ -124,7 +124,7 @@ Install them by hand once:
 
 1. Land this branch on `main`, and make sure the developer checkout is on a commit that has it: it is the first rollback target, and its `console.sh` needs `hub` and the bot-host recreate.
    Check that the gate can push: `git -C <a clone> -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --dry-run origin origin/main:refs/heads/main`.
-   `npm audit --omit=dev --audit-level=high` on main 818240d8 (2026-12-11) reports 3 high advisories (ws 8.0-8.22.2, engine.io <= 6.6.12, socket.io-adapter
+   `npm audit --omit=dev --audit-level=high` on main's package-lock.json (2026-12-11) reports 3 high advisories (ws 8.0-8.22.2, engine.io <= 6.6.12, socket.io-adapter
    2.5.2-2.5.8; fixes available): the gate would refuse every commit until a lock update (`npm audit fix`) lands. Make that the first commit through `main-stage`.
 2. Run `scripts/ops/deploy.sh --prepare` (it makes the first release and `current`; nothing restarts).
 3. Run `scripts/ops/gate.sh --dry-run`, then `cp deploy/systemd/aip-*.{service,timer} ~/.config/systemd/user/ && systemctl --user daemon-reload`.
