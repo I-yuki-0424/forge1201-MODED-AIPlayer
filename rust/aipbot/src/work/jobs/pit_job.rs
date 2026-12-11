@@ -1433,7 +1433,7 @@ impl Look for Leftover {
 /// 118) has no ground within 64 cells, so no column was ever tried ("no standing column"); the end pillars from the floor of the box
 /// instead, with time for the climb and the way down.
 ///
-/// With `deep` a cell with fluid beside or over it is a wall that holds water back (a seal or rescue block of the dig, or rock): the fluid
+/// With `deep` such a far cell with fluid beside or over it is a wall that holds water back (a seal or rescue block of the dig, or rock): the fluid
 /// outside the box is filled first (the lake fill, as [`clean_hanging`] does), and a cell that still has fluid beside it stays. Mining it
 /// let the water down the finished box (mine_b s015).
 pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3], deep: bool) -> Json {
@@ -1441,9 +1441,21 @@ pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3], deep: b
     let mut held = 0usize;
     let mut filled = Json::Null;
     if deep {
+        // only the cells the old rule could not reach (no ground within 64 cells): the rest keep the old pass
+        let here = env.here();
+        let far = |env: &dyn PitEnv, c: C3| {
+            let t = Tgt {
+                c,
+                gy: f64::NEG_INFINITY,
+            };
+            pit_trees::columns_for(super::pit_env::wv(env), &t, here).is_empty()
+        };
         let up5 = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]];
         let mut seeds: Vec<C3> = Vec::new();
         for c in &cells {
+            if !far(env, *c) {
+                continue;
+            }
             for d in up5 {
                 let q = [c[0] + d[0], c[1] + d[1], c[2] + d[2]];
                 let outside = q[0] < b.x0 || q[0] > b.x1 || q[2] < b.z0 || q[2] > b.z1;
@@ -1456,16 +1468,27 @@ pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3], deep: b
             }
         }
         if !seeds.is_empty() {
-            let r = fill_lake(env, &mut MoveTo, &LakeOpts::of(*b), &seeds).await;
+            // exactly these ring cells (the component would grow into the box's own fluid: q6 filled 537 cells and ran out of time)
+            let lo = LakeOpts {
+                exact: true,
+                ..LakeOpts::of(*b)
+            };
+            let r = fill_lake(env, &mut MoveTo, &lo, &seeds).await;
             filled = r.get("filled").clone();
         }
         let n0 = cells.len();
-        cells.retain(|c| {
-            holds_nothing_back(
-                &|x, y, z| super::pit_env::kind_name(env.kind(x, y, z)),
-                (c[0], c[1], c[2]),
-            )
-        });
+        let mut keep: Vec<C3> = Vec::new();
+        for c in &cells {
+            if !far(env, *c)
+                || holds_nothing_back(
+                    &|x, y, z| super::pit_env::kind_name(env.kind(x, y, z)),
+                    (c[0], c[1], c[2]),
+                )
+            {
+                keep.push(*c);
+            }
+        }
+        cells = keep;
         held = n0 - cells.len();
     }
     let mut look = Leftover {
