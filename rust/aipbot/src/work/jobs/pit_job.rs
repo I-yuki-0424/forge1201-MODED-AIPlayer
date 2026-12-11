@@ -9,7 +9,7 @@ use super::pit::{
     LAYER_HOLD_MS, SEAL_ITEMS, STUCK,
 };
 use super::pit_env::{ok_of, reason_of, ExecOpt, PitEnv};
-use super::pit_lake::{fill_lake, placed_of, LakeOpts, MoveTo};
+use super::pit_lake::{fill_lake, placed_of, LakeOpts, MoveTo, Slab};
 use super::pit_trees::{self, clear_trees, scan, Look, Tgt, TreeOpts, Trees};
 use super::pit_unit::{lk, run_unit, Shared};
 use crate::nav::env::Step;
@@ -1515,11 +1515,30 @@ async fn reseal(plan: &Plan, st: &Shared, env: &mut BotEnv, seals: &Json) -> Jso
     if leak.is_empty() {
         return Json::Null;
     }
-    let r = fill_lake(env, &mut MoveTo, &LakeOpts::of(plan.box_), &leak).await;
+    // B2 (unit b2mbwater): only the leak's own level and the one over it are filled (the inlet). The whole component (the old rule)
+    // took the column the water had already run down in the box (s002, s011: 24 cells, `filled 0`, the box flooded to y -59): its cells
+    // fill only from the bottom up, which no station reaches. Cut at the inlet, the flow below drains by itself.
+    let lo = leak.iter().map(|c| c[1]).min().unwrap_or(plan.box_.bottom);
+    let hi = leak.iter().map(|c| c[1]).max().unwrap_or(lo) + 1;
+    let o = LakeOpts {
+        slab: Some(Slab { lo, hi }),
+        ..LakeOpts::of(plan.box_)
+    };
+    let r = fill_lake(env, &mut MoveTo, &o, &leak).await;
     for q in placed_of(&r) {
         lk(st).lake_add(q);
     }
-    env.sleep_ms(RESEAL_WAIT_MS).await;
+    // the flow left in the box drains (a column 100+ blocks tall takes longer than one wait)
+    let t0 = env.now();
+    loop {
+        env.sleep_ms(RESEAL_WAIT_MS).await;
+        let wet = box_left(plan, super::pit_env::wv(env), 4096)
+            .iter()
+            .any(|c| is_fluid(super::pit_env::wv(env), c[0], c[1], c[2]));
+        if !wet || env.now() - t0 >= RESEAL_DRAIN_MS || env.cancel.is_set() {
+            break;
+        }
+    }
     j::o(vec![
         ("leaks", j::i(leak.len() as i64)),
         ("filled", r.get("filled").clone()),
@@ -1529,6 +1548,8 @@ async fn reseal(plan: &Plan, st: &Shared, env: &mut BotEnv, seals: &Json) -> Jso
 
 /// B2 (unit b2mineb): how long the end waits for a leak to show, and for the flow to drain after the fill (game ms).
 const RESEAL_WAIT_MS: f64 = 6000.0;
+/// B2 (unit b2mbwater): how long the end waits at most for the box to drain after a reseal (game ms).
+const RESEAL_DRAIN_MS: f64 = 60000.0;
 
 /// pit.js `cleanHanging(plan, env)`.
 pub async fn clean_hanging(plan: &Plan, st: &Shared, env: &mut dyn PitEnv) -> Json {
