@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# scripts/t26/console.sh up|down|status|deploy|test N [--quiet]|test-down [N]   the ONE work console (owner 2026-11-29): fabric121-console on 100.77.246.23:3034 and, for the public name bots.i-yuki.com
+# scripts/t26/console.sh up|down|status|deploy|hub|test N [--quiet]|test-down [N]   the ONE work console (owner 2026-11-29): fabric121-console on 100.77.246.23:3034 and, for the public name bots.i-yuki.com
 # (Cloudflare Access), on 127.0.0.1:3020 (docker/tw/console.yaml, src/work/hub). A thin hub in front of the world consoles (creative, survival, up to nine test worlds; each its own process on its compose
 # network, none publishes a port). The page has a world picker; CI and Snapshots are the shared folders; /api/worlds and /metrics are the discovery and load figures (WORLDS-REGISTRY-v1).
 #   up          register the standing worlds, start the hub (the world consoles must be up: scripts/t26/creative.sh up, scripts/t26/survival.sh up)
 #   deploy      the committed code live: every module loads (rootless docker, no network), the bot host binary is current (scripts/bot/ensure.sh builds it when its sources changed;
 #               BOT_RUNTIME rust, the default on Fabric 1.21.1), then the standing worlds' bot hosts and consoles (creative.sh / survival.sh restart-console) and the hub restart
 #               (check their state.json for a running job first), then the hub answers
+#   hub         only the hub part of deploy: re-register the standing worlds and recreate the hub (scripts/ops/deploy.sh calls it with AIP_REPO=<release>; the worlds are left alone)
 #   test N      a console for test world N (1..9; its server must be up: scripts/t26/up.sh N starts this itself): container fabric121-console-test-N (1 GB, 1 CPU; state in a tmpfs with the JS bots,
 #               with the Rust bots (BOT_RUNTIME rust, the default) in /mnt/data/forgeaip-play/aipbot/testN (mode 700, emptied at every start and at test-down) shared with the host container
 #               fabric121-aipbot-test-N (1 GB, 1 CPU, no port, the socket aipbot.sock there): both go with the world),
@@ -13,7 +14,7 @@
 #   test-down [N]   stop that console and its bot host (all test consoles without N), unregister the world, let the hub leave the network (else it cannot be removed); the world stays
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/profile.sh"
-SELF=/home/coder/projects/forge1201-MODED-AIPlayer
+SELF=${AIP_REPO:-/home/coder/projects/forge1201-MODED-AIPlayer}     # the checkout the compose files mount (a release of scripts/ops/deploy.sh: AIP_REPO=<release>)
 C=(docker compose -f "$TW_REPO/docker/tw/console.yaml" --project-directory "$TW_REPO/docker/tw")
 HUBENV=/mnt/data/forgeaip-play/console/hub.env
 check() { for _ in $(seq 1 30); do [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://100.77.246.23:3034/api/worlds)" = 200 ] && { curl -s --max-time 8 http://100.77.246.23:3034/api/worlds | python3 -c "import json,sys; d=json.load(sys.stdin); print(' '.join(f\"{w['id']}={'up' if w['up'] else 'down'}\" for w in d['worlds']))"; return 0; }; sleep 2; done; echo "the hub does not answer on 3034" >&2; return 1; }
@@ -34,6 +35,7 @@ deploy)
   "$TW_REPO/scripts/t26/creative.sh" restart-console; "$TW_REPO/scripts/t26/survival.sh" restart-console
   "$TW_REPO/scripts/t26/worlds.sh" standing; hubenv
   NODE_IMG=$NODE_IMG "${C[@]}" up -d --force-recreate; reconnect; sleep 15; check;;
+hub) "$TW_REPO/scripts/t26/worlds.sh" standing; hubenv; NODE_IMG=$NODE_IMG "${C[@]}" up -d --force-recreate; reconnect; sleep 15; check;;
 test)
   N=${2:?world number 1..9}; tw_names "$N"; CN=fabric121-console-test-$N
   [ "$(docker inspect -f '{{.State.Health.Status}}' "$TW_SERVER" 2>/dev/null)" = healthy ] || { echo "test world $N is not up: scripts/t26/up.sh $N" >&2; exit 1; }
@@ -70,5 +72,5 @@ test-down)
     docker network disconnect "$TW_NET" fabric121-console >/dev/null 2>&1 || true               # else the world's network cannot be removed
     "$TW_REPO/scripts/t26/worlds.sh" unregister "test$n"
   done; echo "test console(s) stopped: ${list:-none}";;
-*) echo "up|down|status|deploy|test N|test-down [N]" >&2; exit 2;;
+*) echo "up|down|status|deploy|hub|test N|test-down [N]" >&2; exit 2;;
 esac

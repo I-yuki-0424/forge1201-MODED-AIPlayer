@@ -27,7 +27,8 @@ up)
   echo "fabric121-creative: $(docker inspect -f '{{.State.Health.Status}}' fabric121-creative), console: $(docker inspect -f '{{.State.Status}}' fabric121-console-creative) ($BOT_RUNTIME bots)";;
 down) COMPOSE_PROFILES=rust "${C[@]}" stop;;
 # the committed code live: the host first (its bots reconnect), then the console (its restore gives the host the roster again)
-restart-console) tw_bot_runtime fabric121-aipbot-creative; "${C[@]}" up -d --no-recreate; [ "$BOT_RUNTIME" = rust ] && "${C[@]}" restart aipbot-creative; "${C[@]}" up -d --force-recreate --no-deps console-creative;;
+# Both are recreated, so they mount AIP_REPO as it is now (scripts/ops/deploy.sh: AIP_REPO=<release> <release>/scripts/t26/creative.sh restart-console).
+restart-console) tw_bot_runtime fabric121-aipbot-creative; "${C[@]}" up -d --no-recreate; [ "$BOT_RUNTIME" = rust ] && "${C[@]}" up -d --force-recreate --no-deps aipbot-creative; "${C[@]}" up -d --force-recreate --no-deps console-creative;;
 status) COMPOSE_PROFILES=rust "${C[@]}" ps;;
 rcon) shift; docker exec fabric121-creative rcon-cli -- "$@" | sed 's/\x1b\[[0-9;]*m//g';;
 *) echo "up|down|status|restart-console|rcon" >&2; exit 2;;

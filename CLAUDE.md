@@ -202,6 +202,16 @@ MAX_PLAYERS=60 scripts/t26/up.sh N --new ; scripts/t26/run.sh N swarm.js BOTS=50
 BOT_RUNTIME=js scripts/t26/creative.sh restart-console   # a standing console back on the JS bots (same data; removes its host container)
 ```
 
+### Gate and auto-deploy (owner 2026-12-11, docs/implemented/OPS-GATE-DEPLOY-v1.md)
+
+Nothing is pushed to `main` by hand, Claude included: push to `main-stage` (based on the current `main`). `scripts/ops/gate.sh` (user timer `aip-gate`, every 5 min)
+judges the newest `main-stage` commit: npm test, npm audit (high/critical), `scripts/bot/test.sh`, `NAME=gate scripts/pc/validate.sh fast 14`, the simulated CI
+(no test that passes on main may stop passing); PASS = GitHub status `aip-gate` success + fast-forward of `main`. Why a commit was refused:
+`/mnt/data/forgeaip-play/ops/gate/last.json` and `runs/`. `scripts/ops/deploy.sh` (timer `aip-deploy`) builds a release per `main` commit in
+`/mnt/data/forgeaip-play/deploy/releases/<sha>` and moves the creative and survival consoles + bot hosts (only when no job is `running` in their state.json, at most
+6 h late) and the hub onto it, checks the hub, the proxy-header refusal and the listeners, and rolls back on a failed check; state in `/mnt/data/forgeaip-play/ops/deploy/`.
+Both have `--dry-run` and `--selftest`. A manual `console.sh deploy` from the checkout mounts the checkout until the next tick (stop `aip-deploy.timer` first).
+
 ## Environment
 
 LLM credentials: the vault record `ollama/forgeaip` first (value = key, fields `url`, `model`; read with the git-ignored
@@ -320,7 +330,7 @@ Initialises Mineflayer with pathfinder, collectblock, DynamicRegistryInjector an
 - After a code change: run the task's `validation_commands`, record each completed change as a memory entry tagged with its task id, and update `smoke_status` with the real last `npm test` date and result. Not `STATE.yaml`.
 - A job that runs more than a few minutes (server, training, soak test, build) is registered on the schedule first (`schedule_add`), restart-safe (MASTER_GUIDANCE `<mcp>`).
 - Docs are indexed into the knowledge-DB after each push: keep them accurate, give each doc a specific first heading and a one-sentence opening (`docs/README.md`).
-- Commit format `TASK:<task-id> <type>: <description>`. Commit in coherent units, push each; `main` equals `origin/main` when finished.
+- Commit format `TASK:<task-id> <type>: <description>`. Commit in coherent units; they reach `main` only through `main-stage` and the gate (OPS-GATE-DEPLOY-v1); local `main` equals `origin/main` when finished.
 - Docs-only tasks do not modify `src/` or `tests/`.
 - Before changing a symbol run scip-neo4j `analyze_change_impact` / `get_symbol_dependencies` / `check_symbol_constraints` with `repo=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer`; use `get_index_status` to confirm the index is active, else read the code.
 - Do not track `node_modules`, build output, logs, runtime `data/*.json`, JDKs. Git LFS: archives only (`docs/LESSONS.md` L1).

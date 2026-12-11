@@ -1,0 +1,10 @@
+[Unit]
+Description=forgeaip deploy every 5 minutes (a no-op when every service runs main)
+
+[Timer]
+OnBootSec=7min
+OnUnitActiveSec=5min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

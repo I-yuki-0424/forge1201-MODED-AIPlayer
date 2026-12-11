@@ -1,0 +1,14 @@
+# The standing services follow main (docs/implemented/OPS-GATE-DEPLOY-v1.md): a release per main commit, worlds moved when no job runs (at most 6 h late), then the hub.
+# Runs the deploy script of the deployed release. User unit, no root. Install: see the doc's cut-over steps.
+[Unit]
+Description=forgeaip deploy: creative/survival consoles + bot hosts and the hub on the newest main (scripts/ops/deploy.sh)
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/mnt/data/forgeaip-play/deploy/current/scripts/ops/deploy.sh
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=DOCKER_HOST=unix:///run/user/1000/docker.sock
+Nice=10
+TimeoutStartSec=2h

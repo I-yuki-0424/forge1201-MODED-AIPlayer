@@ -32,7 +32,8 @@ up)
   echo "$S: $(docker inspect -f '{{.State.Health.Status}}' $S), $(locked --check), console: $(docker inspect -f '{{.State.Status}}' fabric121-console-survival-hard) ($BOT_RUNTIME bots)";;
 down) COMPOSE_PROFILES=rust "${C[@]}" stop;;
 # the committed code live: the host first (its bots reconnect), then the console (its restore gives the host the roster again)
-restart-console) tw_bot_runtime fabric121-aipbot-survival; "${C[@]}" up -d --no-recreate; [ "$BOT_RUNTIME" = rust ] && "${C[@]}" restart aipbot-survival; "${C[@]}" up -d --force-recreate --no-deps console-survival;;
+# Both are recreated, so they mount AIP_REPO as it is now (scripts/ops/deploy.sh: AIP_REPO=<release> <release>/scripts/t26/survival.sh restart-console).
+restart-console) tw_bot_runtime fabric121-aipbot-survival; "${C[@]}" up -d --no-recreate; [ "$BOT_RUNTIME" = rust ] && "${C[@]}" up -d --force-recreate --no-deps aipbot-survival; "${C[@]}" up -d --force-recreate --no-deps console-survival;;
 status) COMPOSE_PROFILES=rust "${C[@]}" ps; locked --check;;
 rcon) shift; docker exec $S rcon-cli -- "$@" | sed 's/\x1b\[[0-9;]*m//g';;
 *) echo "up|down|status|restart-console|rcon" >&2; exit 2;;

@@ -14,10 +14,14 @@ GitHub shows this repo as public. (The VPS-wide `/home/coder/projects/CLAUDE.md`
 ## 2. Branches
 
 - `main` is the only long-lived branch. Everything runs from it: consoles, the simulated CI, sweeps.
+- **Nobody pushes to `main`** (owner 2026-12-11). Push to `main-stage` instead: `git fetch && git rebase origin/main && git push origin HEAD:main-stage`
+  (or merge your branch into an up-to-date `main-stage` and push that). The gate on the VPS (`scripts/ops/gate.sh`, every 5 min) runs every
+  check of section 5 on the newest `main-stage` commit and fast-forwards `main` to it only when all pass; GitHub requires its status `aip-gate`.
+  Why a commit was refused: its `aip-gate` status on GitHub, then `/mnt/data/forgeaip-play/ops/gate/last.json` and `runs/` (docs/implemented/OPS-GATE-DEPLOY-v1.md).
 - Work on a short-lived branch from an up-to-date `main`. Name it `fix/<topic>` or `owner/<topic>`.
   - Claude sessions do not push to, rebase or delete branches with these prefixes.
   - Claude's own unit branches are made by jobd and are deleted once landed.
-- Keep a branch small and rebase it on `main` before you merge. Claude lands units into `main` several times a day, so an old branch
+- Keep a branch small and rebase it on `main` before you push it to `main-stage`. Claude lands units into `main` several times a day, so an old branch
   conflicts quickly.
 - Unmerged history is kept as tags, not branches: `git tag -l 'archive/*'`. These are b2water (tried and rejected; its unit page is
   on the tag), t090-a-ground and t090-r-rails (TASK-090 work superseded by the A0 merge), and two
@@ -57,6 +61,7 @@ GitHub shows this repo as public. (The VPS-wide `/home/coder/projects/CLAUDE.md`
 | unit gate | `scripts/pc/gate.sh FILTER MIN`: tools/sim builds without warnings, all tests pass, at least MIN test names contain FILTER | every Rust change |
 | merge gate | `scripts/pc/validate.sh FILTER MIN`: gate, world-generation oracles, host_sim, the whole differential catalogue (strict). Read its LAST line, `VERDICT: OK` | before anything goes to `main` that touches `tools/sim` or `rust/` (about 1 h on the VPS) |
 | bot behaviour | `scripts/sim/sweep.sh LABEL PLAN` (many seeds over VPS + PC, one table) or `REF=origin/<branch> scripts/sim/ci.sh` | every change the bots can feel |
+| **the main gate** | automatic on push to `main-stage` (`scripts/ops/gate.sh`): npm test, npm audit (high/critical), `scripts/bot/test.sh`, `validate.sh fast 14`, the simulated CI without regressions against main | every change to `main`; nothing else reaches `main` |
 
 - `ci.sh` and `sweep.sh` test a pushed ref, not your working tree. Push your branch first, then pass `REF=origin/fix/<topic>`.
 - A real Minecraft server is used at most once per large task, as the final confirmation (owner rule of 2026-12-08). Iterate on the Rust server.
@@ -89,14 +94,16 @@ It must behave exactly like vanilla Fabric 1.21.1: block for block, packet for p
   - the consoles (`bots.i-yuki.com`, ports 3020/3034);
   - the creative and survival servers;
   - `aipsim-human` (your Rust-server world on 25632).
-  Redeploy them only on purpose (`scripts/t26/console.sh deploy`, `scripts/sim/human.sh`).
+  They follow `main` by themselves (`scripts/ops/deploy.sh`, every 5 min, from releases in `/mnt/data/forgeaip-play/deploy/releases/`;
+  a world only when its bots have no running job, at most 6 h late). A manual `scripts/t26/console.sh deploy` from your checkout mounts
+  your checkout until the next deploy tick: stop `aip-deploy.timer` first if you need that (`scripts/sim/human.sh` is not managed).
 - Stop containers by name, never by image (`docker kill <name>`): the production console shares the node image.
 - Disk fills up with cargo `target/` folders. Reuse an existing target dir, and remove a worktree when its branch has landed.
 
 ## 9. Handing a branch to Claude
 
-Push the branch and tell the session which branch it is and what it is for. Claude then runs the gates and the sweep, reports, and merges
-into `main` only after `VERDICT: OK`.
+Push the branch and tell the session which branch it is and what it is for. Claude then runs the gates and the sweep, reports, and pushes
+it to `main-stage`; the gate moves it to `main` when every check passes.
 
 - To have Claude continue your work, say so. Otherwise it treats `fix/*` and `owner/*` as yours and only reads them.
 - `HANDOFF.md` holds the current state, what is running and what is next. It is imported by `CLAUDE.md`, so every new session reads it first.
