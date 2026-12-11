@@ -233,6 +233,34 @@ pub fn refusal(
     None
 }
 
+/// B2 (unit b2mbfall): the bot stands on `cell` (or on gravity blocks stacked on it) and is held now, but with them gone it would drop more
+/// than 3 blocks (fall damage): real-mnb-t6 mined the block it had just bridged onto over a 34-block cave, mine_b-s007 the pillar block the
+/// router had walked it onto over a 5-block drop. Decidable from the state alone, so the instruction refuses it.
+pub fn footing_over_drop(bot: &Bot, cell: [i32; 3]) -> bool {
+    let p = bot.act.body.entity.pos;
+    let feet = (p[1] + 1e-3).floor() as i32;
+    if cell[1] >= feet || cell[1] < feet - 5 {
+        return false;
+    }
+    let Some(world) = bot.session.world() else {
+        return false;
+    };
+    let reg = &bot.kit.reg;
+    let mut real = bot.act.overlay.over(world.snapshot_for(bot.session.bot));
+    let cells = crate::work::jobs::pit_live::falling_column(reg, &mut real, cell, feet - 1);
+    if cells.last().map_or(cell[1], |q| q[1]) != feet - 1 {
+        return false;
+    }
+    if !crate::act::fallguard::held(reg, &mut real, p[0], p[1], p[2], 3.0) {
+        return false;
+    }
+    let mut gone = crate::work::jobs::pit_live::Without {
+        w: bot.act.overlay.over(world.snapshot_for(bot.session.bot)),
+        cells,
+    };
+    !crate::act::fallguard::held(reg, &mut gone, p[0], p[1], p[2], 3.0)
+}
+
 /// block.js `standerOn`: another player whose feet stand on the top of `cell`.
 pub fn stander_on(bot: &Bot, c: [i32; 3]) -> Option<String> {
     let st = &bot.session.state;
@@ -431,6 +459,16 @@ pub async fn mine(cx: &mut Ctx, a: &Json) -> R<Json> {
             d.push(("why", j::s(w)));
         }
         return fail(Reason::Protected, j::o(d));
+    }
+    if footing_over_drop(&cx.bot(), cell) {
+        return fail(
+            Reason::Unreachable,
+            j::o(vec![
+                ("why", j::s("the cell holds the bot up over a drop")),
+                ("block", j::s(&b0.name)),
+                ("target", j::cell(cell)),
+            ]),
+        );
     }
     if let Some(p) = on {
         return fail(
