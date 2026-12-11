@@ -827,19 +827,8 @@ impl<'p> UnitRun<'p> {
                 if ok_of(&l) {
                     self.r.add("lifted", 1.0);
                     let t = env.now();
-                    let m2 = if self.held_ok(env, c).await {
-                        let a = self.mine_args(env, c);
-                        env.exec("mine", a, ExecOpt::deadline(cell_end(env))).await
-                    } else {
-                        j::o(vec![
-                            ("ok", j::b(false)),
-                            ("reason", j::s("unreachable")),
-                            (
-                                "detail",
-                                j::o(vec![("why", j::s("the cell holds the bot up"))]),
-                            ),
-                        ])
-                    };
+                    let a = self.mine_args(env, c);
+                    let m2 = env.exec("mine", a, ExecOpt::deadline(cell_end(env))).await;
                     m = self.timed(env, "lift", t, m2);
                 }
             }
@@ -863,19 +852,8 @@ impl<'p> UnitRun<'p> {
                         self.r
                             .add("bridged", br.get("placed").num().unwrap_or(f64::NAN));
                         let t = env.now();
-                        let m2 = if self.held_ok(env, c).await {
-                            let a = self.mine_args(env, c);
-                            env.exec("mine", a, ExecOpt::deadline(cell_end(env))).await
-                        } else {
-                            j::o(vec![
-                                ("ok", j::b(false)),
-                                ("reason", j::s("unreachable")),
-                                (
-                                    "detail",
-                                    j::o(vec![("why", j::s("the cell holds the bot up"))]),
-                                ),
-                            ])
-                        };
+                        let a = self.mine_args(env, c);
+                        let m2 = env.exec("mine", a, ExecOpt::deadline(cell_end(env))).await;
                         m = self.timed(env, "bridge", t, m2);
                     }
                 }
@@ -904,19 +882,8 @@ impl<'p> UnitRun<'p> {
                     if got != 0.0 {
                         self.r.add("descended", got);
                         let t = env.now();
-                        let m2 = if self.held_ok(env, c).await {
-                            let a = self.mine_args(env, c);
-                            env.exec("mine", a, ExecOpt::deadline(cell_end(env))).await
-                        } else {
-                            j::o(vec![
-                                ("ok", j::b(false)),
-                                ("reason", j::s("unreachable")),
-                                (
-                                    "detail",
-                                    j::o(vec![("why", j::s("the cell holds the bot up"))]),
-                                ),
-                            ])
-                        };
+                        let a = self.mine_args(env, c);
+                        let m2 = env.exec("mine", a, ExecOpt::deadline(cell_end(env))).await;
                         m = self.timed(env, "descend", t, m2);
                     }
                 }
@@ -1119,21 +1086,6 @@ impl<'p> UnitRun<'p> {
     }
 
     /// pit.js `navReach(c, m)`: blind from here when in reach, else one NAV trip within reach (bounded per unit), then the mine.
-    /// B2 (unit b2mbfall): a lift, bridge, descent or NAV trip can end with the bot standing on `c` itself (real-mnb-t6: the bridge
-    /// toward an unreachable band cell over a cave ended on it, the cell was mined and the bot fell 34 blocks). Before a cell is mined after
-    /// such a move, the support test of the first try is asked again: the bot steps off first, or the cell is not mined from here.
-    async fn held_ok(&mut self, env: &mut dyn PitEnv, c: C3) -> bool {
-        if !env.supports_body(c) {
-            return true;
-        }
-        if env.step_off_support(c).await {
-            self.r.add("steppedOff", 1.0);
-            return true;
-        }
-        self.r.add("support", 1.0);
-        false
-    }
-
     fn nav_reach<'a>(&'a mut self, env: &'a mut dyn PitEnv, c: C3, m: Json) -> Step<'a, Json> {
         Box::pin(async move {
             if self.open(env, c) {
@@ -1183,15 +1135,6 @@ impl<'p> UnitRun<'p> {
             }
             let got = if self.open(env, c) {
                 j::o(vec![("ok", j::b(true))])
-            } else if !self.held_ok(env, c).await {
-                j::o(vec![
-                    ("ok", j::b(false)),
-                    ("reason", j::s("unreachable")),
-                    (
-                        "detail",
-                        j::o(vec![("why", j::s("the cell holds the bot up"))]),
-                    ),
-                ])
             } else {
                 let a = if eye_dist(env, c) <= BLIND {
                     blind_args(c)
