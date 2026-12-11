@@ -600,47 +600,55 @@ impl Fall {
                     self.held = cx.bot.inv.held().is_some();
                     self.quick = cx.bot.inv.quick_bar;
                     let p = cx.pos();
+                    // B2 (unit b2mbfall, FALL_TRACE=1 only): the cells near the feet that became air lately, with their age in ms
+                    let gone = if crate::bot::fall_trace() {
+                        let g = {
+                            let f = cx.feet();
+                            let wall = cx.bot.act.at.wall;
+                            j::a(
+                                cx.bot
+                                    .act
+                                    .gone
+                                    .iter()
+                                    .filter(|(c, _, _)| {
+                                        (c[0] - f[0]).abs() <= 2
+                                            && (c[2] - f[2]).abs() <= 2
+                                            && c[1] <= f[1] + 4
+                                            && c[1] >= f[1] - 4
+                                    })
+                                    .map(|(c, t, p)| {
+                                        j::a(vec![
+                                            j::i(i64::from(c[0])),
+                                            j::i(i64::from(c[1])),
+                                            j::i(i64::from(c[2])),
+                                            j::n((wall - t).round()),
+                                            j::b(*p),
+                                        ])
+                                    })
+                                    .collect(),
+                            )
+                        };
+                        j::o(vec![("gone", g)])
+                    } else {
+                        j::o(vec![])
+                    };
                     cx.event(
                         "reflex",
-                        j::o(vec![
-                            ("kind", j::s("fall")),
-                            ("drop", j::i(i64::from(self.drop))),
-                            ("bucket", j::b(self.bucket)),
-                            ("at", j::a(p.iter().map(|v| j::n(round2(*v))).collect())),
-                            (
-                                "dug",
-                                cx.bot.act.digger.last_dug.map_or(Json::Null, |c| {
-                                    j::a(c.iter().map(|v| j::i(i64::from(*v))).collect())
-                                }),
-                            ),
-                            // B2 (unit b2mbfall, FALL_TRACE=1): the cells near the feet that became air lately, with their age in ms
-                            ("gone", {
-                                let f = cx.feet();
-                                let wall = cx.bot.act.at.wall;
-                                j::a(
-                                    cx.bot
-                                        .act
-                                        .gone
-                                        .iter()
-                                        .filter(|(c, _, _)| {
-                                            (c[0] - f[0]).abs() <= 2
-                                                && (c[2] - f[2]).abs() <= 2
-                                                && c[1] <= f[1] + 4
-                                                && c[1] >= f[1] - 4
-                                        })
-                                        .map(|(c, t, p)| {
-                                            j::a(vec![
-                                                j::i(i64::from(c[0])),
-                                                j::i(i64::from(c[1])),
-                                                j::i(i64::from(c[2])),
-                                                j::n((wall - t).round()),
-                                                j::b(*p),
-                                            ])
-                                        })
-                                        .collect(),
-                                )
-                            }),
-                        ]),
+                        j::merge(
+                            j::o(vec![
+                                ("kind", j::s("fall")),
+                                ("drop", j::i(i64::from(self.drop))),
+                                ("bucket", j::b(self.bucket)),
+                                ("at", j::a(p.iter().map(|v| j::n(round2(*v))).collect())),
+                                (
+                                    "dug",
+                                    cx.bot.act.digger.last_dug.map_or(Json::Null, |c| {
+                                        j::a(c.iter().map(|v| j::i(i64::from(*v))).collect())
+                                    }),
+                                ),
+                            ]),
+                            gone,
+                        ),
                     );
                     if let Some((s, _)) = bucket {
                         let _ = cx.equip(s);
