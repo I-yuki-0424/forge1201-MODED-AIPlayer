@@ -177,7 +177,7 @@ async function main() {
     if (target.portals.length) items.set('flint_and_steel', Math.max(items.get('flint_and_steel') || 0, 2 + Math.ceil(target.portals.length / 20)));
     // temporary blocks (pillars, bridges, supports, fluid fills): the first scaffold block the blueprint does not use (a blueprint with dirt in it left the crew without any)
     // (the test worlds: pumpkins, owner list 5 Small 4)
-    { const tmp = process.env.TEMP_BLOCK ? T.TEMP_BLOCK : SUP.TEMPS.find((n) => !items.has(n)); items.set(tmp, Number(process.env.TEMPS || 64 * 96)); }          // (48 stacks ran out after 16 min, ha19: bridge blocks broken behind fall to the ground and are lost)          // (24 stacks ran out: the crew stood at the chest with 1-4 blocks each, ha11 w3)
+    { const tmp = process.env.TEMP_BLOCK ? T.TEMP_BLOCK : SUP.TEMPS.find((n) => !items.has(n)); const rest = [...items].filter(([k]) => k !== tmp); items.clear(); items.set(tmp, Number(process.env.TEMPS || 64 * 96)); for (const [k, v] of rest) items.set(k, v); }          // (first: the first chest holds them, the bots take them before anything else)          // (48 stacks ran out after 16 min, ha19: bridge blocks broken behind fall to the ground and are lost)          // (24 stacks ran out: the crew stood at the chest with 1-4 blocks each, ha11 w3)
     // SCAFFOLDS=<n>: scaffolding for the crew's own access columns (TASK-092: climbed instead of pillared, dropped by breaking the foot), on top
     // of what the blueprint uses; both arms of an A/B run with the same kit
     if (Number(process.env.SCAFFOLDS || 0) > 0) items.set('scaffolding', (items.get('scaffolding') || 0) + Number(process.env.SCAFFOLDS));
