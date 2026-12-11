@@ -61,7 +61,9 @@ fn tables_match_prismarine_registry() {
         bits(b.resistance, jb.get("resistance").unwrap().f64(), w);
         assert_eq!(b.stack_size, jb.get("stackSize").unwrap().u32(), "{w}");
         assert_eq!(b.diggable, jb.get("diggable").unwrap().bool(), "{w}");
-        assert_eq!(b.material, jb.get("material").unwrap().str(), "{w}");
+        // b2minea 538ef931: the needs-tool blocks take mineable/pickaxe (vanilla), not minecraft-data's incorrect_for_wooden_tool
+        let want = vanilla_material(jb.get("material").unwrap().str().to_string());
+        assert_eq!(b.material, want, "{w}");
         assert_eq!(b.transparent, jb.get("transparent").unwrap().bool(), "{w}");
         assert_eq!(
             u32::from(b.emit_light),
@@ -515,7 +517,8 @@ fn every_state_matches_prismarine_block() {
                 assert_eq!(b.harvest_tools.as_deref(), Some(&ids[..]), "{}", b.name);
             }
         }
-        assert_eq!(b.material, r[6].str());
+        // b2minea 538ef931: the needs-tool blocks take mineable/pickaxe (vanilla), not minecraft-data's incorrect_for_wooden_tool
+        assert_eq!(b.material, vanilla_material(r[6].str().to_string()));
         assert_eq!(b.transparent, r[7].bool());
         assert_eq!(b.bounding_box.as_str(), r[8].str());
         match (&r[9], reg.shapes(s)) {

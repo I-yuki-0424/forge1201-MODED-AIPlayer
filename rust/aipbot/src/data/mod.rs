@@ -19,5 +19,5 @@ pub use dig::{dig_time, DigQuery};
 pub use dynamic::{
     bare, nbt_find, DimensionType, DynEntry, DynRegistry, NbtScalar, RegistryData, TagSet, TagTable,
 };
-pub use registry::{BlockShapes, Registry, RegistryError, NO_SHAPE};
+pub use registry::{vanilla_material, BlockShapes, Registry, RegistryError, NO_SHAPE};
 pub use table::{table_rows, DigIndex, TableRows};
