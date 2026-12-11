@@ -657,12 +657,28 @@ impl<L: PitCrew + 'static> PitJob<L> {
             },
         )
         .await;
-        // B2 (unit b2pittwo): the box's own scan by the grader's rule, and what it finds goes to the leftover pass before the end reports
+        // B2 (unit b2mineb): a seal broken above can still let water in a few seconds later (sweep b2mineb-2: q6's ring seal 16,6,0 let
+        // water down the box wall from y 6 to -9 after the box scan). The cells broken that hold fluid now are filled again, then the flow drains.
+        let resealed = reseal(&self.plan, &self.st, env, &seals).await;
         let left0 = box_left(&self.plan, super::pit_env::wv(env), 256);
-        let leftover = if left0.is_empty() {
-            Json::Null
+        let movement2: Vec<&str> = KINDS.iter().copied().filter(|k| !holds_back(k)).collect();
+        let (leftover, after) = if left0.is_empty() {
+            (Json::Null, Json::Null)
         } else {
-            leftover_at(env, &b, &left0).await
+            let l = leftover_at(env, &b, &left0).await;
+            // B2 (unit b2mineb): the leftover pass pillars and bridges with movement blocks; they go before the box is graded
+            let a = clean_temps(
+                env,
+                &CleanOpts {
+                    box_: Some(b),
+                    reach: true,
+                    max: 60,
+                    max_ms: 300000.0,
+                    kinds: movement2,
+                },
+            )
+            .await;
+            (l, a)
         };
         let box_n = box_left(&self.plan, super::pit_env::wv(env), 256).len();
         let terrain = to_terrain(env, &b, 120000.0).await;
@@ -672,7 +688,9 @@ impl<L: PitCrew + 'static> PitJob<L> {
             ("temps", t.clone()),
             ("hanging", hanging),
             ("seals", seals),
+            ("resealed", resealed),
             ("leftover", leftover),
+            ("afterLeftover", after),
             ("boxLeft", j::i(box_n as i64)),
             ("terrain", terrain),
         ]);
@@ -837,6 +855,8 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
     let d0 = |c: C3| hypot([f64::from(c[0] - f0[0]), f64::from(c[2] - f0[2])]);
     todo.sort_by(|a, b| super::pit::js_cmp(d0(a.0) - d0(b.0)));
     let mut retried: Vec<(C3, u32)> = Vec::new();
+    // B2 (unit b2mineb, diagnostics): the seals and fills broken here (where water came back into a finished box)
+    let mut held_broken: Vec<Json> = Vec::new();
     let mut i = 0usize;
     let solid = |env: &BotEnv, c: C3| env.kind(c) == K::Solid;
     while i < todo.len() {
@@ -970,7 +990,7 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                     .map(|q| (q.0, q.1.clone()))
                     .collect();
                 near.sort_by(|a, b| b.0[1].cmp(&a.0[1]));
-                for (q, _) in near {
+                for (q, qk) in near {
                     if env.now() - t0 > o.max_ms {
                         break;
                     }
@@ -989,6 +1009,9 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                         write(&ws.temps).remove(&dim, (q[0], q[1], q[2]));
                         out.add("broken", 1.0);
                         out.add("cluster", 1.0);
+                        if holds_back(&qk) {
+                            held_broken.push(j::arr3(q));
+                        }
                     }
                 }
             }
@@ -996,6 +1019,9 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
         if ok_of(&m) || !solid(env, c) {
             write(&ws.temps).remove(&dim, (c[0], c[1], c[2]));
             out.add("broken", 1.0);
+            if holds_back(&kind) {
+                held_broken.push(j::arr3(c));
+            }
             continue;
         }
         let rn = retried.iter().find(|e| e.0 == c).map_or(0, |e| e.1);
@@ -1041,6 +1067,9 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
         if reason_of(&m) == Some("protected") {
             write(&ws.temps).remove(&dim, (c[0], c[1], c[2]));
         }
+    }
+    if !held_broken.is_empty() {
+        out.set("heldBroken", Json::Arr(held_broken));
     }
     out.json()
 }
@@ -1384,6 +1413,48 @@ pub fn box_left(plan: &Plan, w: &dyn super::pit::PitWorld, max: usize) -> Vec<C3
     }
     out
 }
+
+/// B2 (unit b2mineb): after the end's seal pass, wait for the water to show where a broken seal held it back, fill those cells again
+/// (the lake fill's material rule: a dug block outside the box first) and wait for the flow in the box to drain. Null when nothing leaked.
+async fn reseal(plan: &Plan, st: &Shared, env: &mut BotEnv, seals: &Json) -> Json {
+    let held: Vec<C3> = seals
+        .get("heldBroken")
+        .items()
+        .iter()
+        .filter_map(|v| {
+            let a = v.items();
+            Some([
+                a.first()?.int()? as i32,
+                a.get(1)?.int()? as i32,
+                a.get(2)?.int()? as i32,
+            ])
+        })
+        .collect();
+    if held.is_empty() {
+        return Json::Null;
+    }
+    env.sleep_ms(RESEAL_WAIT_MS).await;
+    let leak: Vec<C3> = held
+        .into_iter()
+        .filter(|c| is_fluid(super::pit_env::wv(env), c[0], c[1], c[2]))
+        .collect();
+    if leak.is_empty() {
+        return Json::Null;
+    }
+    let r = fill_lake(env, &mut MoveTo, &LakeOpts::of(plan.box_), &leak).await;
+    for q in placed_of(&r) {
+        lk(st).lake_add(q);
+    }
+    env.sleep_ms(RESEAL_WAIT_MS).await;
+    j::o(vec![
+        ("leaks", j::i(leak.len() as i64)),
+        ("filled", r.get("filled").clone()),
+        ("left", r.get("left").clone()),
+    ])
+}
+
+/// B2 (unit b2mineb): how long the end waits for a leak to show, and for the flow to drain after the fill (game ms).
+const RESEAL_WAIT_MS: f64 = 6000.0;
 
 /// pit.js `cleanHanging(plan, env)`.
 pub async fn clean_hanging(plan: &Plan, st: &Shared, env: &mut dyn PitEnv) -> Json {

@@ -881,9 +881,16 @@ pub fn unit_left(plan: &Plan, region: &Region, u: i64, w: &dyn PitWorld) -> Vec<
 
 /// One cell of [`unit_left`]: loaded, not air and breakable.
 pub fn cell_left(w: &dyn PitWorld, c: C3) -> bool {
-    w.kind(c[0], c[1], c[2]) != K::Unknown
-        && not_air(w, c)
-        && !unbreakable(w.name(c[0], c[1], c[2]).as_deref())
+    if w.kind(c[0], c[1], c[2]) == K::Unknown || !not_air(w, c) {
+        return false;
+    }
+    let name = w.name(c[0], c[1], c[2]);
+    // B2 (unit b2mineb): a box or bed the pit never placed is a fixture `mine` refuses (block.rs `refusal`) and the grader keeps
+    // (scripts/t26/fixtures_kept.js): no pass goes after it
+    !unbreakable(name.as_deref())
+        && !name
+            .as_deref()
+            .is_some_and(|n| crate::skills::options::is_box(n) || crate::skills::options::is_bed(n))
 }
 
 /// B2 (unit b2pittwo): the cells the leftover pass goes after for a unit: what the checks see (`wrong`) and the cells left on purpose that
