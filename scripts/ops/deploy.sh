@@ -198,7 +198,9 @@ main() {
   fi
   [ "$DRY" = 1 ] || { LOG=$OPS/runs/$(date +%Y%m%d-%H%M%S)-${sha:0:8}.log; exec >>"$LOG" 2>&1; }
   [ "$(jq -r --arg s "$sha" '.releases[$s].bad // empty' "$STATE")" = true ] && { say "release ${sha:0:8} is bad (did not build): waiting for the next main"; exit 0; }
-  local rel; rel=$(make_release "$sha") || { say "release ${sha:0:8} not made"; st_jq --arg s "$sha" '.releases[$s].bad = true'; RESULT=release-failed; report "$sha"; exit 1; }
+  # a release that fails to build three times is bad (a docker or registry blip is retried on the next ticks)
+  local rel; rel=$(make_release "$sha") || { st_jq --arg s "$sha" '.releases[$s].fails = ((.releases[$s].fails // 0) + 1) | if .releases[$s].fails >= 3 then .releases[$s].bad = true else . end'
+    say "release ${sha:0:8} not made (attempt $(jq -r --arg s "$sha" '.releases[$s].fails' "$STATE") of 3)"; RESULT=release-failed; report "$sha"; exit 1; }
   [ "$DRY" = 1 ] || set_current "$rel"
   if [ "$MODE" = run ]; then for w in creative survival hub; do update "$w" "$sha" "$rel"; done; fi
   # keep the newest KEEP releases, every one a container mounts and every rollback target

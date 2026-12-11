@@ -37,7 +37,7 @@ decide() {
   [ -n "$m" ] || { echo none:no-main; return; }
   [ "$s" = "$m" ] && { echo none:equal; return; }
   if judged "$st" "$s"; then
-    [ "$(jq -r --arg s "$s" '.judged[$s] | "\(.verdict) \(.published)"' "$st")" = "PASS false" ] && { echo publish; return; }
+    [ "$(jq -r --arg s "$s" '.judged[$s].published' "$st")" = false ] && { echo publish; return; }
     echo none:judged; return
   fi
   git -C "$repo" merge-base --is-ancestor "$s" "$m" 2>/dev/null && { echo none:in-main; return; }
@@ -86,11 +86,13 @@ ensure_nm() {
 
 # the simulated CI of one sha, into the gate's own history: prints its verdict map, returns 75 when the CI lock is held, 1 when there is no result
 sim_ci() {   # sim_ci SHA NM_DIR WHAT
-  local rc v
+  local rc v n0 h=$ROOT/simci/history.jsonl
+  n0=$(wc -l < "$h" 2>/dev/null || echo 0)
   (cd "$WT" && REF=$1 LABEL=gate WHY=commit NAME="gate $3 ${1:0:8}" CI_HOME="$ROOT/simci" CI_SRC="$ROOT/simci-repo" NODE_MODULES="$2/node_modules" \
      nice -n 10 timeout 4h scripts/sim/ci.sh) >&2; rc=$?
   [ "$rc" = 75 ] && return 75
-  v=$(verdicts_of "$ROOT/simci/history.jsonl" "$1") && [ -n "$v" ] && [ "$v" != "{}" ] || { say "simulated CI of ${1:0:8} gave no result (exit $rc)" >&2; return 1; }
+  tail -n +$((n0 + 1)) "$h" > "$h.new" 2>/dev/null                       # only a record this run appended
+  v=$(verdicts_of "$h.new" "$1") && [ -n "$v" ] && [ "$v" != "{}" ] || { say "simulated CI of ${1:0:8} gave no result (exit $rc)" >&2; return 1; }
   echo "$v"
 }
 
@@ -219,7 +221,8 @@ main() {
   exec >>"$LOG" 2>&1
   say "main-stage ${S:0:8} main ${M:0:8}: $d (free / ${free} GB)"
   case $d in
-    publish) publish_pass;;
+    publish) if [ "$(jq -r --arg s "$S" '.judged[$s].verdict' "$STATE")" = PASS ]; then publish_pass
+             else gh_status "$S" failure "aip-gate: $(jq -r --arg s "$S" '.judged[$s].desc' "$STATE")" && st_jq --arg s "$S" '.judged[$s].published = true'; fi;;
     notbased) check_done ancestor fail 0 "main ${M:0:8} is not an ancestor"; finish FAIL "not based on main (rebase main-stage on main ${M:0:8})";;
     judge) gh_status "$S" pending "aip-gate: checks running" || say "pending status not set"
            run_checks;;
@@ -244,6 +247,8 @@ selftest() {
   t "already judged = none"            '[ "$(decide "$tmp/r" "$B" "$A" "$st")" = none:judged ]'
   jq --arg s "$B" '.judged[$s] = {verdict: "PASS", published: false}' "$st" > "$st.1" && mv "$st.1" "$st"
   t "unpublished pass = publish"       '[ "$(decide "$tmp/r" "$B" "$A" "$st")" = publish ]'
+  jq --arg s "$B" '.judged[$s] = {verdict: "FAIL", published: false}' "$st" > "$st.1" && mv "$st.1" "$st"
+  t "unposted fail = publish"          '[ "$(decide "$tmp/r" "$B" "$A" "$st")" = publish ]'
   local b='{"move_a/fixed":"pass","mine_b/fixed":"fail","tags/fixed":"pass","place_c/fixed":"pass"}'
   t "regression found"                 '[ "$(regressions "$b" "{\"move_a/fixed\":\"pass\",\"mine_b/fixed\":\"pass\",\"tags/fixed\":\"fail\",\"place_c/fixed\":\"pass\"}")" = tags/fixed ]'
   t "missing test is a regression"     '[ "$(regressions "$b" "{\"move_a/fixed\":\"pass\",\"tags/fixed\":\"pass\"}")" = place_c/fixed ]'

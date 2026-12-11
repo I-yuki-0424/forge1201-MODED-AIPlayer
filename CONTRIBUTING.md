@@ -21,7 +21,7 @@ GitHub shows this repo as public. (The VPS-wide `/home/coder/projects/CLAUDE.md`
 - Work on a short-lived branch from an up-to-date `main`. Name it `fix/<topic>` or `owner/<topic>`.
   - Claude sessions do not push to, rebase or delete branches with these prefixes.
   - Claude's own unit branches are made by jobd and are deleted once landed.
-- Keep a branch small and rebase it on `main` before you push it to `main-stage`. Claude lands units into `main` several times a day, so an old branch
+- Keep a branch small and rebase it on `main` before you push it to `main-stage`. Scratch runs of `ci.sh` use another ref (`stage-<topic>`, `fix/<topic>`): whatever is on `main-stage` goes to `main` when it passes. Claude lands units into `main` several times a day, so an old branch
   conflicts quickly.
 - Unmerged history is kept as tags, not branches: `git tag -l 'archive/*'`. These are b2water (tried and rejected; its unit page is
   on the tag), t090-a-ground and t090-r-rails (TASK-090 work superseded by the A0 merge), and two

@@ -50,7 +50,7 @@ scripts/pc/validate.sh FILTER MIN             # THE MERGE GATE: all of the above
 
 The simulated CI (`scripts/sim/ci.sh`) is repeatable since 2026-12-06: the same commit gives the same `[det] <hash>` line in every `<test>-fixed.log`. It takes
 `REF`, `TESTS`, `LABEL`, `JOBS`, `CI_ENV` as ENVIRONMENT variables and tests a commit fetched from GitHub: push work to a staging ref
-(`git push origin HEAD:refs/heads/main-stage`, `REF=origin/main-stage scripts/sim/ci.sh`) and run it before anything the bots can feel goes to `main`.
+(`git push origin HEAD:refs/heads/stage-<topic>`, `REF=origin/stage-<topic> scripts/sim/ci.sh`; NOT `main-stage`: that branch is the gate's input and goes to `main` when it passes) and run it before anything the bots can feel goes to `main`.
 Exit 75 = another run holds the lock.
 
 Work is done as units: one `jobd_agent` per unit in its own worktree with a test command, briefs in `docs/guides/briefs/` (COMMON, DT, WG, EFF), a unit page per

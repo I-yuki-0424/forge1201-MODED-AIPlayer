@@ -14,4 +14,4 @@ Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
 # a full judgement (npm test, bot tests, validate.sh, simulated CI) takes hours; the timer does not start a second run while this one is active
-TimeoutStartSec=12h
+TimeoutStartSec=24h

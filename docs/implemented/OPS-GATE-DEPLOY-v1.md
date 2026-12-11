@@ -40,7 +40,7 @@ For (e) the verdicts are read from the run's record in `ops/gate/simci/history.j
 There are three outcomes:
 
 - **PASS**: the status is success and `main` moves to S. If posting the status or the push fails, the PASS is kept as unpublished, and only the publishing is retried on the next tick.
-- **FAIL**: the status is `failure`, with a description of at most 140 characters naming the check. S is not judged again: push a new commit.
+- **FAIL**: the status is `failure`, with a description of at most 140 characters naming the check (a status that could not be posted is posted on the next tick). S is not judged again: push a new commit.
 - **ERROR**: the cause is outside the commit (`npm ci`, the audit service unreachable, the simulated-CI lock held by a manual run, the worktree). Nothing is posted, and S is judged again on the next tick.
 
 Every check has a time limit (npm test 45 min, bot tests 3 h, validate 5 h, simulated CI 4 h); a check that times out counts as FAIL.
@@ -65,7 +65,9 @@ Releases are blue/green: `/mnt/data/forgeaip-play/deploy/releases/<sha>` is a de
 - `rust/aipbot/bin/aipbot` from `scripts/bot/ensure.sh`;
 - a passing `tests/test_modules_load_pure.js`.
 
-Then `.ready` is written and `deploy/current` points to the release. A release that does not build is marked `bad` and skipped until the next `main`.
+Then `.ready` is written and `deploy/current` points to the release. A release that fails to build three times is marked `bad` and skipped until the next `main`.
+
+`current` means "the newest release that built"; the timers run the ops scripts from it. Which release a service runs is its containers' `/app` mount, recorded in `state.json` (`services.<w>.path`). A rollback therefore moves the service, not `current`.
 
 The containers mount the release's real path, never `current`. `AIP_REPO=<release> <release>/scripts/t26/<world>.sh restart-console` recreates the world's bot host and its console, and `console.sh hub` recreates the hub. All compose files take `AIP_REPO`.
 
@@ -120,7 +122,10 @@ A bad commit on `main` is fixed by a new commit through `main-stage` (a revert),
 
 Install them by hand once:
 
-1. Land this branch on `main`.
+1. Land this branch on `main`, and make sure the developer checkout is on a commit that has it: it is the first rollback target, and its `console.sh` needs `hub` and the bot-host recreate.
+   Check that the gate can push: `git -C <a clone> -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --dry-run origin origin/main:refs/heads/main`.
+   `npm audit --omit=dev --audit-level=high` on main 818240d8 (2026-12-11) reports 3 high advisories (ws 8.0-8.22.2, engine.io <= 6.6.12, socket.io-adapter
+   2.5.2-2.5.8; fixes available): the gate would refuse every commit until a lock update (`npm audit fix`) lands. Make that the first commit through `main-stage`.
 2. Run `scripts/ops/deploy.sh --prepare` (it makes the first release and `current`; nothing restarts).
 3. Run `scripts/ops/gate.sh --dry-run`, then `cp deploy/systemd/aip-*.{service,timer} ~/.config/systemd/user/ && systemctl --user daemon-reload`.
 4. Run `systemctl --user enable --now aip-gate.timer aip-deploy.timer`.
