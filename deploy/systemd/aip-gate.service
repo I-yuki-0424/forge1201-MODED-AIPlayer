@@ -1,0 +1,17 @@
+# The merge gate of main (docs/implemented/OPS-GATE-DEPLOY-v1.md): judges the newest main-stage commit, advances main only when every check passes.
+# Runs the gate script of the deployed release (main's own code, never the developer checkout). User unit, no root. Install: see the doc's cut-over steps.
+[Unit]
+Description=forgeaip gate: judge main-stage, fast-forward main on PASS (scripts/ops/gate.sh)
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/mnt/data/forgeaip-play/deploy/current/scripts/ops/gate.sh
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=DOCKER_HOST=unix:///run/user/1000/docker.sock
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# a full judgement (npm test, bot tests, validate.sh, simulated CI) takes hours; the timer does not start a second run while this one is active
+TimeoutStartSec=24h

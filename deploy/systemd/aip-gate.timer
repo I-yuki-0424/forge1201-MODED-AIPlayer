@@ -1,0 +1,10 @@
+[Unit]
+Description=forgeaip gate every 5 minutes (a no-op when main-stage has nothing new)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+Persistent=false
+
+[Install]
+WantedBy=timers.target
