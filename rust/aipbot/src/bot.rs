@@ -215,6 +215,25 @@ impl Act {
     }
 
     fn note_gone(&mut self, cell: [i32; 3], state: u32, predicted: bool) {
+        if fall_trace() {
+            let p = self.body.entity.pos;
+            if (f64::from(cell[0]) + 0.5 - p[0]).abs() <= 3.0
+                && (f64::from(cell[2]) + 0.5 - p[2]).abs() <= 3.0
+                && (f64::from(cell[1]) - p[1]).abs() <= 4.0
+            {
+                eprintln!(
+                    "[fall-trace] cell {},{},{} state {state} {} wall {} feet {:.2},{:.2},{:.2}",
+                    cell[0],
+                    cell[1],
+                    cell[2],
+                    if predicted { "predicted" } else { "server" },
+                    self.at.wall,
+                    p[0],
+                    p[1],
+                    p[2]
+                );
+            }
+        }
         if state == 0 && fall_trace() {
             if self.gone.len() >= 32 {
                 self.gone.pop_front();

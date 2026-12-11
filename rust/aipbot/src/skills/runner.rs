@@ -277,6 +277,9 @@ impl Ctx {
 
     /// `ctx.phase(name, data)`.
     pub fn phase(&mut self, name: &str, data: Vec<(&str, Json)>) {
+        if crate::bot::fall_trace() && name.starts_with("bridge") {
+            eprintln!("[fall-trace] phase {name} {}", j::o(data.clone()));
+        }
         self.phase_name = name.to_string();
         let mut kv = vec![("t", j::i(self.t as i64)), ("phase", j::s(name))];
         kv.extend(data);
