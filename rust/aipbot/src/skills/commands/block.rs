@@ -387,6 +387,27 @@ pub async fn mine(cx: &mut Ctx, a: &Json) -> R<Json> {
     let collect = a.get("collect").bool().unwrap_or(true);
     let blind = a.get("blind").bool().unwrap_or(false);
     let hand = a.get("hand").bool().unwrap_or(false);
+    if crate::bot::fall_trace() {
+        let p = cx.me().pos;
+        if (p[1] - f64::from(y + 1)).abs() < 0.6
+            && p[0] + 0.3 > f64::from(x)
+            && p[0] - 0.3 < f64::from(x + 1)
+            && p[2] + 0.3 > f64::from(z)
+            && p[2] - 0.3 < f64::from(z + 1)
+        {
+            eprintln!(
+                "[fall-trace] mine under the feet {cell:?} {a} from {}",
+                std::backtrace::Backtrace::force_capture()
+                    .to_string()
+                    .lines()
+                    .filter(|l| l.contains("aipbot::"))
+                    .take(14)
+                    .map(str::trim)
+                    .collect::<Vec<_>>()
+                    .join(" < ")
+            );
+        }
+    }
     let (b0, kind) = cx.world(|w| (block_at(w, cell), w.kind_at(x, y, z)));
     let Some(b0) = b0 else {
         return fail(
