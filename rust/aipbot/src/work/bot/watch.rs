@@ -613,6 +613,33 @@ impl Fall {
                                     j::a(c.iter().map(|v| j::i(i64::from(*v))).collect())
                                 }),
                             ),
+                            // B2 (unit b2mbfall, FALL_TRACE=1): the cells near the feet that became air lately, with their age in ms
+                            ("gone", {
+                                let f = cx.feet();
+                                let wall = cx.bot.act.at.wall;
+                                j::a(
+                                    cx.bot
+                                        .act
+                                        .gone
+                                        .iter()
+                                        .filter(|(c, _, _)| {
+                                            (c[0] - f[0]).abs() <= 2
+                                                && (c[2] - f[2]).abs() <= 2
+                                                && c[1] < f[1] + 2
+                                                && c[1] >= f[1] - 4
+                                        })
+                                        .map(|(c, t, p)| {
+                                            j::a(vec![
+                                                j::i(i64::from(c[0])),
+                                                j::i(i64::from(c[1])),
+                                                j::i(i64::from(c[2])),
+                                                j::n((wall - t).round()),
+                                                j::b(*p),
+                                            ])
+                                        })
+                                        .collect(),
+                                )
+                            }),
                         ]),
                     );
                     if let Some((s, _)) = bucket {

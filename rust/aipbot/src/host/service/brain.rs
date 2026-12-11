@@ -623,7 +623,19 @@ impl SvcBrain {
                     } else {
                         String::new()
                     };
-                    format!(" at {} by null last null{dug}", a.join(" "))
+                    let gone = if d.get("gone").items().is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " gone {}",
+                            d.get("gone")
+                                .to_string()
+                                .chars()
+                                .take(400)
+                                .collect::<String>()
+                        )
+                    };
+                    format!(" at {} by null last null{dug}{gone}", a.join(" "))
                 } else {
                     String::new()
                 };

@@ -123,6 +123,14 @@ pub struct Act {
     pub alive_drift: u64,
     /// the dimension type index of the last login / respawn (blocks.js's world switch)
     dimension: Option<i32>,
+    /// B2 (unit b2mbfall, diagnostics, FALL_TRACE=1 only): the last cells that became air on this connection (cell, wall ms, predicted)
+    pub gone: std::collections::VecDeque<([i32; 3], f64, bool)>,
+}
+
+/// FALL_TRACE=1: the act part keeps the last cells that became air, for the fall reflex's note (diagnosis, unit b2mbfall).
+pub fn fall_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("FALL_TRACE").is_ok_and(|v| v == "1"))
 }
 
 /// mineflayer's game mode from the State's name.
@@ -177,6 +185,7 @@ impl Act {
             notes: Vec::new(),
             alive_drift: 0,
             dimension: None,
+            gone: std::collections::VecDeque::new(),
         }
     }
 
@@ -205,9 +214,19 @@ impl Act {
         }
     }
 
+    fn note_gone(&mut self, cell: [i32; 3], state: u32, predicted: bool) {
+        if state == 0 && fall_trace() {
+            if self.gone.len() >= 32 {
+                self.gone.pop_front();
+            }
+            self.gone.push_back((cell, self.at.wall, predicted));
+        }
+    }
+
     /// A server update of `cell` on this bot's connection: its prediction there is gone; mineflayer's `blockUpdate:<pos>` reaches the dig.
     fn server_cell(&mut self, cell: [i32; 3], state: u32) {
         self.overlay.server_cell(cell);
+        self.note_gone(cell, state, false);
         if let Some(d) = self.digger.block_update(cell, state, self.at.wall) {
             self.notes.push(Note::Dig(d, cell));
         }
@@ -216,6 +235,7 @@ impl Act {
     /// The bot predicts `state` at `cell` (mineflayer's `_updateBlockState`: its own world, then `blockUpdate`).
     pub fn predict(&mut self, cell: [i32; 3], state: u32) {
         self.overlay.predict(cell, state);
+        self.note_gone(cell, state, true);
         if let Some(d) = self.digger.block_update(cell, state, self.at.wall) {
             self.notes.push(Note::Dig(d, cell));
         }
