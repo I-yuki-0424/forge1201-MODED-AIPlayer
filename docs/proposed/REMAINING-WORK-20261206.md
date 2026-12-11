@@ -281,6 +281,29 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
   cover from skeletons that works, a bed or shelter at night); (2) mine_b's lava lake near the bottom (40 min stall, pumpkins in the ring);
   (3) water crossings redone without b2water's costs (bridge only short gaps, pick the blocks up behind); (4) the harness: a death should be
   graded as such, the journey after a respawn is not a second trial.
+- **Second pass 2026-12-11** (TASK-20261211-095, main `629c0dbe`; unit pages `docs/proposed/bot-rust/unit-b2night.md`, `unit-b2tidy.md`,
+  `unit-b2mineb.md`, `unit-b2minea.md`; measured in `docs/proposed/sim-real/unit-fast-measure.md`). Changes:
+  - b2night: a night shelter (a walled hole, dug again when breached, held until morning).
+  - b2tidy: the build tidy pass digs only its box and the cells that were empty before the first unit.
+  - b2mineb: the pit support check counts gravity columns; natural chests and beds are fixtures, under the 2026-11-28 ruling of `scripts/t26/fixtures_kept.js`, now applied to Rust bots; broken seals are refilled.
+  - b2minea: ores take the pickaxe material; stance tie-breaks for bots at one spawn; prospecting continues after a failed way back.
+  Equal-seed Rust-server sweep, 152 lines, before -> after:
+
+  | test | before | after |
+  | --- | --- | --- |
+  | move_a | 78 % | 82 % |
+  | move_b | 83 % | 83 % |
+  | mine_a | 89 % | 90 % |
+  | mine_b | 47 % | 57 % |
+  | place_a | 100 % | 100 % |
+  | place_b | 88 % | 100 % |
+
+  **Left:**
+  - move_a: drowned with tridents by day near water; nights with no walled cell.
+  - mine_b: falls over cave bridges, coast timeouts with an endless water rescue, unreachable high wall cells, lake seals inside the box, and s007 (worse since b2minea).
+  - mine_a: shaft sites that refuse "not standing on ground"; log searches cancelled at the step limit.
+  - The B2 real run (one per task) is still to do.
+  - Iterate with `SIM_FAST=1` except move_b.
 
 ### B3 A real client on the Rust server; the rest of command parity
 

@@ -1,4 +1,4 @@
-# HANDOFF: current session state (TASK-20261211-095 on top of TASK-20261208-094, updated 2026-12-11 03:30 JST)
+# HANDOFF: current session state (TASK-20261211-095 on top of TASK-20261208-094, updated 2026-12-11 18:00 JST)
 
 Goal (owner 2026-12-08): make the Rust server the place where bot behaviour is debugged at realistic conditions, so real-server testing drops to
 at most one run per large task; then resume B2 (docs/proposed/REMAINING-WORK-20261206.md). Schedule task `sch_pMx1I1BGT9ovpIPd`, VPS hold `sch_helof5h2leXMzDew`.
@@ -73,3 +73,20 @@ Speed = game/wall of the @vps lines across the three; fidelity of SIM_FAST = rat
 B2 units running (brief /mnt/data/forgeaip-play/t095/B2-COMMON.txt; sweeps @pc; branches b2night a1211-0325-4cf234a6 (move_a deaths), b2tidy a1211-0325-d3b1983b
 (builder tidy pass digs terrain), b2mineb a1211-0325-a06d18f8 (water pits, rescue loop), b2minea a1211-0325-3413bd25 (unreachable, ore tool material)).
 NEXT: read the three summaries, write docs/proposed/sim-real/unit-fast-measure.md; land B2 units that show A/B gains; validate; push; one full B2 sweep.
+
+## 2026-12-11 18:00 JST: TASK-095 done (fast mode measured, B2 second pass landed); main 629c0dbe+ pushed
+- **Speed:** docs/proposed/sim-real/unit-fast-measure.md. The same 12 move_a/mine_a lines: old eb4fcebe 2.36x game/wall; new exact 2.72x (+15 %, `[det]` identical); `SIM_FAST=1` 2.97x (move_a +38 %, mine_a +29 %). Full B2 sweep 6197 s exact vs 3831 s fast.
+- **SIM_FAST fidelity**, same commit and 152 lines: equal rates and classes on move_a, mine_a, mine_b, place_*; move_b 83 % vs 70 % (6 vs 1 mob deaths, p≈0.1): keep move_b exact.
+- **B2 second pass:** b2night, b2tidy, b2mineb, b2minea, plus b2-regfix (JS-oracle rows retired for the ore-material change). Equal seeds, before -> after:
+  move_a 78 -> 82, move_b 83 -> 83, mine_a 89 -> 90, mine_b 47 -> 57, place_a 100 -> 100, place_b 88 -> 100.
+  Checks: validate.sh VERDICT OK on de4eb725; npm 125/125; scripts/bot/test.sh ok on 629c0dbe.
+- **Hazards:**
+  - Parallel `scripts/bot/test.sh` runs take 32 GB of disk each, and stale `aip/target/<unit>` dirs filled the root fs: check `df -h /` before parallel Rust units.
+  - Cancelling sweep.sh leaves PC containers: kill `sweep-<label>-*` by name.
+  - Drawn sweep seeds differ between old sweeps: compare only sweeps of one plan expansion.
+- **NEXT (B2 third pass, REMAINING-WORK B2 "Second pass ... Left"):**
+  - move_a: drowned and tridents by day near water.
+  - mine_b: cave-bridge falls, coast water-rescue loop, s007.
+  - mine_a: shaft refusals "not standing on ground".
+  - Iterate with `CI_ENV`/line `SIM_FAST=1` (not move_b).
+  - Then the single real B2 run on one commit and seed set.
