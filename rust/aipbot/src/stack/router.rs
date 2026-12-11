@@ -234,6 +234,48 @@ pub fn stand_cells_of(
     stand_cells_in(&mut w, &bot.kit.table, &aim, name, t, here, radius, limit)
 }
 
+/// Whether every aim point of the block at `cell` seen from the standing cell `c` is behind an entity (another player digging the same
+/// tree, a mob): the instruction refuses such a stance (`line_of_sight`, motion.rs `clear_of_entities`), so the router must not send the
+/// bot there again (unit b2minea: two bots left at one spawn by a failed spreadplayers sent each other to the same cell until `stuck`).
+/// A stance with no aim point in reach at all is left to the instruction (false).
+pub fn view_blocked(
+    w: &mut Wv,
+    ents: &[crate::skills::motion::Ent],
+    c: [i32; 3],
+    cell: [i32; 3],
+) -> bool {
+    let eye = [
+        f64::from(c[0]) + 0.5,
+        f64::from(c[1]) + EYE,
+        f64::from(c[2]) + 0.5,
+    ];
+    let pts = crate::skills::geometry::aim_points(eye, cell, w, AIM_REACH, None, 4);
+    !pts.is_empty()
+        && pts.iter().all(|p| {
+            let d = [
+                (p.point[0] - eye[0]) / p.dist,
+                (p.point[1] - eye[1]) / p.dist,
+                (p.point[2] - eye[2]) / p.dist,
+            ];
+            crate::skills::motion::entity_on_ray(ents, eye, d, p.dist).is_some()
+        })
+}
+
+/// Two bots in one place make the same choices on the same tick (the same targets, the same stance) and block each other's aim for ever
+/// (unit b2minea, mine_a-s009: two bots left at one spawn). The tie is broken by the entity id: a bot gives up a stance within a body of a
+/// player whose id is lower than its own; that player keeps it.
+pub fn yields_to(ents: &[crate::skills::motion::Ent], me: i32, c: [i32; 3]) -> bool {
+    ents.iter().any(|e| {
+        e.name == "player"
+            && e.id < me
+            && aipcore::jsmath::hypot2(
+                f64::from(c[0]) + 0.5 - e.pos[0],
+                f64::from(c[2]) + 0.5 - e.pos[2],
+            ) < 1.2
+            && (f64::from(c[1]) - e.pos[1]).abs() < 1.5
+    })
+}
+
 /// [`stand_cells_of`] over any world view (the L3 fixtures).
 #[allow(clippy::too_many_arguments)]
 pub fn stand_cells_in(
@@ -510,7 +552,32 @@ async fn decide_live(
         r
     };
     let name = goal.0.clone();
-    let mut cands = |t: &Target| stand_cells_of(&io.bot(), &rules, &name, t, here, 5, 14);
+    let mut cands = |t: &Target| {
+        let b = io.bot();
+        let cs = stand_cells_of(&b, &rules, &name, t, here, 5, 14);
+        if !t.block || name == "place" {
+            return cs;
+        }
+        let ents = crate::skills::motion::entities_of(&b);
+        if ents.is_empty() {
+            return cs;
+        }
+        let me = b.session.state.me.unwrap_or(i32::MAX);
+        let mut w = Wv::of(&b, &rules);
+        let clear: Vec<[i32; 3]> = cs
+            .iter()
+            .copied()
+            .filter(|&c| {
+                !view_blocked(&mut w, &ents, c, [t.x, t.y, t.z]) && !yields_to(&ents, me, c)
+            })
+            .collect();
+        // every stance taken by entities now (a mob passing): the plain cells, as before, rather than `unreachable`
+        if clear.is_empty() {
+            cs
+        } else {
+            clear
+        }
+    };
     let d = decide(
         &mut View {
             target,
