@@ -10,12 +10,21 @@ use aipcore::jsmath::{hypot, round};
 use aipcore::nav::NK;
 use std::sync::Mutex;
 
-/// mobs spawn in the open from about 13000 (sunset 12000): the hole is dug before; zombies and skeletons burn soon after 23400
+/// mobs spawn in the open from about 13000 (sunset 12000): the hole is dug before; zombies and skeletons start to burn at about 23460
+/// (`Level.isDay`). Unit b2night: the bot stays in until the day's start (24000 = 0), so that the burning has begun when it climbs out
+/// (before: 23400, and a bot left at 23419 was shot by a stray at 23475).
 pub const NIGHT_FROM: f64 = 11800.0;
-pub const NIGHT_TO: f64 = 23400.0;
+pub const NIGHT_TO: f64 = 24000.0;
 
 /// The server difficulty, polled by the work service over RCON (process-wide in the JS module, kept so here).
 static DIFFICULTY: Mutex<Option<String>> = Mutex::new(None);
+
+/// NIGHT_TRACE=1 (unit b2night): the walker's night and the fight reflex print one line per event to stderr (diagnosis of a simulated run;
+/// nothing the bot does depends on it).
+pub fn night_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("NIGHT_TRACE").is_ok_and(|v| v == "1"))
+}
 
 /// shelter.js `setDifficulty(d)`
 pub fn set_difficulty(d: Option<&str>) {
@@ -63,7 +72,21 @@ pub fn can_dig_in(
             return false;
         }
     }
-    w.kind_at(f[0], f[1] - 4, f[2]) == K::Solid
+    w.kind_at(f[0], f[1] - 4, f[2]) == K::Solid && walled(w, f)
+}
+
+/// Unit b2night: the two cells the bot will stand in at the hole's bottom (feet three down, head two down) have a solid block on all four
+/// sides. Before, only the dug cells were checked, so a hole beside a slope, a cave or a ditch was open on one side: on the simulator the
+/// bots "sheltered" there were shot all night by skeletons and strays and fought zombies in the hole (sweep b2night-d1: 8 of 16 first deaths).
+pub fn walled(w: &mut Wv, f: [i32; 3]) -> bool {
+    for d in 2..=3 {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if w.kind_at(f[0] + dx, f[1] - d, f[2] + dz) != K::Solid {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// What `shelter` returns: {ok, waited (s), reason?, covered?}.
@@ -181,6 +204,10 @@ pub async fn shelter(
         }
         f = env.here();
         if !moved || !can_dig_in_env(env, f, dig) {
+            env.say(&format!(
+                "shelter: none ({} cells near, moved {moved})",
+                near.len()
+            ));
             return Sheltered::no("no_shelter");
         }
     }
@@ -198,6 +225,7 @@ pub async fn shelter(
         )
         .await;
         if !m.ok && kind_env(env, c) == K::Solid {
+            env.say(&format!("shelter: dig {c:?} failed {:?}", m.reason));
             return Sheltered::no(m.reason.as_deref().unwrap_or("stuck"));
         }
         let mut i = 0;
@@ -207,6 +235,30 @@ pub async fn shelter(
         }
     }
     let cover = [top[0], top[1] - 1, top[2]];
+    // unit b2night: the bot must be at the bottom (feet three down) before it closes the hole; elsewhere the cover protects nothing
+    let bottom = [top[0], top[1] - 3, top[2]];
+    // a bot that stood across a cell edge stays on the rim when the cell under it is dug: it steps into the hole
+    if env.here() != bottom {
+        let _ = exec(
+            env,
+            "move_to",
+            j::cell(bottom),
+            ExecO {
+                max_ticks: Some(100),
+                cancel: None,
+            },
+        )
+        .await;
+        let mut i = 0;
+        while i < 20 && env.here() != bottom {
+            env.sleep(100.0).await;
+            i += 1;
+        }
+    }
+    if env.here() != bottom {
+        env.say(&format!("shelter: not at the bottom {bottom:?}"));
+        return Sheltered::no("not_down");
+    }
     let temps = env.temps();
     let dim = dim_of(env.io().bot().session.state.game.dimension.as_deref());
     let me = env.io().bot().session.state.username.clone();
@@ -228,13 +280,30 @@ pub async fn shelter(
         .await;
         covered = p.ok || kind_env(env, cover) == K::Solid;
     }
+    env.say(&format!("shelter: in, covered {covered}"));
     let t0 = env.now();
+    let mut breached = false;
     while night_now(env) && env.now() - t0 < max_wait_ms {
         if env.cancel().is_set() {
             break;
         }
-        let food = env.io().bot().session.state.food;
-        if food.is_some_and(|f| f <= 14) {
+        // unit b2night: a reflex (or a blast) took the bot out of its hole: this shelter protects nothing any more; the walker digs in
+        // again where the bot is
+        let h = env.here();
+        if h != bottom {
+            env.say(&format!(
+                "shelter: out of the hole {bottom:?} -> {h:?} (cover {:?})",
+                kind_env(env, cover)
+            ));
+            breached = true;
+            break;
+        }
+        let (food, hp) = {
+            let b = env.io().bot();
+            (b.session.state.food, b.session.state.health)
+        };
+        // the walker's meal rule (vanilla heals only from 18 food up); before, 14
+        if food.is_some_and(|f| super::go::wants_meal(i64::from(f), hp.map_or(20.0, f64::from))) {
             let _ = exec(
                 env,
                 "eat",
@@ -248,6 +317,11 @@ pub async fn shelter(
         }
         env.sleep(2000.0).await;
     }
+    env.say(&format!(
+        "shelter: out after {} s (cancel {}, breached {breached})",
+        round((env.now() - t0) / 1000.0),
+        env.cancel().is_set()
+    ));
     if covered {
         let m = exec(
             env,
@@ -268,7 +342,7 @@ pub async fn shelter(
     Sheltered {
         ok: true,
         waited: round((env.now() - t0) / 1000.0),
-        reason: None,
+        reason: breached.then(|| "breached".to_string()),
         covered: Some(covered),
     }
 }

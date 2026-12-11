@@ -1731,6 +1731,27 @@ impl Env for BotEnv {
     fn io(&self) -> &Arc<Io> {
         &self.io
     }
+    fn say(&self, m: &str) {
+        if crate::nav::shelter::night_trace() {
+            let (t, hp, food) = {
+                let b = self.io.bot();
+                let st = &b.session.state;
+                (
+                    st.time.as_ref().map(|t| t.time_of_day()),
+                    st.health,
+                    st.food,
+                )
+            };
+            eprintln!(
+                "[night] {} day {:?} hp {:?} food {:?} at {:?}: {m}",
+                self.me,
+                t,
+                hp,
+                food,
+                Env::here(self)
+            );
+        }
+    }
     fn rules(&self) -> &Arc<Rules> {
         &self.rules
     }
