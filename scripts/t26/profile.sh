@@ -26,7 +26,7 @@ TW_REPLAYS=$TW_HOME/replays                                   # the recorded run
 NODE_IMG=node@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
 export TW_REPO TW_HOME TW_PROFILE TW_LOCK TW_MC TW_BOT TW_IMAGE TW_TAG TW_PORT_BASE TW_SPEED TW_SPEEDS TW_MODS TW_REPLAY_MODS TW_REPLAYS NODE_IMG
 # rootless docker of this user when it runs (the VPS); else docker as the host has it
-if [ -S "/run/user/$(id -u)/docker.sock" ]; then export XDG_RUNTIME_DIR=/run/user/$(id -u) DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/$(id -u)/docker.sock}; fi
+for _u in "$(id -u)" 1000; do if [ -S "/run/user/$_u/docker.sock" ]; then export XDG_RUNTIME_DIR=/run/user/$_u DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/$_u/docker.sock}; break; fi; done; unset _u
 
 # the names of world N under this profile (TW_REPLAY_RAW: where its server writes the replays; fabric-26.1.2 gives the old T26 names: forgeaip-t26-N, volume forgeaip-t26-N_data, port 25590+N)
 tw_names() {

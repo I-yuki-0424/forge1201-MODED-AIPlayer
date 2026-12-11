@@ -29,15 +29,15 @@ CI is literally the CI results, and LOG needs no explanation.
 You need only Cargo (rustup; `rust-toolchain.toml` picks 1.99.1). The Rust server and the Rust bots build and run from any checkout:
 
 ```bash
-AIP_NATIVE=1 tools/sim/build.sh            # the Rust server -> tools/sim/target/bookworm/release/forgeaip-sim
-AIP_NATIVE=1 scripts/bot/build.sh          # the bot host  -> rust/aipbot/bin/aipbot
+tools/sim/build.sh                         # the Rust server -> tools/sim/target/bookworm/release/forgeaip-sim
+scripts/bot/build.sh                       # the bot host  -> rust/aipbot/bin/aipbot
 mkdir -p /tmp/w/region && rust/aipbot/bin/aipbot sim run --regions /tmp/w/region --seed 42 --spawn auto --bots 2 --ticks 600 --mode walk --hash
 (cd tools/sim && cargo test --release)     # tests whose fixtures are absent print SKIP
 ```
 
 `scripts/env.sh` sets the roots: `AIP_DATA` holds local data such as cached worlds, the recorded corpus, results and build dirs. It defaults to
-`~/.local/share/aip`; set it, or put `: "${AIP_DATA:=/path}"` in `~/.config/aip/env`. `AIP_NATIVE=1` uses the host's cargo instead of the rust
-container, and it is the default when docker is missing. The login capture is compiled into `aipbot`, and an empty region folder is generated
+`~/.local/share/aip`; set it, or put `: "${AIP_DATA:=/path}"` in `~/.config/aip/env`. Builds use the host's cargo when it is on PATH (`AIP_NATIVE=0`: the rust
+container instead). The login capture is compiled into `aipbot`, and an empty region folder is generated
 by the server from the seed. The T26 tests (`scripts/sim/ci.sh`, `sweep.sh`) still need Node 20, `node_modules` and docker. The real-server
 scripts (`scripts/t26/up.sh`, the consoles, `scripts/ops/`) are tied to the maintainer's server.
 
