@@ -1432,51 +1432,9 @@ impl Look for Leftover {
 /// `deep` (the job's end, B2 unit b2mbwater): a cell left high on the wall of the finished pit (mine_b q4: 76 blocks over the floor, s011:
 /// 118) has no ground within 64 cells, so no column was ever tried ("no standing column"); the end pillars from the floor of the box
 /// instead, with time for the climb and the way down.
-///
-/// With `deep` a cell with fluid outside the box beside or over it is a wall that holds water back (a seal or rescue block of the dig, or rock): the fluid
-/// outside the box is filled first (the lake fill, as [`clean_hanging`] does), and a cell that still has fluid beside it stays. Mining it
-/// let the water down the finished box (mine_b s015).
 pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3], deep: bool) -> Json {
-    let mut cells = cells.to_vec();
-    let mut held = 0usize;
-    let mut filled = Json::Null;
-    if deep {
-        // fluid (or an unloaded cell) outside the box beside or over a cell: what the box's wall holds back. Fluid inside the box is the
-        // box's own (q6: a flooded box; holding those cells back left 222 cells)
-        let up5 = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]];
-        let wet_out = |env: &dyn PitEnv, c: C3, unknown: bool| -> Vec<C3> {
-            up5.iter()
-                .map(|d| [c[0] + d[0], c[1] + d[1], c[2] + d[2]])
-                .filter(|q| q[0] < b.x0 || q[0] > b.x1 || q[2] < b.z0 || q[2] > b.z1)
-                .filter(|q| {
-                    is_fluid(super::pit_env::wv(env), q[0], q[1], q[2])
-                        || (unknown && env.kind(q[0], q[1], q[2]) == K::Unknown)
-                })
-                .collect()
-        };
-        let mut seeds: Vec<C3> = Vec::new();
-        for c in &cells {
-            for q in wet_out(env, *c, false) {
-                if !seeds.contains(&q) {
-                    seeds.push(q);
-                }
-            }
-        }
-        if !seeds.is_empty() {
-            // exactly these ring cells (the component would grow into the box's own fluid: q6 filled 537 cells and ran out of time)
-            let lo = LakeOpts {
-                exact: true,
-                ..LakeOpts::of(*b)
-            };
-            let r = fill_lake(env, &mut MoveTo, &lo, &seeds).await;
-            filled = r.get("filled").clone();
-        }
-        let n0 = cells.len();
-        cells.retain(|c| wet_out(env, *c, true).is_empty());
-        held = n0 - cells.len();
-    }
     let mut look = Leftover {
-        cells: cells.clone(),
+        cells: cells.to_vec(),
     };
     let o = if deep {
         TreeOpts {
@@ -1492,16 +1450,7 @@ pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3], deep: b
             ..TreeOpts::default()
         }
     };
-    let mut res = clear_trees(env, b, &mut look, &o).await;
-    if deep {
-        if let Json::Obj(v) = &mut res {
-            v.push(("held".to_string(), j::i(held as i64)));
-            if !filled.is_null() {
-                v.push(("ringFilled".to_string(), filled));
-            }
-        }
-    }
-    res
+    clear_trees(env, b, &mut look, &o).await
 }
 
 /// B2 (unit b2pittwo): the box's own scan, the grader's rule (every block not air, the cells left on purpose included): the cells left, at
