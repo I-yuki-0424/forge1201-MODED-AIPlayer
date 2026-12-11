@@ -45,11 +45,50 @@ fn rows_match_the_js_table() {
     let (mut flag_bad, mut num_bad, mut box_bad) = (0usize, 0usize, 0usize);
     let mut per_bit = std::collections::BTreeMap::<String, usize>::new();
     let mut checked_boxes = 0usize;
+    // b2minea 538ef931: the needs-tool blocks take mineable/pickaxe, which renumbers the material indices (first appearance in state order):
+    // DIG_MAT is compared by the material it names, the JS index through vanilla_material(minecraft-data's material); every other bit as is.
+    let raw_mat: std::collections::HashMap<u32, String> = fixture_json("data_tables.json.gz")
+        .get("blocks")
+        .unwrap()
+        .arr()
+        .iter()
+        .map(|b| {
+            (
+                b.get("id").unwrap().u32(),
+                b.get("material").unwrap().str().to_string(),
+            )
+        })
+        .collect();
+    let dig_mat = |f: u64| (f >> flags::DIG_MAT_SHIFT & 15) as usize;
+    let (mut js_mats, mut js_blocks) = (Vec::<String>::new(), std::collections::HashSet::new());
     for s in 0..n {
         let lo = u32_at(&fx, ints + s * 16);
         let hi = u32_at(&fx, ints + s * 16 + 4);
-        let want = u64::from(lo) | u64::from(hi) << 32;
+        let mut want = u64::from(lo) | u64::from(hi) << 32;
         let got = rows.flags(s as u32);
+        let b = reg.block_of_state(s as u32).unwrap();
+        let raw = &raw_mat[&b.id];
+        if js_blocks.insert(b.id) && !js_mats.contains(raw) && js_mats.len() < table::DIG_MAX {
+            js_mats.push(raw.clone());
+        }
+        let js_idx = js_mats
+            .iter()
+            .position(|m| m == raw)
+            .unwrap_or(table::DIG_MAX);
+        assert_eq!(
+            dig_mat(want),
+            js_idx,
+            "state {s} ({}): JS material index",
+            b.name
+        );
+        let rust_name = rows.dig.mats.get(dig_mat(got)).unwrap_or(&b.material);
+        let js_name = js_mats.get(js_idx).map_or_else(
+            || vanilla_material(raw.clone()),
+            |m| vanilla_material(m.clone()),
+        );
+        assert_eq!(*rust_name, js_name, "state {s} ({}): material", b.name);
+        let mat_mask = 15u64 << flags::DIG_MAT_SHIFT;
+        want = want & !mat_mask | got & mat_mask;
         if got != want {
             flag_bad += 1;
             for b in 0..64 {

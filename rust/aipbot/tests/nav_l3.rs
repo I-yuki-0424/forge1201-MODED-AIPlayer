@@ -2,7 +2,7 @@
 //! progressDist and digCostFor, shelter.js's canDigIn, ground.js, against the JS originals on generated worlds
 //! (tests/fixtures/nav_l3.jsonl.gz, written by scripts/bot/nav_fixtures.js), exactly: paths, costs, expansions, every float bit for bit.
 
-use aipbot::data::Registry;
+use aipbot::data::{vanilla_material, Registry};
 use aipbot::experts::ground::{column_top, ground_above};
 use aipbot::host::Kit;
 use aipbot::nav::go::{progress_dist, steps, DigCost};
@@ -391,6 +391,32 @@ fn plan_glue_search_steps_shelter_ground() {
 #[test]
 fn dig_cost_for_every_block() {
     let reg = Arc::new(Registry::vanilla());
+    // b2minea 538ef931: the needs-tool blocks take mineable/pickaxe (vanilla_material), so their JS dig costs are retired; every other block compared
+    let remapped: HashSet<String> = {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/data_tables.json.gz");
+        let t = Json::parse(
+            &String::from_utf8(
+                aipbot::zlib::gunzip(&std::fs::read(p).expect("fixture")).expect("gunzip"),
+            )
+            .expect("utf8"),
+        )
+        .expect("json");
+        t.get("blocks")
+            .items()
+            .iter()
+            .filter_map(|b| {
+                let m = b.get("material").str()?;
+                (vanilla_material(m.to_string()) != m)
+                    .then(|| b.get("name").str().unwrap().to_string())
+            })
+            .collect()
+    };
+    assert!(
+        remapped.contains("gold_ore") && remapped.len() < 200,
+        "{}",
+        remapped.len()
+    );
     let mut n = 0;
     for l in lines("nav_l3.jsonl.gz") {
         if l.get("t").str() != Some("digcost") {
@@ -408,6 +434,9 @@ fn dig_cost_for_every_block() {
         let mut dc = DigCost::new(reg.clone(), items);
         for e in l.get("r").items() {
             let name = e.at(0).str().unwrap_or("");
+            if remapped.contains(name) {
+                continue;
+            }
             let (a, b) = (dc.cost(name), opt_num(e.at(1)));
             assert!(
                 match (a, b) {
