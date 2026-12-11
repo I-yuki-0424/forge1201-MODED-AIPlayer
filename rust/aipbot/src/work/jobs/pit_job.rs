@@ -787,6 +787,38 @@ impl<L: PitCrew + 'static> PitJob<L> {
     }
 }
 
+/// PIT_TRACE=1 (diagnostics, unit b2mbwater): the end's passes print each block they break with the kinds of its six neighbours to stderr
+/// (where water came back into a finished box). Off by default; nothing is decided from it.
+fn pit_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("PIT_TRACE").is_ok_and(|v| v == "1"))
+}
+
+fn trace_break(env: &dyn PitEnv, what: &str, c: C3) {
+    if !pit_trace() {
+        return;
+    }
+    let nb: Vec<String> = [
+        [1, 0, 0],
+        [-1, 0, 0],
+        [0, 1, 0],
+        [0, -1, 0],
+        [0, 0, 1],
+        [0, 0, -1],
+    ]
+    .iter()
+    .map(|d: &[i32; 3]| super::pit_env::kind_name(env.kind(c[0] + d[0], c[1] + d[1], c[2] + d[2])))
+    .collect();
+    eprintln!(
+        "[pit-trace] t={:.0} {what} {},{},{} nb {}",
+        env.now(),
+        c[0],
+        c[1],
+        c[2],
+        nb.join(",")
+    );
+}
+
 fn hnb(env: &BotEnv, c: C3) -> bool {
     holds_nothing_back(
         &|x, y, z| super::pit_env::kind_name(env.kind([x, y, z])),
@@ -1006,6 +1038,7 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                         break;
                     }
                     if !solid(env, q) {
+                        trace_break(env, &format!("end cluster {qk}"), q);
                         write(&ws.temps).remove(&dim, (q[0], q[1], q[2]));
                         out.add("broken", 1.0);
                         out.add("cluster", 1.0);
@@ -1017,6 +1050,7 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
             }
         }
         if ok_of(&m) || !solid(env, c) {
+            trace_break(env, &format!("end temp {kind}"), c);
             write(&ws.temps).remove(&dim, (c[0], c[1], c[2]));
             out.add("broken", 1.0);
             if holds_back(&kind) {
@@ -1608,6 +1642,9 @@ pub async fn clean_lake_blocks(plan: &Plan, st: &Shared, env: &mut dyn PitEnv) {
             ("collect", j::b(false)),
         ]);
         let m = env.exec("mine", a, ExecOpt::default()).await;
+        if ok_of(&m) {
+            trace_break(env, "end lake block", c);
+        }
         if !ok_of(&m) {
             lk(st).lake_delete(c);
         }
