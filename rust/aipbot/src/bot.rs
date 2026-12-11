@@ -278,6 +278,24 @@ impl ActHook for Act {
                     );
                 }
             }
+            P::SpawnEntity(e) if fall_trace() => {
+                // B2 (unit b2mbfall, diagnostics): a falling block (gravel, sand ...) and the state it carries
+                if v.reg
+                    .entity_by_name("falling_block")
+                    .is_some_and(|f| f.internal_id as i32 == e.type_)
+                {
+                    eprintln!(
+                        "[fall-trace] falling_block at {:.1},{:.1},{:.1} state {} {}",
+                        e.x,
+                        e.y,
+                        e.z,
+                        e.object_data,
+                        v.reg
+                            .block_of_state(e.object_data as u32)
+                            .map_or("?", |b| b.name.as_str())
+                    );
+                }
+            }
             P::SetTickingState(s) => {
                 self.clock
                     .ticking_state(self.at.real, f64::from(s.tick_rate));
