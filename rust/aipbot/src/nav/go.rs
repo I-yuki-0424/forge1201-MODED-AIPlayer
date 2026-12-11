@@ -396,6 +396,19 @@ fn me_dim(env: &dyn Env) -> (String, String) {
     (st.username.clone(), dim_of(st.game.dimension.as_deref()))
 }
 
+/// B2 (unit b2mbfall): `c` is in the column right under the body at `p` (the body's box over it, at most 3 blocks above it): the bot stands
+/// on it or is still dropping onto it after a move that returned before it landed (mine_b-s007: the end pass mined its own pillar block
+/// 95,39,20 while the bot dropped onto it and the bot fell 40 blocks).
+pub fn over_cell(p: [f64; 3], c: [i32; 3]) -> bool {
+    let (x, y, z) = (f64::from(c[0]), f64::from(c[1]), f64::from(c[2]));
+    p[0] + 0.3 > x
+        && p[0] - 0.3 < x + 1.0
+        && p[2] + 0.3 > z
+        && p[2] - 0.3 < z + 1.0
+        && p[1] + 1e-3 >= y + 1.0
+        && p[1] - (y + 1.0) < 3.0
+}
+
 fn mine_args(c: [i32; 3], collect: bool, blind: bool) -> Json {
     let mut kv = vec![
         ("x", j::i(c[0].into())),
@@ -458,11 +471,12 @@ pub async fn tidy(env: &mut dyn Env, reach: f64) -> Tidied {
         }
         let p = env.io().bot().act.body.entity.pos;
         let (x, y, z) = (f64::from(c[0]), f64::from(c[1]), f64::from(c[2]));
-        let under = c[1] == f[1] - 1
+        let under = (c[1] == f[1] - 1
             && p[0] + 0.3 > x
             && p[0] - 0.3 < x + 1.0
             && p[2] + 0.3 > z
-            && p[2] - 0.3 < z + 1.0;
+            && p[2] - 0.3 < z + 1.0)
+            || over_cell(p, c);
         if under {
             out.left.push(r);
             continue;

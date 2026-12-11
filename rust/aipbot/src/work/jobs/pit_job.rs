@@ -899,7 +899,9 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
             }
         }
         let f = env.feet();
-        if f[0] == c[0] && f[2] == c[2] && f[1] == c[1] + 1 {
+        if (f[0] == c[0] && f[2] == c[2] && f[1] == c[1] + 1)
+            || crate::nav::go::over_cell(env.io.bot().act.body.entity.pos, c)
+        {
             continue;
         }
         if holds_back(&kind) && !hnb(env, c) {
@@ -954,7 +956,9 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                     f64::from(h[1]) + 1.62 - (f64::from(c[1]) + 0.5),
                     f64::from(h[2]) + 0.5 - (f64::from(c[2]) + 0.5),
                 ]);
-                if !(h[0] == c[0] && h[2] == c[2] && h[1] == c[1] + 1) {
+                if !(h[0] == c[0] && h[2] == c[2] && h[1] == c[1] + 1)
+                    && !crate::nav::go::over_cell(env.io.bot().act.body.entity.pos, c)
+                {
                     m = PitEnv::exec(env, "mine", args(d <= 4.5), ExecOpt::default()).await;
                 }
             }
@@ -963,6 +967,7 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
             }
             if !matches!(reason_of(&m), Some("died" | "disconnected" | "cancelled")) {
                 let h = env.feet();
+                let pos = env.io.bot().act.body.entity.pos;
                 let eye = [
                     f64::from(h[0]) + 0.5,
                     f64::from(h[1]) + 1.62,
@@ -980,6 +985,7 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                                 f64::from(qc[2]) + 0.5 - eye[2],
                             ]) <= 4.4
                             && !(qc[0] == h[0] && qc[2] == h[2] && qc[1] == h[1] - 1)
+                            && !crate::nav::go::over_cell(pos, qc)
                             && (!holds_back(&q.1) || hnb(env, qc))
                             && (holds_back(&q.1) || {
                                 let t = read(&ws.temps);
