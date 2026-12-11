@@ -261,7 +261,8 @@ The work lives on branches `t090-ci-build` and `t092-plan-order` (not on main).
 
 ### B2 Bring the rates to the required values
 
-- **Overview:** required: move_a 100 %, move_b 80 %, mine_a 90 %, mine_b 100 %, place_a 100 %, place_b 100 %. Known open causes:
+- **Overview:** acceptance since 2026-12-11 (owner): every T26 test runs end to end and reaches >= 80 % on an equal-seed Rust-server sweep, then the
+  one real run agrees; what fails beyond that is a known issue (the earlier targets, move_a 100 %, move_b 80 %, mine_a 90 %, mine_b 100 %, place_a 100 %, place_b 100 %, are dropped). Known open causes:
   mine_b leaves a dirty bottom layer in a box with water (Rust 5 of 7 runs fail on one seed), deep caves in move_b, the fight reflex
   still chases archers on level ground (the bot survives by healing, not by cover), one seed where the bot cannot walk to the pit box.
 - **Scope and time:** unknown until B1; from the history 3 to 10 days.

@@ -22,6 +22,18 @@ The owner now works on the code by hand; `CONTRIBUTING.md` is their guide. Branc
 files Claude did not write belong to the owner, so leave them alone and work in a worktree. Unmerged history is kept as `archive/*` tags, not branches.
 When cleaning worktrees, never remove one that a running jobd job uses (land jobs use detached worktrees under ~/.local/state/jobd/jobs/l*/wt).
 
+## Acceptance, main and deploys (owner 2026-12-11, binding)
+
+- **Acceptance is "mostly works, runs end to end", not 100 % per part.** B2 (and work like it) is accepted when every T26 test runs to a verdict without
+  harness crashes or hangs and reaches >= 80 % on an equal-seed Rust-server sweep (one plan expansion for both arms), and the one real run per task
+  agrees. Remaining failures become known issues in REMAINING-WORK; do not keep iterating one part toward 100 %.
+- **main is always in its best state.** Nobody pushes to main directly, the owner included: push to `main-stage` (or merge into it); the VPS gate tests
+  it and advances main only when every check passes (GitHub branch protection requires the gate's status). Unit branches land on a local branch,
+  then go to `main-stage`, never straight to main.
+- **Operational environments follow main automatically.** The hub console (bots.i-yuki.com, tailnet 3034) and the creative and survival world
+  consoles with their bot hosts run from a release of main (not from a developer checkout), updated by the deploy timer; a world with a running
+  job is updated when the job ends (at most 6 h later).
+
 ## Where the work stands and what is open
 
 `docs/proposed/REMAINING-WORK-20261206.md` is the ordered list of everything still to do (overview, scope, priority, failures caused, dependencies per item).
