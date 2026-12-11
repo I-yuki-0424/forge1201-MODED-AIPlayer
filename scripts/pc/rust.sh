@@ -12,19 +12,20 @@
 # By default only the committed HEAD is sent; DIRTY=1 sends the working tree (tracked + untracked, not ignored). NAME (default: the branch)
 # keeps parallel sessions apart.
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../env.sh"   # AIP_DATA (the VPS: /mnt/data/forgeaip-play)
 HOST=${FORGEAIP_PC:-sigure@100.120.92.113}; KEY=${FORGEAIP_PC_KEY:-$HOME/.ssh/vps-to-pc}
 ON=${RUST_ON:-vps}; [[ $ON =~ ^(vps|pc)$ ]] || { echo "RUST_ON=vps|pc" >&2; exit 2; }
 J=${RUST_JOBS:-6}; [[ $J =~ ^[0-9]{1,2}$ ]] || { echo "bad RUST_JOBS" >&2; exit 2; }
-if [ "$ON" = vps ]; then A=/mnt/data/forgeaip-play/aip; FXD=/mnt/data/forgeaip-play; else A=/root/aip; FXD=/root/aip/fx; fi
+if [ "$ON" = vps ]; then A=$AIP_DATA/aip; FXD=$AIP_DATA; else A=/root/aip; FXD=/root/aip/fx; fi
 # vps: in the rust:1-bookworm image (the host has no C linker), the host's rustup toolchains mounted, no network, RUST_JOBS cpus, 24 GB
 vps() { local c=aip-rust-$name-$$; trap "docker kill $c >/dev/null 2>&1; exit 143" INT TERM HUP
   docker run --rm -i --init --name "$c" --network none --cpus "$J" --memory 24g -e HOME=/root -e RUSTUP_HOME=/root/.rustup -e CARGO_HOME=/root/.cargo -v "$HOME/.cargo":/root/.cargo -v "$HOME/.rustup":/root/.rustup \
-    -v /mnt/data/forgeaip-play:/mnt/data/forgeaip-play rust:1-bookworm nice -n 10 bash -s; }
+    -v "$AIP_DATA":"$AIP_DATA" rust:1-bookworm nice -n 10 bash -s; }
 pc() { [ "$ON" = vps ] && { vps; return; }; ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -i "$KEY" "$HOST" 'wsl.exe -d Ubuntu-24.04 -- bash -s' | tr -d '\r'; }
 root=$(git rev-parse --show-toplevel); name=${NAME:-$(git -C "$root" rev-parse --abbrev-ref HEAD | tr -c 'A-Za-z0-9._\n-' _)}
-FX=/mnt/data/forgeaip-play; SEED=1082013240725284109
+FX=$AIP_DATA; SEED=1082013240725284109
 env_lines() {
-  printf '%s\n' '. ~/.cargo/env; set -eo pipefail' "export CARGO_TARGET_DIR=$A/target/$name AIPBOT_CORPUS=$FXD/corpus" \
+  printf '%s\n' '. ~/.cargo/env; set -eo pipefail' "export CARGO_TARGET_DIR=$A/target/$name AIP_DATA=$FXD AIPBOT_CORPUS=$FXD/corpus" \
     "export AIPBOT_SIM_WORLD=$FXD/sim/worlds/$SEED AIPBOT_SIM_CAPTURE=$FXD/t26/out/simrec/capture-1.21.1.jsonl" \
     "export SIM_WG_ORACLE=$FXD/wg/oracle" \
     "$([ "$ON" = vps ] && echo "export CARGO_BUILD_JOBS=$J RUST_TEST_THREADS=$J")" \

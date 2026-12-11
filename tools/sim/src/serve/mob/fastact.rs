@@ -222,7 +222,8 @@ mod tests {
     #[test]
     #[ignore]
     fn fastact_bench() {
-        let w = std::env::var("FA_WORLD").unwrap_or_else(|_| "/mnt/data/forgeaip-play/sim/worlds/-3948922381433624433".into());
+        let w = crate::paths::fixture("FA_WORLD", "sim/worlds/-3948922381433624433");
+        if !std::path::Path::new(&format!("{}/region", w)).exists() { println!("SKIP fastact bench: no world at {w} (FA_WORLD or AIP_DATA)"); return; }
         let r: i32 = std::env::var("FA_R").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
         let n: i32 = std::env::var("FA_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(12000);
         let sp: i32 = std::env::var("FA_SPREAD").ok().and_then(|v| v.parse().ok()).unwrap_or(112);

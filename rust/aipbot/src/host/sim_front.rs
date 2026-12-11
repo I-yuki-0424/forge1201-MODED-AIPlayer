@@ -65,9 +65,17 @@ pub fn body(p: &Packet) -> Vec<u8> {
     b
 }
 
+/// The packets of the real 1.21.1 capture that [`Capture::parse`] reads (all configuration registry_data, feature_flags and tags, the first
+/// login and map_chunk; the lines unchanged), so `aipbot sim` runs without the 35 MB capture file (CAPTURE / `--capture` still override).
+pub const BUILTIN_CAPTURE: &str = include_str!("../../data/capture-1.21.1.jsonl");
+
 impl Capture {
     /// Reads a capture file (only its `in` packets: registry_data, tags, feature_flags in configuration order; the first login and map_chunk).
+    /// `builtin`: [`BUILTIN_CAPTURE`].
     pub fn load(path: &str) -> Result<Capture, String> {
+        if path == "builtin" {
+            return Capture::parse(BUILTIN_CAPTURE).map_err(|e| format!("builtin capture: {e}"));
+        }
         let text = std::fs::read_to_string(path).map_err(|e| format!("capture {path}: {e}"))?;
         Capture::parse(&text).map_err(|e| format!("capture {path}: {e}"))
     }

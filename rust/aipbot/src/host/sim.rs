@@ -67,7 +67,8 @@ impl WorldOpts {
             spawn: None,
             seed: env("SIM_SEED").unwrap_or_else(|| "0".into()),
             r: env("SIM_R").and_then(|v| v.parse().ok()).unwrap_or(16),
-            capture: env("CAPTURE").unwrap_or_else(|| "/out/simrec/capture-1.21.1.jsonl".into()),
+            // `builtin` = the slim copy compiled in (rust/aipbot/data/capture-1.21.1.jsonl): no capture file needed
+            capture: env("CAPTURE").unwrap_or_else(|| "builtin".into()),
             addr: "sim:25565".into(),
         };
         let mut spawn = env("SIM_SPAWN");

@@ -1,6 +1,6 @@
 //! L1 codec parity on the recorded corpus (docs/implemented/BOT-RUST-v1.md section 4, format: docs/proposed/bot-rust/corpus.md): every `in`
 //! body decodes to its recorded object, every `out` object encodes to its recorded bytes. Reads AIPBOT_CORPUS (scripts/bot/test.sh mounts
-//! /mnt/data/forgeaip-play/corpus at /corpus); skips when it is absent. Files are read with `rec::corpus::Reader`.
+//! $AIP_DATA/corpus at /corpus); skips when it is absent. Files are read with `rec::corpus::Reader`.
 
 use aipbot::proto::json::Json;
 use aipbot::proto::v767::V767;

@@ -112,7 +112,7 @@ fn e2_bench_wg() {
 }
 
 fn world() -> Option<String> {
-    let w = std::env::var("AIPBOT_SIM_WORLD").unwrap_or_else(|_| "/mnt/data/forgeaip-play/sim/worlds/1082013240725284109".into());
+    let w = crate::paths::fixture("AIPBOT_SIM_WORLD", "sim/worlds/1082013240725284109");
     if std::path::Path::new(&format!("{w}/region/r.0.0.mca")).exists() { Some(w) } else { println!("SKIP e2 bench: no world at {w}"); None }
 }
 fn data() -> std::rc::Rc<crate::data::Data> { std::rc::Rc::new(crate::data::Data::from_file(concat!(env!("CARGO_MANIFEST_DIR"), "/data/data-1.21.1.json")).expect("data")) }

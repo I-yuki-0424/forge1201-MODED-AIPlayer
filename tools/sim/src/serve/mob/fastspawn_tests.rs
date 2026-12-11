@@ -95,7 +95,7 @@ fn fastspawn_surface_equals_full_scan() {
 }
 
 fn world() -> Option<String> {
-    let w = std::env::var("SIM_PERF_WORLD").unwrap_or_else(|_| "/mnt/data/forgeaip-play/sim/worlds/-3948922381433624433".into());
+    let w = crate::paths::fixture("SIM_PERF_WORLD", "sim/worlds/-3948922381433624433");
     std::path::Path::new(&format!("{}/region", w)).exists().then_some(w)
 }
 

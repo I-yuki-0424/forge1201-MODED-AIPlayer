@@ -9,7 +9,7 @@ set -euo pipefail
 N=${1:?world slot}; SEED=${2:?seed}; R=${3:-16}
 [[ $SEED =~ ^-?[0-9]{1,20}$ && $R =~ ^[0-9]{1,3}$ ]] || { echo "bad SEED or R_CHUNKS" >&2; exit 2; }
 tw_names "$N"
-OUT=${SIM_WORLDS:-/mnt/data/forgeaip-play/sim/worlds}/$SEED
+. "$TW_REPO/scripts/env.sh"; OUT=${SIM_WORLDS:-$AIP_DATA/sim/worlds}/$SEED
 rc() { "$TW_REPO/scripts/t26/rcon.sh" "$N" "$@"; }
 
 TW_CONSOLE=0 REPLAY=0 "$TW_REPO/scripts/t26/up.sh" "$N" --new --seed "$SEED" $([ "${FLAT:-0}" = 1 ] && echo --flat) >/dev/null     # no console, no replay mod: only the server
