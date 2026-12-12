@@ -684,18 +684,6 @@ impl BuildJob {
             }
             job.bad.set(k.to_string(), o);
         }
-        for (k, v) in entries(g("_sn")) {
-            if let Some(k) = k.str() {
-                job.sn.set(
-                    k.to_string(),
-                    (numd(v.get("at"), 0.0), counts(v.get("need"))),
-                );
-            }
-        }
-        let cn = g("_cn");
-        if truthy(cn) {
-            job.cn = Some((numd(cn.get("at"), 0.0), counts(cn.get("need"))));
-        }
         for (k, v) in entries(g("recs")) {
             if let Some(k) = k.str() {
                 let l = |x: &Json| -> Vec<f64> { x.items().iter().filter_map(num).collect() };

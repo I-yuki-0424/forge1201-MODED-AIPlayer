@@ -3,7 +3,7 @@
 
 mod work_common;
 
-use aipbot::build::drive::pure::{self, Bx, HoldKind, KeepRubble, Look, NeedsIn, Seen, StockIn};
+use aipbot::build::drive::pure::{self, Bx, HoldKind, KeepRubble, Look, Seen, StockIn};
 use aipbot::build::state::St;
 use aipbot::proto::json::Json;
 use aipbot::work::ordmap::{Counts, OrdMap};
@@ -207,53 +207,8 @@ fn drive_pure_parity() {
             let want: Vec<bool> = c.get("out").items().iter().map(b).collect();
             eq("keepRubble", i, format!("{got:?}"), format!("{want:?}"));
         } else if c.has("needs") {
-            let pack = c.get("pack").items();
-            let stack: HashMap<String, f64> = counts(c.get("stack")).into_iter().collect();
-            let dur: HashMap<String, f64> = counts(c.get("dur")).into_iter().collect();
-            let mut have = Counts::new();
-            let mut tools = Vec::new();
-            for e in pack {
-                let nm = s(e.at(0));
-                aipbot::work::ordmap::bump(&mut have, &nm, n(e.at(1)));
-                tools.push((nm.clone(), pure::worn(dur.get(&nm).copied(), n(e.at(2)))));
-            }
-            let totals = if c.get("totals").is_null() {
-                None
-            } else {
-                Some(ord(c.get("totals")))
-            };
-            let crew = counts(c.get("crew"));
-            let items: HashSet<String> = strs(c.get("items")).into_iter().collect();
-            let kinds: Vec<String> = aipbot::build::supply::TEMPS
-                .iter()
-                .map(|x| x.to_string())
-                .collect();
-            let temp = if c.get("temp").is_null() {
-                None
-            } else {
-                Some(s(c.get("temp")))
-            };
-            let oo = ord(c.get("out_of"));
-            let st = |it: &str| stack.get(it).copied().unwrap_or(64.0);
-            let ni = NeedsIn {
-                have: &have,
-                crew: &crew,
-                totals: totals.as_ref(),
-                stack_of: &st,
-                kinds: &kinds,
-                build: &|t| items.contains(t),
-                temp_item: temp.as_deref(),
-                tools: &tools,
-                out_of: &oo,
-                now: 1_700_000_000_000.0,
-            };
-            let r = pure::needs_for(&ni, &counts(c.get("need")));
-            eq(
-                "needsFor",
-                i,
-                format!("{r:?}"),
-                format!("{:?}", counts(c.get("out"))),
-            );
+            // retired (TASK-097, U3a): needsFor has no crew share and no out-of timers any more, so the JS rows no longer apply; the
+            // bill, the pack sizing and the stock index are tested below
         } else if c.has("mat") {
             let sup = ord(c.get("totals"));
             let left = strs(c.get("left"));
@@ -274,11 +229,6 @@ fn drive_pure_parity() {
                 .collect();
             let items = counts(c.get("items"));
             let lost = ord(c.get("lost"));
-            let oo = if c.get("out_of").is_null() {
-                None
-            } else {
-                Some(ord(c.get("out_of")))
-            };
             // the fixtures have one supply chest or none (the stock index of several is tested below)
             let sites: Vec<Option<Counts>> = if b(c.get("has_site")) {
                 vec![site.clone()]
@@ -341,13 +291,7 @@ fn drive_pure_parity() {
                 })
                 .collect();
             eq("materials", i, format!("{m:?}"), format!("{mj:?}"));
-            let o = pure::out_of_stock(&si, oo.as_ref());
-            eq(
-                "outOfStock",
-                i,
-                format!("{o:?}"),
-                format!("{:?}", strs(c.get("oos"))),
-            );
+            // (outOfStock rows retired with the out-of timers: the stock index answers, tested below)
         }
     }
     assert!(
@@ -356,7 +300,7 @@ fn drive_pure_parity() {
         bad.len(),
         bad.join("\n")
     );
-    assert!(checks > 4000, "checks {checks}");
+    assert!(checks > 3500, "checks {checks}");
     eprintln!("build_drive_l3: {checks} checks, 0 differences");
 }
 
@@ -427,7 +371,6 @@ fn build_drive_stock_index_all_chests() {
     };
     let sup = ord_of(&[("packed_mud", 1728.0), ("observer", 4096.0), ("lever", 3.0)]);
     let items = c(&[("packed_mud", 2000.0), ("observer", 0.0), ("lever", 3.0)]);
-    let oo = ord_of(&[("packed_mud", 1.0), ("observer", 1.0), ("lever", 1.0)]);
     let (none, lost) = (Counts::new(), ord_of(&[]));
     let stock = |sh: &[Option<Counts>]| {
         let si = StockIn {
@@ -442,7 +385,7 @@ fn build_drive_stock_index_all_chests() {
             items: &items,
             lost: &lost,
         };
-        (pure::materials(&si), pure::out_of_stock(&si, Some(&oo)))
+        (pure::materials(&si), pure::out_of_stock(&si))
     };
     let all = [Some(chest0.clone()), Some(chest1.clone()), Some(chest2)];
     let (m, oos) = stock(&all);
@@ -466,4 +409,122 @@ fn build_drive_stock_index_all_chests() {
     );
     let (_, oos) = stock(&[Some(chest1), None]);
     assert!(oos.is_empty(), "a chest not read yet: nothing is out");
+}
+
+/// U3a, the pack-sized bill: a trip's bill never needs more slots than the pack leaves, whatever the work ahead (on main the bill was the
+/// whole sector's: white concrete 4701, observer 1749 ... for a 36-slot pack, which came back full of one material).
+#[test]
+fn build_drive_pack_bill_never_exceeds_the_pack() {
+    let stack = |it: &str| {
+        if it.ends_with("_pickaxe") {
+            1.0
+        } else if it == "ender_pearl" {
+            16.0
+        } else {
+            64.0
+        }
+    };
+    let slots_of = |bill: &Counts, have: &Counts| -> f64 {
+        bill.iter()
+            .map(|(k, n)| {
+                let h = have.iter().find(|e| e.0 == *k).map_or(0.0, |e| e.1);
+                ((n - h).max(0.0) / stack(k)).ceil()
+            })
+            .sum()
+    };
+    let none = |_: &str| false;
+    // one material after another, as a layer of the build is: 6000 white concrete, then 26 other kinds
+    let work = |extra: usize| -> Vec<(String, f64)> {
+        let mut v: Vec<(String, f64)> = (0..6000)
+            .map(|_| ("white_concrete".to_string(), 1.0))
+            .collect();
+        for k in 0..26 {
+            for _ in 0..(40 + extra) {
+                v.push((format!("kind_{k}"), 1.0));
+            }
+        }
+        v
+    };
+    for slots in [1.0, 5.0, 12.0, 27.0, 30.0] {
+        for have in [Counts::new(), vec![("white_concrete".to_string(), 100.0)]] {
+            let mut up = work(0).into_iter();
+            let bill = pure::pack_bill(&[], &mut up, &have, &stack, slots, &none);
+            assert!(
+                slots_of(&bill, &have) <= slots,
+                "slots {slots}: the bill needs {} slots: {bill:?}",
+                slots_of(&bill, &have)
+            );
+            assert!(
+                !bill.is_empty(),
+                "slots {slots}: a bill is made while a slot is free"
+            );
+        }
+    }
+    // the first layer's concrete fills a 27-slot kit exactly (1728 less the 100 carried), the next kinds wait for the next trip
+    let have = vec![("white_concrete".to_string(), 100.0)];
+    let mut up = work(0).into_iter();
+    let bill = pure::pack_bill(&[], &mut up, &have, &stack, 27.0, &none);
+    assert_eq!(bill, vec![("white_concrete".to_string(), 1828.0)]);
+    // what the claim is blocked on comes first, then the upcoming work in claim order, partial stacks top up for free
+    let want = vec![("kind_3".to_string(), 10.0)];
+    let mut up = work(0).into_iter();
+    let bill = pure::pack_bill(&want, &mut up, &Counts::new(), &stack, 3.0, &none);
+    assert_eq!(bill[0], ("kind_3".to_string(), 10.0));
+    assert_eq!(slots_of(&bill, &Counts::new()), 3.0, "{bill:?}");
+    // an item the stock index says is out takes no slot
+    let out = |it: &str| it == "white_concrete";
+    let mut up = work(0).into_iter();
+    let bill = pure::pack_bill(&[], &mut up, &Counts::new(), &stack, 2.0, &out);
+    assert!(
+        bill.iter().all(|e| e.0 != "white_concrete") && slots_of(&bill, &Counts::new()) <= 2.0,
+        "{bill:?}"
+    );
+    // an unstackable item takes a slot each
+    let mut up = (0..20).map(|_| ("iron_pickaxe".to_string(), 1.0));
+    let bill = pure::pack_bill(&[], &mut up, &Counts::new(), &stack, 4.0, &none);
+    assert_eq!(bill, vec![("iron_pickaxe".to_string(), 4.0)]);
+}
+
+/// U3b, no timers: an item with stock in another chest is fetched (the index says where), and only an item in no chest is out of stock
+/// (on main a trip to chest 0 marked it out for 180 s and the claim hid it).
+#[test]
+fn build_drive_index_fetches_what_another_chest_holds() {
+    let c = |v: &[(&str, f64)]| -> Counts { v.iter().map(|(k, n)| (k.to_string(), *n)).collect() };
+    let chest0 = c(&[("dirt", 320.0), ("diamond_pickaxe", 2.0)]);
+    let chest2 = c(&[("observer", 4096.0)]);
+    let sites = [Some(chest0.clone()), Some(c(&[])), Some(chest2)];
+    let held = pure::stocked(&sites, &[]).expect("every chest read");
+    assert!(
+        held.contains("observer"),
+        "observers are in chest 2: fetched, not out"
+    );
+    assert!(held.contains("diamond_pickaxe") && held.contains("dirt"));
+    assert!(!held.contains("lever"), "in no chest: out of stock");
+    // a box set down beside a chest is stock too
+    let held = pure::stocked(&sites, &[c(&[("lever", 3.0)])]).expect("read");
+    assert!(held.contains("lever"));
+    // a chest not read yet: nothing can be said to be out
+    assert!(pure::stocked(&[Some(chest0), None], &[]).is_none());
+    assert!(pure::stocked(&[], &[]).is_none(), "no chest at all");
+    // and the wants no longer carry a crew share: all of an area's bill is asked for, less what the pack holds
+    let totals = {
+        let mut o = OrdMap::new();
+        o.set("observer".to_string(), 4096.0);
+        o
+    };
+    let have = c(&[("observer", 100.0)]);
+    let st = |_: &str| 64.0;
+    let ni = pure::NeedsIn {
+        have: &have,
+        totals: Some(&totals),
+        stack_of: &st,
+        kinds: &[],
+        build: &|_| true,
+        temp_item: None,
+        tools: &[],
+    };
+    assert_eq!(
+        pure::needs_for(&ni, &c(&[("observer", 1000.0)])),
+        c(&[("observer", 900.0)])
+    );
 }

@@ -1193,27 +1193,6 @@ impl BuildJob {
         let r = self.record(name);
         r.ok.len() as f64 - 2.0 * r.bad.len() as f64 - 20.0 * r.empty.len() as f64
     }
-    /// `crewNeeds()`: {item: count of place tasks}, at most every 30 s.
-    pub fn crew_needs(&mut self) -> Counts {
-        let now = self.ms();
-        if let Some((at, need)) = &self.cn {
-            if now - at < 30000.0 {
-                return need.clone();
-            }
-        }
-        let mut need = Counts::new();
-        for t in self.tasks.values() {
-            let tk = t.get();
-            if tk.kind != Kind::Place {
-                continue;
-            }
-            if let Some(it) = self.item_of(&tk) {
-                bump(&mut need, &it, 1.0);
-            }
-        }
-        self.cn = Some((self.ms(), need.clone()));
-        need
-    }
     /// `release(name, tasks)`.
     pub fn release(&mut self, name: &str, tasks: &[Task]) {
         for tk in tasks {
@@ -1350,51 +1329,45 @@ impl BuildJob {
 
     // ---- sectors ------------------------------------------------------------------------------------------------------------------
 
-    /// `sectorNeeds(name)`: what the bot's area needs ({item: count}), at most every 30 s per bot.
-    pub fn sector_needs(&mut self, name: &str) -> Counts {
-        let now = self.ms();
-        if let Some((at, need)) = self.sn.get(&name.to_string()) {
-            if now - at < 30000.0 {
-                return need.clone();
-            }
-        }
+    /// (TASK-097, U3a) The bot's upcoming place tasks as `(item, count)`, in claim order: the layers bottom-up (the claims' frontier), in a
+    /// layer the nearest to `from` (x, z) first; at most `limit` tasks. The area is its tour area, else its horizontal sector. Tasks another
+    /// bot has claimed are not counted (it brings its own). A supply trip's bill is the front of this list that fits its pack
+    /// (`drive::pure::pack_bill`); it replaces the bill of the whole sector, which no pack could hold.
+    pub fn upcoming(&mut self, name: &str, from: (i32, i32), limit: usize) -> Vec<(String, f64)> {
+        let area = self.tour_area(name);
         let sec = self.sector_of(name);
-        // (TASK-092, A1) with tours the bill of one tour in the bot's area: its lowest cells, as many as a tour carries
-        if let Some(a) = self.tour_area(name) {
-            let mut need = Counts::new();
-            let cells: Vec<Cell> = self
-                .tasks
-                .values()
-                .filter_map(|t| {
-                    let tk = t.get();
-                    (tk.kind == Kind::Place && a.has(tk.x, tk.y, tk.z))
-                        .then_some((tk.x, tk.y, tk.z))
-                })
-                .collect();
-            for c in super::tour::tour_take(cells, super::tour::tour_cells()) {
-                if let Some(tr) = self.task(&key(c.0, c.1, c.2)) {
-                    let tk = tr.snap();
-                    self.add_needs(&mut need, &tk, &|_| false);
-                }
-            }
-            self.sn.set(name.to_string(), (now, need.clone()));
-            return need;
-        }
-        let mut need = Counts::new();
-        let list: Vec<Task> = self.tasks.values().map(|t| t.snap()).collect();
-        for tk in list {
+        let inside = |tk: &Task| match &area {
+            Some(a) => a.has(tk.x, tk.y, tk.z),
+            None => tk.x >= sec.x0 && tk.x <= sec.x1 && tk.z >= sec.z0 && tk.z <= sec.z1,
+        };
+        // the `limit` first by (y, distance): a heap of that size keeps the scan of a huge site at one pass
+        let mut heap: std::collections::BinaryHeap<(i32, i64, String)> = Default::default();
+        for t in self.tasks.values() {
+            let tk = t.get();
             if tk.kind != Kind::Place
-                || tk.x < sec.x0
-                || tk.x > sec.x1
-                || tk.z < sec.z0
-                || tk.z > sec.z1
+                || !inside(&tk)
+                || self.claims.get(&tk.k).is_some_and(|n| n != name)
             {
                 continue;
             }
-            self.add_needs(&mut need, &tk, &|_| false);
+            let (dx, dz) = (i64::from(tk.x - from.0), i64::from(tk.z - from.1));
+            let ord = (tk.y, dx * dx + dz * dz, tk.k.clone());
+            if heap.len() < limit {
+                heap.push(ord);
+            } else if heap.peek().is_some_and(|top| ord < *top) {
+                heap.pop();
+                heap.push(ord);
+            }
         }
-        self.sn.set(name.to_string(), (now, need.clone()));
-        need
+        let mut out = Vec::new();
+        for (_, _, k) in heap.into_sorted_vec() {
+            if let Some(tr) = self.task(&k) {
+                for (it, n) in self.needs(&tr.snap()) {
+                    out.push((it, n));
+                }
+            }
+        }
+        out
     }
 
     /// `reachKnown(name, f)`: Some(None) = false, Some(Some(cost)), None = not known.
