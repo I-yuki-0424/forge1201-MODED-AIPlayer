@@ -84,13 +84,15 @@ function countMoves(svc) {
  * test gives the bots the same game time at every speed. Game time is the server's world age as the bot receives it (update_time, every 20 ticks), so a server that cannot keep its
  * rate does not cut the bots short; `limitMin` wall minutes stay the outer bound (never longer than the standard at 1x). `bot` is a getter (a dead bot is replaced by a new object).
  */
+// BUDGET_WALL_X=k (default 1): the wall guard is k times the limit; scripts/sim/msbench.sh sets it so that a bench of GAME_MIN game minutes is not cut short by a simulated server slower than real time
+const WALL_X = Math.max(1, Number(process.env.BUDGET_WALL_X || 1));
 function budget(bot, limitMin) {
     const age = () => { const b = bot(); const a = b && b.time ? Number(b.time.age) : NaN; return Number.isFinite(a) && a > 0 ? a : null; };
     // the wall guard is the process's real clock (T.clock.wall: on the simulator Date.now is game time already; unit clock, TASK-20261208-094)
     // and the harness's game clock bounds it too (on the simulator: the host's game time, as Date.now was there before)
     const w0 = clock.wall(), g0 = clock.now(), a0 = age();
     return {
-        over: () => { const a = age(); return clock.wall() - w0 >= limitMin * 60000 || clock.now() - g0 >= limitMin * 60000 || (a0 !== null && a !== null && a - a0 >= limitMin * 1200); },
+        over: () => { const a = age(); return clock.wall() - w0 >= limitMin * 60000 * WALL_X || clock.now() - g0 >= limitMin * 60000 || (a0 !== null && a !== null && a - a0 >= limitMin * 1200); },
         ticks: () => { const a = age(); return a0 !== null && a !== null ? a - a0 : null; },
     };
 }
