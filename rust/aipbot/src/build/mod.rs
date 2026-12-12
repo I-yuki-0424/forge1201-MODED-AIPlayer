@@ -15,6 +15,7 @@ pub mod facts;
 pub mod items;
 pub mod job;
 pub mod ledger;
+pub mod lockorder;
 pub mod machine;
 pub mod mover;
 pub mod pauses;

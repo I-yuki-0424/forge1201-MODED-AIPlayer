@@ -125,6 +125,9 @@ class RemoteWorkService extends EventEmitter {
             sock = path.join(this.o.dataDir, 'aipbot.sock');
             const { spawn } = require('child_process');
             const args = ['serve', '--socket', sock, '--data', this.o.dataDir, '--server', `${this.o.host}:${this.o.port}`, '--max-bots', String(Math.min(64, this.o.maxBots)), '--reconnect-ms', String(Math.max(100, Math.min(60000, this.o.reconnectMs)))];
+            // AIPBOT_WORKERS=N (1..16): the host's worker threads (default 1); a real 50-bot crew needs several (scripts/bot: the simulated host stays one thread)
+            const wk = Number.parseInt(process.env.AIPBOT_WORKERS || '', 10);
+            if (wk >= 1 && wk <= 16) args.push('--workers', String(wk));
             // the host's RCON (the work env's server moves and clears, as this service's own): host:port on the command line, the password in the
             // child's environment only (never in its arguments). An injected client ({command}: the harness's shared connection) is this process's;
             // the host then opens its own to the same server (RCON_HOST / RCON_PORT / RCON_PASSWORD, as the harness's own was opened)

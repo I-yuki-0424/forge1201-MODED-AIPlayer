@@ -2033,6 +2033,19 @@ fn kept_job_view(jb: &Json) -> Json {
     ])
 }
 
+/// The opt-in worker count of a real-server host: AIPBOT_WORKERS (1..=16), used only when `--workers` is not on the command line. Only `serve`
+/// reads it: the simulated host (`aipbot sim serve`) stays one thread in lockstep, so its runs repeat.
+fn workers_env(a: &[String]) -> Option<usize> {
+    if a.iter().any(|x| x == "--workers") {
+        return None;
+    }
+    parse_workers(std::env::var("AIPBOT_WORKERS").ok().as_deref())
+}
+
+fn parse_workers(v: Option<&str>) -> Option<usize> {
+    v?.trim().parse::<usize>().ok().filter(|n| (1..=16).contains(n))
+}
+
 /// `aipbot serve ...`: runs until a `stop` request (or the socket cannot be bound). Exit code 0 after a clean stop.
 pub fn serve(a: &[String]) -> i32 {
     let cfg = match Config::from_args(a) {
@@ -2042,6 +2055,10 @@ pub fn serve(a: &[String]) -> i32 {
             return 2;
         }
     };
+    let mut cfg = cfg;
+    if let Some(n) = workers_env(a) {
+        cfg.workers = n;
+    }
     let svc = match Service::new(cfg) {
         Ok(s) => s,
         Err(e) => {
@@ -2089,4 +2106,21 @@ pub fn serve(a: &[String]) -> i32 {
     let _ = std::fs::remove_file(&svc.cfg.socket);
     println!("[host] stopped");
     0
+}
+
+#[cfg(test)]
+mod workers_env_tests {
+    use super::*;
+
+    #[test]
+    fn workers_are_opt_in_and_bounded() {
+        assert_eq!(parse_workers(None), None);
+        assert_eq!(parse_workers(Some("")), None);
+        assert_eq!(parse_workers(Some("0")), None);
+        assert_eq!(parse_workers(Some("17")), None);
+        assert_eq!(parse_workers(Some("x")), None);
+        assert_eq!(parse_workers(Some(" 8 ")), Some(8));
+        // the command line wins over the environment
+        assert_eq!(workers_env(&["--workers".into(), "2".into()]), None);
+    }
 }

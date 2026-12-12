@@ -331,10 +331,12 @@ impl Crew {
         })
     }
     pub fn job(&self) -> MutexGuard<'_, BuildJob> {
+        super::lockorder::before_job();
         lk(&self.job)
     }
-    pub fn ds(&self) -> MutexGuard<'_, DriveShared> {
-        lk(&self.ds)
+    pub fn ds(&self) -> super::lockorder::DsGuard<'_, DriveShared> {
+        super::lockorder::before_ds();
+        super::lockorder::DsGuard::new(lk(&self.ds))
     }
     pub fn say(&self, m: &str) {
         (self.log)(m)
