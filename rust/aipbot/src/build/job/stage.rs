@@ -124,7 +124,7 @@ impl BuildJob {
         }
         for gi in 0..self.t.contents.len() {
             let g = &self.t.contents[gi];
-            let h = sv.have.get(g.i).cloned().flatten();
+            let h = sv.have.get(g.i).cloned();
             if !self.contents_done.contains(&g.k)
                 && h.as_ref()
                     .is_some_and(|h| S::matches(self.t.state_of(g.i), h))
@@ -308,7 +308,7 @@ impl BuildJob {
                 .map(|tr| {
                     let tk = tr.get();
                     let h = if tk.i >= 0 {
-                        sv.have.get(tk.i as usize).cloned().flatten()
+                        sv.have.get(tk.i as usize).cloned()
                     } else {
                         None
                     };

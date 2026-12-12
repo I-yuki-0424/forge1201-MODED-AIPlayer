@@ -6,7 +6,7 @@
 //! can land between two slices of that pass; this one reads a [`Seen`] synchronously (the caller decides what view it hands in).
 
 use super::pistons as P;
-use super::state::{self as S, St};
+use super::state::{self as S, Have, St};
 use super::target::Target;
 use super::task::{key, Fix, Kind, Seen, Task};
 use crate::work::js;
@@ -124,7 +124,7 @@ pub struct Survey {
     pub right: usize,
     pub dynamic: usize,
     /// per cell of the box: the state the bot sees (None: not loaded)
-    pub have: Vec<Option<St>>,
+    pub have: Have,
     /// pistons the world holds in the other phase (built as that phase leaves the cells in front)
     pub phased: usize,
     /// fluids where the blueprint has one (`kind: fill`): kept only when no block is left to place (job.js)
@@ -141,10 +141,10 @@ const MOVING_NAME: &str = "moving_piston";
 
 /// The rail plan (rails.rs) as this survey's wanted states: per group, the temporary rails of the first step whose rail is not right yet
 /// are wanted (a plain rail, any shape). The order of the steps is kept by the job between surveys (job/rails.rs: `rail_sync`).
-fn rail_steps(t: &Target, have: &[Option<St>], over: &mut HashMap<usize, Over>) {
+fn rail_steps(t: &Target, have: &Have, over: &mut HashMap<usize, Over>) {
     for g in t.rail_groups() {
         let right = |p: [i32; 3]| -> bool {
-            match &have[t.idx(p[0], p[1], p[2])] {
+            match have.get(t.idx(p[0], p[1], p[2])) {
                 Some(h) => S::matches(t.state_of(t.idx(p[0], p[1], p[2])), h),
                 None => false,
             }
@@ -170,7 +170,7 @@ pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Resu
     let mut tasks = Vec::new();
     let (mut unknown, mut right, mut dynamic) = (0usize, 0usize, 0usize);
     let mut fluid_at = Vec::with_capacity(t.n);
-    let mut have: Vec<Option<St>> = Vec::with_capacity(t.n);
+    let mut have = Have::with_capacity(t.n);
     for i in 0..t.n {
         let c = t.cell(i);
         let h = view.seen(c[0], c[1], c[2]);
@@ -192,16 +192,16 @@ pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Resu
     let mut over: HashMap<usize, Over> = HashMap::new();
     let mut kept = Vec::new();
     let mut phased = 0usize;
-    let hv = |have: &[Option<St>], x: i32, y: i32, z: i32| -> Option<St> {
+    let hv = |have: &Have, x: i32, y: i32, z: i32| -> Option<St> {
         if t.inside(x, y, z) {
-            have[t.idx(x, y, z)].clone()
+            have.get(t.idx(x, y, z)).cloned()
         } else {
             None
         }
     };
     // the row in front of a piston as the world holds it is the blueprint's row moved by the machine: a cell holds a block of that row
     // that the blueprint does not put there
-    let moved_row = |have: &[Option<St>], cells: &[[i32; 3]]| -> bool {
+    let moved_row = |have: &Have, cells: &[[i32; 3]]| -> bool {
         let mut row: HashSet<&str> = HashSet::new();
         for c in cells {
             if let Some(b) = t.at(c[0], c[1], c[2]) {
@@ -215,7 +215,7 @@ pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Resu
             if !t.inside(c[0], c[1], c[2]) {
                 return false;
             }
-            let Some(w) = &have[t.idx(c[0], c[1], c[2])] else {
+            let Some(w) = have.get(t.idx(c[0], c[1], c[2])) else {
                 return false;
             };
             let b = t.at(c[0], c[1], c[2]);
@@ -228,7 +228,7 @@ pub fn survey(t: &Target, view: &mut dyn Seen, lit: &mut HashSet<usize>) -> Resu
         })
     };
     for p in &t.pistons {
-        let Some(h) = &have[p.i] else { continue };
+        let Some(h) = have.get(p.i) else { continue };
         if S::bare(&h.name) != S::bare(&t.state_of(p.i).name) {
             continue;
         }

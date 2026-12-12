@@ -14,7 +14,7 @@
 use super::facts::{self, box_dist, eye_of, JobFacts};
 use super::ledger::{Cell, Clock, Entry, Mark, TempLedger};
 use super::machine;
-use super::state::{self as S, St};
+use super::state::{self as S, Have, St};
 use super::target::Target;
 use super::task::{key, Kind, Stage, Task, TaskRef};
 use crate::proto::json::Json;
@@ -285,7 +285,7 @@ pub struct SurveyOut {
     pub unknown: usize,
     pub right: usize,
     pub dynamic: usize,
-    pub have: Vec<Option<St>>,
+    pub have: Have,
     pub phased: usize,
     pub kept: Vec<Task>,
 }
