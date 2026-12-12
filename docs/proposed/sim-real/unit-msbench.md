@@ -35,7 +35,21 @@ Harness changes this needed (JS harness only): `build_t.js` takes `REGION`, up t
 
 ## Baseline (commit of this branch on `ms-build`, 2026-12-12, host load average about 33 on 12 cores from other jobs, 2-3 bench runs side by side with 2 cpus each)
 
-BASELINE_LINES
+Rebased on main (compact chest stock layout, supply stock index, survey memory), whole blueprint, 30 game minutes asked, cap 25 wall minutes, host load about 28, `TOURS=0` (the real run's setting):
+
+```
+MSBENCH bots=1 game_min=30.0 placed=354 right=7460895 rate=11.80 trip_s=9 idle_s=0 walk_s=874 climb_s=110 place_s=241 wall_s=764 speed=2.36 state=done
+MSBENCH bots=12 game_min=25.6 placed=1140 right=7460527 rate=3.71 trip_s=1831 idle_s=2341 walk_s=5893 climb_s=1828 place_s=1003 wall_s=1530 speed=1.00 state=capped
+MSBENCH bots=50 game_min=13.3 placed=996 right=7460527 rate=1.49 trip_s=13435 idle_s=435 walk_s=2367 climb_s=1258 place_s=722 wall_s=1531 speed=0.52 state=capped
+```
+
+(`right` is the survey's count and does not grow in a run without the judge; `placed` is the builder's own count.) Target 25; the real 12-bot run 0.66 over 211 minutes (0.30 at 22 minutes).
+Shares of bot time (sum of bot-seconds = bots x game seconds; the rest is time the table does not name: digging, claiming, waiting for a turn at the materials, which the `pauses` line counts):
+1 bot: walk 49 %, place 13 %, climb 6 %, trip 0.5 %. 12 bots: walk 32 %, idle 13 %, trip 10 %, climb 10 %, place 5 %. 50 bots: trip 34 %, walk 6 %, climb 3 %, place 2 %, idle 1 %
+(only 46 % of the time is named: at 50 bots most of the rest is the wait for a turn at the materials, 136 pauses of 75 s in the first 11 minutes of the earlier 12-bot line).
+Speed of the simulated server with the host: 1 bot 2.36, 12 bots 1.0, 50 bots 0.52 game minutes per wall minute (2 cpus, a loaded machine): 50 bots do not reach 30 game minutes in 25 wall minutes.
+
+TOURS_LINES
 
 The runs are repeatable: two runs of `BOTS=2 REGION=138,0,138,185,56,185 GAME_MIN=6` give the same `[det] 7d9901cccd6b1167` and the same numbers; only `wall_s` differs. (The identical 12-bot
 trajectory also came out twice, at 21 game minutes: `placed=0`.)
