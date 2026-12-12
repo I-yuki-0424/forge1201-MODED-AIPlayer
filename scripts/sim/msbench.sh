@@ -16,6 +16,7 @@
 #   BENCH_ENV="A=b C=d"   more NAME=value settings for build_t.js (e.g. SIM_FAST=1; PROGRESS_MS=15000 samples the progress lines more often)
 # Output: ONE last line
 #   MSBENCH bots=N game_min=M placed=P right=R rate=<placed per bot-minute> trip_s=.. idle_s=.. walk_s=.. climb_s=.. place_s=.. wall_s=.. speed=<game min per wall min> state=..
+#       steady=<blocks per bot-minute after the first placement> startup_s=<game s to the first placement, to the sample> temps_per_block=<temporaries placed / placed>   (appended: the start-up is the read and the survey, not builder speed)
 # taken from the run's last [progress] line (build_t.js prints one when the time is up: MSBENCH=1). *_s are bot-seconds summed over the crew (walk = level + downhill, climb = uphill).
 # Runs with different BOTS or REGION may go side by side (own lock, CI home, run id); a second run with the same BOTS and REGION exits 75. (They share one clone and one tree: do not edit the tree
 # between their starts; the clone is prepared by one run at a time.)
@@ -97,10 +98,18 @@ ts = re.search(r'^\[build_(?:t|ci)[^\]]*\] (?:PASS|FAIL) \S+ .*?"state":"(\w+)"'
 tstate = ts.group(1) if ts else 'none'
 finished = tstate == 'finished'
 rate = placed / (bots * gmin) if gmin > 0 else 0.0
+# start-up and steady state (the whole-run rate averages the survey and the supply read, with no placement, into the builder's speed): the samples are
+# [progress] lines (PROGRESS_MS apart, some printed twice); the first with placed > 0 ends the start-up, the steady rate counts what was placed after it
+samples = sorted({int(g.group(1)): int(js(x, 'stats').get('placed', 0)) for x in lines for g in [re.search(r' gameMs (\d+)', x)] if g}.items())
+first = next(((t, n) for t, n in samples if n > 0), None)
+startup_s = first[0] / 1000.0 if first else gms / 1000.0
+steady = (placed - first[1]) / (bots * (gms - first[0]) / 60000.0) if first and gms > first[0] else 0.0
+temps_pb = int(js(l, 'temps').get('placed', 0)) / placed if placed else 0.0
 capped = trc in (124, 137) and not final
 line = (f"MSBENCH bots={bots} game_min={gmin:.1f} placed={placed} right={right} rate={rate:.2f} trip_s={tm.get('trip', 0):.0f} idle_s={tm.get('idle', 0):.0f} "
         f"walk_s={tm.get('walk', 0) + tm.get('walk_down', 0):.0f} climb_s={tm.get('walk_up', 0):.0f} place_s={tm.get('place', 0):.0f} wall_s={wall} "
-        f"speed={(gmin / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'done' if final else 'finished' if finished else 'ended'}")
+        f"speed={(gmin / (wall / 60.0)) if wall else 0:.2f} state={'capped' if capped else 'done' if final else 'finished' if finished else 'ended'} "
+        f"steady={steady:.2f} startup_s={startup_s:.0f} temps_per_block={temps_pb:.2f}")
 print(line)
 sys.exit(1 if crash and not (final or finished) else 4 if capped or not (final or finished) else 0)
 PY
