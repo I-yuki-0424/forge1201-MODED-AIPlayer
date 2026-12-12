@@ -23,6 +23,40 @@ use std::sync::Arc;
 /// The largest .litematic the host reads.
 pub const MAX_FILE: u64 = 32 * 1024 * 1024;
 
+/// Job lines that repeat once per cell ("parked place ...", "scaffold at ..."): 45,831 and 29,558 of the 86,886 lines of the 211-minute msbuild
+/// run (18.8 MB). The first `LINE_HEAD` of each kind pass whole, then one in `LINE_EVERY`; the rest are not relayed.
+const LINE_HEAD: u64 = 20;
+const LINE_EVERY: u64 = 200;
+
+/// Counts the lines of the repeating kinds of one job.
+#[derive(Default)]
+pub(super) struct LineCap(std::collections::HashMap<String, u64>);
+
+impl LineCap {
+    /// `m` as it is to be relayed, or None (left out).
+    pub(super) fn pass(&mut self, m: &str) -> Option<String> {
+        let kind = if m.starts_with("scaffold at ") {
+            "scaffold at".to_string()
+        } else if let Some(r) = m.strip_prefix("parked ") {
+            format!("parked {}", r.split(' ').next().unwrap_or(""))
+        } else {
+            return Some(m.to_string());
+        };
+        let n = self.0.entry(kind.clone()).or_insert(0);
+        *n += 1;
+        if *n <= LINE_HEAD {
+            Some(m.to_string())
+        } else if (*n - LINE_HEAD).is_multiple_of(LINE_EVERY) {
+            Some(format!(
+                "{m} ({kind}: line {n}, the {} before it not shown)",
+                LINE_EVERY - 1
+            ))
+        } else {
+            None
+        }
+    }
+}
+
 /// One bot of a construct job: its order and the drive's end.
 pub struct CBot {
     pub name: String,
@@ -117,7 +151,11 @@ impl super::Service {
     fn crew_for(&self, t: Target, id: &str) -> (Arc<Crew>, super::pit::PitSlot) {
         let lines = super::lock(&self.constructs).lines.clone();
         let idl = id.to_string();
+        let cap = std::sync::Mutex::new(LineCap::default());
         let log: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |m: &str| {
+            let Some(m) = super::lock(&cap).pass(m) else {
+                return;
+            };
             let mut q = super::lock(&lines);
             q.push_back(format!("job {idl}: {m}"));
             while q.len() > 4000 {
@@ -1030,4 +1068,42 @@ pub fn spec_of(s: &Json) -> Result<ConstructSpec, Error> {
         bots: Vec::new(),
         dim: s.get("dim").str().map(str::to_string),
     })
+}
+
+#[cfg(test)]
+mod line_cap_tests {
+    use super::*;
+
+    #[test]
+    fn repeating_kinds_are_capped_the_rest_pass() {
+        let mut c = LineCap::default();
+        let (mut place, mut scaf, mut other) = (0, 0, 0);
+        for i in 0..75_000u64 {
+            let m = match i % 3 {
+                0 => format!("parked place {i},-30,5 (white_concrete): no stance reaches it"),
+                1 => format!("scaffold at {i},-30,5 for place {i},-29,5 (white_concrete)"),
+                _ => format!("Bd9d: supply trip {i}"),
+            };
+            if let Some(o) = c.pass(&m) {
+                match i % 3 {
+                    0 => place += 1,
+                    1 => scaf += 1,
+                    _ => other += 1,
+                }
+                assert!(o.starts_with(&m));
+            }
+        }
+        // 25,000 lines of each repeating kind: the first 20, then one in 200
+        assert_eq!((place, scaf), (20 + 24_980 / 200, 20 + 24_980 / 200));
+        assert_eq!(other, 25_000);
+        // the kinds count apart ("parked scaffold" is not "parked place")
+        let mut c = LineCap::default();
+        for _ in 0..LINE_HEAD {
+            assert!(c.pass("parked place 1,1,1 (x)").is_some());
+        }
+        assert!(c.pass("parked place 1,1,1 (x)").is_none());
+        assert!(c
+            .pass("parked scaffold 1,1,1 (outside): no stance")
+            .is_some());
+    }
 }
