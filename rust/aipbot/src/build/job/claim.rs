@@ -700,7 +700,7 @@ impl BuildJob {
             .is_none_or(|t| now - t >= super::tour::TOUR_NEED_MS);
         if tour.is_some() && need_due && !doable.iter().any(in_tour) {
             // (A1) nothing in its area can be done with what it carries: one supply trip for the area's ready work (the trip adds the
-            // area's whole bill, `sector_needs`) before it helps elsewhere
+            // area's upcoming work, `upcoming`) before it helps elsewhere
             let mut need = Counts::new();
             for t in ready
                 .iter()
@@ -780,7 +780,7 @@ impl BuildJob {
                 }
                 items.truncate(4);
                 self.nothing_why = Some(format!(
-                    "the ready work needs items other bots carry ({})",
+                    "the ready work needs items that are out of stock ({})",
                     items.join(", ")
                 ));
                 return None;

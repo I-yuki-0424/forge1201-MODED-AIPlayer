@@ -693,9 +693,6 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 continue;
             }
         }
-        if dx.crew.pool.is_none() && hand_back(dx, mv).await {
-            continue;
-        }
         if dx.crew.job().pit_phase.as_ref().is_some_and(|p| !p.done) {
             dx.sleep(2000.0, "wait: the pit clears the site").await;
             continue;
@@ -761,9 +758,8 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                 continue;
             }
         }
-        let my_skip = dx.crew.ds().no_item.get(&name).cloned().unwrap_or_default();
         let tc = dx.now();
-        let cl = claim_now(dx, mv, &have, &my_skip, chain.as_ref());
+        let cl = claim_now(dx, mv, &have, chain.as_ref());
         let dc = dx.now() - tc;
         time_add(&mut dx.crew.job(), "claim", dc);
         if dc > 400.0 {
@@ -827,7 +823,8 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     .map(|t| get_count(&c, t))
                     .sum();
                 let now = dx.now();
-                let out = dx.crew.ds().out_of.get(&ti).copied().unwrap_or(0.0) > now;
+                // the temporary block is out when the stock index says it is in no chest
+                let out = super::ground::stocked(dx).is_some_and(|h| !h.contains(&ti));
                 let qa = dx.crew.ds().quarry_at.get(&name).copied().unwrap_or(0.0);
                 if dx.crew.temp_only.is_empty()
                     && get_count(&c, &ti) + others < 32.0
@@ -848,10 +845,10 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
         }
         if let Some(Claim::Need(need)) = &cl {
             if let Some(pool) = dx.crew.pool.clone() {
-                let now = dx.now();
+                let held = super::ground::stocked(dx);
                 let out = need
                     .iter()
-                    .any(|(it, _)| dx.crew.ds().out_of.get(it).copied().unwrap_or(0.0) > now);
+                    .any(|(it, _)| held.as_ref().is_some_and(|h| !h.contains(it)));
                 let site = dx.crew.ds().sites.first().map(|s| (s.x, s.y, s.z));
                 let p = B::pos(&dx.io.bot());
                 let d_chest = site.map_or(f64::INFINITY, |s| {
@@ -909,16 +906,12 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             dx.pz_end(w);
             let t2 = dx.now();
             time_add(&mut dx.crew.job(), "trip", t2 - tt);
-            if !got {
-                let until = dx.now() + 60000.0;
-                let mut ds = dx.crew.ds();
-                let mut m = ds.no_item.get(&name).cloned().unwrap_or_default();
-                for (it, _) in need {
-                    m.set(it.clone(), until);
-                }
-                ds.no_item.set(name.clone(), m);
-            } else {
+            if got {
                 progress(dx);
+            } else {
+                // (no item is hidden from the claim for a while: the stock index says what is out. A trip that brought nothing, for a
+                // turn at the chest it did not get or a box another bot held, is asked again after a breath)
+                dx.sleep(1000.0, "retry: the trip brought nothing").await;
             }
             continue;
         }
@@ -1200,25 +1193,27 @@ fn claim_now(
     dx: &Dx,
     mv: &Mover<DriveHooks>,
     have: &Counts,
-    my_skip: &crate::work::ordmap::OrdMap<String, f64>,
     chain: Option<&Prev>,
 ) -> Option<Claim<crate::build::place::Way, crate::build::place::Clickable>> {
     let name = dx.name.clone();
     let pn = pool_names(dx);
     let mine: HashSet<Cell> = mv.mine.keys().copied().collect();
     let bot = dx.io.bot();
-    let now_d = bot.act.at.wall;
-    let out_of = dx.crew.ds().out_of.clone();
+    // the items the stock index says are in no chest (not asked of the chests: of the pool's peers)
+    let held = super::ground::stocked(dx);
+    let is_out = |it: &str| held.as_ref().is_some_and(|h| !h.contains(it));
     let gate = dx.crew.ds().gate.inside.clone();
     let pool_guard = dx.crew.pool.as_ref().map(|p| lk(p));
     let mut job = dx.crew.job();
     // peerHas(it) for the items the skip asks it of (out at the chest, none carried)
     let mut peer: HashMap<String, bool> = HashMap::new();
     if let Some(mut pg) = pool_guard {
-        let asks: Vec<String> = out_of
+        let asks: Vec<String> = dx
+            .crew
+            .items
             .iter()
-            .filter(|(it, t)| **t > now_d && !(get_count(have, it) > 0.0))
-            .map(|(it, _)| it.clone())
+            .filter(|it| is_out(it) && !(get_count(have, it) > 0.0))
+            .cloned()
             .collect();
         if !asks.is_empty() {
             let jv = JobView {
@@ -1249,10 +1244,7 @@ fn claim_now(
     }
     if out.is_none() {
         let skip = |it: &str| {
-            (out_of.get(&it.to_string()).copied().unwrap_or(0.0) > now_d
-                && !(get_count(have, it) > 0.0)
-                && !peer.get(it).copied().unwrap_or(false))
-                || my_skip.get(&it.to_string()).copied().unwrap_or(0.0) > now_d
+            is_out(it) && !(get_count(have, it) > 0.0) && !peer.get(it).copied().unwrap_or(false)
         };
         out = dx.pz_sync("claim", || jr.claim(&mut b, &name, now, &has, &skip));
     }
@@ -1321,107 +1313,6 @@ fn claim_stats(
     dx.say(&format!(
         "claims in the last minute: {o}; {per} tasks per claim{pl}"
     ));
-}
-
-/// The hand-back without the pool: items the chest is out of that this bot carries and has not placed for two minutes go back into the
-/// chest. True when it went (the loop continues).
-async fn hand_back(dx: &Dx, mv: &mut Mover<DriveHooks>) -> bool {
-    let name = dx.name.clone();
-    let now = dx.now();
-    {
-        let ds = dx.crew.ds();
-        if !ds.out_of_ever
-            || ds.sites.is_empty()
-            || now - ds.hand_at.get(&name).copied().unwrap_or(0.0) <= 120000.0
-        {
-            return false;
-        }
-    }
-    dx.crew.ds().hand_at.set(name.clone(), now);
-    let mine = dx.crew.job().used.get(&name).cloned().unwrap_or_default();
-    let inv = dx.hands.carried();
-    let mut sn = dx.crew.job().sector_needs(&name);
-    {
-        let job = dx.crew.job();
-        let left = job
-            .tasks
-            .values()
-            .filter(|t| t.get().kind == Kind::Place)
-            .count();
-        if left < 2000 {
-            let me = B::feet(&dx.io.bot());
-            sn = Counts::new();
-            for t in job.tasks.values() {
-                let t = t.get();
-                if t.kind != Kind::Place
-                    || (t.x - me.0).abs() > 12
-                    || (t.z - me.2).abs() > 12
-                    || (t.y - me.1).abs() > 8
-                {
-                    continue;
-                }
-                if let Some(it) = job.item_of(&t) {
-                    crate::work::ordmap::bump(&mut sn, &it, 1.0);
-                }
-            }
-        }
-    }
-    let give: Vec<String> = {
-        let ds = dx.crew.ds();
-        let bot = dx.io.bot();
-        ds.out_of
-            .iter()
-            .filter(|(it, t)| {
-                **t > now
-                    && get_count(&inv, it) >= (8.0f64).min(supply::stack_of_bot(&bot, it))
-                    && !(get_count(&sn, it) > 0.0)
-                    && now - mine.get(*it).copied().unwrap_or(0.0) > 120000.0
-            })
-            .map(|(it, _)| it.clone())
-            .collect()
-    };
-    let Some(s0) = dx.crew.ds().sites.first().cloned() else {
-        return false;
-    };
-    let room = (dx.crew.ds().gate.inside_at((s0.x, s0.y, s0.z)).len() as f64) < super::supply_par();
-    if give.is_empty() || !room {
-        return false;
-    }
-    settle(dx, mv, None, "hand-back").await;
-    {
-        let mut ds = dx.crew.ds();
-        ds.gate.at.insert(name.clone(), (s0.x, s0.y, s0.z));
-        ds.gate.add(&name);
-    }
-    let th = dx.now();
-    let t = dx.within(&dx.cancel, 120000.0);
-    let r = goto_near(mv, (s0.x, s0.y, s0.z), &t).await;
-    if r.ok {
-        let mut s = s0.clone();
-        match supply::deposit(&dx.hands, &mut s, &give).await {
-            Ok(back) => {
-                if let Some(x) = dx.crew.ds().sites.first_mut() {
-                    x.holds_all = s.holds_all.clone();
-                    x.holds_at = s.holds_at;
-                }
-                {
-                    let mut ds = dx.crew.ds();
-                    for (it, _) in &back {
-                        ds.out_of.delete(it);
-                    }
-                }
-                dx.say(&format!(
-                    "{name}: handed back {} for the others",
-                    pure::counts_str(&back)
-                ));
-            }
-            Err(e) => dx.say(&format!("{name}: hand-back failed: {e}")),
-        }
-    }
-    dx.crew.ds().gate.delete(&name);
-    let t2 = dx.now();
-    time_add(&mut dx.crew.job(), "trip", t2 - th);
-    true
 }
 
 /// `clearByPit(job, name, bot, mv, cancel, work)`: this bot works the pit job's units through the work layer until the pit is finished.
