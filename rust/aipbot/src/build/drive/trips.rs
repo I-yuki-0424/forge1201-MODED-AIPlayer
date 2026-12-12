@@ -464,6 +464,7 @@ async fn supply_trip_in(
         mv: helper_mover(mv),
         site: sc,
     };
+    let free0 = dx.hands.free_slots();
     let res = supply::fetch(&dx.hands, &mut s, &wants, mv, &mut spot, &o).await;
     site_back(dx, &s);
     let mut m2 = spot.mv.mine.clone();
@@ -474,8 +475,13 @@ async fn supply_trip_in(
     let res = res?;
     stat_add(&mut dx.crew.job(), "trips", 1.0);
     dx.say(&format!(
-        "{name}: supply trip for {}: got {}{}",
+        "{name}: supply trip for {} ({} kinds, {} free slots, chest {},{},{}): got {}{}",
         super::work::head(&pure::counts_str(&wants), 160),
+        wants.len(),
+        js::num_str(free0),
+        sc.0,
+        sc.1,
+        sc.2,
         super::work::head(&pure::counts_str(&res.got), 200),
         if res.short.is_empty() {
             String::new()
