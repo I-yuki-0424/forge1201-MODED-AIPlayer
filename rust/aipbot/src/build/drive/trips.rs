@@ -175,7 +175,7 @@ async fn supply_leg(
 ) -> (bool, Option<Cell>) {
     let name = dx.name.clone();
     let wants0 = needs_for(dx, need);
-    let Some(sc) = pick_site(dx, &wants0, skip) else {
+    let Some(mut sc) = pick_site(dx, &wants0, skip) else {
         return (false, None);
     };
     if wants0.is_empty() {
@@ -218,12 +218,27 @@ async fn supply_leg(
         }
         return (false, None);
     }
-    if !enter_supply(dx, mv, sc, cancel).await {
-        let inside = dx.crew.ds().gate.inside_at(sc).join(", ");
-        dx.say(&format!(
-            "{name}: no turn at the supply within 60 s ({inside} at it)"
-        ));
-        return (false, None);
+    for turns in 1.. {
+        if !enter_supply(dx, mv, sc, cancel).await {
+            let inside = dx.crew.ds().gate.inside_at(sc).join(", ");
+            dx.say(&format!(
+                "{name}: no turn at the supply within 60 s ({inside} at it)"
+            ));
+            return (false, None);
+        }
+        // the wait for the turn can be long: the bots ahead of it may have emptied this chest. The index (their reads) is asked again
+        // with the turn in hand; a chest that holds nothing wanted any more gives the turn back and the trip goes to the one that does.
+        let w = needs_for(dx, &trip_bill(dx, need));
+        if turns >= 3 || chest_may_hold(dx, sc, &w) {
+            break;
+        }
+        match pick_site(dx, &w, skip) {
+            Some(c2) if c2 != sc => {
+                dx.crew.ds().gate.delete(&name);
+                sc = c2;
+            }
+            _ => break,
+        }
     }
     let r = supply_trip_in(dx, mv, need, cancel, sc).await;
     dx.crew.ds().gate.delete(&name);
@@ -241,6 +256,16 @@ async fn supply_leg(
 fn pick_site(dx: &Dx, wants: &Counts, skip: &[Cell]) -> Option<Cell> {
     let from = super::bot::pos(&dx.io.bot());
     let temp = dx.crew.job().temp_item.clone();
+    let held = index_of(dx);
+    let open: Vec<(Cell, Option<&Counts>)> = held
+        .iter()
+        .filter(|s| !skip.contains(&s.0))
+        .map(|s| (s.0, s.1.as_ref()))
+        .collect();
+    pure::pick_site(&open, from, wants, temp.as_deref()).map(|i| open[i].0)
+}
+/// The stock index: every chest with what it holds, the depot boxes beside it counted in (None: not read yet).
+fn index_of(dx: &Dx) -> Vec<(Cell, Option<Counts>)> {
     let depot: Vec<(Cell, Counts)> = lk(&dx.crew.depot)
         .iter()
         .filter_map(|b| {
@@ -255,13 +280,13 @@ fn pick_site(dx: &Dx, wants: &Counts, skip: &[Cell]) -> Option<Cell> {
         .map(|s| ((s.x, s.y, s.z), s.holds_all.as_ref()))
         .collect();
     let held = pure::with_depot(&sites, &depot, supply::DEPOT_R);
-    let open: Vec<(Cell, Option<&Counts>)> = sites
+    sites.iter().map(|s| s.0).zip(held).collect()
+}
+/// The index does not rule out that chest `c` holds something of `wants` (a chest not read yet may).
+fn chest_may_hold(dx: &Dx, c: Cell, wants: &Counts) -> bool {
+    index_of(dx)
         .iter()
-        .zip(&held)
-        .filter(|(s, _)| !skip.contains(&s.0))
-        .map(|(s, h)| (s.0, h.as_ref()))
-        .collect();
-    pure::pick_site(&open, from, wants, temp.as_deref()).map(|i| open[i].0)
+        .any(|s| s.0 == c && s.1.as_ref().is_none_or(|h| pure::holds_wanted(h, wants)))
 }
 /// Some chest not in `skip` is known to hold something of `wants`.
 fn holds_wanted_at(dx: &Dx, wants: &Counts, skip: &[Cell]) -> bool {
