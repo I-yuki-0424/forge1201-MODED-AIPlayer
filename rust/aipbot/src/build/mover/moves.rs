@@ -72,11 +72,11 @@ pub struct GotoResult {
     pub from: Option<[i32; 3]>,
 }
 
-/// Its parts, for A/B runs (`BUILD_KEEP` = the sum; 0 = none, 1 or unset = all): 1 the goto prologue, 2 `behind`, 4 `temps::release`.
+/// Its parts, for A/B runs (`BUILD_KEEP` = the sum; 0 = none, unset = all): 1 the goto prologue, 2 `behind`, 4 `temps::release`.
 pub fn keep_bits() -> u8 {
     static BITS: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *BITS.get_or_init(|| match std::env::var("BUILD_KEEP").ok().as_deref() {
-        None | Some("1") => 7,
+        None => 7,
         Some(v) => v.parse().unwrap_or(7),
     })
 }

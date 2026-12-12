@@ -73,8 +73,15 @@ pub fn keep_area() -> bool {
 /// (M4) Does this step's end keep the bot's access? The next stance (a claim's station) within [`AREA_FLAT`] columns at any height,
 /// or a step that has no claim to walk to ("other": waits) or that is a supply trip: the bot comes back to the same access.
 fn keeps_area(label: &str, next: Option<Cell>, f0: Cell) -> bool {
+    static FLAT: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    let flat = *FLAT.get_or_init(|| {
+        std::env::var("BUILD_AREA")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(AREA_FLAT)
+    });
     match next {
-        Some(n) => (n.0 - f0.0).abs().max((n.2 - f0.2).abs()) <= AREA_FLAT,
+        Some(n) => (n.0 - f0.0).abs().max((n.2 - f0.2).abs()) <= flat,
         None => matches!(label, "other" | "trip" | "supply" | "supply read"),
     }
 }
