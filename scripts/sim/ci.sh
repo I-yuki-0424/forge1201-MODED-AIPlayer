@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # scripts/sim/ci.sh [REF=origin/main] [TESTS="tags place_a ..."] [NODE_MODULES=a checkout's node_modules (default: this checkout's, else the main checkout's)] [CI_ENV="CORE_RUST=1 ..."] [LABEL=word] [NAME=..] [WHY=commit|nightly|manual] [JOBS=3] [SIM_SPEED=20] [SIM_PACE=follow|speed] [RECORD=1]
 # The regression suite of scripts/ci/plan.txt on the Rust server instead of test world 9 (TASK-20261130-085, docs/proposed/SIM-SERVER-v1.md): every test on its fixed seed's
-# pristine region files (scripts/sim/regions.sh caches them in /mnt/data/forgeaip-play/sim/worlds/<seed>/), the real bot code on the packet front end (scripts/sim/front.js ->
+# pristine region files (scripts/sim/regions.sh caches them in $AIP_DATA/sim/worlds/<seed>/), the real bot code on the packet front end (scripts/sim/front.js ->
 # forgeaip-sim serve), JOBS tests at a time on one core each, graded by the tests themselves through the server's own RCON answers. Output in the CI-v1 format, in its own history
-# (/mnt/data/forgeaip-play/t26/out/simci/): history.js compares each run with the previous simulated run. No random-seed repeat: a world needs the real generator first.
+# ($AIP_DATA/t26/out/simci/, scripts/env.sh): history.js compares each run with the previous simulated run. No random-seed repeat: a world needs the real generator first.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+. "$HERE/scripts/env.sh"
 # node_modules: NODE_MODULES, else this checkout's, else the main checkout's (a worktree has none of its own, or an empty one)
 NM=${NODE_MODULES:-$HERE/node_modules}
 [ -n "${NODE_MODULES:-}" ] || [ -d "$NM/mineflayer" ] || NM=$(git -C "$HERE" worktree list --porcelain | awk 'NR==1{print $2}')/node_modules
 [ -d "$NM/mineflayer" ] || { echo "no usable node_modules at $NM (npm ci in the main checkout, or NODE_MODULES=)" >&2; exit 2; }
-GENC=${SIM_GEN_CACHE_DIR-/mnt/data/forgeaip-play/sim/gencache}; OUTROOT=/mnt/data/forgeaip-play/t26/out; CI_HOME=${CI_HOME:-$OUTROOT/simci}; WORLDS=${SIM_WORLDS:-/mnt/data/forgeaip-play/sim/worlds}
-SRC=${CI_SRC:-/mnt/data/forgeaip-play/simci/repo}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
+GENC=${SIM_GEN_CACHE_DIR-$AIP_DATA/sim/gencache}; OUTROOT=$AIP_DATA/t26/out; CI_HOME=${CI_HOME:-$OUTROOT/simci}; WORLDS=${SIM_WORLDS:-$AIP_DATA/sim/worlds}
+SRC=${CI_SRC:-$AIP_DATA/simci/repo}; URL=https://github.com/I-yuki-0424/forge1201-MODED-AIPlayer.git
 REF=${REF:-origin/main}; LABEL=${LABEL:-}; JOBS=${JOBS:-3}; SPEED=${SIM_SPEED:-20}; NAME=${NAME:-}; WHY=${WHY:-manual}
 [[ $REF =~ ^[A-Za-z0-9._/-]{1,80}$ ]] || { echo "bad REF" >&2; exit 2; }
 [[ $LABEL =~ ^[a-z0-9-]{0,24}$ ]] || { echo "bad LABEL" >&2; exit 2; }

@@ -11,8 +11,8 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$HERE/scripts/t26/profile.sh"
-NAME=aipsim-human; HOME_DIR=/mnt/data/forgeaip-play/sim/human; WORLDS=/mnt/data/forgeaip-play/sim/worlds; BIND=100.77.246.23
-CAP=/mnt/data/forgeaip-play/t26/out/simrec/capture-1.21.1.jsonl
+NAME=aipsim-human; HOME_DIR=$AIP_DATA/sim/human; WORLDS=$AIP_DATA/sim/worlds; BIND=100.77.246.23
+CAP=$AIP_DATA/t26/out/simrec/capture-1.21.1.jsonl
 cmd=${1:-status}; shift || true
 SEED=-3948922381433624433; PORT=25632; OPS=""
 while [ $# -gt 0 ] && [ "$cmd" = up ]; do case $1 in

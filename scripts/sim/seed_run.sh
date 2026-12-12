@@ -5,9 +5,10 @@
 # test = move_a | mine_a | ... (scripts/t26/<test>.js, wrapped by seed_probe.js). Env: CAP (wall minutes per test, 9), JOBS, CI_CPUS, CI_MEM, START_TIME (set per line).
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+. "$HERE/scripts/env.sh"
 LABEL=${1:?label}; REF=${2:?ref}; shift 2
 [[ $LABEL =~ ^[a-z0-9-]{1,24}$ ]] || { echo "bad LABEL" >&2; exit 2; }
-OUTROOT=/mnt/data/forgeaip-play/t26/out; BASE=$OUTROOT/simci-seed-$LABEL
+OUTROOT=$AIP_DATA/t26/out; BASE=$OUTROOT/simci-seed-$LABEL
 mkdir -p "$BASE/worlds"; cp "$HERE/scripts/sim/seed_probe.js" "$BASE/probe.js"; : > "$BASE/plan.txt"
 for line in "$@"; do
   read -r name test seed xz args <<< "$line"

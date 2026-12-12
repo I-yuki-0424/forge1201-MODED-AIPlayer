@@ -169,7 +169,7 @@ fn split(t: &N) -> (N, Vec<u16>, Vec<[u16; 64]>, Vec<String>) {
 /// (the game time of the save) and the palettes' order (`split`); the same cells and biomes, also when written from scratch.
 #[test]
 fn real_chunk_written_back_matches_svsave() {
-    let world = std::env::var("AIPBOT_SIM_WORLD").unwrap_or_else(|_| "/mnt/data/forgeaip-play/sim/worlds/1082013240725284109".into());
+    let world = crate::paths::fixture("AIPBOT_SIM_WORLD", "sim/worlds/1082013240725284109");
     let reg = format!("{}/region", world);
     let Ok(mut r) = crate::anvil::Region::open(&format!("{}/r.0.0.mca", reg)) else { eprintln!("no real world at {}: skipped", world); return };
     let mut done = 0;

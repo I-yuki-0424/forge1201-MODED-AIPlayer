@@ -95,3 +95,8 @@ rust/aipbot/bin/
 rust/aipbot/target/
 rust/aipserver/bin/
 rust/aipserver/target/
+
+# the slim 1.21.1 login capture compiled into aipbot (rust/aipbot/src/host/sim_front.rs BUILTIN_CAPTURE)
+!rust/aipbot/data/*.jsonl
+# the default local data root of a checkout without AIP_DATA / XDG_DATA_HOME / HOME (tools/sim/src/paths.rs, scripts/env.sh)
+.data/

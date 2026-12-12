@@ -4,7 +4,8 @@
 # Nothing else in the scripts or the code names a version. Exports:
 #   TW_PROFILE TW_MC TW_BOT TW_IMAGE TW_TAG TW_PORT_BASE TW_SPEED TW_SPEEDS TW_LOCK TW_MODS, tw_speed TEST (the test's game speed)   and   tw_names N  (sets TW_SERVER TW_DEV TW_NET TW_VOL TW_PORT TW_PROJECT for world N)
 TW_REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-TW_HOME=/mnt/data/forgeaip-play/t26                       # the RCON secret (.env, mode 600) and the results (out/) of every profile
+. "$TW_REPO/scripts/env.sh"
+TW_HOME=$AIP_DATA/t26                      # the RCON secret (.env, mode 600) and the results (out/) of every profile
 TW_PROFILE=${TW_PROFILE:-$(tr -d ' \n' < "$TW_REPO/docker/tw/PROFILE")}
 [[ $TW_PROFILE =~ ^[a-z0-9.-]+$ ]] && [ -f "$TW_REPO/docker/tw/$TW_PROFILE.json" ] || { echo "no test-world profile docker/tw/$TW_PROFILE.json" >&2; exit 2; }
 TW_LOCK=$TW_REPO/docker/tw/$TW_PROFILE.json
@@ -19,12 +20,13 @@ assert re.fullmatch(r"[a-z0-9]{1,8}", v["TW_TAG"]) and re.fullmatch(r"[0-9a-z.\-
 print("\n".join(f"{k}={shlex.quote(x)}" for k, x in v.items()))
 PY
 )" || { echo "bad profile $TW_LOCK" >&2; exit 2; }
-TW_MODS=/mnt/data/forgeaip-play/tw/$TW_TAG/mods
-TW_REPLAY_MODS=/mnt/data/forgeaip-play/tw/$TW_TAG/replay-mods          # the profile's "replayMods" (test worlds only, scripts/t26/mods.sh)
+TW_MODS=$AIP_DATA/tw/$TW_TAG/mods
+TW_REPLAY_MODS=$AIP_DATA/tw/$TW_TAG/replay-mods          # the profile's "replayMods" (test worlds only, scripts/t26/mods.sh)
 TW_REPLAYS=$TW_HOME/replays                                   # the recorded runs (scripts/t26/replay.js): raw/w<N>/ written by the server, the kept files and index.json
 NODE_IMG=node@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
 export TW_REPO TW_HOME TW_PROFILE TW_LOCK TW_MC TW_BOT TW_IMAGE TW_TAG TW_PORT_BASE TW_SPEED TW_SPEEDS TW_MODS TW_REPLAY_MODS TW_REPLAYS NODE_IMG
-export XDG_RUNTIME_DIR=/run/user/1000 DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/1000/docker.sock}
+# rootless docker of this user when it runs (the VPS); else docker as the host has it
+for _u in "$(id -u)" 1000; do if [ -S "/run/user/$_u/docker.sock" ]; then export XDG_RUNTIME_DIR=/run/user/$_u DOCKER_HOST=${DOCKER_HOST:-unix:///run/user/$_u/docker.sock}; break; fi; done; unset _u
 
 # the names of world N under this profile (TW_REPLAY_RAW: where its server writes the replays; fabric-26.1.2 gives the old T26 names: forgeaip-t26-N, volume forgeaip-t26-N_data, port 25590+N)
 tw_names() {

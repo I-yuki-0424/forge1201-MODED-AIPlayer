@@ -23,6 +23,7 @@ pub mod mobs;
 pub mod moves;
 pub mod nbt;
 pub mod obs;
+pub mod paths;
 pub mod physics;
 pub mod plants;
 pub mod poi;

@@ -21,13 +21,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 fn env() -> Option<(String, [f64; 3], String)> {
-    let w = std::env::var("AIPBOT_SIM_WORLD").ok()?;
-    let c = std::env::var("AIPBOT_SIM_CAPTURE").ok()?;
+    // the cached CI world: AIPBOT_SIM_WORLD, else under the data root (AIP_DATA); the capture: AIPBOT_SIM_CAPTURE, else the built-in one
+    let w = forgeaip_sim::paths::fixture("AIPBOT_SIM_WORLD", "sim/worlds/1082013240725284109");
+    let c = std::env::var("AIPBOT_SIM_CAPTURE").unwrap_or_else(|_| "builtin".into());
     let meta = std::fs::read_to_string(format!("{w}/meta.json")).ok()?;
     let m = Json::parse(&meta).ok()?;
     let s = m.get("spawn");
     let spawn = [s.at(0).num()?, s.at(1).num()?, s.at(2).num()?];
-    if !std::path::Path::new(&c).exists() {
+    if !(c == "builtin" || std::path::Path::new(&c).exists()) {
         return None;
     }
     Some((format!("{w}/region"), spawn, c))

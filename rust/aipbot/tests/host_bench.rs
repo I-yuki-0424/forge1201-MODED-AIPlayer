@@ -8,14 +8,13 @@ use aipbot::host::sim::run_scenario;
 use aipbot::proto::json::Json;
 
 fn env() -> Option<(String, String, String)> {
-    let w = std::env::var("AIPBOT_SIM_WORLD").ok()?;
-    let c = std::env::var("AIPBOT_SIM_CAPTURE").ok()?;
+    // the cached CI world: AIPBOT_SIM_WORLD, else under the data root (AIP_DATA); the capture: AIPBOT_SIM_CAPTURE, else the built-in one
+    let w = forgeaip_sim::paths::fixture("AIPBOT_SIM_WORLD", "sim/worlds/1082013240725284109");
+    let c = std::env::var("AIPBOT_SIM_CAPTURE").unwrap_or_else(|_| "builtin".into());
     let m = Json::parse(&std::fs::read_to_string(format!("{w}/meta.json")).ok()?).ok()?;
     let s = m.get("spawn");
     let spawn = format!("{},{},{}", s.at(0).num()?, s.at(1).num()?, s.at(2).num()?);
-    std::path::Path::new(&c)
-        .exists()
-        .then(|| (format!("{w}/region"), spawn, c))
+    (c == "builtin" || std::path::Path::new(&c).exists()).then(|| (format!("{w}/region"), spawn, c))
 }
 
 fn case(mode: &str, bots: usize, ticks: u64) {

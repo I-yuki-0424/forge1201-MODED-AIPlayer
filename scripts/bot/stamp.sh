@@ -5,4 +5,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 find rust/aipbot/Cargo.toml rust/aipbot/Cargo.lock rust/aipbot/src rust/aipcore/Cargo.toml rust/aipcore/Cargo.lock rust/aipcore/src \
-     tools/sim/Cargo.toml tools/sim/Cargo.lock tools/sim/src tools/sim/data -type f -print | LC_ALL=C sort | while read -r f; do printf '%s\n' "$f"; cat "$f"; done | sha256sum | cut -c1-64
+     tools/sim/Cargo.toml tools/sim/Cargo.lock tools/sim/src tools/sim/data rust/aipbot/data -type f -print | LC_ALL=C sort | while read -r f; do printf '%s\n' "$f"; cat "$f"; done | sha256sum | cut -c1-64
