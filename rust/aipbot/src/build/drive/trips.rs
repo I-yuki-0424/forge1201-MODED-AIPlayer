@@ -148,12 +148,41 @@ fn iso_hms(t: f64) -> String {
         .to_string()
 }
 
-/// `supplyTrip(job, name, bot, mv, need, cancel)`: one trip to the materials containers. True when it brought something.
+/// `supplyTrip(job, name, bot, mv, need, cancel)`: one trip to the materials containers. True when it brought something. The stock is
+/// spread over the chests (the temporary block and the tools in one, the items in others): after a leg that brought something, the next
+/// leg goes to the nearest chest not visited yet that holds something still wanted (at most 3 legs, while the pack has room).
 pub async fn supply_trip(dx: &Dx, mv: &mut Mover<DriveHooks>, need: &Counts, cancel: &Tok) -> bool {
+    let mut seen: Vec<Cell> = Vec::new();
+    let mut got = false;
+    for leg in 0..3 {
+        if leg > 0 {
+            let w = needs_for(dx, need);
+            if w.is_empty() || dx.hands.free_slots() <= 2.0 || !holds_wanted_at(dx, &w, &seen) {
+                break;
+            }
+        }
+        let (g, at) = supply_leg(dx, mv, need, cancel, &seen).await;
+        got |= g;
+        match at {
+            Some(c) if g => seen.push(c),
+            _ => break,
+        }
+    }
+    got
+}
+
+/// One leg of a supply trip: to the chest the index picks (not one of `skip`). True when it brought something, and the chest it went to.
+async fn supply_leg(
+    dx: &Dx,
+    mv: &mut Mover<DriveHooks>,
+    need: &Counts,
+    cancel: &Tok,
+    skip: &[Cell],
+) -> (bool, Option<Cell>) {
     let name = dx.name.clone();
     let wants0 = needs_for(dx, need);
-    let Some(sc) = pick_site(dx, &wants0) else {
-        return false;
+    let Some(sc) = pick_site(dx, &wants0, skip) else {
+        return (false, None);
     };
     if wants0.is_empty() {
         let now = dx.now();
@@ -196,37 +225,63 @@ pub async fn supply_trip(dx: &Dx, mv: &mut Mover<DriveHooks>, need: &Counts, can
                 parts.join("; ")
             ));
         }
-        return false;
+        return (false, None);
     }
     if !enter_supply(dx, mv, sc, cancel).await {
         let inside = dx.crew.ds().gate.inside_at(sc).join(", ");
         dx.say(&format!(
             "{name}: no turn at the supply within 60 s ({inside} at it)"
         ));
-        return false;
+        return (false, None);
     }
     let r = supply_trip_in(dx, mv, need, cancel, sc).await;
     dx.crew.ds().gate.delete(&name);
     match r {
-        Ok(v) => v,
+        Ok(v) => (v, Some(sc)),
         Err(e) => {
             dx.say(&format!("{name}: supply trip failed: {e}"));
-            false
+            (false, None)
         }
     }
 }
 
-/// The chest a trip goes to: the stock index's nearest chest holding what is wanted ([`pure::pick_site`]).
-fn pick_site(dx: &Dx, wants: &Counts) -> Option<Cell> {
+/// The chest a trip goes to, not one of `skip`: the stock index's nearest chest holding what is wanted ([`pure::pick_site`]); a box
+/// standing beside a chest is that chest's stock.
+fn pick_site(dx: &Dx, wants: &Counts, skip: &[Cell]) -> Option<Cell> {
     let from = super::bot::pos(&dx.io.bot());
     let temp = dx.crew.job().temp_item.clone();
+    let depot: Vec<(Cell, Counts)> = lk(&dx.crew.depot)
+        .iter()
+        .filter_map(|b| {
+            let b = lk(b);
+            b.holds.clone().map(|h| ((b.x, b.y, b.z), h))
+        })
+        .collect();
     let ds = dx.crew.ds();
     let sites: Vec<(Cell, Option<&Counts>)> = ds
         .sites
         .iter()
         .map(|s| ((s.x, s.y, s.z), s.holds_all.as_ref()))
         .collect();
-    pure::pick_site(&sites, from, wants, temp.as_deref()).map(|i| sites[i].0)
+    let held = pure::with_depot(&sites, &depot, supply::DEPOT_R);
+    let open: Vec<(Cell, Option<&Counts>)> = sites
+        .iter()
+        .zip(&held)
+        .filter(|(s, _)| !skip.contains(&s.0))
+        .map(|(s, h)| (s.0, h.as_ref()))
+        .collect();
+    pure::pick_site(&open, from, wants, temp.as_deref()).map(|i| open[i].0)
+}
+/// Some chest not in `skip` is known to hold something of `wants`.
+fn holds_wanted_at(dx: &Dx, wants: &Counts, skip: &[Cell]) -> bool {
+    pick_site(dx, wants, skip).is_some_and(|c| {
+        dx.crew.ds().sites.iter().any(|s| {
+            (s.x, s.y, s.z) == c
+                && s.holds_all
+                    .as_ref()
+                    .is_some_and(|h| pure::holds_wanted(h, wants))
+        })
+    })
 }
 /// The stock index says `it` is in no chest and no depot box (a chest not read yet: unknown, not out).
 fn none_left(dx: &Dx, it: &str) -> bool {

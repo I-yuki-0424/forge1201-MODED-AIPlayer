@@ -261,6 +261,8 @@ pub trait Reach: Send {
 
 // ---- the crew's shared supply state ----------------------------------------------------------------------------------------------------
 
+/// How far from its chest a depot box still belongs to that chest's trips.
+pub const DEPOT_R: f64 = 16.0;
 /// A box of the depot (`{x, y, z, fx, fy, fz, facing, holds}`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DepotBox {
@@ -1093,7 +1095,7 @@ pub async fn fetch(
         .iter()
         .filter(|c| {
             let b = cell_of(c);
-            hypot(f64::from(b[0] - sc0[0]), f64::from(b[2] - sc0[2])) <= 16.0
+            hypot(f64::from(b[0] - sc0[0]), f64::from(b[2] - sc0[2])) <= DEPOT_R
         })
         .cloned()
         .collect();

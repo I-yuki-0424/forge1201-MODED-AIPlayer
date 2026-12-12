@@ -395,6 +395,21 @@ fn build_drive_stock_index_all_chests() {
         Some(0),
         "held nowhere: the nearest chest"
     );
+    // a box set down beside chest 1 is chest 1's stock: an item only in that box sends the trip there, not to the nearest chest
+    let boxed = pure::with_depot(&sites, &[((0, 65, 3), c(&[("lever", 9.0)]))], 16.0);
+    let sites3: Vec<_> = cells
+        .iter()
+        .copied()
+        .zip(boxed.iter().map(|h| h.as_ref()))
+        .collect();
+    assert_eq!(
+        pure::pick_site(&sites3, [0.0, 64.0, 0.0], &c(&[("lever", 1.0)]), None),
+        Some(1)
+    );
+    assert!(pure::holds_wanted(
+        boxed[1].as_ref().unwrap_or(&Counts::new()),
+        &c(&[("lever", 1.0)])
+    ));
     let unread = [Some(&chest0), None, Some(&chest2)];
     let sites2: Vec<_> = cells.iter().copied().zip(unread).collect();
     assert_eq!(

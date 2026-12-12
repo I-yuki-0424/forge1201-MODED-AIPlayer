@@ -625,6 +625,35 @@ pub fn out_of_stock(i: &StockIn<'_>, out_of: Option<&OrdMap<String, f64>>) -> Ve
     out
 }
 
+/// Whether `h` holds anything of `wants`.
+pub fn holds_wanted(h: &Counts, wants: &Counts) -> bool {
+    wants.iter().any(|(k, n)| *n > 0.0 && get_count(h, k) > 0.0)
+}
+
+/// The stock index with the depot: a shulker box set down beside a chest (`depot`: its cell and what it was last seen holding) is that
+/// chest's stock too (the nearest chest within `r` blocks). A chest not read yet stays unknown.
+pub fn with_depot(
+    sites: &[(Cell, Option<&Counts>)],
+    depot: &[(Cell, Counts)],
+    r: f64,
+) -> Vec<Option<Counts>> {
+    let mut out: Vec<Option<Counts>> = sites.iter().map(|s| s.1.cloned()).collect();
+    for (b, h) in depot {
+        let d = |c: &Cell| js::hypot2(f64::from(c.0 - b.0), f64::from(c.2 - b.2));
+        let near = sites
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| d(&s.0) <= r)
+            .min_by(|a, b| d(&a.1 .0).total_cmp(&d(&b.1 .0)));
+        if let Some((i, _)) = near {
+            if let Some(o) = out[i].as_mut() {
+                sum_into(o, h);
+            }
+        }
+    }
+    out
+}
+
 /// The chest a supply trip goes to (the stock index): the nearest one that holds a wanted item. Chests holding an item other than the
 /// temporary block and the tools come first (those two are in one chest at the head of the row), then any chest holding a wanted item,
 /// then chests not read yet, then the nearest. `sites`: each chest's cell and what the index says it holds (None: not read).
@@ -643,7 +672,7 @@ pub fn pick_site(
     };
     let class = |h: Option<&Counts>| match h {
         Some(h) if has(h, true) => 0,
-        Some(h) if has(h, false) => 1,
+        Some(h) if holds_wanted(h, wants) => 1,
         None => 2,
         _ => 3,
     };
