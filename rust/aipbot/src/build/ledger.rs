@@ -279,6 +279,12 @@ impl TempLedger {
     pub fn get(&self, c: Cell) -> Option<&Entry> {
         self.map.get(&c)
     }
+    /// A ledger holding only the alive entries (what `get` / `has` / `list` read): the copy a search reads without the job's lock.
+    pub fn alive_copy(&self) -> TempLedger {
+        let mut l = TempLedger::new(self.now.clone());
+        l.map = self.map.clone();
+        l
+    }
     pub fn has(&self, c: Cell) -> bool {
         self.map.has(&c)
     }

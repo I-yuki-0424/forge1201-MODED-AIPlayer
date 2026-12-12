@@ -54,6 +54,28 @@ pub struct JobFacts {
 }
 
 impl JobFacts {
+    /// What one search reads, copied (M2: the planner no longer holds the job's lock): the alive temporaries, the tasks `doomed` looks at
+    /// (kind "untemp" or "clear"; the other 300k are never read), the claims, the crew's stations, the columns, the routes, the sites.
+    pub fn for_search(&self) -> JobFacts {
+        JobFacts {
+            t: self.t.clone(),
+            ledger: self.ledger.alive_copy(),
+            tasks: self
+                .tasks
+                .iter()
+                .filter(|(_, k)| matches!(k.as_str(), "untemp" | "clear"))
+                .map(|(c, k)| (*c, k.clone()))
+                .collect(),
+            claims: self.claims.clone(),
+            bots: self.bots.clone(),
+            columns: self.columns.clone(),
+            routes: self.routes.clone(),
+            depot: self.depot.clone(),
+            sites: self.sites.clone(),
+            anchor_at: self.anchor_at,
+            scaffold_cols: self.scaffold_cols.clone(),
+        }
+    }
     pub fn new(t: Arc<Target>, ledger: TempLedger) -> JobFacts {
         JobFacts {
             t,
@@ -579,4 +601,82 @@ pub fn eye_of(p: [f64; 3], sneak: bool) -> [f64; 3] {
 pub fn box_dist(eye: [f64; 3], c: Cell) -> f64 {
     let gap = |e: f64, v: i32| (v as f64 - e).max(0.0).max(e - (v as f64 + 1.0));
     crate::work::js::hypot3(gap(eye[0], c.0), gap(eye[1], c.1), gap(eye[2], c.2))
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use crate::build::ledger::TempLedger;
+    use crate::work::jobs::blueprint::{Blueprint, BpBlock, PState};
+    use std::time::Instant;
+
+    fn target() -> Target {
+        let bp = Blueprint {
+            size: [1, 1, 1],
+            palette: vec![PState {
+                name: "minecraft:stone".into(),
+                props: Vec::new(),
+            }],
+            blocks: vec![BpBlock {
+                x: 0,
+                y: 0,
+                z: 0,
+                s: 0,
+                nbt: None,
+            }],
+            entities: Vec::new(),
+            data_version: 0,
+            offset: None,
+        };
+        Target::new(&bp, [0, 0, 0]).expect("target")
+    }
+
+    /// The copy a search reads keeps what the rules ask (alive temporaries, claims, the "untemp" / "clear" tasks) and leaves the 300k other
+    /// tasks; the copy of a 300k-task job takes milliseconds under the job's lock, where every A* slice (up to 25 ms) held it before.
+    #[test]
+    fn search_copy_keeps_what_the_rules_read() {
+        let mut l = TempLedger::new(Arc::new(|| 1000.0));
+        for i in 0..3000 {
+            l.intend((i, 70, 0), "packed_mud", "pillar", "Bd9d");
+        }
+        let mut f = JobFacts::new(Arc::new(target()), l);
+        for i in 0..300_000i32 {
+            let k = match i % 1000 {
+                0 => "untemp",
+                1 => "clear",
+                _ => "place",
+            };
+            f.tasks.insert((i, -30, 5), k.to_string());
+        }
+        f.claims.insert((1, -30, 5), "Bd9d".into());
+        f.depot.push(Depot {
+            x: 1,
+            y: 2,
+            z: 3,
+            fx: 0,
+            fy: 1,
+            fz: 0,
+        });
+        let t0 = Instant::now();
+        let s = f.for_search();
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "search copy: {} tasks -> {} kept, {} alive temporaries, {ms:.1} ms",
+            f.tasks.len(),
+            s.tasks.len(),
+            s.ledger.size()
+        );
+        assert_eq!(s.tasks.len(), 600);
+        assert_eq!(
+            s.tasks.get(&(0, -30, 5)).map(String::as_str),
+            Some("untemp")
+        );
+        assert_eq!(s.tasks.get(&(1, -30, 5)).map(String::as_str), Some("clear"));
+        assert_eq!(s.tasks.get(&(2, -30, 5)), None);
+        assert_eq!(s.ledger.size(), 3000);
+        assert_eq!(s.ledger.get((5, 70, 0)), f.ledger.get((5, 70, 0)));
+        assert_eq!(s.claims, f.claims);
+        assert_eq!(s.depot, f.depot);
+        assert!(s.ledger.get((5, 70, 1)).is_none());
+    }
 }

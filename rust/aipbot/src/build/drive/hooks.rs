@@ -14,7 +14,7 @@ use crate::build::mover::plan::{
     Goal as MGoal, GoalCx, Kinds, LavaCache, MView, MkWorld, PathNode, ViewMemo,
 };
 use crate::build::mover::{
-    bot_world, DigTool, GotoOpts as MGotoOpts, Mover, MoverHooks, MoverRef, Way,
+    bot_world, DigTool, GotoOpts as MGotoOpts, Mover, MoverHooks, MoverRef, Snap, Way,
 };
 use crate::build::place;
 use crate::build::pool::{BotSnap, PoolBots, PoolJob};
@@ -66,14 +66,30 @@ pub fn with_crew_rules<T>(
 ) -> T {
     let crew = B::crew_at(bot, &|n| job.bots.has(&n.to_string()));
     let items = B::items(bot);
+    with_crew_rules_on(bot, &job.f, &crew, &items, name, mover, mine, now, f)
+}
+
+/// `with_crew_rules` over a copy of the facts, the crew's positions and the pack (a search's snapshot: no job, no lock).
+#[allow(clippy::too_many_arguments)]
+pub fn with_crew_rules_on<T>(
+    bot: &Bot,
+    jf: &JobFacts,
+    crew: &[[f64; 3]],
+    items: &[(String, f64)],
+    name: &str,
+    mover: &MoverFacts,
+    mine: &HashSet<Cell>,
+    now: f64,
+    f: impl FnOnce(&mut CrewRules<'_, Bw<'_>, NoRules>) -> T,
+) -> T {
     let w = Bw(bot_world(bot));
     let mut r = CrewRules::new(
-        &job.f,
+        jf,
         BotFacts {
             name,
             pos: B::pos(bot),
-            crew: &crew,
-            items: &items,
+            crew,
+            items,
             mine,
             now,
         },
@@ -83,6 +99,13 @@ pub fn with_crew_rules<T>(
         NoRules,
     );
     f(&mut r)
+}
+
+/// What one search of a bot reads of the job, copied when the search starts ([`MoverHooks::snapshot`]).
+struct RulesSnap {
+    facts: JobFacts,
+    crew: Vec<[f64; 3]>,
+    items: Vec<(String, f64)>,
 }
 
 /// The rule kinds of drive.js `rules` plus the Mover's (planRust's mask without the planner's own).
@@ -207,9 +230,51 @@ impl MoverHooks for DriveHooks {
     fn rules(&self, bot: &Bot, me: &MoverRef<'_>, f: &mut dyn FnMut(&mut dyn Rules)) {
         let depot = self.crew.depot_facts();
         let mut job = self.job();
-        job.f.depot = depot;
+        if job.f.depot != depot {
+            job.f.depot = depot;
+        }
         let now = self.now(bot);
         with_crew_rules(bot, &job, &self.name, me.facts, me.mine, now, |r| f(r));
+    }
+    /// The job's facts for one search, taken under the job's lock once (the depot, the crew and the pack outside it).
+    fn snapshot(&self, bot: &Bot) -> Option<Snap> {
+        let depot = self.crew.depot_facts();
+        let items = B::items(bot);
+        let (facts, members) = {
+            let mut job = self.job();
+            if job.f.depot != depot {
+                job.f.depot = depot;
+            }
+            (
+                job.f.for_search(),
+                job.bots.keys().cloned().collect::<HashSet<String>>(),
+            )
+        };
+        let crew = B::crew_at(bot, &|n| members.contains(n));
+        Some(Arc::new(RulesSnap { facts, crew, items }))
+    }
+    fn rules_on(
+        &self,
+        bot: &Bot,
+        me: &MoverRef<'_>,
+        snap: &Snap,
+        f: &mut dyn FnMut(&mut dyn Rules),
+    ) {
+        let Some(s) = snap.downcast_ref::<RulesSnap>() else {
+            return self.rules(bot, me, f);
+        };
+        let now = self.now(bot);
+        with_crew_rules_on(
+            bot,
+            &s.facts,
+            &s.crew,
+            &s.items,
+            &self.name,
+            me.facts,
+            me.mine,
+            now,
+            |r| f(r),
+        );
     }
     fn mask(&self) -> u32 {
         crew_mask()

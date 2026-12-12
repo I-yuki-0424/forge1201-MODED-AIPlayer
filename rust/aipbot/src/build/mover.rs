@@ -141,6 +141,20 @@ pub trait MoverHooks: Send + Sync {
     /// The job's rules for one synchronous piece (a planner slice, a goal, one of the mover's views) over `bot` as it is now: `f` gets them
     /// (the rule kinds of aipcore::crew::rule except the planner's own GOAL, DIG_TICKS, LAVA_REGION, which the mover answers).
     fn rules(&self, bot: &Bot, me: &MoverRef<'_>, f: &mut dyn FnMut(&mut dyn Rules));
+    /// The job's facts for one whole search, copied once (None: the job has no such copy): `rules_on` then answers from it without the job's lock.
+    fn snapshot(&self, _bot: &Bot) -> Option<Snap> {
+        None
+    }
+    /// `rules` over a `snapshot` of this hooks' (the default: the live job).
+    fn rules_on(
+        &self,
+        bot: &Bot,
+        me: &MoverRef<'_>,
+        _snap: &Snap,
+        f: &mut dyn FnMut(&mut dyn Rules),
+    ) {
+        self.rules(bot, me, f)
+    }
     /// Which rule kinds exist (bit k: kind k; planRust's `mask` without the planner's kinds).
     fn mask(&self) -> u32;
     /// `rules.temp()`: the item for temporary blocks, or None.
@@ -337,6 +351,9 @@ pub fn tool_for(items: &[(String, i32)], material: &str, name: &str) -> Option<u
     cand.sort_by_key(|&i| tier(&items[i].0));
     cand.first().copied()
 }
+
+/// A hooks' copy of the job's facts for one search (see [`MoverHooks::snapshot`]).
+pub type Snap = std::sync::Arc<dyn std::any::Any + Send + Sync>;
 
 /// The pack as `toolFor` reads it: (name, item id) of `bot.inventory.items()`.
 pub fn pack_of(bot: &Bot) -> Vec<(String, i32)> {

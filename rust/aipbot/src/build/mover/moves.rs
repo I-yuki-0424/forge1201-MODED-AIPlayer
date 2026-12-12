@@ -266,7 +266,14 @@ pub struct Mover<H: MoverHooks> {
     flood_memo: Option<FloodMemo>,
 }
 
-/// Runs `f` with the planner's kinds over the job's rules of this moment (one synchronous piece).
+/// What one search (`Mover::plan`) holds across its slices: the pack as it was at its start and the hooks' copy of the job's facts, so that no
+/// slice takes the job's lock (M2).
+struct PlanHold {
+    pack: Vec<(String, i32)>,
+    snap: Option<super::Snap>,
+}
+
+/// Runs `f` with the planner's kinds over the job's rules of this moment (one synchronous piece; `search`: over the copy a plan took).
 #[allow(clippy::too_many_arguments)]
 fn with_rules<H: MoverHooks, T>(
     bot: &Bot,
@@ -276,9 +283,17 @@ fn with_rules<H: MoverHooks, T>(
     drop_mask: u32,
     mut dig_memo: Option<&mut FxMap<u64, bool>>,
     mut goal: Option<&mut Goal>,
+    search: Option<&PlanHold>,
     f: impl FnOnce(&mut Kinds<'_>) -> T,
 ) -> T {
-    let pack = pack_of(bot);
+    let own_pack;
+    let pack: &[(String, i32)] = match search {
+        Some(s) => &s.pack,
+        None => {
+            own_pack = pack_of(bot);
+            &own_pack
+        }
+    };
     let now = hooks.now(bot);
     let mk = BotMk(bot);
     let t = table_rc(bot);
@@ -286,7 +301,7 @@ fn with_rules<H: MoverHooks, T>(
     let reg = &bot.kit.reg;
     let mut f = Some(f);
     let mut out = None;
-    hooks.rules(bot, me, &mut |job: &mut dyn Rules| {
+    let mut run = |job: &mut dyn Rules| {
         let Some(f) = f.take() else { return };
         let mut dm;
         let job: &mut dyn Rules = match dig_memo.as_deref_mut() {
@@ -302,13 +317,17 @@ fn with_rules<H: MoverHooks, T>(
             reg,
             t: t.clone(),
             mask,
-            tools: &pack,
+            tools: pack,
             lava: &mut *lava,
             now,
             goal: goal.as_deref_mut(),
         };
         out = Some(f(&mut k));
-    });
+    };
+    match search.and_then(|s| s.snap.as_ref()) {
+        Some(snap) => hooks.rules_on(bot, me, snap, &mut run),
+        None => hooks.rules(bot, me, &mut run),
+    }
     match (out, f) {
         (Some(v), _) => v,
         // (the hooks gave no rules: every job rule absent)
@@ -320,7 +339,7 @@ fn with_rules<H: MoverHooks, T>(
                 reg,
                 t,
                 mask: 0,
-                tools: &pack,
+                tools: pack,
                 lava,
                 now,
                 goal,
@@ -495,6 +514,7 @@ impl<H: MoverHooks> Mover<H> {
             drop_mask,
             None,
             None,
+            None,
             |k| {
                 let (mk, reg, t, mask) = (k.mk, k.reg, k.t.clone(), k.mask);
                 let mut v = MView::new(k, mk, reg, t, mask, memo);
@@ -517,6 +537,7 @@ impl<H: MoverHooks> Mover<H> {
             0,
             None,
             Some(goal),
+            None,
             |k| k.rule(rule::GOAL, c[0], c[1], c[2]) != 0.0,
         )
     }
@@ -550,6 +571,14 @@ impl<H: MoverHooks> Mover<H> {
             )
         };
         let sliced = self.io.slices() == Slices::Live;
+        // the search reads a copy of the job's facts and the pack of its start: no slice takes the job's lock (M2)
+        let hold = {
+            let b = self.io.bot();
+            PlanHold {
+                pack: pack_of(&b),
+                snap: self.hooks.snapshot(&b),
+            }
+        };
         let r = loop {
             let s = {
                 let b = self.io.bot();
@@ -566,6 +595,7 @@ impl<H: MoverHooks> Mover<H> {
                     drop_mask,
                     dig_memo.as_deref_mut(),
                     Some(&mut *goal),
+                    Some(&hold),
                     |k| {
                         let w = bot_world(&b);
                         run.slice(w, k, &mut || hooks.now(&b))
