@@ -26,11 +26,11 @@ const PZ = require('../../src/build/pauses');
 const FLAT = process.env.FLAT === '1', SITE_DY = Number(process.env.SITE_DY || 0);
 // PROGRESS_MS: wall ms between [progress] lines (default 60000; a long recorded build samples them more often)
 const PROGRESS_MS = Math.max(5000, Number(process.env.PROGRESS_MS || 60000));
-const NETHER = (process.env.DIM || 'overworld') === 'nether', BOTS = Math.min(12, Math.max(1, Number(process.env.BOTS || 8))), LIMIT_MIN = Number(process.env.LIMIT_MIN || 120);
+const NETHER = (process.env.DIM || 'overworld') === 'nether', BOTS = Math.min(64, Math.max(1, Number(process.env.BOTS || 8))), LIMIT_MIN = Number(process.env.LIMIT_MIN || 120);
 const FILE = process.env.LITEMATIC || '/app/tests/fixtures/iron-farm-34.litematic';
 // CREW=k (0..3): several crews build at once on one world, each its own site far from the others (sample efficiency, owner 2026-11-23 list 4 problem 9)
 const CREW = Math.max(0, Math.min(3, Number(process.env.CREW || 0)));
-const names = Array.from({ length: BOTS }, (_, i) => `Bd${T.WORLD}${CREW ? 'mnpq'[CREW - 1] : ''}${'abcdefghijkl'[i]}`);
+const names = Array.from({ length: BOTS }, (_, i) => `Bd${T.WORLD}${CREW ? 'mnpq'[CREW - 1] : ''}${i < 12 ? 'abcdefghijkl'[i] : `x${i}`}`);          // (the 13th bot on: x12 .. x63; the MS bench runs 50)
 const sleep = T.sleep, strip = T.strip;
 const rnd = T.rng(Number(process.env.SEED_SITE || Date.now() % 1e9));
 const dimCmd = (c) => (NETHER ? (/^execute /.test(c) ? c.replace(/^execute /, 'execute in minecraft:the_nether ') : `execute in minecraft:the_nether run ${c}`) : c);
@@ -51,7 +51,8 @@ async function main() {
     let M0 = null;
     await S0.cmd('gamerule keep_inventory false');
     for (const n of names) { await S0.must(`gamemode survival ${n}`); await S0.cmd(`clear ${n}`); }
-    const file = fs.readFileSync(FILE), parsed = lit.parse(file);
+    // REGION=x0,y0,z0,x1,y1,z1 (blueprint cells, inclusive): only that box of the blueprint is built (scripts/sim/msb_crop.js; the MS bench's short runs)
+    const file = process.env.REGION ? require('../sim/msb_crop').crop(fs.readFileSync(FILE), process.env.REGION) : fs.readFileSync(FILE), parsed = lit.parse(file);
     const placed0 = lit.place(parsed, { pos: { x: 0, y: 0, z: 0 }, rotation: 'NONE', mirror: 'NONE' }, { keepAir: true });
     const [sx, sy, sz] = placed0.bp.size;
     // ---- the site: natural terrain near the spawn (Nether: near the spawn's Nether coordinates), a random direction and distance ----
@@ -287,12 +288,14 @@ async function main() {
         try {
             job = await svc.createConstruct({ file, placement: { pos, rotation: 'NONE', mirror: 'NONE' }, name: parsed.meta.name, bots: names, start: true, dim: NETHER ? 'nether' : 'overworld' });
             let last = 0; const limit = T.budget(bot0, LIMIT_MIN);                  // game minutes (lib.js budget: the same game time at every tick rate)
+            const progress = async () => { const b = await B({ reset: true, sinceMs: 60000 }), s = b.status; const lagMs = (lag.max / 1e6).toFixed(0), lagP = (lag.percentile(99) / 1e6).toFixed(0); lag.reset(); console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] lag max ${lagMs} ms p99 ${lagP} ms stage ${s.stage} right ${s.right}/${s.total} work ${JSON.stringify(s.work)} claimed ${s.claimed} parked ${s.parked} frontier ${s.frontier} time ${JSON.stringify(s.time)} stats ${JSON.stringify(s.stats)} temps ${tempsLine(b.temps)}${b.pit ? ` pit ${JSON.stringify(b.pit)}` : ''} survey ${surveyLine(b.history)} gameMs ${Date.now() - t0}`); console.log(`[pauses ${Math.round((Date.now() - t0) / 60000)} min] ${JSON.stringify(b.pauses)}`); };          // gameMs (game milliseconds since the job started) is the exact minute count scripts/sim/msbench.sh divides by
             while (!limit.over()) {
                 const js = await jobState();
                 if (js === 'finished' || js === 'cancelled') { state = js; break; }
-                if (Date.now() - last > PROGRESS_MS) { last = Date.now(); const b = await B({ reset: true, sinceMs: 60000 }), s = b.status; const lagMs = (lag.max / 1e6).toFixed(0), lagP = (lag.percentile(99) / 1e6).toFixed(0); lag.reset(); console.log(`[progress ${Math.round((Date.now() - t0) / 60000)} min] lag max ${lagMs} ms p99 ${lagP} ms stage ${s.stage} right ${s.right}/${s.total} work ${JSON.stringify(s.work)} claimed ${s.claimed} parked ${s.parked} frontier ${s.frontier} time ${JSON.stringify(s.time)} stats ${JSON.stringify(s.stats)} temps ${tempsLine(b.temps)}${b.pit ? ` pit ${JSON.stringify(b.pit)}` : ''} survey ${surveyLine(b.history)}`); console.log(`[pauses ${Math.round((Date.now() - t0) / 60000)} min] ${JSON.stringify(b.pauses)}`); }
+                if (Date.now() - last > PROGRESS_MS) { last = Date.now(); await progress(); }
                 await T.clock.sleep(2000);
             }
+            if (process.env.MSBENCH === '1') await progress();          // the last [progress] line carries the final numbers (scripts/sim/msbench.sh)
             if (state === 'control') state = 'timeout';
             // the time is over before the build: the crew takes its temporary blocks away first (WRAP_MIN, default 10; owner list 5 Large 1: a clean site at the end of every run)
             if (state === 'timeout' && Number(process.env.WRAP_MIN ?? 10) > 0) {
