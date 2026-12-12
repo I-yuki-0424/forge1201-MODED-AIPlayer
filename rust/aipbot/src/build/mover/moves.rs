@@ -72,10 +72,16 @@ pub struct GotoResult {
     pub from: Option<[i32; 3]>,
 }
 
-/// `BUILD_KEEP` (default on): M4, the bot's access stays through a walk (see `goto_in`). Read once.
+/// Its parts, for A/B runs (`BUILD_KEEP` = the sum; 0 = none, 1 or unset = all): 1 the goto prologue, 2 `behind`, 4 `temps::release`.
+pub fn keep_bits() -> u8 {
+    static BITS: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *BITS.get_or_init(|| match std::env::var("BUILD_KEEP").ok().as_deref() {
+        None | Some("1") => 7,
+        Some(v) => v.parse().unwrap_or(7),
+    })
+}
 fn access_kept() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("BUILD_KEEP").map_or(true, |v| v != "0"))
+    keep_bits() & 1 != 0
 }
 
 /// `goto`'s options (`{goal, cancel, tries, maxNodes, box, lavaCost, maxDrop}` with their defaults; `budgetMs` 4000).
@@ -1958,7 +1964,7 @@ impl<H: MoverHooks> Mover<H> {
     pub async fn behind(&mut self, prev: Option<&PathNode>, route: &[PathNode], i: usize) -> usize {
         let Some(prev) = prev else { return 0 };
         // (TASK-097 M4) what the bot leaves behind stays its access while it works in the area; the sweep takes it with the area
-        if access_kept() {
+        if keep_bits() & 2 != 0 {
             return 0;
         }
         let at = self.feet();

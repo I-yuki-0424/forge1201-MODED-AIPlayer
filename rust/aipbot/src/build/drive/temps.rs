@@ -67,8 +67,7 @@ const AREA_SWEEP_MS: f64 = 15000.0;
 
 /// `BUILD_KEEP` (default on): M4's rule of the area. Read once.
 pub fn keep_area() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("BUILD_KEEP").map_or(true, |v| v != "0"))
+    crate::build::mover::moves::keep_bits() & 4 != 0
 }
 
 /// (M4) Does this step's end keep the bot's access? The next stance (a claim's station) within [`AREA_FLAT`] columns at any height,
