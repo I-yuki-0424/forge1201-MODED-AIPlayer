@@ -42,7 +42,7 @@ impl Report {
             *self.per_area.entry(*k).or_default() += v;
         }
         for f in &o.first {
-            if self.first.len() < 40 {
+            if self.first.len() < 400 {
                 self.first.push(f.clone());
             }
         }
@@ -167,7 +167,7 @@ pub fn replay(
             if !ok && judge.is_none_or(|j| j == a) {
                 *rep.faults.entry("NoClick".into()).or_default() += 1;
                 *rep.per_area.entry(a).or_default() += 1;
-                if rep.first.len() < 40 {
+                if rep.first.len() < 400 {
                     rep.first.push(format!(
                         "area {a} step {i} {}{:?} NoClick face {:?} want {}",
                         st.kind,
@@ -183,7 +183,8 @@ pub fn replay(
             'P' => match m.at(st.c) {
                 Some(ci) if dry.want.contains_key(&st.c) => {
                     let spec = m.place_spec[ci as usize].clone();
-                    let last = spec == m.want[ci as usize].spec;
+                    // interim only while a bucket is still to come (a retracted piston is its final decided state)
+                    let last = !m.logged(ci);
                     dry.place_as(st.c, &spec, last);
                 }
                 _ => dry.step += 1,
@@ -230,7 +231,7 @@ pub fn replay(
         }
         *rep.faults.entry(format!("{f:?}")).or_default() += 1;
         *rep.per_area.entry(a).or_default() += 1;
-        if rep.first.len() < 40 {
+        if rep.first.len() < 400 {
             let by = seq.get(step.wrapping_sub(1)).map(|(b, k)| {
                 let s = &p.areas[*b as usize][*k as usize];
                 format!("{}{:?}", s.kind, s.c)

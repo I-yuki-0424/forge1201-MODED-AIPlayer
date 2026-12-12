@@ -60,6 +60,12 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
         .map(|i| super::edges::click_mask(m, i))
         .collect();
     let mut stands = vec![false; ncell];
+    // piston heads standing now, and per gate the heads it raises
+    let mut head_up: HashSet<Cell> = HashSet::new();
+    let mut heads_of_gate: HashMap<u32, Vec<Cell>> = HashMap::new();
+    for (h, gt) in &g.head_gate {
+        heads_of_gate.entry(*gt).or_default().push(*h);
+    }
     let mut temp_at: HashMap<Cell, u32> = HashMap::new();
     let mut o = Order {
         seq: Vec::with_capacity(n0),
@@ -83,7 +89,7 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
         _ => false,
     };
     // the click face of cell i now: a standing clickable neighbour on an allowed face (same area first), the ground
-    let click_of = |stands: &[bool], i: u32| -> Option<(u8, u32)> {
+    let click_of = |stands: &[bool], head_up: &HashSet<Cell>, i: u32| -> Option<(u8, u32)> {
         let c = m.cells[i as usize];
         let mut best: Option<(u8, u32, bool)> = None;
         for (f, d) in FACES.iter().enumerate() {
@@ -101,6 +107,9 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                         best = Some((f as u8, j, same));
                     }
                 }
+            } else if head_up.contains(&k) && best.is_none() {
+                // a piston head that stands (its machine runs): u32::MAX marks it
+                best = Some((f as u8, u32::MAX, false));
             }
         }
         best.map(|(f, j, _)| (f, j))
@@ -120,10 +129,12 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                 let w = pred_wave(&o, g, n);
                 if needs_click(g, n) {
                     let i = g.cell_of(n).unwrap_or(0);
-                    match click_of(&stands, i) {
+                    match click_of(&stands, &head_up, i) {
                         Some((f, j)) => {
-                            let jw = if m.cells[i as usize][1] == 0 && f == 0 {
+                            let jw = if j == 0 && m.cells[i as usize][1] == 0 && f == 0 {
                                 0
+                            } else if j == u32::MAX {
+                                w
                             } else {
                                 o.wave[g.place[j as usize] as usize]
                             };
@@ -162,7 +173,7 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                     continue;
                 }
                 let i = g.cell_of(n).unwrap_or(0);
-                if click_of(&stands, i).is_some() {
+                if click_of(&stands, &head_up, i).is_some() {
                     ready!(n);
                     continue;
                 }
@@ -211,6 +222,8 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                         if !temp_at.contains_key(&k) {
                             g.edge(g.place[j as usize], n, why::CLICK);
                         }
+                    } else if let Some(&hg) = g.head_gate.get(&k) {
+                        g.edge(hg, n, why::CLICK);
                     }
                 }
             }
@@ -250,6 +263,19 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                 }
                 _ => {}
             }
+            if let Some(hs) = heads_of_gate.get(&n) {
+                for h in hs {
+                    head_up.insert(*h);
+                    for d in FACES {
+                        if let Some(j) = m.at(add(*h, d)) {
+                            let pn = g.place[j as usize];
+                            if !queued[pn as usize] && !done[pn as usize] && unmet[pn as usize] == 0 {
+                                newly.push(pn);
+                            }
+                        }
+                    }
+                }
+            }
             let ss = std::mem::take(&mut succ[n as usize]);
             for &s in &ss {
                 unmet[s as usize] -= 1;
@@ -273,7 +299,7 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                     continue;
                 }
                 let i = g.cell_of(n).unwrap_or(0);
-                if click_of(&stands, i).is_some() {
+                if click_of(&stands, &head_up, i).is_some() {
                     ready!(n);
                 } else {
                     keep.push((wv, n));
@@ -398,37 +424,54 @@ fn temp_tier(
             && (soft || !g.soft_no_temp.contains(&p))
             && !temp_at.contains_key(&p)
     };
-    let held = |p: Cell, not: Cell| {
+    let held = |p: Cell| {
         p[1] == 0
             || FACES.iter().any(|d| {
                 let k = add(p, *d);
-                k != not && m.at(k).is_some_and(|j| stands[j as usize] && m.clickable(j))
+                k != c && m.at(k).is_some_and(|j| stands[j as usize] && m.clickable(j))
             })
     };
-    let mut two: Option<(Vec<Cell>, u8)> = None;
+    // breadth first from the allowed faces' cells through free cells: the first one that can be clicked on something standing
+    let mut prev: HashMap<Cell, (Cell, u8, u32)> = HashMap::new();
+    let mut q = std::collections::VecDeque::new();
     for (f, d) in FACES.iter().enumerate() {
         if mask & (1 << f) == 0 {
             continue;
         }
         let t = add(c, *d);
-        if !free(t) {
+        if free(t) && !prev.contains_key(&t) {
+            prev.insert(t, (t, f as u8, 1));
+            q.push_back(t);
+        }
+    }
+    while let Some(p) = q.pop_front() {
+        let (_, f, depth) = prev[&p];
+        if held(p) {
+            // the chain from p back to the face cell, bottom (clicked first) to top
+            let mut chain = vec![p];
+            let mut k = p;
+            while prev[&k].0 != k {
+                k = prev[&k].0;
+                chain.push(k);
+            }
+            return Some((chain, f));
+        }
+        if depth >= TEMP_REACH {
             continue;
         }
-        if held(t, c) {
-            return Some((vec![t], f as u8));
-        }
-        if two.is_none() {
-            for d2 in FACES {
-                let u = add(t, d2);
-                if u != c && free(u) && held(u, t) {
-                    two = Some((vec![u, t], f as u8));
-                    break;
-                }
+        for d in FACES {
+            let n = add(p, d);
+            if n != c && free(n) && !prev.contains_key(&n) {
+                prev.insert(n, (p, f, depth + 1));
+                q.push_back(n);
             }
         }
     }
-    two
+    None
 }
+
+/// How many temporary blocks a bridge to something standing may take (breadth first, any direction).
+pub const TEMP_REACH: u32 = 4;
 
 /// The ready-width profile: per wave, the place and bucket steps in it.
 pub struct Profile {

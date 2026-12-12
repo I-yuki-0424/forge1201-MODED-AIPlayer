@@ -3,6 +3,7 @@
 //! on) goes before every bucket of that basin, through one gate node (walls -> gate -> buckets: linear in the basin's size), so no water
 //! runs before what holds it stands and no circuit beside it is washed away. A waterlogged block is placed dry with the walls and gets its
 //! water as its own bucket step. Cells within one of a basin take no temporary block (a temporary would hold or divert the water).
+//! A nether portal is handled the same way: its frame (the faces of the portal cells) before any portal cell.
 
 use super::edges::{add, why, Cell, Graph, Model, Step, FACES};
 use std::collections::{HashMap, HashSet};
@@ -14,9 +15,14 @@ pub struct Basins {
 
 fn wet(m: &Model, c: Cell) -> bool {
     match m.at(c) {
-        Some(i) => m.source(i) || m.logged(i),
+        Some(i) => m.source(i) || m.logged(i) || portal(m, i),
         None => m.derived.contains_key(&c),
     }
+}
+
+/// A nether portal block: lit after its whole frame stands (else the frame's next block breaks it), like water after its walls.
+fn portal(m: &Model, i: u32) -> bool {
+    m.name(i) == "nether_portal"
 }
 
 pub fn add_edges(m: &Model, g: &mut Graph) -> Basins {
@@ -25,7 +31,7 @@ pub fn add_edges(m: &Model, g: &mut Graph) -> Basins {
         .cells
         .iter()
         .enumerate()
-        .filter(|(i, _)| m.source(*i as u32) || m.logged(*i as u32))
+        .filter(|(i, _)| m.source(*i as u32) || m.logged(*i as u32) || portal(m, *i as u32))
         .map(|(_, c)| *c)
         .collect();
     let mut der: Vec<Cell> = m.derived.keys().copied().collect();

@@ -310,6 +310,16 @@ impl Dry {
             quiet = if more.is_empty() { quiet + 1 } else { 0 };
             ch.extend(more);
         }
+        // a cell judged once per step, by the state it ends the step in (a rail bent and bent back, a piston through moving_piston and
+        // back are no fault; what they moved elsewhere is judged there)
+        let mut last: HashMap<[i32; 3], u16> = HashMap::new();
+        let mut order = Vec::new();
+        for (wpos, sid) in ch {
+            if last.insert(wpos, sid).is_none() {
+                order.push(wpos);
+            }
+        }
+        let ch: Vec<([i32; 3], u16)> = order.into_iter().map(|w| (w, last[&w])).collect();
         for (wpos, sid) in ch {
             let c = Self::local(wpos);
             if self.free.contains(&c) || self.derived.contains(&c) || self.temps.contains(&c) {
@@ -341,8 +351,7 @@ impl Dry {
                 Some(false) => {
                     if self.holds(c, sid) {
                         self.standing.insert(c, true);
-                    }
-                    if !air {
+                    } else if !air {
                         self.faults.push((self.step, c, Fault::Spill));
                     }
                 }

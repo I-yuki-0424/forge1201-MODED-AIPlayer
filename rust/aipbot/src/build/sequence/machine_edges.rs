@@ -19,6 +19,13 @@ use std::collections::{HashMap, HashSet};
 /// Single rail placements `rails::plan` may simulate per group (its own default, 3M, takes seconds per hard group).
 pub const RAIL_SIMS: usize = 20_000;
 
+fn rail_sims() -> usize {
+    std::env::var("SEQ_RAIL_SIMS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(RAIL_SIMS)
+}
+
 #[derive(Default, Debug)]
 pub struct MachineStats {
     pub machines: usize,
@@ -28,6 +35,8 @@ pub struct MachineStats {
     pub push: usize,
     pub rail_groups: usize,
     pub rail_temps: usize,
+    /// cells resting on a piston head (after the machine's sources)
+    pub on_head: usize,
 }
 
 fn is_source(m: &Model, i: u32) -> bool {
@@ -124,8 +133,45 @@ pub fn add_machines(m: &Model, g: &mut Graph) -> MachineStats {
     let observers: Vec<u32> = (0..n as u32)
         .filter(|&i| m.name(i) == "observer")
         .collect();
-    let late_s = after(m, g, &sources);
+    // the cells resting on or hanging from a piston head: the head is there only once the machine runs
+    let mut head_of: HashMap<Cell, u32> = HashMap::new();
+    for i in 0..n as u32 {
+        let nm = m.name(i);
+        if (nm == "piston" || nm == "sticky_piston") && m.prop(i, "extended") == Some("true") {
+            if let Some(f) = m.prop(i, "facing").and_then(dir) {
+                let h = add(m.cells[i as usize], f);
+                if m.free.contains(&h) {
+                    head_of.insert(h, i);
+                }
+            }
+        }
+    }
+    let mut on_head: Vec<(u32, Cell)> = Vec::new();
+    for i in 0..n as u32 {
+        let c = m.cells[i as usize];
+        let under = add(c, [0, -1, 0]);
+        let rest = if super::edges::needs_under(m.name(i)) && head_of.contains_key(&under) {
+            Some(under)
+        } else {
+            super::edges::attached_to(m, i).filter(|a| head_of.contains_key(a))
+        };
+        if let Some(h) = rest {
+            on_head.push((i, h));
+        }
+    }
+    let mut roots_s = sources.clone();
+    roots_s.extend(on_head.iter().map(|(i, _)| *i));
+    let mut late_s = after(m, g, &roots_s);
+    late_s.extend(on_head.iter().map(|(i, _)| *i));
     let late_o = after(m, g, &observers);
+    // an observer after the neighbours of its watched cell, unless that neighbour comes after an observer itself
+    let is_obs: HashSet<u32> = observers.iter().copied().collect();
+    for (k, o) in std::mem::take(&mut g.watch_around) {
+        if !late_o.contains(&k) && !is_obs.contains(&k) {
+            g.edge(g.place[k as usize], g.place[o as usize], why::WATCH_AROUND);
+        }
+    }
+    let mut gate_of: HashMap<u32, u32> = HashMap::new();
     let mut keys: Vec<u32> = groups.keys().copied().collect();
     keys.sort();
     for k in keys {
@@ -181,6 +227,20 @@ pub fn add_machines(m: &Model, g: &mut Graph) -> MachineStats {
             g.edge(g2, g.place[o as usize], why::OBSERVER);
             st.observers += 1;
         }
+        for &i in cells {
+            gate_of.insert(i, g2);
+        }
+    }
+    for (h, p) in &head_of {
+        if let Some(&g2) = gate_of.get(p) {
+            g.head_gate.insert(*h, g2);
+        }
+    }
+    for (i, h) in on_head {
+        if let Some(&g2) = g.head_gate.get(&h) {
+            g.edge(g2, g.place[i as usize], why::SUPPORT);
+            st.on_head += 1;
+        }
     }
     st
 }
@@ -216,7 +276,7 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
             && !watched.contains(&p)
             && (p[1] == 0 || m.idx.contains_key(&add(p, [0, -1, 0])))
     };
-    for grp in rails::plan_budget(&list, &free, RAIL_SIMS) {
+    for grp in rails::plan_budget(&list, &free, rail_sims()) {
         st.rail_groups += 1;
         let cell = |s: &rails::Step| m.at(s.c);
         let steps: Vec<(u32, Vec<Cell>)> = grp

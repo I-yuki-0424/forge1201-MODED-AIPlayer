@@ -92,21 +92,30 @@ impl Model {
                 .props
                 .iter()
                 .any(|(k, v)| k == "waterlogged" && v == "true");
-            let place_spec = if logged {
-                let dry_props: Vec<(String, String)> = p
-                    .props
-                    .iter()
-                    .map(|(k, v)| {
-                        if k == "waterlogged" {
-                            (k.clone(), "false".into())
-                        } else {
-                            (k.clone(), v.clone())
-                        }
-                    })
-                    .collect();
-                S::str_of(&p.name, &dry_props)
-            } else {
+            // the state a player's placement gives: dry (its water is a bucket step), and not yet moved by power (a piston retracted,
+            // an observer or a diode unpowered; the machine sets those once its sources stand)
+            let off = |k: &str| match k {
+                "waterlogged" => logged,
+                "extended" => name.ends_with("piston"),
+                "powered" => name == "observer" || name == "repeater" || name == "comparator",
+                "triggered" => true,
+                _ => false,
+            };
+            let place_props: Vec<(String, String)> = p
+                .props
+                .iter()
+                .map(|(k, v)| {
+                    if off(k) {
+                        (k.clone(), "false".into())
+                    } else {
+                        (k.clone(), v.clone())
+                    }
+                })
+                .collect();
+            let place_spec = if place_props == p.props {
                 w.spec.clone()
+            } else {
+                S::str_of(&p.name, &place_props)
             };
             let items = b
                 .nbt
@@ -241,6 +250,10 @@ pub struct Graph {
     pub soft_no_temp: HashSet<Cell>,
     /// the cell (Model index) a temporary rail serves, per temp node
     pub serves: HashMap<u32, u32>,
+    /// piston heads (cells only the machine fills): the gate after which the head stands (its machine's sources are in)
+    pub head_gate: HashMap<Cell, u32>,
+    /// (neighbour of a watched cell, observer): soft edges, added by `machine_edges` where they close no cycle
+    pub watch_around: Vec<(u32, u32)>,
 }
 
 impl Graph {
@@ -308,6 +321,9 @@ pub fn attached_to(m: &Model, i: u32) -> Option<Cell> {
             Some("wall") => facing.map(|f| add(c, neg(f))),
             _ => None,
         };
+    }
+    if n == "pointed_dripstone" && m.prop(i, "vertical_direction") == Some("down") {
+        return Some(add(c, [0, 1, 0]));
     }
     if n.ends_with("_hanging_sign") || (n == "lantern" && m.prop(i, "hanging") == Some("true")) {
         return Some(add(c, [0, 1, 0]));
@@ -394,6 +410,8 @@ pub fn base(m: &Model) -> Graph {
         no_temp: HashSet::new(),
         soft_no_temp: HashSet::new(),
         serves: HashMap::new(),
+        head_gate: HashMap::new(),
+        watch_around: Vec::new(),
     };
     for i in 0..n as u32 {
         let k = if m.source(i) {
@@ -411,7 +429,8 @@ pub fn base(m: &Model) -> Graph {
         let c = m.cells[i as usize];
         let name = m.name(i);
         let me = g.place[i as usize];
-        if needs_under(name) {
+        let hangs = name == "pointed_dripstone" && m.prop(i, "vertical_direction") == Some("down");
+        if needs_under(name) && !hangs {
             if let Some(u) = m.at(add(c, [0, -1, 0])) {
                 g.edge(g.place[u as usize], me, why::SUPPORT);
             }
@@ -431,7 +450,8 @@ pub fn base(m: &Model) -> Graph {
                                 continue;
                             }
                             if let Some(ki) = m.at(k) {
-                                g.edge(g.place[ki as usize], me, why::WATCH_AROUND);
+                                // kept only if ki does not itself come after an observer (machine_edges decides: a cycle else)
+                                g.watch_around.push((ki, i));
                             }
                         }
                     }
@@ -477,6 +497,12 @@ pub fn base(m: &Model) -> Graph {
         if super::plan::redstone(name) {
             for d in FACES {
                 g.soft_no_temp.insert(add(c, d));
+            }
+        }
+        // scaffolding takes its distance and `bottom` from what is under and beside it: a temporary there changes it
+        if name == "scaffolding" {
+            for d in FACES {
+                g.no_temp.insert(add(c, d));
             }
         }
     }
