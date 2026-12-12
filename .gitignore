@@ -100,3 +100,6 @@ rust/aipserver/target/
 !rust/aipbot/data/*.jsonl
 # the default local data root of a checkout without AIP_DATA / XDG_DATA_HOME / HOME (tools/sim/src/paths.rs, scripts/env.sh)
 .data/
+
+# scripts/dev.sh: the data root inside the dev container (cached worlds, results, build dirs)
+.aip-data/

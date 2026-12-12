@@ -1,0 +1,16 @@
+{
+  "name": "aip-dev",
+  "build": { "dockerfile": "../docker/dev.Dockerfile", "context": ".." },
+  "workspaceFolder": "/w",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/w,type=bind",
+  "remoteUser": "dev",
+  "updateRemoteUserUID": true,
+  "runArgs": ["--add-host=sim:127.0.0.1", "--init"],
+  "mounts": [
+    "source=aip-dev-cargo,target=/cache/cargo,type=volume",
+    "source=aip-dev-npm,target=/cache/npm,type=volume"
+  ],
+  "containerEnv": { "AIP_DATA": "/w/.aip-data" },
+  "customizations": { "vscode": { "extensions": ["rust-lang.rust-analyzer"] } },
+  "postCreateCommand": "[ -d node_modules/mineflayer ] || npm ci --no-audit --no-fund"
+}
