@@ -165,6 +165,10 @@ pub trait MoverHooks: Send + Sync {
     fn on_temp_fail(&mut self, bot: &Bot, c: Cell, why: &str);
     /// `rules.onRoute(route)`: the blocks the route stands on.
     fn on_route(&mut self, bot: &Bot, route: &[PathNode]);
+    /// (TASK-097 M5) The most blocks a personal column of this bot may be raised to by a walk (None: no cap).
+    fn pillar_cap(&self) -> Option<i32> {
+        None
+    }
     /// `rules.onRouteDone()`.
     fn on_route_done(&mut self, bot: &Bot);
     /// `rules.onPillar(step)`.

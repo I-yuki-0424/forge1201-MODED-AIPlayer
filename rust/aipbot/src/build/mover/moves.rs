@@ -72,6 +72,12 @@ pub struct GotoResult {
     pub from: Option<[i32; 3]>,
 }
 
+/// `BUILD_KEEP` (default on): M4, the bot's access stays through a walk (see `goto_in`). Read once.
+fn access_kept() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BUILD_KEEP").map_or(true, |v| v != "0"))
+}
+
 /// `goto`'s options (`{goal, cancel, tries, maxNodes, box, lavaCost, maxDrop}` with their defaults; `budgetMs` 4000).
 pub struct GotoOpts<'g> {
     pub goal: Option<&'g mut Goal>,
@@ -256,6 +262,10 @@ pub struct Mover<H: MoverHooks> {
     lean_from: Option<[i32; 3]>,
     pub walk_back_why: Option<String>,
     pub unpillar_why: Option<String>,
+    /// (M5) walks refused for a personal column over the cap
+    pub pillar_capped: usize,
+    /// why the last `dig` returned false ("refused": mayDig said no; the client's own error; "aborted"; "stays <block>")
+    pub dig_why: String,
     /// a copy of the trace for a reader outside the mover's task (build/drive.rs: the pump's death and stall reports)
     pub trace_sink: Option<Arc<std::sync::Mutex<VecDeque<String>>>>,
     behind_log: u32,
@@ -354,6 +364,8 @@ impl<H: MoverHooks> Mover<H> {
             lean_from: None,
             walk_back_why: None,
             unpillar_why: None,
+            dig_why: String::new(),
+            pillar_capped: 0,
             trace_sink: None,
             behind_log: 0,
             no_start_log: 0,
@@ -855,10 +867,10 @@ impl<H: MoverHooks> Mover<H> {
 
     /// `await bot.dig(block, true)`: Ok when it finished or the server cleared the cell, Err when mineflayer throws (not loaded, not
     /// diggable) or the dig was aborted.
-    async fn dig_raw(&self, c: [i32; 3]) -> Result<(), ()> {
+    async fn dig_raw(&self, c: [i32; 3]) -> Result<(), String> {
         let n1 = {
             let mut b = self.bot();
-            b.dig(c, true).map_err(|_| ())?;
+            b.dig(c, true)?;
             b.act.notes.len()
         };
         let ends0 = self.io.sig().ends;
@@ -867,7 +879,7 @@ impl<H: MoverHooks> Mover<H> {
                 let b = self.bot();
                 if let Some(Note::Dig(d, _)) = b.act.notes.get(n1) {
                     return match d {
-                        crate::act::digger::Done::Aborted => Err(()),
+                        crate::act::digger::Done::Aborted => Err("aborted".into()),
                         _ => Ok(()),
                     };
                 }
@@ -877,7 +889,7 @@ impl<H: MoverHooks> Mover<H> {
                 }
             }
             if self.io.sig().ends > ends0 {
-                return Err(());
+                return Err("the bot ended".into());
             }
             let after = self.io.sig().ticks;
             NextTick {
@@ -896,11 +908,13 @@ impl<H: MoverHooks> Mover<H> {
             let w = format!("dig {} {},{},{}", b.name, c[0], c[1], c[2]);
             self.note(&w);
         }
+        self.dig_why.clear();
         let Some(block) = block else { return true };
         if airish(&block.name) {
             return true;
         }
         if !self.may_dig(c3(c)) {
+            self.dig_why = "refused".into();
             return false;
         }
         {
@@ -941,7 +955,9 @@ impl<H: MoverHooks> Mover<H> {
                 }
             }
         }
-        if self.dig_raw(c).await.is_err() {
+        if let Err(e) = self.dig_raw(c).await {
+            // (TASK-097 M4: why digs of the bot's own temporary block fail; the reason joins the ledger's failure key)
+            self.dig_why = e.chars().take(24).collect();
             return false;
         }
         let after = self.block_at(c);
@@ -953,6 +969,8 @@ impl<H: MoverHooks> Mover<H> {
         if gone {
             let b = self.io.bot();
             self.hooks.on_dug(&b, c3(c), &block.name);
+        } else {
+            self.dig_why = format!("stays {}", after.as_ref().map_or("?", |a| a.name.as_str()));
         }
         gone
     }
@@ -1890,7 +1908,8 @@ impl<H: MoverHooks> Mover<H> {
                 self.mine_how.remove(&c3(b));
                 self.on_untemp(c3(b));
             } else {
-                self.on_temp_fail(c3(b), "walk back: the dig failed");
+                let w = format!("walk back: dig failed ({})", self.dig_why);
+                self.on_temp_fail(c3(b), &w);
             }
             return 1 + self.unpillar(None, &mut no, cancel, false).await;
         }
@@ -1925,7 +1944,8 @@ impl<H: MoverHooks> Mover<H> {
                 self.mine_how.remove(&c3(b));
                 self.on_untemp(c3(b));
             } else {
-                self.on_temp_fail(c3(b), "onto the column: the dig failed");
+                let w = format!("onto column: dig failed ({})", self.dig_why);
+                self.on_temp_fail(c3(b), &w);
             }
             return true;
         }
@@ -1937,6 +1957,10 @@ impl<H: MoverHooks> Mover<H> {
     /// stand on it. The blocks dug.
     pub async fn behind(&mut self, prev: Option<&PathNode>, route: &[PathNode], i: usize) -> usize {
         let Some(prev) = prev else { return 0 };
+        // (TASK-097 M4) what the bot leaves behind stays its access while it works in the area; the sweep takes it with the area
+        if access_kept() {
+            return 0;
+        }
         let at = self.feet();
         if at[0] == prev.x && at[2] == prev.z {
             return 0;
@@ -2041,8 +2065,9 @@ impl<H: MoverHooks> Mover<H> {
                 break;
             }
             if !self.dig(c, DigTool::Auto).await {
-                self.on_temp_fail(k, "left behind: the dig failed");
-                why = Some("the dig failed".into());
+                let w = format!("left behind: dig failed ({})", self.dig_why);
+                self.on_temp_fail(k, &w);
+                why = Some(format!("the dig failed ({})", self.dig_why));
                 break;
             }
             self.mine_delete(k);
@@ -2152,8 +2177,9 @@ impl<H: MoverHooks> Mover<H> {
                 break;
             }
             if !self.dig([k.0, k.1, k.2], DigTool::Auto).await {
-                self.on_temp_fail(k, "unpillar: the dig failed");
-                self.unpillar_why = Some("the dig failed".into());
+                let w = format!("unpillar: dig failed ({})", self.dig_why);
+                self.on_temp_fail(k, &w);
+                self.unpillar_why = Some(format!("the dig failed ({})", self.dig_why));
                 break;
             }
             self.mine_delete(k);
@@ -2267,6 +2293,32 @@ impl<H: MoverHooks> Mover<H> {
         r
     }
 
+    /// (M4) What every walk did before it planned: powder snow aside, back onto its pillar's top and the bridge dug, its pillar dug down.
+    async fn undo_access(&mut self, to: Option<[i32; 3]>, g: &mut Goal, cancel: &Cancel) {
+        let f = self.feet();
+        if !self.goal_at(g, f) {
+            self.walk_back(cancel).await;
+        }
+        self.unpillar(to, g, cancel, false).await;
+    }
+
+    /// (M4) Standing on a column of its own with the goal lower than a drop takes: only digging it down leads there.
+    fn must_come_down(&self, to: [i32; 3], max_drop: Option<f64>) -> bool {
+        let f = self.feet();
+        self.own_floor(Some(f))
+            && f64::from(f[1] - to[1]) > max_drop.unwrap_or_else(|| self.max_drop_default())
+    }
+
+    /// (M5) The height a route would raise a personal column to, when it is over the cap: the reason. A column is the run of the bot's own
+    /// pillar blocks under a cell (the ones standing and the ones the route places); `hooks.pillar_cap()` None = no cap.
+    fn over_cap(&self, route: &[PathNode]) -> Option<String> {
+        let cap = self.hooks.pillar_cap()?;
+        // (standing: a block of its own now: `mine_how` keeps cells already dug, the mover's `mine` and the ledger do not)
+        column_over_cap(route, cap, &|c| {
+            self.mine.contains_key(&c) || self.own_temp(c)
+        })
+    }
+
     async fn goto_in(&mut self, to: [i32; 3], o: GotoOpts<'_>) -> GotoResult {
         let GotoOpts {
             goal,
@@ -2287,13 +2339,15 @@ impl<H: MoverHooks> Mover<H> {
         let mut steps = 0usize;
         let mut last: Option<String> = None;
         self.unsink().await;
-        {
-            let f = self.feet();
-            if !self.goal_at(g, f) {
-                self.walk_back(&cancel).await;
-            }
+        // (TASK-097 M4) the bot's own access is no longer dug before every walk: the plan starts from it. It is dug (walked back, unpillared:
+        // what every walk did before) when the way leads down off a column the bot cannot step down from, and when the plan finds no route
+        // from it; the keep rule is `BUILD_KEEP=0` for the old order.
+        let keep = access_kept();
+        let mut undone = !keep;
+        if !keep || self.must_come_down(to, md) {
+            undone = true;
+            self.undo_access(Some(to), g, &cancel).await;
         }
-        self.unpillar(Some(to), g, &cancel, false).await;
         let mut t = 0;
         while t < tries && !cancel.is_set() {
             let try_no = t;
@@ -2336,6 +2390,13 @@ impl<H: MoverHooks> Mover<H> {
             };
             let route = match planned {
                 Ok(r) => r,
+                Err(_) if !undone && self.own_floor(Some(start)) => {
+                    // no route from the kept access: the bot's own blocks go (the old prologue), then the same try again
+                    undone = true;
+                    t -= 1;
+                    self.undo_access(Some(to), g, &cancel).await;
+                    continue;
+                }
                 Err(l) => {
                     match self
                         .no_plan(
@@ -2349,6 +2410,29 @@ impl<H: MoverHooks> Mover<H> {
                     }
                 }
             };
+            let mut route = route;
+            if self.over_cap(&route).is_some() {
+                // (TASK-097 M5) another way with no more new blocks than the cap (standing structure instead of a tall column)
+                let cap = f64::from(self.hooks.pillar_cap().unwrap_or(0));
+                let o2 = PlanOpts {
+                    temps: temps.min(cap),
+                    ..popts.clone()
+                };
+                if let Ok(r) = self.plan(start, g, to, &o2, 0, None).await {
+                    route = r;
+                }
+            }
+            if let Some(why) = self.over_cap(&route) {
+                // a personal column over the cap: the claim gets "needs access" instead of a 30-high pillar
+                self.pillar_capped += 1;
+                self.note(&why);
+                return GotoResult {
+                    ok: false,
+                    why: Some(why),
+                    steps,
+                    ..GotoResult::default()
+                };
+            }
             {
                 let b = self.io.bot();
                 self.hooks.on_route(&b, &route);
@@ -2651,5 +2735,70 @@ mod tests {
         assert_eq!(to_fixed(0.04, 1), "0.0");
         assert_eq!(to_fixed(-0.04, 1), "-0.0");
         assert_eq!(to_fixed(2.5, 0), "3");
+    }
+}
+
+/// (TASK-097 M5) The reason when `route` raises a personal column over `cap` blocks: a column is the run of pillar blocks under the cell a
+/// `Move::Pillar` step leaves (the ones standing, `own(cell)`, and the ones the route places before it).
+pub fn column_over_cap(route: &[PathNode], cap: i32, own: &dyn Fn(Cell) -> bool) -> Option<String> {
+    let mut planned: HashSet<Cell> = HashSet::new();
+    for s in route {
+        if s.mv != Move::Pillar {
+            continue;
+        }
+        let at = (s.x, s.y - 1, s.z);
+        planned.insert(at);
+        let mut h = 0;
+        let mut y = at.1;
+        while h <= cap && (planned.contains(&(at.0, y, at.2)) || own((at.0, y, at.2))) {
+            h += 1;
+            y -= 1;
+        }
+        if h > cap {
+            return Some(format!(
+                "needs access: a personal column over {cap} at {},{} (standing {} + planned)",
+                at.0,
+                at.2,
+                h - 1
+            ));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod m4_tests {
+    use super::*;
+
+    fn step(x: i32, y: i32, z: i32, mv: Move) -> PathNode {
+        PathNode {
+            x,
+            y,
+            z,
+            mv,
+            dig: None,
+            place: None,
+            off: false,
+            temp_only: false,
+            sink: None,
+        }
+    }
+
+    #[test]
+    fn move_m4_cap_counts_standing_and_planned_blocks() {
+        let route: Vec<PathNode> = (1..=5).map(|i| step(0, 10 + i, 0, Move::Pillar)).collect();
+        // five new blocks over a cap of 4: refused at the fifth
+        let r = column_over_cap(&route, 4, &|_| false).unwrap_or_default();
+        assert!(r.contains("needs access") && r.contains("0,0"), "{r}");
+        // four new blocks are within the cap
+        assert!(column_over_cap(&route[..4], 4, &|_| false).is_none());
+        // two standing under the first one count: two new ones reach the cap, three go over
+        let own = |c: Cell| c.0 == 0 && c.2 == 0 && (8..=9).contains(&c.1);
+        assert!(column_over_cap(&route[..2], 4, &own).is_none());
+        assert!(column_over_cap(&route[..3], 4, &own).is_some());
+        // another column's blocks do not count, and walking is free
+        let mut mixed = vec![step(5, 10, 5, Move::Walk)];
+        mixed.extend(route[..4].iter().cloned());
+        assert!(column_over_cap(&mixed, 4, &|c| c.0 == 7).is_none());
     }
 }

@@ -279,6 +279,17 @@ impl MoverHooks for DriveHooks {
     fn on_route_done(&mut self, _bot: &Bot) {
         self.job().f.routes.remove(&self.name);
     }
+    fn pillar_cap(&self) -> Option<i32> {
+        // (TASK-097 M5) `BUILD_PILLAR_CAP` (default 4; 0 = none): a walk raises no personal column higher than this
+        static CAP: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+        let c = *CAP.get_or_init(|| {
+            std::env::var("BUILD_PILLAR_CAP")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4)
+        });
+        (c > 0).then_some(c)
+    }
     fn on_pillar(&mut self, bot: &Bot, s: &PathNode) {
         let now = self.now(bot);
         self.job()

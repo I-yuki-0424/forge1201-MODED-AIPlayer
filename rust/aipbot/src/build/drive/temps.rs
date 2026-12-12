@@ -58,6 +58,27 @@ const KEEP_MAX: usize = 240;
 /// a bot that stays up works along the structure from its pillar and bridges; they go when it goes down.
 const KEEP_HIGH: i32 = 8;
 const KEEP_FAR: i32 = 16;
+/// (TASK-097 M4) The AREA of a bot's work: its access (pillars, bridges) stays while the next stance is within this many columns of
+/// where it stands, whatever the height, and while nothing is claimable ("other") or it goes to supply. It goes (the old release: back
+/// onto the column, dug down, dug from reach) only when the bot leaves the area, and at wrap-up (the sweep). `BUILD_KEEP=0`: the old windows.
+const AREA_FLAT: i32 = 24;
+/// (M4) The time the sweep of a bot leaving its area keeps to (ms).
+const AREA_SWEEP_MS: f64 = 15000.0;
+
+/// `BUILD_KEEP` (default on): M4's rule of the area. Read once.
+pub fn keep_area() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BUILD_KEEP").map_or(true, |v| v != "0"))
+}
+
+/// (M4) Does this step's end keep the bot's access? The next stance (a claim's station) within [`AREA_FLAT`] columns at any height,
+/// or a step that has no claim to walk to ("other": waits) or that is a supply trip: the bot comes back to the same access.
+fn keeps_area(label: &str, next: Option<Cell>, f0: Cell) -> bool {
+    match next {
+        Some(n) => (n.0 - f0.0).abs().max((n.2 - f0.2).abs()) <= AREA_FLAT,
+        None => matches!(label, "other" | "trip" | "supply" | "supply read"),
+    }
+}
 
 fn own_life(e: &Entry) -> bool {
     matches!(&*e.how, "seal" | "fill" | "scaffold" | "fixture")
@@ -72,6 +93,11 @@ pub async fn release(
     label: &str,
 ) -> usize {
     let name = dx.name.clone();
+    // (TASK-097 M4) the bot leaves its area for a claim: its access (kept, released to the crew) goes in one sweep, then the old release
+    if keep_area() && label == "claim" && !keeps_area(label, next, B::feet(&dx.io.bot())) {
+        let n = sweep(dx, mv, cancel, AREA_SWEEP_MS, true).await;
+        stat_add(&mut dx.crew.job(), "areaSweep", n as f64);
+    }
     {
         let mut job = dx.crew.job();
         if !job
@@ -90,14 +116,17 @@ pub async fn release(
     // It goes when a step leads away (or down), at a supply trip and at the end, as before.
     let floor = dx.crew.job().t.bx[1];
     let high = |y: i32| y - floor >= KEEP_HIGH;
+    let area = keep_area() && keeps_area(label, next, f0);
     // (TASK-090) at height, a step with nothing claimable next ("other": waits, cooling) keeps the access as if the next stance were here:
     // the next claim is usually beside it, and a released 13-high pillar was rebuilt one cell over (c5, Bd0b at 37,-22,12)
     let next = next.or_else(|| (label == "other" && high(f0.1)).then_some(f0));
-    if next.is_some_and(|n| {
-        let flat = (n.0 - f0.0).abs().max((n.2 - f0.2).abs());
-        (flat <= KEEP_NEAR && (n.1 - f0.1).abs() <= KEEP_DY)
-            || (flat <= KEEP_FAR && high(f0.1) && high(n.1))
-    }) {
+    if area
+        || next.is_some_and(|n| {
+            let flat = (n.0 - f0.0).abs().max((n.2 - f0.2).abs());
+            (flat <= KEEP_NEAR && (n.1 - f0.1).abs() <= KEEP_DY)
+                || (flat <= KEEP_FAR && high(f0.1) && high(n.1))
+        })
+    {
         let mut job = dx.crew.job();
         let n = job
             .f
@@ -108,6 +137,9 @@ pub async fn release(
             .count();
         if n <= KEEP_MAX {
             let why = format!("{label} begins (kept: the next stance is near)");
+            if area {
+                stat_add(&mut job, "keptArea", 1.0);
+            }
             job.f.ledger.release(&name, Some(&|_: &Entry| true), &why);
             job.f.ledger.begin(&name, label);
             stat_add(&mut job, "keptAccess", 1.0);
@@ -208,7 +240,7 @@ pub async fn release(
             job.inc("untemp");
             n += 1;
         } else {
-            ledger_fail(dx, c, "the dig failed");
+            ledger_fail(dx, c, &format!("the dig failed ({})", mv.dig_why));
         }
     }
     let why = format!("{label} begins");
@@ -395,7 +427,7 @@ pub async fn leaving(dx: &Dx, mv: &mut Mover<DriveHooks>) -> Option<usize> {
                     job.inc("untemp");
                     n += 1;
                 } else {
-                    ledger_fail(dx, c, "the dig failed");
+                    ledger_fail(dx, c, &format!("the dig failed ({})", mv.dig_why));
                 }
             }
         }
@@ -537,7 +569,7 @@ pub async fn unscaffold(dx: &Dx, mv: &mut Mover<DriveHooks>) -> usize {
             job.inc("untemp");
             n += 1;
         } else {
-            ledger_fail(dx, c, "scaffold: the dig failed");
+            ledger_fail(dx, c, &format!("scaffold: dig failed ({})", mv.dig_why));
         }
     }
     n
@@ -858,7 +890,7 @@ pub async fn sweep(
             stat_add(&mut job, "sweepDug", 1.0);
             n += 1;
         } else {
-            ledger_fail(dx, c, "sweep: the dig failed");
+            ledger_fail(dx, c, &format!("sweep: dig failed ({})", mv.dig_why));
         }
     }
     dx.crew.ds().sweeping.delete(&name);
@@ -966,5 +998,31 @@ mod a2_tests {
         let mut top = |_: i32, y: i32, _: i32| y == 1;
         assert!(super::open_face(c, [0.5, 2.6, 0.5], &mut top));
         assert!(!super::open_face(c, [2.5, 0.6, 0.5], &mut top));
+    }
+}
+
+#[cfg(test)]
+mod m4_tests {
+    use super::keeps_area;
+
+    #[test]
+    fn temps_keep_area_stays_while_the_next_stance_is_in_it_at_any_height() {
+        let f = (0, 5, 0);
+        // a claim's station within the area keeps the access, high or low, near or 24 columns away
+        assert!(keeps_area("claim", Some((20, 30, -24)), f));
+        assert!(keeps_area("claim", Some((1, -20, 0)), f));
+        // beyond it, the bot leaves the area: the old release
+        assert!(!keeps_area("claim", Some((25, 5, 0)), f));
+        // nothing to claim, a supply trip: the access stays; evacuating and finishing do not
+        assert!(
+            keeps_area("other", None, f)
+                && keeps_area("trip", None, f)
+                && keeps_area("supply", None, f)
+        );
+        assert!(
+            !keeps_area("done", None, f)
+                && !keeps_area("evacuate", None, f)
+                && !keeps_area("column", None, f)
+        );
     }
 }
