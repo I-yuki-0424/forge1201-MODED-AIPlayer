@@ -1,0 +1,9 @@
+# the runtime image's build context: the Rust sources and the expert models only (no worlds, blueprints, logs, build output, secrets)
+*
+!rust-toolchain.toml
+!rust
+!tools/sim
+!models/experts
+**/target
+rust/aipbot/bin
+**/*.litematic

@@ -7,7 +7,8 @@
 //  - around each T.onSurface (a teleport) the target's view square is forceloaded: the simulated front end marks a column sent even when it is not generated
 //    yet (sim_front.rs send_chunks), so a bot teleported into ungenerated terrain would never receive it;
 //  - one [probe] line per finished console command (so a run cut by the wall cap still has its steps).
-const T = require('/app/scripts/t26/lib');
+const ROOT = process.env.PROBE_ROOT || '/app';   // the checkout (the CI containers mount it at /app; scripts/dev.sh sets PROBE_ROOT)
+const T = require(`${ROOT}/scripts/t26/lib`);
 const KINDS = ['zombie', 'skeleton', 'creeper', 'spider'], open = T.open, command = T.command;
 const strip = (s) => String(s).replace(/§./g, '').trim();
 
@@ -46,4 +47,4 @@ T.open = async (names, ...rest) => {
     })();
     return o;
 };
-require(`/app/scripts/t26/${process.env.PROBE_TEST}`);
+require(`${ROOT}/scripts/t26/${process.env.PROBE_TEST}`);

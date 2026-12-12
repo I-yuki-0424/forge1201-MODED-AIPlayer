@@ -114,7 +114,7 @@ function reporter(test) {
         meta,
         trial(bot, ok, detail) { trials.push({ bot, ok: !!ok, detail }); console.log(`[${test} w${WORLD}] ${ok ? 'PASS' : 'FAIL'} ${bot} ${JSON.stringify(detail).slice(0, 700)}`); },
         write(extra = {}) {
-            const dir = `/out/${RUN}`; fs.mkdirSync(dir, { recursive: true });
+            const dir = `${process.env.T26_OUT || '/out'}/${RUN}`; fs.mkdirSync(dir, { recursive: true });
             const k = trials.filter((t) => t.ok).length, file = `${dir}/${test}-w${WORLD}${CONTROL ? '-' + CONTROL : ''}.json`;
             const out = { ...meta, difficulty: CURRENT_DIFFICULTY, speed: require('../../src/transport/time_scale').scale, ...extra, sec: Math.round((Date.now() - t0) / 1000), passed: k, trials };
             fs.writeFileSync(file, JSON.stringify(out, null, 1));
