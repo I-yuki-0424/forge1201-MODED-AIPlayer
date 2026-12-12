@@ -438,7 +438,7 @@ fn search(
         .enumerate()
         .filter(|(_, p)| placed.contains(p))
         .fold(0, |m, (i, _)| m | (1u64 << i));
-    if dead.contains(&mask) || *sims > SIMS {
+    if dead.contains(&mask) || *sims > budget() {
         return false;
     }
     for &c in keys {
@@ -455,7 +455,7 @@ fn search(
         }
         placed.pop();
         steps.pop();
-        if *sims > SIMS {
+        if *sims > budget() {
             return false;
         }
     }
@@ -465,6 +465,22 @@ fn search(
 
 /// The work the planner may spend on one group (single rail placements simulated).
 const SIMS: usize = 3_000_000;
+
+thread_local! {
+    static BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(SIMS) };
+}
+
+fn budget() -> usize {
+    BUDGET.with(|b| b.get())
+}
+
+/// `plan` with another work budget per group (the static order planner of build/sequence: thousands of groups, a small budget each).
+pub fn plan_budget(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool, sims: usize) -> Vec<Group> {
+    let old = BUDGET.with(|b| b.replace(sims));
+    let out = plan(rails, free);
+    BUDGET.with(|b| b.set(old));
+    out
+}
 
 /// The plan for a blueprint's rails: `rails` (cell, name, shape), `free(cell)`: a temporary rail may stand there (a cell the blueprint
 /// leaves empty or fills later, with a floor under it). Rails are grouped by touch (horizontal neighbours, one up or down); a group whose

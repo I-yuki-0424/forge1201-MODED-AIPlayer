@@ -54,6 +54,14 @@ pub struct Dry {
     pub size: [i32; 3],
     /// blueprint cells only the machine fills (a piston head): whatever happens there is no fault
     pub free: std::collections::HashSet<[i32; 3]>,
+    /// cells the world derives (flowing water, bubble columns): never placed, not judged while building, judged by `finish`
+    pub derived: std::collections::HashSet<[i32; 3]>,
+    /// planned temporary blocks standing now (outside the blueprint): their own changes are no fault
+    pub temps: std::collections::HashSet<[i32; 3]>,
+    /// cells placed in a state that is not yet their final one (a waterlogged block before its bucket): the decided props they hold now
+    pub interim: HashMap<[i32; 3], Vec<(String, String)>>,
+    /// placements stop ticking only after at least this many ticks (water and circuits act late; set by the replay per step)
+    pub min_ticks: usize,
 }
 
 /// Properties the running machine sets, not the builder (Fable, 2026-12-06; build_t.js counts them as `dynamic`): compared nowhere here.
@@ -76,7 +84,7 @@ pub fn decided_of(name: &str, props: &[(String, String)]) -> Vec<(String, String
 }
 
 /// Cells only a running machine makes: a piston's head, a moving piston (not placed; build_t.js judges them as `dynamic`).
-fn machine_made(name: &str) -> bool {
+pub fn machine_made(name: &str) -> bool {
     name == "piston_head" || name == "moving_piston"
 }
 
@@ -87,14 +95,59 @@ fn decided(d: &Data, sid: u16) -> (String, Vec<(String, String)>) {
     (name, dec)
 }
 
-fn is_air(n: &str) -> bool {
+/// `minecraft:name[a=b,...]` -> (bare name, props).
+pub fn parse_spec(spec: &str) -> (String, Vec<(String, String)>) {
+    let (n, rest) = match spec.find('[') {
+        Some(i) => (&spec[..i], spec[i + 1..].trim_end_matches(']')),
+        None => (spec, ""),
+    };
+    let props = rest
+        .split(',')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    (S::bare(n).to_string(), props)
+}
+
+pub fn is_air(n: &str) -> bool {
     n == "air" || n == "cave_air" || n == "void_air"
 }
 
 impl Dry {
     pub fn new(d: Rc<Data>, bp: &Blueprint) -> Dry {
-        let sx = bp.size[0].abs() + 2 * MARGIN;
-        let sz = bp.size[2].abs() + 2 * MARGIN;
+        let mut want = HashMap::new();
+        let mut free = std::collections::HashSet::new();
+        for b in &bp.blocks {
+            let p = &bp.palette[b.s as usize];
+            let name = S::bare(&p.name).to_string();
+            if machine_made(&name) {
+                free.insert([b.x, b.y, b.z]);
+                continue;
+            }
+            if is_air(&name) {
+                continue;
+            }
+            want.insert(
+                [b.x, b.y, b.z],
+                Want {
+                    spec: S::str_of(&p.name, &p.props),
+                    decided: decided_of(&name, &p.props),
+                    name,
+                },
+            );
+        }
+        Self::with(d, bp.size, want, free)
+    }
+
+    /// The dry world for `want` (blueprint coordinates) in a box of `size`, `free` cells never judged.
+    pub fn with(
+        d: Rc<Data>,
+        size: [i32; 3],
+        want: HashMap<[i32; 3], Want>,
+        free: std::collections::HashSet<[i32; 3]>,
+    ) -> Dry {
+        let sx = size[0].abs() + 2 * MARGIN;
+        let sz = size[2].abs() + 2 * MARGIN;
         let (w, h) = ((sx + 15) / 16, (sz + 15) / 16);
         let stone = d.bid("stone");
         let chunks = (0..w * h)
@@ -140,27 +193,6 @@ impl Dry {
         srv.ents.shuffle_seed = 4001;
         srv.ents.sensor_rng = forgeaip_sim::jrand::JRandom::new(5001);
         srv.s.next_id = 1000;
-        let mut want = HashMap::new();
-        let mut free = std::collections::HashSet::new();
-        for b in &bp.blocks {
-            let p = &bp.palette[b.s as usize];
-            let name = S::bare(&p.name).to_string();
-            if machine_made(&name) {
-                free.insert([b.x, b.y, b.z]);
-                continue;
-            }
-            if is_air(&name) {
-                continue;
-            }
-            want.insert(
-                [b.x, b.y, b.z],
-                Want {
-                    spec: S::str_of(&p.name, &p.props),
-                    decided: decided_of(&name, &p.props),
-                    name,
-                },
-            );
-        }
         let _ = srv.changes();
         Dry {
             srv,
@@ -168,8 +200,12 @@ impl Dry {
             want,
             faults: Vec::new(),
             step: 0,
-            size: bp.size,
+            size,
             free,
+            derived: Default::default(),
+            temps: Default::default(),
+            interim: HashMap::new(),
+            min_ticks: 0,
         }
     }
 
@@ -213,26 +249,59 @@ impl Dry {
     /// Set one cell (blueprint coordinates) to its wanted state, let the world run until it is quiet, record the faults. Returns false
     /// when the server refused the state.
     pub fn place(&mut self, c: [i32; 3]) -> bool {
-        self.step += 1;
         let Some(w) = self.want.get(&c) else {
+            self.step += 1;
             return false;
         };
         let spec = w.spec.clone();
-        let out = self.srv.setblock(Self::world(c), &spec, "replace");
+        self.place_as(c, &spec, true)
+    }
+
+    /// Set a blueprint cell to `spec`: its final state (`last`), or an interim one (a waterlogged block before its water), judged against
+    /// that state until the final one comes.
+    pub fn place_as(&mut self, c: [i32; 3], spec: &str, last: bool) -> bool {
+        self.step += 1;
+        let out = self.srv.setblock(Self::world(c), spec, "replace");
         if !out.starts_with("Changed") {
             self.faults.push((self.step, c, Fault::Refused));
             return false;
         }
-        self.run(SETTLE, Some(c));
+        if last {
+            self.interim.remove(&c);
+        } else {
+            let (n, props) = parse_spec(spec);
+            self.interim.insert(c, decided_of(&n, &props));
+        }
+        self.run(SETTLE.max(self.min_ticks + 2), Some(c));
         true
+    }
+
+    /// Put a planned temporary block (outside the blueprint) at c, or take it away (`spec` None); its own changes are no fault.
+    pub fn temp(&mut self, c: [i32; 3], spec: Option<&str>) -> bool {
+        self.step += 1;
+        let out = self
+            .srv
+            .setblock(Self::world(c), spec.unwrap_or("minecraft:air"), "replace");
+        let ok = out.starts_with("Changed");
+        if spec.is_some() {
+            self.temps.insert(c);
+        }
+        self.run(SETTLE.max(self.min_ticks + 2), Some(c));
+        if spec.is_none() {
+            self.temps.remove(&c);
+        }
+        if !ok {
+            self.faults.push((self.step, c, Fault::Refused));
+        }
+        ok
     }
 
     /// Tick until two quiet ticks (at most `max`), judging every change.
     fn run(&mut self, max: usize, just: Option<[i32; 3]>) {
         let mut ch = self.take_changes();
         let mut quiet = 0;
-        for _ in 0..max {
-            if quiet >= 2 {
+        for t in 0..max {
+            if quiet >= 2 && t >= self.min_ticks {
                 break;
             }
             // the answer carries the tick's changes (handle drains the journal into it)
@@ -243,10 +312,17 @@ impl Dry {
         }
         for (wpos, sid) in ch {
             let c = Self::local(wpos);
-            if self.free.contains(&c) {
+            if self.free.contains(&c) || self.derived.contains(&c) || self.temps.contains(&c) {
                 continue;
             }
             let air = is_air(&self.srv.d.block(sid).name);
+            if let Some(dec) = self.interim.get(&c) {
+                let (n, have) = decided(&self.srv.d, sid);
+                if n != self.want.get(&c).map_or("", |w| w.name.as_str()) || &have != dec {
+                    self.faults.push((self.step, c, Fault::Disturbed));
+                }
+                continue;
+            }
             if Some(c) == just {
                 let ok = self.holds(c, sid);
                 self.standing.insert(c, ok);
@@ -312,7 +388,8 @@ impl Dry {
         self.step += 1;
         self.run(FINAL, None);
         let mut wrong = 0;
-        let cells: Vec<[i32; 3]> = self.want.keys().copied().collect();
+        let mut cells: Vec<[i32; 3]> = self.want.keys().copied().collect();
+        cells.sort();
         for c in cells {
             let w = Self::world(c);
             let sid = self.srv.s.blk(w[0], w[1], w[2]).unwrap_or(0);
