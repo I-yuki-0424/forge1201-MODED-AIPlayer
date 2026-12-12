@@ -254,6 +254,8 @@ pub struct Graph {
     pub head_gate: HashMap<Cell, u32>,
     /// (neighbour of a watched cell, observer): soft edges, added by `machine_edges` where they close no cycle
     pub watch_around: Vec<(u32, u32)>,
+    /// observers that hold up the cell they watch: built with the machine's parts, not last
+    pub early_obs: HashSet<u32>,
 }
 
 impl Graph {
@@ -412,6 +414,7 @@ pub fn base(m: &Model) -> Graph {
         serves: HashMap::new(),
         head_gate: HashMap::new(),
         watch_around: Vec::new(),
+        early_obs: HashSet::new(),
     };
     for i in 0..n as u32 {
         let k = if m.source(i) {
@@ -441,7 +444,14 @@ pub fn base(m: &Model) -> Graph {
         if name == "observer" {
             if let Some(f) = m.prop(i, "facing").and_then(dir) {
                 let w = add(c, f);
-                if let Some(wi) = m.at(w) {
+                // a watched cell that stands on or hangs from this observer (a comparator on it): the observer first and early, with the
+                // machine's parts (its one pulse comes before the sources: nothing is armed); `machine_edges` keeps it out of the last phase
+                let rests = m.at(w).is_some_and(|wi| {
+                    (needs_under(m.name(wi)) && add(w, [0, -1, 0]) == c) || attached_to(m, wi) == Some(c)
+                });
+                if rests {
+                    g.early_obs.insert(i);
+                } else if let Some(wi) = m.at(w) {
                     g.edge(g.place[wi as usize], me, why::WATCHED);
                     if shape_follows(m.name(wi)) {
                         for d in FACES {

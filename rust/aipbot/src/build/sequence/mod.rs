@@ -119,11 +119,12 @@ pub fn make(bp: &crate::work::jobs::blueprint::Blueprint, n_areas: usize, temp_b
     machine_edges::add_rails(&model, &mut graph, &mut machines);
     lap("basins + rails");
     let rails = (machines.rail_groups, machines.rail_temps);
-    machines = machine_edges::add_machines(&model, &mut graph);
-    (machines.rail_groups, machines.rail_temps) = rails;
-    lap("machines");
+    // the cut first (from the cell-to-cell edges): the machines' gates are per area
     let area = areas::cut(&model, &graph, n_areas);
     lap("areas");
+    machines = machine_edges::add_machines(&model, &mut graph, &area);
+    (machines.rail_groups, machines.rail_temps) = rails;
+    lap("machines");
     let order = static_order::order(&model, &mut graph, &area);
     lap("order");
     let ar = areas::queues(&graph, &order, &area, n_areas);
@@ -187,6 +188,23 @@ fn run_static(args: &[String]) -> Result<(), String> {
         sizes.iter().min().unwrap_or(&0),
         sizes.iter().max().unwrap_or(&0)
     );
+    // seam steps by the reason of their cross-area predecessors (a gate counts by the reason of the edge into it)
+    let mut seams: std::collections::BTreeMap<&str, usize> = Default::default();
+    for (n, d) in mk.areas.deps.iter().enumerate() {
+        if d.is_empty() {
+            continue;
+        }
+        let me = mk.areas.pos[n].0;
+        let mut why: Vec<&str> = mk.graph.preds[n]
+            .iter()
+            .filter(|(p, _)| mk.areas.pos[*p as usize].0 != me)
+            .map(|(_, w)| edges::why::NAMES[*w as usize])
+            .collect();
+        why.sort();
+        why.dedup();
+        *seams.entry(why.first().copied().unwrap_or("?")).or_default() += 1;
+    }
+    println!("SEAMS {seams:?}");
     let bad = static_order::honours(&mk.graph, &mk.order);
     if !bad.is_empty() {
         return Err(format!("the order breaks {} edges", bad.len()));
@@ -197,14 +215,14 @@ fn run_static(args: &[String]) -> Result<(), String> {
             .iter()
             .map(|p| {
                 let w = mk.graph.preds[*k as usize].iter().find(|x| x.0 == *p).map_or(0, |x| x.1);
-                let pc = mk.graph.cell_of(*p).map(|i| mk.model.cells[i as usize]);
+                let pc = mk.graph.cell_of(*p).map(|i| (mk.model.cells[i as usize], mk.model.want[i as usize].spec.clone()));
                 format!("{}<-{:?}{pc:?}", edges::why::NAMES[w as usize], mk.graph.nodes[*p as usize])
             })
             .collect();
         eprintln!(
             "  cycle broken at {:?} {c:?} {} without {why:?}",
             mk.graph.nodes[*k as usize],
-            c.and_then(|c| mk.model.at(c)).map_or("", |i| mk.model.name(i))
+            c.and_then(|c| mk.model.at(c)).map_or("", |i| mk.model.want[i as usize].spec.as_str())
         );
     }
     let mut at = vec![usize::MAX; mk.graph.nodes.len()];

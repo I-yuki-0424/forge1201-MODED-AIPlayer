@@ -2,12 +2,16 @@
 //!
 //! Machines: redstone parts within two cells of each other form one machine (as build/machine.rs). In a machine that has power sources
 //! (redstone blocks, redstone torches, a lever that is on) or observers, nothing may fire or move while it is built:
-//! - every part, and every block a retracted piston of it would push (up to 12 in front), stands before the machine's first gate;
-//! - the sources come after gate 1, so no part is placed into a powered circuit (a piston placed powered extends at once);
-//! - the observers come after gate 2 (gate 1 and the sources): an observer placed into a finished, powered circuit sees nothing change
-//!   after it, and its watched cell is already final (`edges`: watched + the watched cell's neighbours).
-//! What stands on or hangs from a source or an observer (a wire on a redstone block) waits for it and is left out of the gates (else a
-//! cycle). Gates keep it linear: a hall that is one machine of 40k parts costs 40k + sources + observers edges, not their product.
+//! - a source comes after every part of its machine within `MR` cells, and every block a retracted piston there would push (up to 12
+//!   in front): no part is placed into a powered circuit (a piston placed powered extends at once);
+//! - an observer comes after the sources within `MR` (power is what changes its watched cell once that cell and its neighbours stand:
+//!   `edges` watched + watch-around); with every part (`PART` gate edges) a part placed after it is not fired: nothing changes in front
+//!   of it. An observer that holds up the cell it
+//!   watches (a comparator on it) is a part instead (`edges::Graph::early_obs`).
+//! What stands on or hangs from a source or an observer (a wire on a redstone block), or comes after one by any edge, is left out of
+//! these edges (else a cycle). Local edges keep it linear (at most (2 MR + 1)^3 per source or observer) and keep the seams few: a hall
+//! that is one machine does not make every source wait for the whole hall. A piston head stands (`Graph::head_gate`) once the sources
+//! near its piston are in.
 //!
 //! Rails: `build::rails::plan` gives each rail group whose shapes depend on the order (corners, T and L shapes) its step chain with the
 //! temporary rails each step needs; the chain becomes edges, each temporary rail a Temp / Untemp node pair around the steps it serves.
@@ -94,9 +98,13 @@ fn after(m: &Model, g: &Graph, roots: &[u32]) -> HashSet<u32> {
         .collect()
 }
 
-pub fn add_machines(m: &Model, g: &mut Graph) -> MachineStats {
+/// A source waits for the machine's parts within this many cells of it, an observer for the sources (Chebyshev).
+pub const MR: i32 = 5;
+
+pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
     let mut st = MachineStats::default();
     let n = m.cells.len();
+    let _ = area;
     let part: Vec<bool> = (0..n as u32)
         .map(|i| crate::build::machine::is_part(m.name(i)))
         .collect();
@@ -130,9 +138,9 @@ pub fn add_machines(m: &Model, g: &mut Graph) -> MachineStats {
     }
     st.machines = groups.len();
     let sources: Vec<u32> = (0..n as u32).filter(|&i| is_source(m, i)).collect();
-    let observers: Vec<u32> = (0..n as u32)
-        .filter(|&i| m.name(i) == "observer")
-        .collect();
+    let early_obs = g.early_obs.clone();
+    let late_obs = |i: u32| m.name(i) == "observer" && !early_obs.contains(&i);
+    let observers: Vec<u32> = (0..n as u32).filter(|&i| late_obs(i)).collect();
     // the cells resting on or hanging from a piston head: the head is there only once the machine runs
     let mut head_of: HashMap<Cell, u32> = HashMap::new();
     for i in 0..n as u32 {
@@ -172,22 +180,19 @@ pub fn add_machines(m: &Model, g: &mut Graph) -> MachineStats {
         }
     }
     let mut gate_of: HashMap<u32, u32> = HashMap::new();
+    let has_head: HashSet<u32> = head_of.values().copied().collect();
     let mut keys: Vec<u32> = groups.keys().copied().collect();
     keys.sort();
     for k in keys {
         let cells = &groups[&k];
         let srcs: Vec<u32> = cells.iter().copied().filter(|&i| is_source(m, i)).collect();
-        let obs: Vec<u32> = cells
-            .iter()
-            .copied()
-            .filter(|&i| m.name(i) == "observer")
-            .collect();
+        let obs: Vec<u32> = cells.iter().copied().filter(|&i| late_obs(i)).collect();
         if srcs.is_empty() && obs.is_empty() {
             continue;
         }
         st.gated += 1;
         let early = |i: u32| {
-            !is_source(m, i) && m.name(i) != "observer" && !late_s.contains(&i) && !late_o.contains(&i)
+            !is_source(m, i) && !late_obs(i) && !late_s.contains(&i) && !late_o.contains(&i)
         };
         let mut before: Vec<u32> = cells.iter().copied().filter(|&i| early(i)).collect();
         // what the machine's retracted pistons would push
@@ -209,26 +214,67 @@ pub fn add_machines(m: &Model, g: &mut Graph) -> MachineStats {
         }
         before.sort();
         before.dedup();
-        let g1 = g.add(Step::Gate);
-        for b in before {
-            g.edge(g.place[b as usize], g1, why::PART);
-        }
-        let g2 = g.add(Step::Gate);
-        g.edge(g1, g2, why::SOURCE);
+        // local edges: a source after the machine's parts within MR of it, an observer after the parts and sources within MR (a hall
+        // that is one machine would else make every source wait for the whole hall, every area for every other)
+        let set: HashSet<u32> = before.iter().copied().collect();
+        let src_set: HashSet<u32> = srcs.iter().copied().filter(|s| !late_o.contains(s)).collect();
+        let around = |c: Cell, f: &mut dyn FnMut(u32)| {
+            for dx in -MR..=MR {
+                for dy in -MR..=MR {
+                    for dz in -MR..=MR {
+                        if let Some(j) = m.at(add(c, [dx, dy, dz])) {
+                            f(j);
+                        }
+                    }
+                }
+            }
+        };
         for &s in &srcs {
             if late_o.contains(&s) {
                 continue;
             }
-            g.edge(g1, g.place[s as usize], why::SOURCE);
-            g.edge(g.place[s as usize], g2, why::SOURCE);
+            let mut pre = Vec::new();
+            around(m.cells[s as usize], &mut |j| {
+                if set.contains(&j) {
+                    pre.push(j);
+                }
+            });
+            for j in pre {
+                g.edge(g.place[j as usize], g.place[s as usize], why::SOURCE);
+            }
             st.sources += 1;
         }
         for &o in &obs {
-            g.edge(g2, g.place[o as usize], why::OBSERVER);
+            let mut pre = Vec::new();
+            // its watched cell and that cell's neighbours come first (`edges`); what can still change them afterwards is power: the
+            // sources near it (a part placed later is not fired: nothing changes in front of the observer)
+            around(m.cells[o as usize], &mut |j| {
+                if src_set.contains(&j) {
+                    pre.push(j);
+                }
+            });
+            for j in pre {
+                g.edge(g.place[j as usize], g.place[o as usize], why::OBSERVER);
+            }
             st.observers += 1;
         }
+        // a piston head stands once the sources near its piston are in
         for &i in cells {
-            gate_of.insert(i, g2);
+            if !has_head.contains(&i) {
+                continue;
+            }
+            let gt = g.add(Step::Gate);
+            let mut pre = Vec::new();
+            around(m.cells[i as usize], &mut |j| {
+                if src_set.contains(&j) {
+                    pre.push(j);
+                }
+            });
+            for j in pre {
+                g.edge(g.place[j as usize], gt, why::SOURCE);
+            }
+            g.edge(g.place[i as usize], gt, why::SOURCE);
+            gate_of.insert(i, gt);
         }
     }
     for (h, p) in &head_of {
@@ -339,11 +385,10 @@ mod tests {
         ]);
         let m = Model::new(&b);
         let mut g = base(&m);
-        let s = add_machines(&m, &mut g);
+        let s = add_machines(&m, &mut g, &vec![0; m.cells.len()]);
         assert_eq!((s.gated, s.sources, s.observers, s.push), (1, 1, 1, 2), "{s:?}");
         let rb = g.place[m.at([1, 0, 2]).unwrap() as usize];
-        let g1 = g.preds[rb as usize][0].0;
-        let parts: HashSet<Cell> = g.preds[g1 as usize]
+        let parts: HashSet<Cell> = g.preds[rb as usize]
             .iter()
             .map(|(p, _)| m.cells[g.cell_of(*p).unwrap() as usize])
             .collect();

@@ -15,7 +15,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 /// Waves a ready cell without a click face waits for a neighbour before it gets a temporary block.
-pub const DEFER: u32 = 6;
+pub const DEFER: u32 = 12;
 
 /// How a step's click is made: on a neighbour cell, the ground, a temporary block, or none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +61,9 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
         .collect();
     let mut stands = vec![false; ncell];
     // piston heads standing now, and per gate the heads it raises
+    // piston heads that stand, and the temporary blocks kept standing (clickable for any cell until the end)
     let mut head_up: HashSet<Cell> = HashSet::new();
+    let mut kept: HashMap<Cell, (u32, Vec<u32>)> = HashMap::new();
     let mut heads_of_gate: HashMap<u32, Vec<Cell>> = HashMap::new();
     for (h, gt) in &g.head_gate {
         heads_of_gate.entry(*gt).or_default().push(*h);
@@ -89,7 +91,7 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
         _ => false,
     };
     // the click face of cell i now: a standing clickable neighbour on an allowed face (same area first), the ground
-    let click_of = |stands: &[bool], head_up: &HashSet<Cell>, i: u32| -> Option<(u8, u32)> {
+    let click_of = |stands: &[bool], extra: &HashSet<Cell>, i: u32| -> Option<(u8, u32)> {
         let c = m.cells[i as usize];
         let mut best: Option<(u8, u32, bool)> = None;
         for (f, d) in FACES.iter().enumerate() {
@@ -107,8 +109,8 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                         best = Some((f as u8, j, same));
                     }
                 }
-            } else if head_up.contains(&k) && best.is_none() {
-                // a piston head that stands (its machine runs): u32::MAX marks it
+            } else if extra.contains(&k) && best.is_none() {
+                // a piston head that stands (its machine runs) or a kept temporary block: u32::MAX marks it
                 best = Some((f as u8, u32::MAX, false));
             }
         }
@@ -179,7 +181,7 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                 }
                 // a temporary block (or two) on an allowed face
                 match temp_chain(m, g, &stands, &temp_at, i, mask[i as usize]) {
-                    Some((chain, f)) => {
+                    Some((chain, f, soft)) => {
                         let mut prev_w = wv;
                         let mut ts = Vec::new();
                         for t in &chain {
@@ -196,12 +198,30 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                             temp_at.insert(*t, tn);
                             ts.push(tn);
                             o.temps += 1;
+                            if !soft {
+                                // away from redstone and water: it stays, any cell may be clicked on it, removed at the end
+                                kept.insert(*t, (tn, Vec::new()));
+                                head_up.insert(*t);
+                                for d in FACES {
+                                    if let Some(j) = m.at(add(*t, d)) {
+                                        let pn = g.place[j as usize];
+                                        if pn != n && !queued[pn as usize] && !done[pn as usize] && unmet[pn as usize] == 0 {
+                                            ready!(pn);
+                                        }
+                                    }
+                                }
+                            }
                         }
                         // the cell's click edge goes to the last temporary
                         if let Some(&last) = ts.last() {
                             g.edge(last, n, why::TEMP);
+                            if let Some(k) = kept.get_mut(&chain[chain.len() - 1]) {
+                                k.1.push(n);
+                            }
                         }
-                        temps_for.insert(n, ts);
+                        if soft {
+                            temps_for.insert(n, ts);
+                        }
                         o.wave[n as usize] = prev_w + 1;
                         o.click[n as usize] = Click::Face(f);
                         queued[n as usize] = true;
@@ -224,6 +244,11 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                         }
                     } else if let Some(&hg) = g.head_gate.get(&k) {
                         g.edge(hg, n, why::CLICK);
+                    } else if let Some(kt) = kept.get_mut(&k) {
+                        if !kt.1.contains(&n) {
+                            g.edge(kt.0, n, why::TEMP);
+                            kt.1.push(n);
+                        }
                     }
                 }
             }
@@ -333,6 +358,23 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
         unmet[k as usize] = 0;
         ready!(k);
     }
+    // the kept temporary blocks go last, each after every cell clicked on it (top of a pillar first)
+    let top = o.wave.iter().copied().max().unwrap_or(0) + 1;
+    let mut ks: Vec<(Cell, (u32, Vec<u32>))> = kept.into_iter().collect();
+    ks.sort_by_key(|(c, _)| (std::cmp::Reverse(c[1]), c[0], c[2]));
+    for (at, (tn, users)) in ks {
+        let un = g.add(Step::Untemp(at, false));
+        if let Some(&i) = g.serves.get(&tn) {
+            g.serves.insert(un, i);
+        }
+        g.edge(tn, un, why::TEMP);
+        for u in users {
+            g.edge(u, un, why::TEMP);
+        }
+        o.wave.push(top);
+        o.click.push(Click::None);
+        o.seq.push(un);
+    }
     o
 }
 
@@ -344,11 +386,12 @@ fn temp_chain(
     temp_at: &HashMap<Cell, u32>,
     i: u32,
     mask: u8,
-) -> Option<(Vec<Cell>, u8)> {
-    temp_tier(m, g, stands, temp_at, i, mask, false)
-        .or_else(|| temp_tier(m, g, stands, temp_at, i, mask, true))
-        .or_else(|| pillar(m, g, stands, temp_at, i, mask, false))
-        .or_else(|| pillar(m, g, stands, temp_at, i, mask, true))
+) -> Option<(Vec<Cell>, u8, bool)> {
+    let hard = |r: Option<(Vec<Cell>, u8)>, soft: bool| r.map(|(c, f)| (c, f, soft));
+    hard(temp_tier(m, g, stands, temp_at, i, mask, false), false)
+        .or_else(|| hard(pillar(m, g, stands, temp_at, i, mask, false), false))
+        .or_else(|| hard(temp_tier(m, g, stands, temp_at, i, mask, true), true))
+        .or_else(|| hard(pillar(m, g, stands, temp_at, i, mask, true), true))
 }
 
 /// The tallest pillar of temporary blocks a cell may get (the bots pillar up to it; every block is counted in `temps`).
@@ -378,7 +421,9 @@ fn pillar(
         p[1] == 0
             || FACES.iter().any(|d| {
                 let k = add(p, *d);
-                k != c && m.at(k).is_some_and(|j| stands[j as usize] && m.clickable(j))
+                k != c
+                    && (m.at(k).is_some_and(|j| stands[j as usize] && m.clickable(j))
+                        || temp_at.contains_key(&k))
             })
     };
     let mut best: Option<(Vec<Cell>, u8)> = None;
@@ -428,7 +473,9 @@ fn temp_tier(
         p[1] == 0
             || FACES.iter().any(|d| {
                 let k = add(p, *d);
-                k != c && m.at(k).is_some_and(|j| stands[j as usize] && m.clickable(j))
+                k != c
+                    && (m.at(k).is_some_and(|j| stands[j as usize] && m.clickable(j))
+                        || temp_at.contains_key(&k))
             })
     };
     // breadth first from the allowed faces' cells through free cells: the first one that can be clicked on something standing
