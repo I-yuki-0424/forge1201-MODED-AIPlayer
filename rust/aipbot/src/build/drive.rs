@@ -131,12 +131,14 @@ pub struct Snap {
     pub items: Vec<Item>,
 }
 
-/// `job.gate`: the bots at the supply and those waiting for a turn (name -> since).
+/// `job.gate`: the bots at the supply and those waiting for a turn (name -> since). The turn is per chest (`at`: the chest each bot
+/// waits for or is in), so a crew spread over a row of chests is not held to `BUILD_SUPPLY_PAR` bots in all.
 #[derive(Clone, Debug, Default)]
 pub struct Gate {
     /// a JS Set: insertion order
     pub inside: Vec<String>,
     pub wait: OrdMap<String, f64>,
+    pub at: std::collections::HashMap<String, Cell>,
 }
 impl Gate {
     pub fn add(&mut self, n: &str) {
@@ -146,6 +148,15 @@ impl Gate {
     }
     pub fn delete(&mut self, n: &str) {
         self.inside.retain(|x| x != n);
+        self.at.remove(n);
+    }
+    /// The bots inside at chest `c`.
+    pub fn inside_at(&self, c: Cell) -> Vec<String> {
+        self.inside
+            .iter()
+            .filter(|n| self.at.get(*n) == Some(&c))
+            .cloned()
+            .collect()
     }
 }
 

@@ -352,6 +352,17 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
                     }
                     ds.supply_reading = None;
                 } else {
+                    // the stock index: what each chest holds, kept up to date by every trip's read after it took or put
+                    {
+                        let now = dx.now();
+                        let mut ds = dx.crew.ds();
+                        for (c, h) in &s.holds {
+                            if let Some(x) = ds.sites.iter_mut().find(|x| x.cell() == *c) {
+                                x.holds_all = Some(h.clone());
+                                x.holds_at = now;
+                            }
+                        }
+                    }
                     let mut job = dx.crew.job();
                     let mut totals = crate::work::ordmap::OrdMap::new();
                     for (k, v) in &s.totals {
@@ -475,7 +486,9 @@ async fn drive_loop(dx: &Dx, mv: &mut Mover<DriveHooks>, o: &DriveOpts) -> Optio
             // one survey per job every 5 s while it waits in Survey: every bot sees the stage exhausted, and a big site's survey is long
             let recent = {
                 let job = dx.crew.job();
-                job.stage == Stage::Survey && job.survey_at > 0.0 && job.ms() - job.survey_at < 5000.0
+                job.stage == Stage::Survey
+                    && job.survey_at > 0.0
+                    && job.ms() - job.survey_at < 5000.0
             };
             if recent {
                 dx.sleep(1000.0, "wait: cells not loaded").await;
@@ -1367,14 +1380,20 @@ async fn hand_back(dx: &Dx, mv: &mut Mover<DriveHooks>) -> bool {
             .map(|(it, _)| it.clone())
             .collect()
     };
-    let room = (dx.crew.ds().gate.inside.len() as f64) < super::supply_par();
+    let Some(s0) = dx.crew.ds().sites.first().cloned() else {
+        return false;
+    };
+    let room = (dx.crew.ds().gate.inside_at((s0.x, s0.y, s0.z)).len() as f64) < super::supply_par();
     if give.is_empty() || !room {
         return false;
     }
     settle(dx, mv, None, "hand-back").await;
-    dx.crew.ds().gate.add(&name);
+    {
+        let mut ds = dx.crew.ds();
+        ds.gate.at.insert(name.clone(), (s0.x, s0.y, s0.z));
+        ds.gate.add(&name);
+    }
     let th = dx.now();
-    let s0 = dx.crew.ds().sites[0].clone();
     let t = dx.within(&dx.cancel, 120000.0);
     let r = goto_near(mv, (s0.x, s0.y, s0.z), &t).await;
     if r.ok {

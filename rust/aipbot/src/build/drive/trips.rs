@@ -151,10 +151,11 @@ fn iso_hms(t: f64) -> String {
 /// `supplyTrip(job, name, bot, mv, need, cancel)`: one trip to the materials containers. True when it brought something.
 pub async fn supply_trip(dx: &Dx, mv: &mut Mover<DriveHooks>, need: &Counts, cancel: &Tok) -> bool {
     let name = dx.name.clone();
-    let site = dx.crew.ds().sites.first().cloned();
-    let Some(site0) = site else { return false };
-    let sc = (site0.x, site0.y, site0.z);
-    if needs_for(dx, need).is_empty() {
+    let wants0 = needs_for(dx, need);
+    let Some(sc) = pick_site(dx, &wants0) else {
+        return false;
+    };
+    if wants0.is_empty() {
         let now = dx.now();
         let ks: Vec<String> = need.iter().map(|e| e.0.clone()).collect();
         let log = {
@@ -198,7 +199,7 @@ pub async fn supply_trip(dx: &Dx, mv: &mut Mover<DriveHooks>, need: &Counts, can
         return false;
     }
     if !enter_supply(dx, mv, sc, cancel).await {
-        let inside = dx.crew.ds().gate.inside.join(", ");
+        let inside = dx.crew.ds().gate.inside_at(sc).join(", ");
         dx.say(&format!(
             "{name}: no turn at the supply within 60 s ({inside} at it)"
         ));
@@ -215,11 +216,48 @@ pub async fn supply_trip(dx: &Dx, mv: &mut Mover<DriveHooks>, need: &Counts, can
     }
 }
 
-fn site_of(dx: &Dx) -> supply::Site {
-    dx.crew.ds().sites.first().cloned().unwrap_or_default()
+/// The chest a trip goes to: the stock index's nearest chest holding what is wanted ([`pure::pick_site`]).
+fn pick_site(dx: &Dx, wants: &Counts) -> Option<Cell> {
+    let from = super::bot::pos(&dx.io.bot());
+    let temp = dx.crew.job().temp_item.clone();
+    let ds = dx.crew.ds();
+    let sites: Vec<(Cell, Option<&Counts>)> = ds
+        .sites
+        .iter()
+        .map(|s| ((s.x, s.y, s.z), s.holds_all.as_ref()))
+        .collect();
+    pure::pick_site(&sites, from, wants, temp.as_deref()).map(|i| sites[i].0)
+}
+/// The stock index says `it` is in no chest and no depot box (a chest not read yet: unknown, not out).
+fn none_left(dx: &Dx, it: &str) -> bool {
+    let ds = dx.crew.ds();
+    ds.sites.iter().all(|s| {
+        s.holds_all
+            .as_ref()
+            .is_some_and(|h| !(pure::get_count(h, it) > 0.0))
+    }) && !lk(&dx.crew.depot).iter().any(|b| {
+        lk(b)
+            .holds
+            .as_ref()
+            .is_some_and(|h| pure::get_count(h, it) > 0.0)
+    })
+}
+fn site_of(dx: &Dx, c: Cell) -> supply::Site {
+    let ds = dx.crew.ds();
+    ds.sites
+        .iter()
+        .find(|s| (s.x, s.y, s.z) == c)
+        .cloned()
+        .unwrap_or_default()
 }
 fn site_back(dx: &Dx, s: &supply::Site) {
-    if let Some(x) = dx.crew.ds().sites.first_mut() {
+    if let Some(x) = dx
+        .crew
+        .ds()
+        .sites
+        .iter_mut()
+        .find(|x| (x.x, x.y, x.z) == (s.x, s.y, s.z))
+    {
         x.holds_all = s.holds_all.clone();
         x.holds_at = s.holds_at;
     }
@@ -266,7 +304,7 @@ async fn supply_trip_in(
     }
     let build = dx.crew.items.clone();
     if !supply::supply_boxes(&dx.hands.pack(), Some(&build)).is_empty() {
-        let mut s = site_of(dx);
+        let mut s = site_of(dx, sc);
         let r = supply::put_back(&dx.hands, &mut s, Some(&build)).await;
         site_back(dx, &s);
         r?;
@@ -312,7 +350,7 @@ async fn supply_trip_in(
             .is_some_and(|h| h.0 != name && h.1 > now);
         if !names.is_empty() && !held {
             lk(&dx.crew.box_locks).insert(lkk.clone(), (name.clone(), now + 30000.0));
-            let mut s = site_of(dx);
+            let mut s = site_of(dx, sc);
             let r = supply::deposit(&dx.hands, &mut s, &names).await;
             site_back(dx, &s);
             match r {
@@ -416,7 +454,7 @@ async fn supply_trip_in(
         cancel: cf,
         build: Some(&build),
     };
-    let mut s = site_of(dx);
+    let mut s = site_of(dx, sc);
     // (boxSpot's walks: a second mover of this bot with the same rules: the fetch holds the bot's own mover)
     let mut spot = Spot {
         dx: dx.clone(),
@@ -446,9 +484,16 @@ async fn supply_trip_in(
         }
     ));
     let now = dx.now();
+    // out of stock only when the index says 0 in every chest: absent from this chest is not enough
+    let absent: Vec<String> = res
+        .absent
+        .iter()
+        .filter(|k| none_left(dx, k))
+        .cloned()
+        .collect();
     {
         let mut ds = dx.crew.ds();
-        for k in &res.absent {
+        for k in &absent {
             ds.out_of.set(k.clone(), now + 180000.0);
             ds.out_of_ever = true;
         }
@@ -464,12 +509,12 @@ async fn supply_trip_in(
             &format!(
                 "came back without {}{}",
                 shorts.join(", "),
-                if res.absent.is_empty() {
+                if absent.is_empty() {
                     String::new()
                 } else {
                     format!(
                         " (none left: {})",
-                        res.absent
+                        absent
                             .iter()
                             .take(3)
                             .cloned()
@@ -484,7 +529,7 @@ async fn supply_trip_in(
     {
         let mut ds = dx.crew.ds();
         for (k, _) in &wants {
-            if supply::is_tool(k) && !pure::counts_has(&res.got, k) && res.absent.contains(k) {
+            if supply::is_tool(k) && !pure::counts_has(&res.got, k) && absent.contains(k) {
                 ds.out_of.set(k.clone(), now + 600000.0);
                 ds.out_of_ever = true;
             }
@@ -522,7 +567,11 @@ impl SpotFinder for Spot {
 pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cancel: &Tok) -> bool {
     let name = dx.name.clone();
     let t0 = dx.now();
-    dx.crew.ds().gate.wait.set(name.clone(), t0);
+    {
+        let mut ds = dx.crew.ds();
+        ds.gate.wait.set(name.clone(), t0);
+        ds.gate.at.insert(name.clone(), site);
+    }
     let mut away = false;
     let out = loop {
         if dx.is(cancel) {
@@ -531,10 +580,12 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
         let (order, inside) = {
             let mut job = dx.crew.job();
             let ds = dx.crew.ds();
+            // the turn is per chest: only the bots waiting for this chest queue behind each other
             let mut ws: Vec<(String, f64, f64)> = ds
                 .gate
                 .wait
                 .iter()
+                .filter(|(n, _)| ds.gate.at.get(*n) == Some(&site))
                 .map(|(n, t)| (n.clone(), *t, 0.0))
                 .collect();
             drop(ds);
@@ -549,7 +600,7 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
                     a.1 - b.1
                 })
             });
-            let inside = dx.crew.ds().gate.inside.len();
+            let inside = dx.crew.ds().gate.inside_at(site).len();
             (ws.into_iter().map(|w| w.0).collect::<Vec<_>>(), inside)
         };
         let idx = order
@@ -569,7 +620,14 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
             away = true;
             let (inside, waiting) = {
                 let ds = dx.crew.ds();
-                (ds.gate.inside.join(", "), ds.gate.wait.len())
+                (
+                    ds.gate.inside_at(site).join(", "),
+                    ds.gate
+                        .wait
+                        .keys()
+                        .filter(|n| ds.gate.at.get(*n) == Some(&site))
+                        .count(),
+                )
             };
             tell(
                 dx,
@@ -598,7 +656,13 @@ pub async fn enter_supply(dx: &Dx, mv: &mut Mover<DriveHooks>, site: Cell, cance
         mv.spread(&crew).await;
         dx.sleep(500.0, "wait: a turn at the materials").await;
     };
-    dx.crew.ds().gate.wait.delete(&name);
+    {
+        let mut ds = dx.crew.ds();
+        ds.gate.wait.delete(&name);
+        if !out {
+            ds.gate.at.remove(&name);
+        }
+    }
     out
 }
 

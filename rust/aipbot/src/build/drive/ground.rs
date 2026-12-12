@@ -296,8 +296,7 @@ fn with_stock<T>(
     }
     let ds = dx.crew.ds();
     let packs: Vec<Counts> = ds.packs.values().cloned().collect();
-    let site_holds = ds.sites.first().and_then(|s| s.holds_all.clone());
-    let has_site = !ds.sites.is_empty();
+    let site_holds: Vec<Option<Counts>> = ds.sites.iter().map(|s| s.holds_all.clone()).collect();
     let depot_holds: Vec<Counts> = lk(&dx.crew.depot)
         .iter()
         .filter_map(|b| lk(b).holds.clone())
@@ -315,8 +314,7 @@ fn with_stock<T>(
         sup: job.supply.as_ref().map(|s| &s.totals),
         left_items: &left_items,
         packs: &packs,
-        site_holds: site_holds.as_ref(),
-        has_site,
+        site_holds: &site_holds,
         depot_holds: &depot_holds,
         ground: &ground,
         gone: &gone,

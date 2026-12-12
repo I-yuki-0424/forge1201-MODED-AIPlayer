@@ -279,12 +279,17 @@ fn drive_pure_parity() {
             } else {
                 Some(ord(c.get("out_of")))
             };
+            // the fixtures have one supply chest or none (the stock index of several is tested below)
+            let sites: Vec<Option<Counts>> = if b(c.get("has_site")) {
+                vec![site.clone()]
+            } else {
+                Vec::new()
+            };
             let si = StockIn {
                 sup: Some(&sup),
                 left_items: &left,
                 packs: &packs,
-                site_holds: site.as_ref(),
-                has_site: b(c.get("has_site")),
+                site_holds: &sites,
                 depot_holds: &depot,
                 ground: &ground,
                 gone: &gone,
@@ -353,4 +358,97 @@ fn drive_pure_parity() {
     );
     assert!(checks > 4000, "checks {checks}");
     eprintln!("build_drive_l3: {checks} checks, 0 differences");
+}
+
+/// U1, the stock index: a stock spread over several chests is fully used (on main the trip, the ledger and `outOfStock` looked at the
+/// first chest only: the observers in the other chests were "unaccounted" and "out").
+#[test]
+fn build_drive_stock_index_all_chests() {
+    let c = |v: &[(&str, f64)]| -> Counts { v.iter().map(|(k, n)| (k.to_string(), *n)).collect() };
+    let chest0 = c(&[("dirt", 320.0), ("diamond_pickaxe", 2.0)]);
+    let chest1 = c(&[("packed_mud", 1728.0)]);
+    let chest2 = c(&[("observer", 4096.0), ("dirt", 64.0)]);
+    let cells = [(0, 64, 0), (0, 64, 2), (0, 64, 4)];
+    let held = [Some(&chest0), Some(&chest1), Some(&chest2)];
+    let sites: Vec<_> = cells.iter().copied().zip(held).collect();
+    // the nearest chest that holds a wanted item (the temporary block and tools do not count first)
+    let at =
+        |z: f64, w: &[(&str, f64)]| pure::pick_site(&sites, [0.0, 64.0, z], &c(w), Some("dirt"));
+    assert_eq!(at(0.0, &[("observer", 10.0)]), Some(2));
+    assert_eq!(
+        at(0.0, &[("packed_mud", 10.0), ("observer", 10.0)]),
+        Some(1)
+    );
+    assert_eq!(
+        at(4.0, &[("packed_mud", 10.0), ("observer", 10.0)]),
+        Some(2)
+    );
+    assert_eq!(
+        at(0.0, &[("dirt", 320.0)]),
+        Some(0),
+        "only the temporary block wanted: the nearest holder of it"
+    );
+    assert_eq!(at(4.0, &[("dirt", 320.0)]), Some(2));
+    assert_eq!(at(4.0, &[("dirt", 320.0), ("packed_mud", 1.0)]), Some(1));
+    assert_eq!(
+        at(0.0, &[("lever", 1.0)]),
+        Some(0),
+        "held nowhere: the nearest chest"
+    );
+    let unread = [Some(&chest0), None, Some(&chest2)];
+    let sites2: Vec<_> = cells.iter().copied().zip(unread).collect();
+    assert_eq!(
+        pure::pick_site(&sites2, [0.0, 64.0, 0.0], &c(&[("lever", 1.0)]), None),
+        Some(1),
+        "a chest not read yet may hold it"
+    );
+    // the ledger counts every chest; out of stock only where all of them say 0
+    let ord_of = |v: &[(&str, f64)]| {
+        let mut o = OrdMap::new();
+        for (k, n) in v {
+            o.set(k.to_string(), *n);
+        }
+        o
+    };
+    let sup = ord_of(&[("packed_mud", 1728.0), ("observer", 4096.0), ("lever", 3.0)]);
+    let items = c(&[("packed_mud", 2000.0), ("observer", 0.0), ("lever", 3.0)]);
+    let oo = ord_of(&[("packed_mud", 1.0), ("observer", 1.0), ("lever", 1.0)]);
+    let (none, lost) = (Counts::new(), ord_of(&[]));
+    let stock = |sh: &[Option<Counts>]| {
+        let si = StockIn {
+            sup: Some(&sup),
+            left_items: &[],
+            packs: &[],
+            site_holds: sh,
+            depot_holds: &[],
+            ground: &none,
+            gone: &none,
+            summary: &[],
+            items: &items,
+            lost: &lost,
+        };
+        (pure::materials(&si), pure::out_of_stock(&si, Some(&oo)))
+    };
+    let all = [Some(chest0.clone()), Some(chest1.clone()), Some(chest2)];
+    let (m, oos) = stock(&all);
+    let store = |n: &str| m.iter().find(|r| r.it == n).map(|r| r.store);
+    assert_eq!(
+        store("observer"),
+        Some(4096.0),
+        "chest 2's observers are in the store, not unaccounted"
+    );
+    assert_eq!(store("packed_mud"), Some(1728.0));
+    assert_eq!(
+        m.iter().find(|r| r.it == "observer").map(|r| r.unaccounted),
+        Some(0.0)
+    );
+    assert_eq!(oos, vec!["lever".to_string()]);
+    let (_, oos) = stock(&[Some(chest0)]);
+    assert_eq!(
+        oos.len(),
+        3,
+        "the first chest alone says everything else is out (main's verdict)"
+    );
+    let (_, oos) = stock(&[Some(chest1), None]);
+    assert!(oos.is_empty(), "a chest not read yet: nothing is out");
 }

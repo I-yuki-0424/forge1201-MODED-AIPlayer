@@ -701,6 +701,8 @@ pub struct Failed {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SupplyRead {
     pub totals: Counts,
+    /// the stock index: what each container read holds (its boxes' contents included)
+    pub holds: Vec<([i32; 3], Counts)>,
     pub read: Vec<[i32; 3]>,
     pub failed: Vec<Failed>,
 }
@@ -713,6 +715,7 @@ pub async fn read_supply(
 ) -> SupplyRead {
     let mut out = SupplyRead {
         totals: Counts::new(),
+        holds: Vec::new(),
         read: Vec::new(),
         failed: Vec::new(),
     };
@@ -729,7 +732,12 @@ pub async fn read_supply(
             });
             continue;
         }
-        container_totals(&h.window_items(), &mut out.totals);
+        let mut here = Counts::new();
+        container_totals(&h.window_items(), &mut here);
+        for (k, n) in &here {
+            bump(&mut out.totals, k, *n);
+        }
+        out.holds.push((*s, here));
         close_safe(h).await;
         out.read.push(*s);
         log(&format!("supply: {} {} {} read", s[0], s[1], s[2]));
@@ -1079,7 +1087,16 @@ pub async fn fetch(
             _ => 1,
         }
     };
-    let mut boxes: Vec<BoxRef> = lk(&o.depot).clone();
+    // the depot boxes beside THIS chest (the crew works a row of chests: a box beside another one is that trip's)
+    let sc0 = site.cell();
+    let mut boxes: Vec<BoxRef> = lk(&o.depot)
+        .iter()
+        .filter(|c| {
+            let b = cell_of(c);
+            hypot(f64::from(b[0] - sc0[0]), f64::from(b[2] - sc0[2])) <= 16.0
+        })
+        .cloned()
+        .collect();
     {
         let still = t.still();
         boxes.sort_by_key(|c| tool_first(c, &still));

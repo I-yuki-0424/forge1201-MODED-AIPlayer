@@ -521,10 +521,8 @@ pub struct StockIn<'a> {
     pub left_items: &'a [String],
     /// `job.packs` values, in order
     pub packs: &'a [Counts],
-    /// `job.sites[0].holdsAll` (None: the chest not read yet, or no site)
-    pub site_holds: Option<&'a Counts>,
-    /// whether `job.sites[0]` exists
-    pub has_site: bool,
+    /// the stock index: each supply chest's `holdsAll` (None: that chest not read yet); empty: no site
+    pub site_holds: &'a [Option<Counts>],
     /// the depot boxes' `holds`
     pub depot_holds: &'a [Counts],
     /// item watch `ground()`, `despawned()`, `summary()` (None: no watch)
@@ -553,7 +551,7 @@ pub fn materials(i: &StockIn<'_>) -> Vec<MatRow> {
         sum_into(&mut packs, p);
     }
     let mut store = Counts::new();
-    if let Some(h) = i.site_holds {
+    for h in i.site_holds.iter().flatten() {
         sum_into(&mut store, h);
     }
     for h in i.depot_holds {
@@ -603,13 +601,14 @@ pub fn out_of_stock(i: &StockIn<'_>, out_of: Option<&OrdMap<String, f64>>) -> Ve
         sum_into(&mut packs, p);
     }
     let mut store = Counts::new();
-    if let Some(h) = i.site_holds {
+    for h in i.site_holds.iter().flatten() {
         sum_into(&mut store, h);
     }
     for h in i.depot_holds {
         sum_into(&mut store, h);
     }
-    if !i.has_site || i.site_holds.is_none() {
+    // out only when the index says 0 in every chest: one chest not read yet leaves the question open
+    if i.site_holds.is_empty() || i.site_holds.iter().any(Option::is_none) {
         return out;
     }
     for (it, _) in i.items {
@@ -624,6 +623,43 @@ pub fn out_of_stock(i: &StockIn<'_>, out_of: Option<&OrdMap<String, f64>>) -> Ve
         }
     }
     out
+}
+
+/// The chest a supply trip goes to (the stock index): the nearest one that holds a wanted item. Chests holding an item other than the
+/// temporary block and the tools come first (those two are in one chest at the head of the row), then any chest holding a wanted item,
+/// then chests not read yet, then the nearest. `sites`: each chest's cell and what the index says it holds (None: not read).
+pub fn pick_site(
+    sites: &[(Cell, Option<&Counts>)],
+    from: [f64; 3],
+    wants: &Counts,
+    temp: Option<&str>,
+) -> Option<usize> {
+    let has = |h: &Counts, main: bool| {
+        wants.iter().any(|(k, n)| {
+            *n > 0.0
+                && get_count(h, k) > 0.0
+                && (!main || (!crate::build::supply::is_tool(k) && Some(k.as_str()) != temp))
+        })
+    };
+    let class = |h: Option<&Counts>| match h {
+        Some(h) if has(h, true) => 0,
+        Some(h) if has(h, false) => 1,
+        None => 2,
+        _ => 3,
+    };
+    let dist = |c: &Cell| {
+        js::hypot2(f64::from(c.0) - from[0], f64::from(c.2) - from[2])
+            + (f64::from(c.1) - from[1]).abs() * 2.0
+    };
+    sites
+        .iter()
+        .enumerate()
+        .min_by(|a, b| {
+            class(a.1 .1)
+                .cmp(&class(b.1 .1))
+                .then(dist(&a.1 .0).total_cmp(&dist(&b.1 .0)))
+        })
+        .map(|e| e.0)
 }
 
 /// A cell's block as `edgeOf` and `pickBoxSpot` read it is the planner view's; the click search's block of a task's cell is an
