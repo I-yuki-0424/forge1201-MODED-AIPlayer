@@ -1,0 +1,6 @@
+# The supply plan (TASK-20261212-097, design supply.md U0): one test line that reproduces a many-chest stock on the tracked fixture, so that a change of the builder's supply can be
+# measured without the owner's private main-storage blueprint. Run:  PLAN=scripts/ci/plan-supply.txt TESTS=build_ms REF=<ref> scripts/sim/ci.sh   (format: scripts/ci/plan.txt)
+# BOXES_PER_CHEST=2 puts at most 2 slots into each double chest (build_t.js: one item kind per box, kinds side by side): CI-build's ~25 item kinds fill 14 chests, as the main storage's
+# 109 chests do, and a crew that opens only the first chest starves (outOfStock, trips that end `got {}`). TOURS=0 as the full run. REPORT=build_ms names the result for history.js.
+# Blocks per bot-minute = placed / (BOTS x minutes) of the last [progress] line in build_ms-fixed.log; `[materials]` lines: supplied must equal ceil(1.05 x need) for every item.
+build_ms    build_t.js            88088                  35  LITEMATIC=/app/tests/fixtures/CI-build.litematic FLAT=1 BOTS=8 LIMIT_MIN=30 WRAP_MIN=2 BOXES_PER_CHEST=2 TOURS=0 REPORT=build_ms

@@ -37,7 +37,7 @@ const dimCmd = (c) => (NETHER ? (/^execute /.test(c) ? c.replace(/^execute /, 'e
 const STACK = (it) => (/(_bed|_bucket|flint_and_steel|shulker_box|_sword|_pickaxe|_shovel|_axe)$/.test(it) ? 1 : /(_sign|snowball|egg|ender_pearl)$/.test(it) ? 16 : 64);
 
 async function main() {
-    const rep = T.reporter(`${FLAT ? 'build_ci' : NETHER ? 'build_t_nether' : 'build_t'}${CREW ? `-c${CREW}` : ''}`);          // the plan line's name (history.js finds the result by it)
+    const rep = T.reporter(process.env.REPORT || `${FLAT ? 'build_ci' : NETHER ? 'build_t_nether' : 'build_t'}${CREW ? `-c${CREW}` : ''}`);          // the plan line's name (history.js finds the result by it)
     const { S: S0, svc, seed } = await T.open(names, { teleport: 'off', autoKit: false });
     // no weather for the build (owner's target note 2026-11-29: the test site must not collect snow while the crew works): b081af6 (1.21.1, seed -8020336877539039455) ended with
     // 2 091 snow layers in cells to stay empty and 1 840 clear tasks from them; WEATHER=1 keeps the world's weather
@@ -135,7 +135,7 @@ async function main() {
     if (!dry && dryDraws.length) { const best = dryDraws.sort((a, b) => a.cost - b.cost)[0]; cx = best.cx; cz = best.cz; await srv.must(`tp ${names[0]} ${cx + 0.5} 250 ${cz + 0.5}`); await sleep(9000); rd.fresh(); dry = true; }
     // no draw was dry land: the run does not start in the sea (two crews got ocean sites with 55 000 cells of water to fill and drowned, live 2026-11-23 ha8); multi.sh draws again
     if (!NETHER && !dry) throw new Error('no dry site in 30 draws');
-    const GROUNDLESS = /^(air|cave_air|void_air|.*_leaves|.*_log|.*_wood|vine|short_grass|tall_grass|fern|large_fern|.*_flower|dandelion|poppy|snow|water|lava|bamboo|sugar_cane)$/;
+    const GROUNDLESS = /^(air|cave_air|void_air|chest|white_shulker_box|.*_leaves|.*_log|.*_wood|vine|short_grass|tall_grass|fern|large_fern|.*_flower|dandelion|poppy|snow|water|lava|bamboo|sugar_cane)$/;
     const groundY = async (x, z, top) => { for (let y = top; y > (NETHER ? 32 : -65); y--) { const n = await at(x, y, z); if (n && !GROUNDLESS.test(n)) return y; } return null; };
     if (NETHER) { if (nY === null) throw new Error('no dry site in 30 draws (nether: open air over the lava sea or a fortress)'); y0 = nY; }
     else if (FIXED) y0 = FIXED[1];
@@ -158,7 +158,7 @@ async function main() {
     // ---- the chest: on solid ground beside the box, its own cell and two cells over it free (a bot stands on it: a two-high gap wedged the crew's heads in the rock, live 2026-11-22 sF2 w5) ----
     let C = null;
     const noLava = async (x, y, z) => { for (let dx = -2; dx <= 3; dx++) for (let dy = -2; dy <= 3; dy++) for (let dz = -2; dz <= 2; dz++) if (/lava/.test((await at(x + dx, y + dy, z + dz)) || '')) return false; return true; };
-    const spot = async (x, y, z) => { const n = await at(x, y, z), n2 = await at(x + 1, y, z); if (!(n && n2 && !GROUNDLESS.test(n) && !GROUNDLESS.test(n2))) return false; for (const q of [[0, 1, 0], [0, 2, 0], [0, 3, 0], [1, 1, 0], [1, 2, 0], [1, 3, 0]]) if (!/^(cave_)?air$/.test((await at(x + q[0], y + q[1], z + q[2])) || '')) return false; return noLava(x, y, z); };      // the chest not beside lava (bots stand there)
+    const spot = async (x, y, z) => { const n = await at(x, y, z), n2 = await at(x + 1, y, z); if (!(n && n2 && !GROUNDLESS.test(n) && !GROUNDLESS.test(n2))) return false; for (const q of [[0, 1, 0], [0, 2, 0], [0, 3, 0], [1, 1, 0], [1, 2, 0], [1, 3, 0]]) if (!/^(cave_)?air$|^chest$/.test((await at(x + q[0], y + q[1], z + q[2])) || '')) return false; return noLava(x, y, z); };      // the chest not beside lava (bots stand there)
     for (let wait = 0; wait < 4 && !C; wait++) {
         if (wait) await sleep(5000);
         rd.fresh();
@@ -178,6 +178,7 @@ async function main() {
     // temporary blocks (pillars, bridges, supports, fluid fills): the first scaffold block the blueprint does not use (a blueprint with dirt in it left the crew without any)
     // (the test worlds: pumpkins, owner list 5 Small 4)
     { const tmp = process.env.TEMP_BLOCK ? T.TEMP_BLOCK : SUP.TEMPS.find((n) => !items.has(n)); const rest = [...items].filter(([k]) => k !== tmp); items.clear(); items.set(tmp, Number(process.env.TEMPS || 64 * 96)); for (const [k, v] of rest) items.set(k, v); }          // (first: the first chest holds them, the bots take them before anything else)          // (48 stacks ran out after 16 min, ha19: bridge blocks broken behind fall to the ground and are lost)          // (24 stacks ran out: the crew stood at the chest with 1-4 blocks each, ha11 w3)
+    const TEMP_NAME = [...items.keys()][0];
     // SCAFFOLDS=<n>: scaffolding for the crew's own access columns (TASK-092: climbed instead of pillared, dropped by breaking the foot), on top
     // of what the blueprint uses; both arms of an A/B run with the same kit
     if (Number(process.env.SCAFFOLDS || 0) > 0) items.set('scaffolding', (items.get('scaffolding') || 0) + Number(process.env.SCAFFOLDS));
@@ -189,29 +190,58 @@ async function main() {
     // the Nether: a respawn anchor and glowstone (a bot that dies there respawns at the anchor, not in the Overworld: the crew of a Nether run was left behind there, owner 2026-11-23)
     if (NETHER) { items.set('respawn_anchor', 2); items.set('glowstone', 48); }
     else items.set('red_bed', 4);          // the crew's respawn point beside the chest (a bot that died woke at the world's spawn, hundreds of blocks away)
-    const stacks = []; for (const [it, n] of items) { const st = STACK(it); for (let r = Math.max(1, n); r > 0; r -= st) stacks.push({ it, n: Math.min(st, r) }); }
-    // shulker boxes the blueprint uses go loose into the chest (vanilla keeps a shulker box out of another one)
-    const loose = stacks.filter((st) => SUP.SHULKER.test(st.it)), packed = stacks.filter((st) => !SUP.SHULKER.test(st.it));
-    const boxes = []; for (let i = 0; i < packed.length; i += 27) boxes.push(packed.slice(i, i + 27));
-    const chests = []; for (let i = 0; i < Math.ceil((boxes.length + loose.length) / 54); i++) chests.push({ x: C.x, y: C.y, z: C.z + i * 2 });
+    // ---- the stock (TASK-20261212-097, design supply.md U0 + U2): one item kind per shulker box, the boxes of a kind side by side, chest 0 = the temporary blocks, tools and beds
+    // (what every trip needs), free slots left in every chest (the bots put things back); the chests in one compact block of aisles beside the site, so that many bots stand at
+    // different chests at once. BOXES_PER_CHEST=n: slots used per double chest (default 45 of 54; BOXES_PER_CHEST=2 spreads a small blueprint over many chests: scripts/ci/plan-supply.txt).
+    // A double chest facing north is LEFT at x and RIGHT at x + 1 (ChestBlock.getConnectedDirection: left = clockwise of facing = east); the old harness had them the other way round,
+    // so no pair formed: a bot opened the 27 slots of the left half and never saw the right half's (the missing stacks of the full main-storage run, C2).
+    const BPC = Math.max(1, Math.min(54, Number(process.env.BOXES_PER_CHEST || 45)));
+    const stackList = (it, n) => { const st = STACK(it), out = []; for (let r = Math.max(1, n); r > 0; r -= st) out.push({ it, n: Math.min(st, r) }); return out; };
+    const PRIO = [TEMP_NAME, 'diamond_pickaxe', 'diamond_shovel', 'diamond_axe', 'red_bed', 'respawn_anchor', 'flint_and_steel'];
+    const kinds = [...PRIO.filter((k) => items.has(k)), ...[...items.keys()].filter((k) => !PRIO.includes(k))];
+    const boxes = [], kindSlots = []; let stacks = 0;
+    for (const it of kinds) {
+        const sts = stackList(it, items.get(it)), list = []; stacks += sts.length;
+        // shulker boxes the blueprint uses go loose into the chest (vanilla keeps a shulker box out of another one)
+        if (SUP.SHULKER.test(it)) for (const st of sts) list.push({ it, loose: st });
+        else for (let i = 0; i < sts.length; i += 27) { const b = sts.slice(i, i + 27); boxes.push(b); list.push({ it, box: b }); }
+        kindSlots.push(list);
+    }
+    let cur = []; const chestSlots = [cur];                                                            // a kind that fits one chest does not straddle two
+    for (const list of kindSlots) {
+        if (list.length <= BPC && cur.length + list.length > BPC) { cur = []; chestSlots.push(cur); }
+        for (const sl of list) { if (cur.length >= BPC) { cur = []; chestSlots.push(cur); } cur.push(sl); }
+    }
+    // the block: `cols` chests across (3 cells apart: two for the chest, one aisle), rows of at most 50 along the site's side (2 apart: one aisle cell), chest 0 at C and the
+    // columns going away from the site, so that the block never reaches into the box
+    const nCh = chestSlots.length, cols = Math.max(Math.ceil(nCh / 50), Math.round(Math.sqrt(nCh / 3))), side = C.x + 1 < M.x ? 'w' : C.x > M.x + sx - 1 ? 'e' : C.z < M.z ? 'n' : 's';
+    const alongX = side === 'n' || side === 's', away = { w: -1, e: 1, n: -1, s: 1 }[side];
+    const chests = chestSlots.map((_, i) => { const col = i % cols, row = Math.floor(i / cols); return alongX ? { x: C.x + 3 * row, y: C.y, z: C.z + away * 2 * col } : { x: C.x + away * 3 * col, y: C.y, z: C.z + 2 * row }; });
+    const rect = { x0: Math.min(...chests.map((c) => c.x)), x1: Math.max(...chests.map((c) => c.x)) + 1, z0: Math.min(...chests.map((c) => c.z)), z1: Math.max(...chests.map((c) => c.z)) };
     // (a box over 256 chunks with its margin is refused by the server: the caller force-loads it in parts first, e.g. /mnt/data/forgeaip-play/msbuild/start.sh)
     { const o = strip(await srv.cmd(`forceload add ${M.x - 16} ${M.z - 16} ${M.x + sx + 16} ${M.z + sz + 16}`)); if (/too many/i.test(o)) console.log(`[build_t] forceload: ${o.slice(0, 120)}`); }
+    await srv.cmd(`forceload add ${rect.x0 - 2} ${rect.z0 - 2} ${rect.x1 + 2} ${rect.z1 + 2}`); await T.clock.sleep(3000);
+    // (a restart on the same world: the old stock is cleared, never built on: the site choice above treats chests as air; a row of the earlier harness, 2 cells wide along z, goes too,
+    // chests only, and only where it cannot run through the box)
+    if (!alongX) await srv.cmd(`fill ${C.x} ${C.y} ${C.z} ${C.x + 1} ${C.y + 2} ${C.z + 260} minecraft:air replace minecraft:chest`);
+    const fillAll = async (x0, y0, z0, x1, y1, z1, what) => { const per = Math.max(1, Math.floor(30000 / ((x1 - x0 + 1) * (y1 - y0 + 1)))); for (let z = z0; z <= z1; z += per) await srv.must(`fill ${x0} ${y0} ${z} ${x1} ${y1} ${Math.min(z1, z + per - 1)} ${what}`); };
+    await fillAll(rect.x0 - 1, C.y, rect.z0 - 1, rect.x1 + 1, C.y + 4, rect.z1 + 1, 'minecraft:air');               // the block's room: aisles and head room
+    await fillAll(rect.x0 - 1, C.y - 1, rect.z0 - 1, rect.x1 + 1, C.y - 1, rect.z1 + 1, 'minecraft:stone keep');   // a floor where the ground has holes
     for (const ch of chests) {
-        await srv.must(`setblock ${ch.x} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=right] replace`);
-        await srv.must(`setblock ${ch.x + 1} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=left] replace`);
+        await srv.must(`setblock ${ch.x} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=left] replace`);
+        await srv.must(`setblock ${ch.x + 1} ${ch.y} ${ch.z} minecraft:chest[facing=north,type=right] replace`);
     }
     const tmp = { x: C.x, y: C.y + 3, z: C.z };
-    for (const [bi, box] of boxes.entries()) {
-        const ch = chests[Math.floor(bi / 54)], half = (bi % 54) < 27 ? 0 : 1, slot = bi % 27;
+    for (const [ci, ch] of chests.entries()) for (const [si, sl] of chestSlots[ci].entries()) {
+        const x = ch.x + (si < 27 ? 0 : 1), slot = si % 27;
+        if (sl.loose) { await srv.must(`item replace block ${x} ${ch.y} ${ch.z} container.${slot} with minecraft:${sl.loose.it} ${sl.loose.n}`); continue; }
         await srv.must(`setblock ${tmp.x} ${tmp.y} ${tmp.z} minecraft:white_shulker_box replace`);
-        for (const [j, st] of box.entries()) await srv.must(`item replace block ${tmp.x} ${tmp.y} ${tmp.z} container.${j} with minecraft:${st.it} ${st.n}`);
-        await srv.must(`loot replace block ${ch.x + half} ${ch.y} ${ch.z} container.${slot} mine ${tmp.x} ${tmp.y} ${tmp.z} minecraft:iron_pickaxe`);
+        for (const [j, st] of sl.box.entries()) await srv.must(`item replace block ${tmp.x} ${tmp.y} ${tmp.z} container.${j} with minecraft:${st.it} ${st.n}`);
+        await srv.must(`loot replace block ${x} ${ch.y} ${ch.z} container.${slot} mine ${tmp.x} ${tmp.y} ${tmp.z} minecraft:iron_pickaxe`);
         await srv.must(`setblock ${tmp.x} ${tmp.y} ${tmp.z} minecraft:air replace`);
     }
-    for (const [li, st] of loose.entries()) {
-        const bi = boxes.length + li, ch = chests[Math.floor(bi / 54)], half = (bi % 54) < 27 ? 0 : 1, slot = bi % 27;
-        await srv.must(`item replace block ${ch.x + half} ${ch.y} ${ch.z} container.${slot} with minecraft:${st.it} ${st.n}`);
-    }
+    console.log(`[build_t] stock: ${nCh} chests in ${cols} columns x ${Math.ceil(nCh / cols)} rows (${side} side, ${BPC} of 54 slots used per chest), ${chestSlots.reduce((a, c) => a + c.length, 0)} slots, ${boxes.length} boxes of one kind each, block ${rect.x0},${rect.z0} .. ${rect.x1},${rect.z1}`);
+    if (process.env.STOCK_LOG === '1') { console.log(`[stock] expected ${JSON.stringify(Object.fromEntries(items))}`); for (const [ci, ch] of chests.entries()) console.log(`[stock] chest ${ci} at ${ch.x} ${ch.y} ${ch.z}: ${chestSlots[ci].length} slots, ${[...new Set(chestSlots[ci].map((sl) => sl.it))].join(',')}`); }
     console.log(`[build_t] chest at ${C.x} ${C.y} ${C.z}: ${boxes.length} shulker boxes, ${stacks.length} stacks, ${items.size} item types`);
     // ---- the Nether's way back (round 4 of TASK-081): a lit portal pair set up by commands as part of the site, tagged as twins for the console's routes. A bot that respawns in
     // the Overworld (the respawn anchor out of charges: b081x5, one bot left the crew for good, 'no tagged portal leads from overworld to nether') walks to the Overworld gate
