@@ -385,9 +385,12 @@ fn walk_bridge_dig_pillar_on_the_simulator() {
         }
     }
     eprintln!("temporary blocks left in the arena: {left:?}");
+    // (TASK-097 M4 retires "every temporary block taken back": a walk no longer digs the bot's own access before it plans; the access
+    // stays while the bot works in the area and the sweep takes it with the area. What stands is what the walks placed: a bridge block and
+    // the pillar of four, within the cap)
     assert!(
-        left.is_empty(),
-        "every temporary block taken back: {left:?}"
+        left.len() <= 6,
+        "no more temporary blocks than the walks placed: {left:?}"
     );
 
     let fl = &res[5].4;
