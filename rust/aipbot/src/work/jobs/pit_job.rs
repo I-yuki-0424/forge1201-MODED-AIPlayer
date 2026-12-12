@@ -10,7 +10,7 @@ use super::pit::{
 };
 use super::pit_env::{ok_of, reason_of, ExecOpt, PitEnv};
 use super::pit_lake::{fill_lake, placed_of, LakeOpts, MoveTo};
-use super::pit_trees::{clear_trees, scan, Look, Tgt, TreeOpts, Trees};
+use super::pit_trees::{self, clear_trees, scan, Look, Tgt, TreeOpts, Trees};
 use super::pit_unit::{lk, run_unit, Shared};
 use crate::nav::env::Step;
 use crate::proto::json::Json;
@@ -30,6 +30,8 @@ pub const SWEEP_REOPEN_MAX: u32 = 5;
 /// B2 (unit b2pittwo): the leftover pass's bounds per unit (a unit's band is 512 cells; what is left after its rounds is a few)
 pub const LEFTOVER_MS: f64 = 90_000.0;
 pub const LEFTOVER_CELLS: f64 = 64.0;
+/// B2 (unit b2mbwater): the end's deep leftover pass (pillar from the pit's floor up to the cell and back down), game ms.
+pub const LEFTOVER_DEEP_MS: f64 = 300_000.0;
 
 /// The crew ledger as the pit job needs it: the worker's calls and the pit's reads.
 pub trait PitCrew: Ledger + PitLedger {}
@@ -595,7 +597,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
         if cells.is_empty() {
             return 0.0;
         }
-        let r = leftover_at(env, &self.plan.box_, &cells).await;
+        let r = leftover_at(env, &self.plan.box_, &cells, false).await;
         let mut st = lk(&self.st);
         for c in &cells {
             if !cell_left(super::pit_env::wv(env), *c) {
@@ -665,7 +667,7 @@ impl<L: PitCrew + 'static> PitJob<L> {
         let (leftover, after) = if left0.is_empty() {
             (Json::Null, Json::Null)
         } else {
-            let l = leftover_at(env, &b, &left0).await;
+            let l = leftover_at(env, &b, &left0, true).await;
             // B2 (unit b2mineb): the leftover pass pillars and bridges with movement blocks; they go before the box is graded
             let a = clean_temps(
                 env,
@@ -694,6 +696,13 @@ impl<L: PitCrew + 'static> PitJob<L> {
             ("boxLeft", j::i(box_n as i64)),
             ("terrain", terrain),
         ]);
+        if pit_trace() {
+            eprintln!(
+                "[pit-trace] t={:.0} end report {}",
+                env.now(),
+                st.end_report
+            );
+        }
         Some(t)
     }
 
@@ -785,6 +794,38 @@ impl<L: PitCrew + 'static> PitJob<L> {
             }
         }
     }
+}
+
+/// PIT_TRACE=1 (diagnostics, unit b2mbwater): the end's passes print each block they break with the kinds of its six neighbours to stderr
+/// (where water came back into a finished box). Off by default; nothing is decided from it.
+fn pit_trace() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("PIT_TRACE").is_ok_and(|v| v == "1"))
+}
+
+fn trace_break(env: &dyn PitEnv, what: &str, c: C3) {
+    if !pit_trace() {
+        return;
+    }
+    let nb: Vec<String> = [
+        [1, 0, 0],
+        [-1, 0, 0],
+        [0, 1, 0],
+        [0, -1, 0],
+        [0, 0, 1],
+        [0, 0, -1],
+    ]
+    .iter()
+    .map(|d: &[i32; 3]| super::pit_env::kind_name(env.kind(c[0] + d[0], c[1] + d[1], c[2] + d[2])))
+    .collect();
+    eprintln!(
+        "[pit-trace] t={:.0} {what} {},{},{} nb {}",
+        env.now(),
+        c[0],
+        c[1],
+        c[2],
+        nb.join(",")
+    );
 }
 
 fn hnb(env: &BotEnv, c: C3) -> bool {
@@ -1006,6 +1047,7 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
                         break;
                     }
                     if !solid(env, q) {
+                        trace_break(env, &format!("end cluster {qk}"), q);
                         write(&ws.temps).remove(&dim, (q[0], q[1], q[2]));
                         out.add("broken", 1.0);
                         out.add("cluster", 1.0);
@@ -1017,6 +1059,7 @@ pub async fn clean_temps(env: &mut BotEnv, o: &CleanOpts) -> Json {
             }
         }
         if ok_of(&m) || !solid(env, c) {
+            trace_break(env, &format!("end temp {kind}"), c);
             write(&ws.temps).remove(&dim, (c[0], c[1], c[2]));
             out.add("broken", 1.0);
             if holds_back(&kind) {
@@ -1385,13 +1428,27 @@ impl Look for Leftover {
 
 /// B2 (unit b2pittwo): mine `cells` with the tree pass's machinery (a cell low over its ground directly, else from a column beside it,
 /// pillaring up), bounded by [`LEFTOVER_MS`] / [`LEFTOVER_CELLS`]: the tree pass's result.
-pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3]) -> Json {
+///
+/// `deep` (the job's end, B2 unit b2mbwater): a cell left high on the wall of the finished pit (mine_b q4: 76 blocks over the floor, s011:
+/// 118) has no ground within 64 cells, so no column was ever tried ("no standing column"); the end pillars from the floor of the box
+/// instead, with time for the climb and the way down.
+pub async fn leftover_at(env: &mut dyn PitEnv, b: &PitBox, cells: &[C3], deep: bool) -> Json {
     let mut look = Leftover {
         cells: cells.to_vec(),
     };
-    let o = TreeOpts {
-        max_ms: LEFTOVER_MS,
-        max_cells: LEFTOVER_CELLS,
+    let o = if deep {
+        TreeOpts {
+            max_ms: LEFTOVER_DEEP_MS,
+            max_cells: LEFTOVER_CELLS,
+            depth: (b.top - b.bottom + 2).max(64),
+            stages: ((b.top - b.bottom + 2) / pit_trees::STAGE + 4).max(40) as u32,
+        }
+    } else {
+        TreeOpts {
+            max_ms: LEFTOVER_MS,
+            max_cells: LEFTOVER_CELLS,
+            ..TreeOpts::default()
+        }
     };
     clear_trees(env, b, &mut look, &o).await
 }
@@ -1608,6 +1665,9 @@ pub async fn clean_lake_blocks(plan: &Plan, st: &Shared, env: &mut dyn PitEnv) {
             ("collect", j::b(false)),
         ]);
         let m = env.exec("mine", a, ExecOpt::default()).await;
+        if ok_of(&m) {
+            trace_break(env, "end lake block", c);
+        }
         if !ok_of(&m) {
             lk(st).lake_delete(c);
         }

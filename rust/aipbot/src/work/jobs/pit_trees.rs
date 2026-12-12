@@ -112,8 +112,14 @@ pub fn scan(w: &dyn PitWorld, b: &PitBox, skip: Option<&HashSet<C3>>) -> Vec<Tgt
 
 /// pit_trees.js `groundOf(w, x, z, fromY)`: the y of a walkable standing cell's floor.
 pub fn ground_of(w: &dyn PitWorld, x: i32, z: i32, from_y: i32) -> Option<i32> {
+    ground_within(w, x, z, from_y, 64)
+}
+
+/// [`ground_of`] looking at most `depth` cells down (B2 unit b2mbwater: the end's leftover pass stands on the floor of a pit dug 100+
+/// blocks under the cell).
+pub fn ground_within(w: &dyn PitWorld, x: i32, z: i32, from_y: i32, depth: i32) -> Option<i32> {
     let mut y = from_y;
-    while y >= from_y - 64 && y >= -64 {
+    while y >= from_y - depth && y >= -64 {
         let k = w.kind(x, y, z);
         if k == K::Unknown {
             return None;
@@ -145,6 +151,11 @@ pub struct Col {
 
 /// pit_trees.js `columnsFor(w, t, here)`: nearest first.
 pub fn columns_for(w: &dyn PitWorld, t: &Tgt, here: C3) -> Vec<Col> {
+    columns_within(w, t, here, 64)
+}
+
+/// [`columns_for`] with grounds at most `depth` cells under the target.
+pub fn columns_within(w: &dyn PitWorld, t: &Tgt, here: C3, depth: i32) -> Vec<Col> {
     let mut out = Vec::new();
     for dx in -3..=3 {
         for dz in -3..=3 {
@@ -153,7 +164,7 @@ pub fn columns_for(w: &dyn PitWorld, t: &Tgt, here: C3) -> Vec<Col> {
                 continue;
             }
             let (x, z) = (t.c[0] + dx, t.c[2] + dz);
-            let Some(gy) = ground_of(w, x, z, t.c[1] - 1) else {
+            let Some(gy) = ground_within(w, x, z, t.c[1] - 1, depth) else {
                 continue;
             };
             let tg = if t.gy.is_finite() {
@@ -238,12 +249,18 @@ pub fn reason_text(r: &Json) -> String {
 pub struct TreeOpts {
     pub max_ms: f64,
     pub max_cells: f64,
+    /// how far under a target a standing column's ground may be (64)
+    pub depth: i32,
+    /// pillar stages (of [`STAGE`] levels) per column (40)
+    pub stages: u32,
 }
 impl Default for TreeOpts {
     fn default() -> Self {
         TreeOpts {
             max_ms: MAX_MS,
             max_cells: MAX_CELLS,
+            depth: 64,
+            stages: 40,
         }
     }
 }
@@ -392,7 +409,7 @@ pub async fn clear_trees(
                 .then_with(|| super::pit::js_cmp(hd(a.c) - hd(b.c)))
         });
         let t = all[0];
-        let cols: Vec<Col> = columns_for(super::pit_env::wv(env), &t, here)
+        let cols: Vec<Col> = columns_within(super::pit_env::wv(env), &t, here, o.depth)
             .into_iter()
             .take(TRIES)
             .collect();
@@ -449,7 +466,7 @@ pub async fn clear_trees(
             p.res.add("columns", 1.0);
             let mut progress = false;
             let mut stage = 0;
-            while stage < 40 && !p.stop(env) {
+            while stage < o.stages && !p.stop(env) {
                 stage += 1;
                 let colc = [f64::from(col.x) + 0.5, f64::from(col.z) + 0.5];
                 let rad = |c: C3| {
