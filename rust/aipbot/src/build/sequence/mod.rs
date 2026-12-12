@@ -11,7 +11,7 @@
 //! build of the plan per area and in random interleavings of the areas.
 //! aipbot sequence static <blueprint.litematic> [--areas N] [--bots N] [--out plan.txt] [--temp-block NAME]
 //! aipbot sequence verify <blueprint.litematic> <plan.txt> [--interleave K] [--skew] [--per-area] [--whole] [--threads N] [--show N]
-//!     [--top N] [--faults-out PREFIX]  (every fault as TSV: PREFIX.<label>.tsv)
+//!     [--top N] [--faults-out PREFIX] [--only a,b,...]  (every fault as TSV: PREFIX.<label>.tsv; --only: these areas per area)
 
 pub mod access;
 pub mod areas;
@@ -355,7 +355,16 @@ fn run_verify(args: &[String]) -> Result<(), String> {
     if args.iter().any(|a| a == "--per-area") {
         // wall: profiling only
         let t = std::time::Instant::now();
-        let r = verify::per_area(&data_path(args), &model, &plan, &seq0, threads(args))?;
+        let only: Option<Vec<usize>> =
+            opt(args, "--only").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
+        let r = verify::per_area(
+            &data_path(args),
+            &model,
+            &plan,
+            &seq0,
+            threads(args),
+            only.as_deref(),
+        )?;
         report("per-area", &r, t.elapsed().as_secs_f64());
     }
     if args.iter().any(|a| a == "--whole") || k > 0 {

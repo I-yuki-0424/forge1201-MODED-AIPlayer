@@ -321,8 +321,10 @@ pub fn per_area(
     p: &PlanFile,
     seq: &[(u16, u32)],
     threads: usize,
+    only: Option<&[usize]>,
 ) -> Result<Report, String> {
-    let n = p.areas.len();
+    let list: Vec<usize> = only.map_or_else(|| (0..p.areas.len()).collect(), |o| o.to_vec());
+    let n = list.len();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out = std::sync::Mutex::new(Report::default());
     let err = std::sync::Mutex::new(None::<String>);
@@ -337,10 +339,13 @@ pub fn per_area(
                     }
                 };
                 loop {
-                    let a = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if a >= n {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if k >= n {
                         break;
                     }
+                    let a = list[k];
+                    // wall: profiling only (the per-area progress line)
+                    let t = std::time::Instant::now();
                     let mut keep: HashSet<Cell> = HashSet::new();
                     for s in &p.areas[a] {
                         for dx in -HALO..=HALO {
@@ -357,6 +362,14 @@ pub fn per_area(
                         .filter(|(b, i)| keep.contains(&p.areas[*b as usize][*i as usize].c))
                         .collect();
                     let r = replay(d.clone(), m, p, &sub, Some(&keep), Some(a as u16));
+                    eprintln!(
+                        "AREA {a} steps={} replayed={} faults={} {:?} secs={:.0}",
+                        p.areas[a].len(),
+                        sub.len(),
+                        r.total(),
+                        r.faults,
+                        t.elapsed().as_secs_f64()
+                    );
                     out.lock().unwrap_or_else(|e| e.into_inner()).absorb(&r);
                 }
             });
@@ -366,7 +379,7 @@ pub fn per_area(
         return Err(e);
     }
     let mut r = out.into_inner().unwrap_or_default();
-    r.steps = seq.len();
+    r.steps = list.iter().map(|a| p.areas[*a].len()).sum();
     Ok(r)
 }
 
