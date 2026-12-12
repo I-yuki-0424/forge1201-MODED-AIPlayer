@@ -49,13 +49,25 @@ end
 | width (bots 12 / 50) | 320 waves, schedule 36.8 % of ideal (a tall, narrow machine) | 184 waves, p50 434, neck < 50 for 57 waves, schedule 98.7 % of ideal |
 | dry build | 58 faults, identical in round robin and 5 skewed random interleavings | see MAINSTORAGE below |
 
-CI-build residue (`order_plan_ci_build` keeps it at most 58): 15 art rails at y 1 (`rails::plan` finds no plan for them), 18 floating
+CI-build is NOT clean: check 1 (final state = blueprint, no unwanted change) is not met. Its residue (`order_plan_ci_build` holds it
+at most 58 and fails if any interleaving differs from round robin): 15 art rails at y 1 (`rails::plan` finds no plan for them), 18 floating
 scaffolding at y 318 (nothing in the blueprint holds that line), 8 observers and 4 shulker boxes moved by the flying machine's own
 pistons, 8 NoClick (hoppers whose only click face comes later, one dropper, one wire).
 
-MAINSTORAGE: see the end of this page.
+MAINSTORAGE (`/mnt/data/forgeaip-play/schematics/main-storage/mainstorage-Original-ver1.litematic`, sha256 fd88bec8..., never in the
+repo): plan as above. Dry build per area (area + 2-cell halo, 12 threads): NOT passed. The full per-area run did not finish in 55 min
+(a few areas tick to the settle limit at every step: clocks); a 12-area sample (0, 6, ..., 60, 63; 82,028 steps, 3 min) gave 15,474
+raw faults: powered-rail shapes 8.4k (parallel tracks bend into each other; their groups exceed the 64 rails `rails::plan` takes, so
+only 19 rail groups got chains), water leaving the area world 4.8k (a per-area artefact, excluded since), observers moved or broken
+by pistons about 600, hoppers with no click face 35. Raw counts repeat a cell: a rail that fails stays not-standing and every later
+change to it counts again; the `has` column of the TSV is the end-of-run state. `aipbot sequence verify ... --per-area --only ...
+--faults-out PREFIX` writes every fault.
 
 ## Not covered
+
+Rail groups over 64 rails (the main fault class on main storage); scaffolding hanging sideways (distance > 0: an attachment edge to its
+distance - 1 neighbour is the fix, not done); temporary rails in blueprint cells filled later (`rails::plan`'s `free` allows them,
+`add_rails` does not); the per-area replay is not in `order_plan_ci_build` (whole box + interleavings only).
 
 Stances and access columns per step (design U2b/U7; `access.rs` is not run), container contents in the dry build (fill steps are
 counted, not replayed), hopper locking by torches before contents, art-rail groups over 64 rails, the claim-as-queue-pop (U5/U6).
