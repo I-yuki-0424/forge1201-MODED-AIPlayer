@@ -194,7 +194,8 @@ async function main() {
     // (what every trip needs), free slots left in every chest (the bots put things back); the chests in one compact block of aisles beside the site, so that many bots stand at
     // different chests at once. BOXES_PER_CHEST=n: slots used per double chest (default 45 of 54; BOXES_PER_CHEST=2 spreads a small blueprint over many chests: scripts/ci/plan-supply.txt).
     // A double chest facing north is LEFT at x and RIGHT at x + 1 (ChestBlock.getConnectedDirection: left = clockwise of facing = east); the old harness had them the other way round,
-    // so no pair formed: a bot opened the 27 slots of the left half and never saw the right half's (the missing stacks of the full main-storage run, C2).
+    // so no pair formed: a bot opened the 27 slots of the left half and never saw the right half's. That is the whole of the missing stacks of the full main-storage run (C2): offline,
+    // the old packing's stacks in slots 27..53 of each chest equal need x 1.05 less `supplied` of the [materials] line for every item (observer 12 288, repeater 1 216, white_concrete 21 591 ...).
     const BPC = Math.max(1, Math.min(54, Number(process.env.BOXES_PER_CHEST || 45)));
     const stackList = (it, n) => { const st = STACK(it), out = []; for (let r = Math.max(1, n); r > 0; r -= st) out.push({ it, n: Math.min(st, r) }); return out; };
     const PRIO = [TEMP_NAME, 'diamond_pickaxe', 'diamond_shovel', 'diamond_axe', 'red_bed', 'respawn_anchor', 'flint_and_steel'];
@@ -207,10 +208,12 @@ async function main() {
         else for (let i = 0; i < sts.length; i += 27) { const b = sts.slice(i, i + 27); boxes.push(b); list.push({ it, box: b }); }
         kindSlots.push(list);
     }
+    // chest 0 holds the temporary blocks, tools and beds whatever the cap (the bots take them first; the first site is also the crew's bed and respawn place)
+    const prioSlots = kinds.reduce((a, k, i) => a + (PRIO.includes(k) ? kindSlots[i].length : 0), 0), capOf = (ci) => Math.min(54, ci === 0 ? Math.max(BPC, prioSlots) : BPC);
     let cur = []; const chestSlots = [cur];                                                            // a kind that fits one chest does not straddle two
     for (const list of kindSlots) {
-        if (list.length <= BPC && cur.length + list.length > BPC) { cur = []; chestSlots.push(cur); }
-        for (const sl of list) { if (cur.length >= BPC) { cur = []; chestSlots.push(cur); } cur.push(sl); }
+        if (list.length <= capOf(chestSlots.length - 1) && cur.length + list.length > capOf(chestSlots.length - 1)) { cur = []; chestSlots.push(cur); }
+        for (const sl of list) { if (cur.length >= capOf(chestSlots.length - 1)) { cur = []; chestSlots.push(cur); } cur.push(sl); }
     }
     // the block: `cols` chests across (3 cells apart: two for the chest, one aisle), rows of at most 50 along the site's side (2 apart: one aisle cell), chest 0 at C and the
     // columns going away from the site, so that the block never reaches into the box
@@ -224,7 +227,8 @@ async function main() {
     // (a restart on the same world: the old stock is cleared, never built on: the site choice above treats chests as air; a row of the earlier harness, 2 cells wide along z, goes too,
     // chests only, and only where it cannot run through the box)
     if (!alongX) await srv.cmd(`fill ${C.x} ${C.y} ${C.z} ${C.x + 1} ${C.y + 2} ${C.z + 260} minecraft:air replace minecraft:chest`);
-    const fillAll = async (x0, y0, z0, x1, y1, z1, what) => { const per = Math.max(1, Math.floor(30000 / ((x1 - x0 + 1) * (y1 - y0 + 1)))); for (let z = z0; z <= z1; z += per) await srv.must(`fill ${x0} ${y0} ${z} ${x1} ${y1} ${Math.min(z1, z + per - 1)} ${what}`); };
+    // (a fill that changes nothing is an error answer on the real server: never `must`; an unloaded position is reported)
+    const fillAll = async (x0, y0, z0, x1, y1, z1, what) => { const per = Math.max(1, Math.floor(30000 / ((x1 - x0 + 1) * (y1 - y0 + 1)))); for (let z = z0; z <= z1; z += per) { const o = strip(await srv.cmd(`fill ${x0} ${y0} ${z} ${x1} ${y1} ${Math.min(z1, z + per - 1)} ${what}`)); if (/not loaded|Unknown|Incorrect|Expected|Invalid/i.test(o)) console.log(`[build_t] fill ${what}: ${o.slice(0, 100)}`); } };
     await fillAll(rect.x0 - 1, C.y, rect.z0 - 1, rect.x1 + 1, C.y + 4, rect.z1 + 1, 'minecraft:air');               // the block's room: aisles and head room
     await fillAll(rect.x0 - 1, C.y - 1, rect.z0 - 1, rect.x1 + 1, C.y - 1, rect.z1 + 1, 'minecraft:stone keep');   // a floor where the ground has holes
     for (const ch of chests) {
@@ -240,9 +244,9 @@ async function main() {
         await srv.must(`loot replace block ${x} ${ch.y} ${ch.z} container.${slot} mine ${tmp.x} ${tmp.y} ${tmp.z} minecraft:iron_pickaxe`);
         await srv.must(`setblock ${tmp.x} ${tmp.y} ${tmp.z} minecraft:air replace`);
     }
-    console.log(`[build_t] stock: ${nCh} chests in ${cols} columns x ${Math.ceil(nCh / cols)} rows (${side} side, ${BPC} of 54 slots used per chest), ${chestSlots.reduce((a, c) => a + c.length, 0)} slots, ${boxes.length} boxes of one kind each, block ${rect.x0},${rect.z0} .. ${rect.x1},${rect.z1}`);
+    console.log(`[build_t] stock: ${nCh} chests in ${cols} columns x ${Math.ceil(nCh / cols)} rows (${side} side, ${BPC} of 54 slots used per chest, chest 0: ${capOf(0)}), ${chestSlots.reduce((a, c) => a + c.length, 0)} slots, ${boxes.length} boxes of one kind each, block ${rect.x0},${rect.z0} .. ${rect.x1},${rect.z1}`);
     if (process.env.STOCK_LOG === '1') { console.log(`[stock] expected ${JSON.stringify(Object.fromEntries(items))}`); for (const [ci, ch] of chests.entries()) console.log(`[stock] chest ${ci} at ${ch.x} ${ch.y} ${ch.z}: ${chestSlots[ci].length} slots, ${[...new Set(chestSlots[ci].map((sl) => sl.it))].join(',')}`); }
-    console.log(`[build_t] chest at ${C.x} ${C.y} ${C.z}: ${boxes.length} shulker boxes, ${stacks.length} stacks, ${items.size} item types`);
+    console.log(`[build_t] chest at ${C.x} ${C.y} ${C.z}: ${boxes.length} shulker boxes, ${stacks} stacks, ${items.size} item types`);
     // ---- the Nether's way back (round 4 of TASK-081): a lit portal pair set up by commands as part of the site, tagged as twins for the console's routes. A bot that respawns in
     // the Overworld (the respawn anchor out of charges: b081x5, one bot left the crew for good, 'no tagged portal leads from overworld to nether') walks to the Overworld gate
     // and through it, survival moves only; vanilla links the gate at 8x to the one beside the chest ----
