@@ -49,7 +49,18 @@ Shares of bot time (sum of bot-seconds = bots x game seconds; the rest is time t
 (only 46 % of the time is named: at 50 bots most of the rest is the wait for a turn at the materials, 136 pauses of 75 s in the first 11 minutes of the earlier 12-bot line).
 Speed of the simulated server with the host: 1 bot 2.36, 12 bots 1.0, 50 bots 0.52 game minutes per wall minute (2 cpus, a loaded machine): 50 bots do not reach 30 game minutes in 25 wall minutes.
 
-TOURS_LINES
+The bench's default (tours on, the builder as shipped; the script no longer passes `TOURS=0`; the tree is the same builder code as above):
+
+```
+MSBENCH bots=1 game_min=30.0 placed=354 right=7460895 rate=11.80 trip_s=9 idle_s=0 walk_s=874 climb_s=110 place_s=241 wall_s=450 speed=4.00 state=done
+MSBENCH bots=12 game_min=30.0 placed=1084 right=7460527 rate=3.01 trip_s=1031 idle_s=2898 walk_s=9041 climb_s=1945 place_s=935 wall_s=1300 speed=1.38 state=done
+MSBENCH bots=50 game_min=15.5 placed=1528 right=7460527 rate=1.98 trip_s=16495 idle_s=798 walk_s=4061 climb_s=1595 place_s=1082 wall_s=1530 speed=0.61 state=capped
+```
+
+One bot is identical with and without tours (same numbers, only `wall_s` differs: the run is repeatable; one bot has no tour to share). 12 bots: walk 42 %, idle 13 %, climb 9 %, trip 5 %, place 4 % of 21 600 bot-seconds
+(12 bots place 3.0 per bot-minute, one bot 11.8: the crew loses three quarters of the per-bot rate to walking and idling). 50 bots: trip 35 %, walk 9 %, climb 3 %, place 2 %, idle 2 % (cap at 15.5 game minutes).
+Where the time goes, in short: 1 bot walks (49 %); 12 bots walk and idle; 50 bots queue at the chest/materials (trip + unnamed waits ~ 80 %). The rate falls with the crew size
+(11.8 -> 3.0 -> 2.0) because of the shared supply, not because of the server.
 
 The runs are repeatable: two runs of `BOTS=2 REGION=138,0,138,185,56,185 GAME_MIN=6` give the same `[det] 7d9901cccd6b1167` and the same numbers; only `wall_s` differs. (The identical 12-bot
 trajectory also came out twice, at 21 game minutes: `placed=0`.)
