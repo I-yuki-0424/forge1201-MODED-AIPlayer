@@ -5,13 +5,27 @@
 //!
 //! aipbot sequence plan <blueprint.litematic> [--data data.json] [--out order.jsonl] [--rounds N] [--show N]
 //! aipbot sequence eval <file|dir>... [--max-cells N] [--threads N] [--rounds N]
+//!
+//! The static order (docs/proposed/build-order/unit-plan.md; units U1-U3 of the main-storage order design): `edges` + `basins` +
+//! `machine_edges` give the hard edges, `areas` the split, `static_order` the linear-time order, `planfile` the file, `verify` the dry
+//! build of the plan per area and in random interleavings of the areas.
+//! aipbot sequence static <blueprint.litematic> [--areas N] [--bots N] [--out plan.txt] [--temp-block NAME]
+//! aipbot sequence verify <blueprint.litematic> <plan.txt> [--interleave K] [--skew] [--per-area] [--whole] [--threads N] [--show N]
+//!     [--top N] [--faults-out PREFIX] [--only a,b,...]  (every fault as TSV: PREFIX.<label>.tsv; --only: these areas per area)
 
 pub mod access;
+pub mod areas;
+pub mod basins;
 pub mod dry;
+pub mod edges;
 pub mod graph;
+pub mod machine_edges;
 pub mod plan;
+pub mod planfile;
 pub mod solve;
+pub mod static_order;
 pub mod train;
+pub mod verify;
 
 use std::rc::Rc;
 
@@ -60,8 +74,11 @@ pub fn main(args: &[String]) -> i32 {
     let r = match args.first().map(String::as_str) {
         Some("plan") => run_plan(&args[1..]),
         Some("eval") => run_eval(&args[1..]),
+        Some("static") => run_static(&args[1..]),
+        Some("verify") => run_verify(&args[1..]),
         _ => Err(
-            "usage: aipbot sequence plan|eval ... (rust/aipbot/src/build/sequence/mod.rs)".into(),
+            "usage: aipbot sequence plan|eval|static|verify ... (rust/aipbot/src/build/sequence/mod.rs)"
+                .into(),
         ),
     };
     match r {
@@ -71,6 +88,311 @@ pub fn main(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// A plan made: the model, the graph, the order, the areas, the file, and the counts for the PLAN line.
+pub struct Made {
+    pub model: edges::Model,
+    pub graph: edges::Graph,
+    pub order: static_order::Order,
+    pub areas: areas::Areas,
+    pub file: planfile::PlanFile,
+    pub machines: machine_edges::MachineStats,
+    pub basins: usize,
+    pub secs: f64,
+}
+
+/// Plan a blueprint into `n_areas` areas (CPU time only; nothing reads the clock but the report).
+pub fn make(
+    bp: &crate::work::jobs::blueprint::Blueprint,
+    n_areas: usize,
+    temp_block: &str,
+) -> Made {
+    // wall: profiling only (the secs= of the PLAN line)
+    let t = std::time::Instant::now();
+    let dbg = std::env::var("SEQ_DEBUG").is_ok();
+    let lap = |what: &str| {
+        if dbg {
+            eprintln!("  {what}: {:.2} s", t.elapsed().as_secs_f64());
+        }
+    };
+    let model = edges::Model::new(bp);
+    let mut graph = edges::base(&model);
+    lap("model + base edges");
+    let b = basins::add_edges(&model, &mut graph);
+    let mut machines = machine_edges::MachineStats::default();
+    machine_edges::add_rails(&model, &mut graph, &mut machines);
+    lap("basins + rails");
+    let rails = (machines.rail_groups, machines.rail_temps);
+    // the cut first (from the cell-to-cell edges): the machines' gates are per area
+    let area = areas::cut(&model, &graph, n_areas);
+    lap("areas");
+    machines = machine_edges::add_machines(&model, &mut graph, &area);
+    (machines.rail_groups, machines.rail_temps) = rails;
+    lap("machines");
+    let order = static_order::order(&model, &mut graph, &area);
+    lap("order");
+    let ar = areas::queues(&graph, &order, &area, n_areas);
+    let steps = planfile::steps_of(&model, &graph, &order, &ar);
+    let secs = t.elapsed().as_secs_f64();
+    let nsteps: usize = steps.iter().map(Vec::len).sum();
+    let summary = format!(
+        "cells={} areas={} steps={} temps={} unordered={} seam={} secs={secs:.1}",
+        model.cells.len(),
+        ar.queues.iter().filter(|q| !q.is_empty()).count(),
+        nsteps,
+        order.temps + machines.rail_temps,
+        order.unordered.len() + order.cycles.len(),
+        ar.seam
+    );
+    Made {
+        file: planfile::PlanFile {
+            size: model.size,
+            temp_block: temp_block.to_string(),
+            summary,
+            areas: steps,
+        },
+        model,
+        graph,
+        order,
+        areas: ar,
+        machines,
+        basins: b.basins,
+        secs,
+    }
+}
+
+fn read_bp(f: &str) -> Result<crate::work::jobs::blueprint::Blueprint, String> {
+    let buf = std::fs::read(f).map_err(|e| format!("{f}: {e}"))?;
+    crate::work::jobs::litematic::read(&buf, false).map_err(|e| format!("{f}: {e:?}"))
+}
+
+fn run_static(args: &[String]) -> Result<(), String> {
+    let pos = positional(args);
+    let f = pos.first().ok_or("static: blueprint")?;
+    let bp = read_bp(f)?;
+    let mk = make(
+        &bp,
+        num(args, "--areas", 64),
+        opt(args, "--temp-block").unwrap_or("dirt"),
+    );
+    println!("PLAN {}", mk.file.summary);
+    println!(
+        "{}",
+        static_order::profile(&mk.graph, &mk.order).line(num(args, "--bots", 50))
+    );
+    let mut kinds: std::collections::BTreeMap<&str, usize> = Default::default();
+    for ps in &mk.graph.preds {
+        for (_, w) in ps {
+            *kinds.entry(edges::why::NAMES[*w as usize]).or_default() += 1;
+        }
+    }
+    let sizes: Vec<usize> = mk.areas.queues.iter().map(Vec::len).collect();
+    println!(
+        "STATS derived={} free={} basins={} machines={:?} edges={kinds:?} cycles={} unordered={} seam_chain={} area_steps min={} max={}",
+        mk.model.derived.len(),
+        mk.model.free.len(),
+        mk.basins,
+        mk.machines,
+        mk.order.cycles.len(),
+        mk.order.unordered.len(),
+        mk.areas.chain,
+        sizes.iter().min().unwrap_or(&0),
+        sizes.iter().max().unwrap_or(&0)
+    );
+    // seam steps by the reason of their cross-area predecessors (a gate counts by the reason of the edge into it)
+    let mut seams: std::collections::BTreeMap<&str, usize> = Default::default();
+    for (n, d) in mk.areas.deps.iter().enumerate() {
+        if d.is_empty() {
+            continue;
+        }
+        let me = mk.areas.pos[n].0;
+        let mut why: Vec<&str> = mk.graph.preds[n]
+            .iter()
+            .filter(|(p, _)| mk.areas.pos[*p as usize].0 != me)
+            .map(|(_, w)| edges::why::NAMES[*w as usize])
+            .collect();
+        why.sort();
+        why.dedup();
+        *seams
+            .entry(why.first().copied().unwrap_or("?"))
+            .or_default() += 1;
+    }
+    println!("SEAMS {seams:?}");
+    // --probe x,y,z: the blueprint around a cell (debugging the dry build's faults)
+    if let Some(pr) = opt(args, "--probe") {
+        let v: Vec<i32> = pr.split(',').filter_map(|x| x.parse().ok()).collect();
+        if let [x, y, z] = v[..] {
+            for d in [
+                [0, 0, 0],
+                [0, -1, 0],
+                [0, 1, 0],
+                [0, 0, -1],
+                [0, 0, 1],
+                [-1, 0, 0],
+                [1, 0, 0],
+            ] {
+                let c = edges::add([x, y, z], d);
+                let w = mk
+                    .model
+                    .at(c)
+                    .map(|i| mk.model.want[i as usize].spec.clone());
+                eprintln!("  probe {c:?} {w:?} free={}", mk.model.free.contains(&c));
+            }
+        }
+    }
+    let bad = static_order::honours(&mk.graph, &mk.order);
+    if !bad.is_empty() {
+        return Err(format!("the order breaks {} edges", bad.len()));
+    }
+    for (k, open) in mk.order.cycles.iter().take(num(args, "--show", 0)) {
+        let c = mk.graph.cell_of(*k).map(|i| mk.model.cells[i as usize]);
+        let why: Vec<String> = open
+            .iter()
+            .map(|p| {
+                let w = mk.graph.preds[*k as usize]
+                    .iter()
+                    .find(|x| x.0 == *p)
+                    .map_or(0, |x| x.1);
+                let pc = mk.graph.cell_of(*p).map(|i| {
+                    (
+                        mk.model.cells[i as usize],
+                        mk.model.want[i as usize].spec.clone(),
+                    )
+                });
+                format!(
+                    "{}<-{:?}{pc:?}",
+                    edges::why::NAMES[w as usize],
+                    mk.graph.nodes[*p as usize]
+                )
+            })
+            .collect();
+        eprintln!(
+            "  cycle broken at {:?} {c:?} {} without {why:?}",
+            mk.graph.nodes[*k as usize],
+            c.and_then(|c| mk.model.at(c))
+                .map_or("", |i| mk.model.want[i as usize].spec.as_str())
+        );
+    }
+    let mut at = vec![usize::MAX; mk.graph.nodes.len()];
+    for (k, n) in mk.order.seq.iter().enumerate() {
+        at[*n as usize] = k;
+    }
+    for k in mk.order.unordered.iter().take(num(args, "--show", 0)) {
+        let Some(i) = mk.graph.cell_of(*k) else {
+            continue;
+        };
+        let c = mk.model.cells[i as usize];
+        let around: Vec<String> = edges::FACES
+            .iter()
+            .enumerate()
+            .map(|(f, d)| {
+                let n = edges::add(c, *d);
+                let ok = edges::click_mask(&mk.model, i) & (1 << f) != 0;
+                let what = match mk.model.at(n) {
+                    Some(j) => format!(
+                        "{}{}",
+                        mk.model.name(j),
+                        if at[mk.graph.place[j as usize] as usize] < at[*k as usize] {
+                            "(before)"
+                        } else {
+                            "(after)"
+                        }
+                    ),
+                    None if mk.graph.no_temp.contains(&n) => "no_temp".into(),
+                    None if mk.graph.soft_no_temp.contains(&n) => "soft".into(),
+                    None => "air".into(),
+                };
+                format!("{f}{}{what}", if ok { "+" } else { "-" })
+            })
+            .collect();
+        eprintln!(
+            "  unordered (no click face, no temporary): {c:?} {} {around:?}",
+            mk.model.name(i)
+        );
+    }
+    if let Some(out) = opt(args, "--out") {
+        std::fs::write(out, planfile::write(&mk.file)).map_err(|e| format!("{out}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn run_verify(args: &[String]) -> Result<(), String> {
+    let pos = positional(args);
+    let (Some(f), Some(pf)) = (pos.first(), pos.get(1)) else {
+        return Err("verify: blueprint plan".into());
+    };
+    let bp = read_bp(f)?;
+    let text = std::fs::read_to_string(pf).map_err(|e| format!("{pf}: {e}"))?;
+    let plan = planfile::read(&text)?;
+    let model = edges::Model::new(&bp);
+    let k = num(args, "--interleave", 0u64);
+    let skew = args.iter().any(|a| a == "--skew");
+    let mut fail = false;
+    let show = num(args, "--show", 0usize);
+    let faults_out = opt(args, "--faults-out").map(str::to_string);
+    let mut report = |label: &str, r: &verify::Report, secs: f64| {
+        println!("{}", verify::line(label, r, secs));
+        let mut top: Vec<(&String, &usize)> = r.by_block.iter().collect();
+        top.sort_by(|a, b| b.1.cmp(a.1));
+        for (k, v) in top.iter().take(num(args, "--top", 25)) {
+            println!("  FAULTS {v} {k}");
+        }
+        for l in r.first.iter().take(show) {
+            eprintln!("  {l}");
+        }
+        if let Some(fo) = &faults_out {
+            let mut t = String::from("area\tstep\tx\ty\tz\tkind\twanted\thas\tplaced_then\n");
+            for l in &r.all {
+                t.push_str(l);
+                t.push('\n');
+            }
+            let _ = std::fs::write(format!("{fo}.{}.tsv", label.replace([' ', '='], "_")), t);
+        }
+        fail |= r.total() > 0;
+    };
+    let seq0 = verify::interleave(&plan, 0, None)?;
+    if args.iter().any(|a| a == "--per-area") {
+        // wall: profiling only
+        let t = std::time::Instant::now();
+        let only: Option<Vec<usize>> =
+            opt(args, "--only").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
+        let r = verify::per_area(
+            &data_path(args),
+            &model,
+            &plan,
+            &seq0,
+            threads(args),
+            only.as_deref(),
+        )?;
+        report("per-area", &r, t.elapsed().as_secs_f64());
+    }
+    if args.iter().any(|a| a == "--whole") || k > 0 {
+        let d = Rc::new(forgeaip_sim::data::Data::from_file(&data_path(args))?);
+        for s in 0..k.max(1) {
+            let seq = if k == 0 {
+                seq0.clone()
+            } else {
+                verify::interleave(
+                    &plan,
+                    s + 1,
+                    skew.then_some((s % plan.areas.len().max(1) as u64) as u16),
+                )?
+            };
+            // wall: profiling only
+            let t = std::time::Instant::now();
+            let r = verify::replay(d.clone(), &model, &plan, &seq, None, None);
+            report(
+                &format!("whole seed={}", if k == 0 { 0 } else { s + 1 }),
+                &r,
+                t.elapsed().as_secs_f64(),
+            );
+        }
+    }
+    if fail {
+        return Err("faults".into());
+    }
+    Ok(())
 }
 
 fn weights(args: &[String]) -> Result<[f64; plan::N_FEAT], String> {
