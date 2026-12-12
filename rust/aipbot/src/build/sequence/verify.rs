@@ -266,6 +266,10 @@ pub fn replay(
         if judge.is_some_and(|j| j != a) {
             continue;
         }
+        // per-area worlds: a blueprint cell outside this world (flowing water reaching the next area's cells) is not outside the blueprint
+        if *f == Fault::Outside && cells.is_some() && (m.idx.contains_key(c) || m.derived.contains_key(c)) {
+            continue;
+        }
         if *f == Fault::Final && judge.is_some() && areas.get(c) != judge.as_ref() {
             continue;
         }
