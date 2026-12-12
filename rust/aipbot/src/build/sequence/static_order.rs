@@ -143,16 +143,32 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                             o.wave[n as usize] = w.max(jw) + 1;
                             o.click[n as usize] = Click::Face(f);
                             queued[n as usize] = true;
-                            heap.push(Reverse((o.wave[n as usize], ycell(g, n), ar(g, n), Ev::Go, n)));
+                            heap.push(Reverse((
+                                o.wave[n as usize],
+                                ycell(g, n),
+                                ar(g, n),
+                                Ev::Go,
+                                n,
+                            )));
                         }
                         None => {
                             heap.push(Reverse((w + DEFER, ycell(g, n), ar(g, n), Ev::Check, n)));
                         }
                     }
                 } else {
-                    o.wave[n as usize] = w + if matches!(g.nodes[n as usize], Step::Gate) { 0 } else { 1 };
+                    o.wave[n as usize] = w + if matches!(g.nodes[n as usize], Step::Gate) {
+                        0
+                    } else {
+                        1
+                    };
                     queued[n as usize] = true;
-                    heap.push(Reverse((o.wave[n as usize], ycell(g, n), ar(g, n), Ev::Go, n)));
+                    heap.push(Reverse((
+                        o.wave[n as usize],
+                        ycell(g, n),
+                        ar(g, n),
+                        Ev::Go,
+                        n,
+                    )));
                 }
             }
         }};
@@ -205,7 +221,11 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                                 for d in FACES {
                                     if let Some(j) = m.at(add(*t, d)) {
                                         let pn = g.place[j as usize];
-                                        if pn != n && !queued[pn as usize] && !done[pn as usize] && unmet[pn as usize] == 0 {
+                                        if pn != n
+                                            && !queued[pn as usize]
+                                            && !done[pn as usize]
+                                            && unmet[pn as usize] == 0
+                                        {
                                             ready!(pn);
                                         }
                                     }
@@ -225,7 +245,13 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                         o.wave[n as usize] = prev_w + 1;
                         o.click[n as usize] = Click::Face(f);
                         queued[n as usize] = true;
-                        heap.push(Reverse((o.wave[n as usize], ycell(g, n), ar(g, n), Ev::Go, n)));
+                        heap.push(Reverse((
+                            o.wave[n as usize],
+                            ycell(g, n),
+                            ar(g, n),
+                            Ev::Go,
+                            n,
+                        )));
                     }
                     None => stuck.push((wv, n)),
                 }
@@ -279,7 +305,10 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                         for d in FACES {
                             if let Some(j) = m.at(add(c, d)) {
                                 let pn = g.place[j as usize];
-                                if !queued[pn as usize] && !done[pn as usize] && unmet[pn as usize] == 0 {
+                                if !queued[pn as usize]
+                                    && !done[pn as usize]
+                                    && unmet[pn as usize] == 0
+                                {
                                     newly.push(pn);
                                 }
                             }
@@ -294,7 +323,8 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
                     for d in FACES {
                         if let Some(j) = m.at(add(*h, d)) {
                             let pn = g.place[j as usize];
-                            if !queued[pn as usize] && !done[pn as usize] && unmet[pn as usize] == 0 {
+                            if !queued[pn as usize] && !done[pn as usize] && unmet[pn as usize] == 0
+                            {
                                 newly.push(pn);
                             }
                         }
@@ -341,7 +371,13 @@ pub fn order(m: &Model, g: &mut Graph, area: &[u16]) -> Order {
             o.unordered.push(n);
             o.wave[n as usize] = wv.max(pred_wave(&o, g, n) + 1);
             queued[n as usize] = true;
-            heap.push(Reverse((o.wave[n as usize], ycell(g, n), ar(g, n), Ev::Go, n)));
+            heap.push(Reverse((
+                o.wave[n as usize],
+                ycell(g, n),
+                ar(g, n),
+                Ev::Go,
+                n,
+            )));
             continue;
         }
         // a cycle: the open step with the fewest unmet predecessors (lowest first) goes without them
@@ -422,7 +458,9 @@ fn pillar(
             || FACES.iter().any(|d| {
                 let k = add(p, *d);
                 k != c
-                    && (m.at(k).is_some_and(|j| stands[j as usize] && m.clickable(j))
+                    && (m
+                        .at(k)
+                        .is_some_and(|j| stands[j as usize] && m.clickable(j))
                         || temp_at.contains_key(&k))
             })
     };
@@ -449,7 +487,6 @@ fn pillar(
     best
 }
 
-
 fn temp_tier(
     m: &Model,
     g: &Graph,
@@ -474,7 +511,9 @@ fn temp_tier(
             || FACES.iter().any(|d| {
                 let k = add(p, *d);
                 k != c
-                    && (m.at(k).is_some_and(|j| stands[j as usize] && m.clickable(j))
+                    && (m
+                        .at(k)
+                        .is_some_and(|j| stands[j as usize] && m.clickable(j))
                         || temp_at.contains_key(&k))
             })
     };
@@ -534,7 +573,9 @@ pub fn profile(g: &Graph, o: &Order) -> Profile {
         }
     }
     let max = by.keys().copied().max().unwrap_or(0);
-    let widths: Vec<usize> = (1..=max).map(|w| by.get(&w).copied().unwrap_or(0)).collect();
+    let widths: Vec<usize> = (1..=max)
+        .map(|w| by.get(&w).copied().unwrap_or(0))
+        .collect();
     Profile {
         steps: widths.iter().filter(|w| **w > 0).count(),
         widths,
@@ -546,7 +587,11 @@ impl Profile {
     pub fn line(&self, bots: usize) -> String {
         let mut w: Vec<usize> = self.widths.iter().copied().filter(|x| *x > 0).collect();
         w.sort();
-        let q = |p: f64| w.get(((w.len() as f64 - 1.0) * p) as usize).copied().unwrap_or(0);
+        let q = |p: f64| {
+            w.get(((w.len() as f64 - 1.0) * p) as usize)
+                .copied()
+                .unwrap_or(0)
+        };
         let (mut neck, mut run) = (0, 0);
         for x in &self.widths {
             if *x < bots {
@@ -611,7 +656,10 @@ mod tests {
         assert!(o.unordered.is_empty() && o.cycles.is_empty());
         assert_eq!(o.temps, 2);
         let kinds: Vec<Step> = o.seq.iter().map(|n| g.nodes[*n as usize]).collect();
-        let untemps = kinds.iter().filter(|k| matches!(k, Step::Untemp(..))).count();
+        let untemps = kinds
+            .iter()
+            .filter(|k| matches!(k, Step::Untemp(..)))
+            .count();
         assert_eq!(untemps, 2, "{kinds:?}");
         assert!(honours(&g, &o).is_empty());
     }

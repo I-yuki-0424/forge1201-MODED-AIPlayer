@@ -45,7 +45,8 @@ pub struct MachineStats {
 
 fn is_source(m: &Model, i: u32) -> bool {
     let n = m.name(i);
-    crate::build::machine::is_source_name(n) || (n == "lever" && m.prop(i, "powered") == Some("true"))
+    crate::build::machine::is_source_name(n)
+        || (n == "lever" && m.prop(i, "powered") == Some("true"))
 }
 
 fn find(p: &mut [u32], mut x: u32) -> u32 {
@@ -177,7 +178,9 @@ pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
     // Skipped where the target is already an ancestor of the observer (a cycle).
     let mut out_edges = Vec::new();
     for &o in &observers {
-        let Some(f) = m.prop(o, "facing").and_then(dir) else { continue };
+        let Some(f) = m.prop(o, "facing").and_then(dir) else {
+            continue;
+        };
         let oc = m.cells[o as usize];
         let out = add(oc, [-f[0], -f[1], -f[2]]);
         let Some(oi) = m.at(out) else { continue };
@@ -258,7 +261,11 @@ pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
         // local edges: a source after the machine's parts within MR of it, an observer after the parts and sources within MR (a hall
         // that is one machine would else make every source wait for the whole hall, every area for every other)
         let set: HashSet<u32> = before.iter().copied().collect();
-        let src_set: HashSet<u32> = srcs.iter().copied().filter(|s| !late_o.contains(s)).collect();
+        let src_set: HashSet<u32> = srcs
+            .iter()
+            .copied()
+            .filter(|s| !late_o.contains(s))
+            .collect();
         let around = |c: Cell, f: &mut dyn FnMut(u32)| {
             for dx in -MR..=MR {
                 for dy in -MR..=MR {
@@ -372,7 +379,11 @@ pub fn add_rails(m: &Model, g: &mut Graph, st: &mut MachineStats) {
             .filter_map(|s| cell(s).map(|i| (i, s.temps.clone())))
             .collect();
         for w in steps.windows(2) {
-            g.edge(g.place[w[0].0 as usize], g.place[w[1].0 as usize], why::RAIL);
+            g.edge(
+                g.place[w[0].0 as usize],
+                g.place[w[1].0 as usize],
+                why::RAIL,
+            );
         }
         // each temporary rail: one Temp / Untemp pair per run of consecutive steps that need it
         let mut k = 0;
@@ -417,7 +428,11 @@ mod tests {
     #[test]
     fn order_plan_pistons_get_their_push_set_and_power_last() {
         let b = bp(&[
-            ([2, 0, 2], "sticky_piston", &[("facing", "east"), ("extended", "false")]),
+            (
+                [2, 0, 2],
+                "sticky_piston",
+                &[("facing", "east"), ("extended", "false")],
+            ),
             ([3, 0, 2], "slime_block", &[]),
             ([4, 0, 2], "stone", &[]),
             ([1, 0, 2], "redstone_block", &[]),
@@ -428,14 +443,20 @@ mod tests {
         let mut g = base(&m);
         let s = add_machines(&m, &mut g, &vec![0; m.cells.len()]);
         // the observer's output cell (south of it) is empty: no output edge
-        assert_eq!((s.gated, s.sources, s.observers, s.push), (1, 1, 0, 2), "{s:?}");
+        assert_eq!(
+            (s.gated, s.sources, s.observers, s.push),
+            (1, 1, 0, 2),
+            "{s:?}"
+        );
         let rb = g.place[m.at([1, 0, 2]).unwrap() as usize];
         let parts: HashSet<Cell> = g.preds[rb as usize]
             .iter()
             .map(|(p, _)| m.cells[g.cell_of(*p).unwrap() as usize])
             .collect();
         // the parts within MR (the observer and the wire too) and the blocks the piston pushes
-        let want: HashSet<Cell> = [[2, 0, 2], [3, 0, 2], [4, 0, 2], [2, 0, 3], [2, 0, 4]].into_iter().collect();
+        let want: HashSet<Cell> = [[2, 0, 2], [3, 0, 2], [4, 0, 2], [2, 0, 3], [2, 0, 4]]
+            .into_iter()
+            .collect();
         assert_eq!(parts, want);
     }
 

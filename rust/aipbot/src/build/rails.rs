@@ -475,7 +475,11 @@ fn budget() -> usize {
 }
 
 /// `plan` with another work budget per group (the static order planner of build/sequence: thousands of groups, a small budget each).
-pub fn plan_budget(rails: &[(P, String, String)], free: &dyn Fn(P) -> bool, sims: usize) -> Vec<Group> {
+pub fn plan_budget(
+    rails: &[(P, String, String)],
+    free: &dyn Fn(P) -> bool,
+    sims: usize,
+) -> Vec<Group> {
     let old = BUDGET.with(|b| b.replace(sims));
     let out = plan(rails, free);
     BUDGET.with(|b| b.set(old));

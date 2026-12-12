@@ -91,11 +91,17 @@ pub fn interleave(p: &PlanFile, seed: u64, skew: Option<u16>) -> Result<Vec<(u16
             return Err(format!("the seams deadlock after {} steps", out.len()));
         }
         let a = if seed == 0 {
-            let pick = (0..n).map(|k| (rr + k) % n).find(|a| cand.contains(a)).unwrap_or(cand[0]);
+            let pick = (0..n)
+                .map(|k| (rr + k) % n)
+                .find(|a| cand.contains(a))
+                .unwrap_or(cand[0]);
             rr = (pick + 1) % n;
             pick
         } else {
-            let wsum: u64 = cand.iter().map(|&a| if Some(a as u16) == skew { 2 } else { 1 }).sum();
+            let wsum: u64 = cand
+                .iter()
+                .map(|&a| if Some(a as u16) == skew { 2 } else { 1 })
+                .sum();
             let mut r = rng.next() % wsum;
             let mut pick = cand[0];
             for &a in &cand {
@@ -131,7 +137,9 @@ fn min_ticks(m: &Model, st: &FStep) -> usize {
     match st.kind {
         'B' => 40,
         'P' => match m.at(st.c).map(|i| m.name(i)) {
-            Some("redstone_torch" | "redstone_wall_torch" | "redstone_block" | "lever" | "observer") => 6,
+            Some(
+                "redstone_torch" | "redstone_wall_torch" | "redstone_block" | "lever" | "observer",
+            ) => 6,
             _ => 0,
         },
         _ => 0,
@@ -152,7 +160,12 @@ pub fn replay(
     if let Some(keep) = cells {
         want.retain(|c, _| keep.contains(c));
     }
-    let derived: HashSet<Cell> = m.derived.keys().filter(|c| want.contains_key(*c)).copied().collect();
+    let derived: HashSet<Cell> = m
+        .derived
+        .keys()
+        .filter(|c| want.contains_key(*c))
+        .copied()
+        .collect();
     let mut dry = Dry::with(d, m.size, want, m.free.clone());
     dry.derived = derived;
     let temp_spec = format!("minecraft:{}", p.temp_block);
@@ -175,7 +188,11 @@ pub fn replay(
             if !ok && judge.is_none_or(|j| j == a) {
                 *rep.faults.entry("NoClick".into()).or_default() += 1;
                 *rep.per_area.entry(a).or_default() += 1;
-                let wanted = dry.want.get(&st.c).map_or("-", |w| w.name.as_str()).to_string();
+                let wanted = dry
+                    .want
+                    .get(&st.c)
+                    .map_or("-", |w| w.name.as_str())
+                    .to_string();
                 *rep.by_block.entry(format!("NoClick {wanted}")).or_default() += 1;
                 rep.all.push(format!(
                     "{a}\t{i}\t{}\t{}\t{}\tNoClick\t{wanted}\tface {:?}\t-",
@@ -205,7 +222,11 @@ pub fn replay(
             },
             'B' => match m.at(st.c) {
                 // the basin's water already made this source (two sources beside it): nothing to pour
-                Some(ci) if dry.want.contains_key(&st.c) && m.source(ci) && dry.state_at(st.c) == m.want[ci as usize].spec => {
+                Some(ci)
+                    if dry.want.contains_key(&st.c)
+                        && m.source(ci)
+                        && dry.state_at(st.c) == m.want[ci as usize].spec =>
+                {
                     dry.standing.insert(st.c, true);
                     dry.step += 1;
                 }
@@ -250,14 +271,24 @@ pub fn replay(
         }
         *rep.faults.entry(format!("{f:?}")).or_default() += 1;
         *rep.per_area.entry(a).or_default() += 1;
-        let bare = |s: &str| s.split('[').next().unwrap_or("").trim_start_matches("minecraft:").to_string();
+        let bare = |s: &str| {
+            s.split('[')
+                .next()
+                .unwrap_or("")
+                .trim_start_matches("minecraft:")
+                .to_string()
+        };
         let wanted = dry.want.get(c).map_or("-".to_string(), |w| bare(&w.spec));
         let has = bare(&dry.state_at(*c));
-        *rep.by_block.entry(format!("{f:?} {wanted} -> {has}")).or_default() += 1;
-        let by0 = seq.get(step.wrapping_sub(1)).map_or("-".to_string(), |(b, k)| {
-            let s = &p.areas[*b as usize][*k as usize];
-            format!("{}{},{},{}", s.kind, s.c[0], s.c[1], s.c[2])
-        });
+        *rep.by_block
+            .entry(format!("{f:?} {wanted} -> {has}"))
+            .or_default() += 1;
+        let by0 = seq
+            .get(step.wrapping_sub(1))
+            .map_or("-".to_string(), |(b, k)| {
+                let s = &p.areas[*b as usize][*k as usize];
+                format!("{}{},{},{}", s.kind, s.c[0], s.c[1], s.c[2])
+            });
         rep.all.push(format!(
             "{a}\t{step}\t{}\t{}\t{}\t{f:?}\t{}\t{}\t{by0}",
             c[0],
@@ -363,7 +394,11 @@ mod tests {
     use crate::work::jobs::blueprint::Blueprint;
 
     fn data_path() -> String {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/sim/data/data-1.21.1.json").to_string()
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/sim/data/data-1.21.1.json"
+        )
+        .to_string()
     }
 
     /// Plan, write and read back the file, replay it in round robin and in `k` random interleavings (one area twice as fast).
@@ -398,7 +433,11 @@ mod tests {
             for z in 1..6 {
                 cells.push(([x, 0, z], "stone", &[]));
                 let edge = x == 1 || x == 5 || z == 1 || z == 5;
-                cells.push(([x, 1, z], if edge { "stone" } else { "water" }, if edge { &[] } else { &[("level", "0")] }));
+                cells.push((
+                    [x, 1, z],
+                    if edge { "stone" } else { "water" },
+                    if edge { &[] } else { &[("level", "0")] },
+                ));
             }
         }
         let (p, rs) = plan_and_replay(&bp(&cells), 4, 5);
@@ -420,7 +459,11 @@ mod tests {
         let b = bp(&[
             ([2, 0, 2], "stone", &[]),
             ([2, 0, 3], "observer", &[("facing", "north")]),
-            ([2, 0, 4], "sticky_piston", &[("facing", "south"), ("extended", "false")]),
+            (
+                [2, 0, 4],
+                "sticky_piston",
+                &[("facing", "south"), ("extended", "false")],
+            ),
             ([2, 0, 5], "stone", &[]),
             ([2, 0, 1], "stone", &[]),
         ]);
@@ -433,8 +476,16 @@ mod tests {
         // the blueprint holds the piston extended (its head free): built retracted, its source last, it extends into an empty cell
         let b = bp(&[
             ([2, 0, 2], "stone", &[]),
-            ([3, 0, 2], "piston", &[("facing", "east"), ("extended", "true")]),
-            ([4, 0, 2], "piston_head", &[("facing", "east"), ("type", "normal"), ("short", "false")]),
+            (
+                [3, 0, 2],
+                "piston",
+                &[("facing", "east"), ("extended", "true")],
+            ),
+            (
+                [4, 0, 2],
+                "piston_head",
+                &[("facing", "east"), ("type", "normal"), ("short", "false")],
+            ),
             ([3, 0, 3], "redstone_block", &[]),
             ([6, 0, 2], "stone", &[]),
         ]);
@@ -451,10 +502,26 @@ mod tests {
             ([3, 0, 2], "stone", &[]),
             ([4, 0, 2], "stone", &[]),
             ([2, 0, 3], "stone", &[]),
-            ([2, 1, 2], "rail", &[("shape", "south_east"), ("waterlogged", "false")]),
-            ([3, 1, 2], "rail", &[("shape", "east_west"), ("waterlogged", "false")]),
-            ([4, 1, 2], "rail", &[("shape", "east_west"), ("waterlogged", "false")]),
-            ([2, 1, 3], "rail", &[("shape", "north_south"), ("waterlogged", "false")]),
+            (
+                [2, 1, 2],
+                "rail",
+                &[("shape", "south_east"), ("waterlogged", "false")],
+            ),
+            (
+                [3, 1, 2],
+                "rail",
+                &[("shape", "east_west"), ("waterlogged", "false")],
+            ),
+            (
+                [4, 1, 2],
+                "rail",
+                &[("shape", "east_west"), ("waterlogged", "false")],
+            ),
+            (
+                [2, 1, 3],
+                "rail",
+                &[("shape", "north_south"), ("waterlogged", "false")],
+            ),
         ]);
         let (_, rs) = plan_and_replay(&b, 2, 3);
         clean(&rs);
@@ -468,7 +535,11 @@ mod tests {
     #[test]
     fn order_plan_ci_build() {
         const RESIDUE: usize = 58;
-        let buf = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/CI-build.litematic")).unwrap();
+        let buf = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/CI-build.litematic"
+        ))
+        .unwrap();
         let b = crate::work::jobs::litematic::read(&buf, false).unwrap();
         let (p, rs) = plan_and_replay(&b, 8, 5);
         assert_eq!(p.areas.len(), 8);
@@ -483,8 +554,17 @@ mod tests {
         };
         let base = cells_of(&rs[0]);
         for r in &rs[1..] {
-            assert_eq!(cells_of(r), base, "an interleaving changed the faults: a seam edge is missing");
+            assert_eq!(
+                cells_of(r),
+                base,
+                "an interleaving changed the faults: a seam edge is missing"
+            );
         }
-        assert!(rs[0].total() <= RESIDUE, "{} faults (residue {RESIDUE}): {:?}", rs[0].total(), rs[0].by_block);
+        assert!(
+            rs[0].total() <= RESIDUE,
+            "{} faults (residue {RESIDUE}): {:?}",
+            rs[0].total(),
+            rs[0].by_block
+        );
     }
 }

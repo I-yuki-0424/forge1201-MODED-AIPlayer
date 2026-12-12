@@ -77,7 +77,10 @@ fn split(
         if !inside[a as usize] || !inside[b as usize] {
             continue;
         }
-        let (va, vb) = (m.cells[a as usize][ax] - lo[k], m.cells[b as usize][ax] - lo[k]);
+        let (va, vb) = (
+            m.cells[a as usize][ax] - lo[k],
+            m.cells[b as usize][ax] - lo[k],
+        );
         let (s, e) = (va.min(vb) as usize, va.max(vb) as usize);
         if s != e {
             diff[s + 1] += 1;
@@ -167,11 +170,19 @@ pub fn queues(g: &Graph, o: &Order, area: &[u16], n: usize) -> Areas {
     let mut deps: Vec<Vec<(u16, u32)>> = vec![Vec::new(); nn];
     let mut hops = vec![0usize; nn];
     let (mut seam, mut chain) = (0, 0);
+    // global rank: a predecessor that comes later is a cycle the planner broke (static_order::Order::cycles): no wait on it
+    let mut rank = vec![usize::MAX; nn];
+    for (k, &s) in o.seq.iter().enumerate() {
+        rank[s as usize] = k;
+    }
     for &s in &o.seq {
         let mut d: Vec<(u16, u32)> = Vec::new();
         let mut h = 0;
         for (p, _) in &g.preds[s as usize] {
             let p = *p as usize;
+            if rank[p] > rank[s as usize] {
+                continue;
+            }
             if pos[p].0 == u16::MAX {
                 merge(&mut d, &reach[p]);
             } else {

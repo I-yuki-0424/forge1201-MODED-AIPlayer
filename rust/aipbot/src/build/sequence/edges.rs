@@ -447,7 +447,8 @@ pub fn base(m: &Model) -> Graph {
                 // a watched cell that stands on or hangs from this observer (a comparator on it): the observer first and early, with the
                 // machine's parts (its one pulse comes before the sources: nothing is armed); `machine_edges` keeps it out of the last phase
                 let rests = m.at(w).is_some_and(|wi| {
-                    (needs_under(m.name(wi)) && add(w, [0, -1, 0]) == c) || attached_to(m, wi) == Some(c)
+                    (needs_under(m.name(wi)) && add(w, [0, -1, 0]) == c)
+                        || attached_to(m, wi) == Some(c)
                 });
                 if rests {
                     g.early_obs.insert(i);

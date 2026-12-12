@@ -103,7 +103,11 @@ pub struct Made {
 }
 
 /// Plan a blueprint into `n_areas` areas (CPU time only; nothing reads the clock but the report).
-pub fn make(bp: &crate::work::jobs::blueprint::Blueprint, n_areas: usize, temp_block: &str) -> Made {
+pub fn make(
+    bp: &crate::work::jobs::blueprint::Blueprint,
+    n_areas: usize,
+    temp_block: &str,
+) -> Made {
     // wall: profiling only (the secs= of the PLAN line)
     let t = std::time::Instant::now();
     let dbg = std::env::var("SEQ_DEBUG").is_ok();
@@ -167,9 +171,16 @@ fn run_static(args: &[String]) -> Result<(), String> {
     let pos = positional(args);
     let f = pos.first().ok_or("static: blueprint")?;
     let bp = read_bp(f)?;
-    let mk = make(&bp, num(args, "--areas", 64), opt(args, "--temp-block").unwrap_or("dirt"));
+    let mk = make(
+        &bp,
+        num(args, "--areas", 64),
+        opt(args, "--temp-block").unwrap_or("dirt"),
+    );
     println!("PLAN {}", mk.file.summary);
-    println!("{}", static_order::profile(&mk.graph, &mk.order).line(num(args, "--bots", 50)));
+    println!(
+        "{}",
+        static_order::profile(&mk.graph, &mk.order).line(num(args, "--bots", 50))
+    );
     let mut kinds: std::collections::BTreeMap<&str, usize> = Default::default();
     for ps in &mk.graph.preds {
         for (_, w) in ps {
@@ -203,16 +214,29 @@ fn run_static(args: &[String]) -> Result<(), String> {
             .collect();
         why.sort();
         why.dedup();
-        *seams.entry(why.first().copied().unwrap_or("?")).or_default() += 1;
+        *seams
+            .entry(why.first().copied().unwrap_or("?"))
+            .or_default() += 1;
     }
     println!("SEAMS {seams:?}");
     // --probe x,y,z: the blueprint around a cell (debugging the dry build's faults)
     if let Some(pr) = opt(args, "--probe") {
         let v: Vec<i32> = pr.split(',').filter_map(|x| x.parse().ok()).collect();
         if let [x, y, z] = v[..] {
-            for d in [[0, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] {
+            for d in [
+                [0, 0, 0],
+                [0, -1, 0],
+                [0, 1, 0],
+                [0, 0, -1],
+                [0, 0, 1],
+                [-1, 0, 0],
+                [1, 0, 0],
+            ] {
                 let c = edges::add([x, y, z], d);
-                let w = mk.model.at(c).map(|i| mk.model.want[i as usize].spec.clone());
+                let w = mk
+                    .model
+                    .at(c)
+                    .map(|i| mk.model.want[i as usize].spec.clone());
                 eprintln!("  probe {c:?} {w:?} free={}", mk.model.free.contains(&c));
             }
         }
@@ -226,15 +250,28 @@ fn run_static(args: &[String]) -> Result<(), String> {
         let why: Vec<String> = open
             .iter()
             .map(|p| {
-                let w = mk.graph.preds[*k as usize].iter().find(|x| x.0 == *p).map_or(0, |x| x.1);
-                let pc = mk.graph.cell_of(*p).map(|i| (mk.model.cells[i as usize], mk.model.want[i as usize].spec.clone()));
-                format!("{}<-{:?}{pc:?}", edges::why::NAMES[w as usize], mk.graph.nodes[*p as usize])
+                let w = mk.graph.preds[*k as usize]
+                    .iter()
+                    .find(|x| x.0 == *p)
+                    .map_or(0, |x| x.1);
+                let pc = mk.graph.cell_of(*p).map(|i| {
+                    (
+                        mk.model.cells[i as usize],
+                        mk.model.want[i as usize].spec.clone(),
+                    )
+                });
+                format!(
+                    "{}<-{:?}{pc:?}",
+                    edges::why::NAMES[w as usize],
+                    mk.graph.nodes[*p as usize]
+                )
             })
             .collect();
         eprintln!(
             "  cycle broken at {:?} {c:?} {} without {why:?}",
             mk.graph.nodes[*k as usize],
-            c.and_then(|c| mk.model.at(c)).map_or("", |i| mk.model.want[i as usize].spec.as_str())
+            c.and_then(|c| mk.model.at(c))
+                .map_or("", |i| mk.model.want[i as usize].spec.as_str())
         );
     }
     let mut at = vec![usize::MAX; mk.graph.nodes.len()];
@@ -242,7 +279,9 @@ fn run_static(args: &[String]) -> Result<(), String> {
         at[*n as usize] = k;
     }
     for k in mk.order.unordered.iter().take(num(args, "--show", 0)) {
-        let Some(i) = mk.graph.cell_of(*k) else { continue };
+        let Some(i) = mk.graph.cell_of(*k) else {
+            continue;
+        };
         let c = mk.model.cells[i as usize];
         let around: Vec<String> = edges::FACES
             .iter()
@@ -254,7 +293,11 @@ fn run_static(args: &[String]) -> Result<(), String> {
                     Some(j) => format!(
                         "{}{}",
                         mk.model.name(j),
-                        if at[mk.graph.place[j as usize] as usize] < at[*k as usize] { "(before)" } else { "(after)" }
+                        if at[mk.graph.place[j as usize] as usize] < at[*k as usize] {
+                            "(before)"
+                        } else {
+                            "(after)"
+                        }
                     ),
                     None if mk.graph.no_temp.contains(&n) => "no_temp".into(),
                     None if mk.graph.soft_no_temp.contains(&n) => "soft".into(),
@@ -263,7 +306,10 @@ fn run_static(args: &[String]) -> Result<(), String> {
                 format!("{f}{}{what}", if ok { "+" } else { "-" })
             })
             .collect();
-        eprintln!("  unordered (no click face, no temporary): {c:?} {} {around:?}", mk.model.name(i));
+        eprintln!(
+            "  unordered (no click face, no temporary): {c:?} {} {around:?}",
+            mk.model.name(i)
+        );
     }
     if let Some(out) = opt(args, "--out") {
         std::fs::write(out, planfile::write(&mk.file)).map_err(|e| format!("{out}: {e}"))?;
@@ -315,11 +361,23 @@ fn run_verify(args: &[String]) -> Result<(), String> {
     if args.iter().any(|a| a == "--whole") || k > 0 {
         let d = Rc::new(forgeaip_sim::data::Data::from_file(&data_path(args))?);
         for s in 0..k.max(1) {
-            let seq = if k == 0 { seq0.clone() } else { verify::interleave(&plan, s + 1, skew.then_some((s % plan.areas.len().max(1) as u64) as u16))? };
+            let seq = if k == 0 {
+                seq0.clone()
+            } else {
+                verify::interleave(
+                    &plan,
+                    s + 1,
+                    skew.then_some((s % plan.areas.len().max(1) as u64) as u16),
+                )?
+            };
             // wall: profiling only
             let t = std::time::Instant::now();
             let r = verify::replay(d.clone(), &model, &plan, &seq, None, None);
-            report(&format!("whole seed={}", if k == 0 { 0 } else { s + 1 }), &r, t.elapsed().as_secs_f64());
+            report(
+                &format!("whole seed={}", if k == 0 { 0 } else { s + 1 }),
+                &r,
+                t.elapsed().as_secs_f64(),
+            );
         }
     }
     if fail {
