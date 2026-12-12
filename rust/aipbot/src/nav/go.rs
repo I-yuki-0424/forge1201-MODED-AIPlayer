@@ -371,6 +371,27 @@ fn open(k: K) -> bool {
     matches!(k, K::Air | K::Climb | K::Water)
 }
 
+/// The body in water with its head under it, on a cell that is no plan node (deeper than the swim nodes reach): the one place a walk
+/// first goes up (water is terrain otherwise: the plan swims from the node the bot is in).
+fn head_under(env: &dyn Env, h: [i32; 3]) -> bool {
+    let io = env.io().clone();
+    let rules = env.rules().clone();
+    let b = io.bot();
+    let mut w = Wv::of(&b, &rules);
+    b.act.body.entity.in_water
+        && plan::node_kind_of(&mut w, h[0], h[1], h[2], false).is_none()
+        && matches!(w.kind_at(h[0], h[1] + 1, h[2]), K::Water | K::Liquid)
+}
+
+/// Whether the cell is a plan node (stand, swim or climb) for the body.
+fn on_node(env: &dyn Env, h: [i32; 3]) -> bool {
+    let io = env.io().clone();
+    let rules = env.rules().clone();
+    let b = io.bot();
+    let n = plan::node_kind_of(&mut Wv::of(&b, &rules), h[0], h[1], h[2], false).is_some();
+    n
+}
+
 fn kind_at(env: &dyn Env, c: [i32; 3]) -> K {
     let io = env.io().clone();
     let rules = env.rules().clone();
@@ -1125,50 +1146,17 @@ async fn walk(env: &mut dyn Env, target: Target, o: GoOpts) -> Json {
         }
         let y0 = here[1];
         let score_y0 = if surface { None } else { Some(f64::from(y0)) };
-        // under water: up to the surface first
-        let (in_water, on_node) = {
-            let io = env.io().clone();
-            let rules = env.rules().clone();
-            let b = io.bot();
-            let iw = b.act.body.entity.in_water;
-            let n = plan::node_kind_of(&mut Wv::of(&b, &rules), here[0], here[1], here[2], false)
-                .is_some();
-            (iw, n)
-        };
-        if in_water && !on_node {
+        // water is terrain: the plan starts from the swim node the bot is in, so a bot that swims goes on without stopping; only a head under
+        // water on a cell that is no node (deeper than the swim nodes reach) holds jump until it is on one, or its head is out
+        if head_under(env, here) {
             env.set_control(crate::act::Key::Jump, true);
             let mut i = 0;
-            loop {
-                if i >= 60 {
-                    break;
-                }
-                let (iw, n) = {
-                    let h = env.here();
-                    let io = env.io().clone();
-                    let rules = env.rules().clone();
-                    let b = io.bot();
-                    let iw = b.act.body.entity.in_water;
-                    let n = plan::node_kind_of(&mut Wv::of(&b, &rules), h[0], h[1], h[2], false)
-                        .is_some();
-                    (iw, n)
-                };
-                if !(iw && !n) {
-                    break;
-                }
+            while i < 60 && head_under(env, env.here()) {
                 env.sleep(100.0).await;
                 i += 1;
             }
             env.set_control(crate::act::Key::Jump, false);
-            let h = env.here();
-            let n = {
-                let io = env.io().clone();
-                let rules = env.rules().clone();
-                let b = io.bot();
-                let v =
-                    plan::node_kind_of(&mut Wv::of(&b, &rules), h[0], h[1], h[2], false).is_some();
-                v
-            };
-            if n {
+            if on_node(env, env.here()) {
                 continue;
             }
         }

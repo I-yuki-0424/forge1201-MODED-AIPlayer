@@ -85,6 +85,7 @@ struct J {
     l: Arc<Mutex<L>>,
     answers: Arc<Mutex<Vec<Json>>>,
     cleanups: Arc<Mutex<u32>>,
+    rescues: Arc<Mutex<Vec<String>>>,
 }
 impl Job for J {
     fn ledger(&self) -> Arc<Mutex<dyn Ledger>> {
@@ -120,6 +121,14 @@ impl Job for J {
     ) -> Step<'a, Json> {
         Box::pin(async { j::o(vec![]) })
     }
+    fn rescue<'a>(&'a mut self, _env: &'a mut BotEnv, reason: &'a str) -> Option<Step<'a, Json>> {
+        let r = self.rescues.clone();
+        let reason = reason.to_string();
+        Some(Box::pin(async move {
+            r.lock().unwrap_or_else(|e| e.into_inner()).push(reason);
+            j::o(vec![("ok", j::b(true))])
+        }))
+    }
 }
 
 fn kit() -> Arc<Kit> {
@@ -133,6 +142,18 @@ fn run(
     dims: Option<(&str, &str)>,
     cancel_at: Option<u32>,
 ) -> (Ended, Vec<String>, u32) {
+    let (e, log, n, _) = run_in(units, answers, dims, cancel_at, |_| {});
+    (e, log, n)
+}
+
+/// `run` with `setup` applied to the bot first; also the job's rescue calls (their reasons).
+fn run_in(
+    units: Vec<i64>,
+    answers: Vec<Json>,
+    dims: Option<(&str, &str)>,
+    cancel_at: Option<u32>,
+    setup: impl FnOnce(&mut Bot),
+) -> (Ended, Vec<String>, u32, Vec<String>) {
     let k = kit();
     let mut bot = Bot::offline(
         Arc::new(Shared::with_vanilla(k.reg.clone())),
@@ -146,15 +167,18 @@ fn run(
         bot.session.state.game.dimension = Some(format!("minecraft:{have}"));
     }
     bot.act.at.wall = 1_000_000.0;
+    setup(&mut bot);
     let l = Arc::new(Mutex::new(L {
         pending: units,
         ..L::default()
     }));
     let cleanups = Arc::new(Mutex::new(0u32));
+    let rescues = Arc::new(Mutex::new(Vec::new()));
     let mut job = J {
         l: l.clone(),
         answers: Arc::new(Mutex::new(answers)),
         cleanups: cleanups.clone(),
+        rescues: rescues.clone(),
     };
     let cancel = Cancel::default();
     let c2 = cancel.clone();
@@ -200,7 +224,8 @@ fn run(
     }
     let log = l.lock().map(|g| g.log.clone()).unwrap_or_default();
     let n = *cleanups.lock().unwrap_or_else(|e| e.into_inner());
-    (out.expect("the worker ended"), log, n)
+    let r = rescues.lock().map(|g| g.clone()).unwrap_or_default();
+    (out.expect("the worker ended"), log, n, r)
 }
 
 #[test]
@@ -275,4 +300,39 @@ fn a_cancel_ends_the_worker_with_the_job_cleaned_up() {
     assert_eq!(e.ended, "cancelled", "{log:?}");
     assert_eq!(log.last().map(String::as_str), Some("leave W"));
     assert_eq!(cleanups, 1);
+}
+
+/// M3 (water as terrain): a bot with its feet in shallow water and air to spare goes on with its units; main ran the job's whole rescue
+/// (surface, shore, lift, fill) before each of them.
+#[test]
+fn m3_units_start_in_shallow_water_without_the_rescue() {
+    let (e, log, _, rescues) = run_in(vec![1, 2, 3], vec![], None, None, |b| {
+        b.act.body.entity.in_water = true;
+        b.session.state.oxygen_level = Some(20.0);
+    });
+    assert_eq!((e.ended.as_str(), e.units), ("finished", 3), "{log:?}");
+    assert!(rescues.is_empty(), "no rescue before a unit: {rescues:?}");
+}
+
+/// M3: the rescue stays for the bot in danger in the water: the air below 9 of 20.
+#[test]
+fn m3_a_bot_short_of_air_in_water_is_rescued_before_the_unit() {
+    let (e, _, _, rescues) = run_in(vec![1], vec![], None, None, |b| {
+        b.act.body.entity.in_water = true;
+        b.session.state.oxygen_level = Some(5.0);
+    });
+    assert_eq!(e.ended, "finished");
+    assert_eq!(rescues, ["in_water"]);
+}
+
+/// M3: a unit that fails in the water is followed by the job's rescue (the stuck path, after the failure, as before).
+#[test]
+fn m3_a_failed_unit_in_water_is_followed_by_the_rescue() {
+    let fail = j::o(vec![("ok", j::b(false)), ("reason", j::s("stuck"))]);
+    let (e, _, _, rescues) = run_in(vec![1], vec![fail], None, None, |b| {
+        b.act.body.entity.in_water = true;
+        b.session.state.oxygen_level = Some(20.0);
+    });
+    assert_eq!(e.ended, "finished");
+    assert_eq!(rescues, ["stuck"]);
 }
