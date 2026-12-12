@@ -11,6 +11,7 @@
 //! build of the plan per area and in random interleavings of the areas.
 //! aipbot sequence static <blueprint.litematic> [--areas N] [--bots N] [--out plan.txt] [--temp-block NAME]
 //! aipbot sequence verify <blueprint.litematic> <plan.txt> [--interleave K] [--skew] [--per-area] [--whole] [--threads N] [--show N]
+//!     [--top N] [--faults-out PREFIX]  (every fault as TSV: PREFIX.<label>.tsv)
 
 pub mod access;
 pub mod areas;
@@ -205,6 +206,17 @@ fn run_static(args: &[String]) -> Result<(), String> {
         *seams.entry(why.first().copied().unwrap_or("?")).or_default() += 1;
     }
     println!("SEAMS {seams:?}");
+    // --probe x,y,z: the blueprint around a cell (debugging the dry build's faults)
+    if let Some(pr) = opt(args, "--probe") {
+        let v: Vec<i32> = pr.split(',').filter_map(|x| x.parse().ok()).collect();
+        if let [x, y, z] = v[..] {
+            for d in [[0, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] {
+                let c = edges::add([x, y, z], d);
+                let w = mk.model.at(c).map(|i| mk.model.want[i as usize].spec.clone());
+                eprintln!("  probe {c:?} {w:?} free={}", mk.model.free.contains(&c));
+            }
+        }
+    }
     let bad = static_order::honours(&mk.graph, &mk.order);
     if !bad.is_empty() {
         return Err(format!("the order breaks {} edges", bad.len()));
@@ -272,10 +284,24 @@ fn run_verify(args: &[String]) -> Result<(), String> {
     let skew = args.iter().any(|a| a == "--skew");
     let mut fail = false;
     let show = num(args, "--show", 0usize);
+    let faults_out = opt(args, "--faults-out").map(str::to_string);
     let mut report = |label: &str, r: &verify::Report, secs: f64| {
         println!("{}", verify::line(label, r, secs));
+        let mut top: Vec<(&String, &usize)> = r.by_block.iter().collect();
+        top.sort_by(|a, b| b.1.cmp(a.1));
+        for (k, v) in top.iter().take(num(args, "--top", 25)) {
+            println!("  FAULTS {v} {k}");
+        }
         for l in r.first.iter().take(show) {
             eprintln!("  {l}");
+        }
+        if let Some(fo) = &faults_out {
+            let mut t = String::from("area\tstep\tx\ty\tz\tkind\twanted\thas\tplaced_then\n");
+            for l in &r.all {
+                t.push_str(l);
+                t.push('\n');
+            }
+            let _ = std::fs::write(format!("{fo}.{}.tsv", label.replace([' ', '='], "_")), t);
         }
         fail |= r.total() > 0;
     };

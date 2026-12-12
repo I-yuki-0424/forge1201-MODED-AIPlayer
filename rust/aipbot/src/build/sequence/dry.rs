@@ -349,9 +349,14 @@ impl Dry {
                     }
                 }
                 Some(false) => {
+                    // a fluid reaching a cell of its own basin that is still to be filled is no spill
+                    let same_fluid = self
+                        .want
+                        .get(&c)
+                        .is_some_and(|w| (w.name == "water" || w.name == "lava") && self.srv.d.block(sid).name == w.name);
                     if self.holds(c, sid) {
                         self.standing.insert(c, true);
-                    } else if !air {
+                    } else if !air && !same_fluid {
                         self.faults.push((self.step, c, Fault::Spill));
                     }
                 }

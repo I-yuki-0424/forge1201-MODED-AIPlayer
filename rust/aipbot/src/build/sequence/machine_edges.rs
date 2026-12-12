@@ -138,9 +138,10 @@ pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
     }
     st.machines = groups.len();
     let sources: Vec<u32> = (0..n as u32).filter(|&i| is_source(m, i)).collect();
-    let early_obs = g.early_obs.clone();
-    let late_obs = |i: u32| m.name(i) == "observer" && !early_obs.contains(&i);
-    let observers: Vec<u32> = (0..n as u32).filter(|&i| late_obs(i)).collect();
+    // an observer pulses once when it is placed (vanilla updates the new state from its neighbours' shapes: ObserverBlock.updateShape
+    // on its facing side schedules the pulse), so it is a part like any other, placed before what its output reaches
+    let late_obs = |_i: u32| false;
+    let observers: Vec<u32> = (0..n as u32).filter(|&i| m.name(i) == "observer").collect();
     // the cells resting on or hanging from a piston head: the head is there only once the machine runs
     let mut head_of: HashMap<Cell, u32> = HashMap::new();
     for i in 0..n as u32 {
@@ -172,6 +173,46 @@ pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
     let mut late_s = after(m, g, &roots_s);
     late_s.extend(on_head.iter().map(|(i, _)| *i));
     let late_o = after(m, g, &observers);
+    // an observer before the cell behind it (its output) and the parts beside that cell: its placement pulse fires into nothing.
+    // Skipped where the target is already an ancestor of the observer (a cycle).
+    let mut out_edges = Vec::new();
+    for &o in &observers {
+        let Some(f) = m.prop(o, "facing").and_then(dir) else { continue };
+        let oc = m.cells[o as usize];
+        let out = add(oc, [-f[0], -f[1], -f[2]]);
+        let Some(oi) = m.at(out) else { continue };
+        let mut anc: HashSet<u32> = HashSet::new();
+        let mut st2 = vec![g.place[o as usize]];
+        while let Some(x) = st2.pop() {
+            if anc.len() > 256 {
+                break;
+            }
+            for (p, _) in &g.preds[x as usize] {
+                if anc.insert(*p) {
+                    st2.push(*p);
+                }
+            }
+        }
+        let mut targets = vec![oi];
+        if !part[oi as usize] {
+            for d in super::edges::FACES {
+                if let Some(j) = m.at(add(out, d)) {
+                    if j != o && part[j as usize] {
+                        targets.push(j);
+                    }
+                }
+            }
+        }
+        for t in targets {
+            if !anc.contains(&g.place[t as usize]) && !late_s.contains(&t) {
+                out_edges.push((o, t));
+            }
+        }
+    }
+    for (o, t) in out_edges {
+        g.edge(g.place[o as usize], g.place[t as usize], why::OBSERVER);
+        st.observers += 1;
+    }
     // an observer after the neighbours of its watched cell, unless that neighbour comes after an observer itself
     let is_obs: HashSet<u32> = observers.iter().copied().collect();
     for (k, o) in std::mem::take(&mut g.watch_around) {
@@ -244,7 +285,7 @@ pub fn add_machines(m: &Model, g: &mut Graph, area: &[u16]) -> MachineStats {
             }
             st.sources += 1;
         }
-        for &o in &obs {
+        for &o in obs.iter().filter(|_| false) {
             let mut pre = Vec::new();
             // its watched cell and that cell's neighbours come first (`edges`); what can still change them afterwards is power: the
             // sources near it (a part placed later is not fired: nothing changes in front of the observer)
@@ -386,13 +427,15 @@ mod tests {
         let m = Model::new(&b);
         let mut g = base(&m);
         let s = add_machines(&m, &mut g, &vec![0; m.cells.len()]);
-        assert_eq!((s.gated, s.sources, s.observers, s.push), (1, 1, 1, 2), "{s:?}");
+        // the observer's output cell (south of it) is empty: no output edge
+        assert_eq!((s.gated, s.sources, s.observers, s.push), (1, 1, 0, 2), "{s:?}");
         let rb = g.place[m.at([1, 0, 2]).unwrap() as usize];
         let parts: HashSet<Cell> = g.preds[rb as usize]
             .iter()
             .map(|(p, _)| m.cells[g.cell_of(*p).unwrap() as usize])
             .collect();
-        let want: HashSet<Cell> = [[2, 0, 2], [3, 0, 2], [4, 0, 2], [2, 0, 3]].into_iter().collect();
+        // the parts within MR (the observer and the wire too) and the blocks the piston pushes
+        let want: HashSet<Cell> = [[2, 0, 2], [3, 0, 2], [4, 0, 2], [2, 0, 3], [2, 0, 4]].into_iter().collect();
         assert_eq!(parts, want);
     }
 
