@@ -407,8 +407,6 @@ fn has_count(o: &Counts, k: &str) -> bool {
 pub struct NeedsIn<'a> {
     /// `SUP.carried(bot)`
     pub have: &'a Counts,
-    /// `job.crewNeeds()`
-    pub crew: &'a Counts,
     /// `job.supply.totals` (None: no supply read)
     pub totals: Option<&'a OrdMap<String, f64>>,
     /// `SUP.stackOf(bot, it)`
@@ -419,30 +417,15 @@ pub struct NeedsIn<'a> {
     pub temp_item: Option<&'a str>,
     /// the pack's item names, each with `worn(bot, i)`
     pub tools: &'a [(String, bool)],
-    pub out_of: &'a OrdMap<String, f64>,
-    pub now: f64,
 }
 
-/// `needsFor(job, bot, need)`: what a trip fetches.
+/// `needsFor(job, bot, need)`: what a trip fetches. The bill is the caller's ([`pack_bill`]: sized to the pack): it is wanted whole, less what
+/// the pack already holds (one stock for the whole crew: no share of it, the stock index says what is there); tools one stack at a time.
+/// What the index says is in no chest is not asked for (`trips::needs_for` drops it).
 pub fn needs_for(i: &NeedsIn<'_>, need: &Counts) -> Counts {
     let mut out = Counts::new();
-    let total = |it: &str| {
-        i.totals
-            .and_then(|t| t.get(&it.to_string()).copied())
-            .unwrap_or(0.0)
-    };
     for (it, n) in need {
-        let n = *n;
-        let sup = total(it);
-        let all = jsmath::max(get_count(i.crew, it), n);
-        let mut cap = if sup >= all {
-            n
-        } else {
-            jsmath::max(
-                (sup * n / jsmath::max(all, 1.0)).floor(),
-                jsmath::min(n, 2.0),
-            )
-        };
+        let mut cap = *n;
         if (i.stack_of)(it) == 1.0 {
             cap = jsmath::min(cap, 9.0);
         }
@@ -479,13 +462,47 @@ pub fn needs_for(i: &NeedsIn<'_>, need: &Counts) -> Counts {
             }
         }
     }
-    let keys: Vec<String> = out.iter().map(|e| e.0.clone()).collect();
-    for k in keys {
-        if i.out_of.get(&k).copied().unwrap_or(0.0) > i.now {
-            out.retain(|e| e.0 != k);
+    out
+}
+
+/// The pack slots `count` of `it` fill when `have` of it are carried already (a partial stack tops up for free).
+fn bill_slots(count: f64, have: f64, stack: f64) -> f64 {
+    (jsmath::max(0.0, count - have) / jsmath::max(stack, 1.0)).ceil()
+}
+
+/// (TASK-097, U3a) A supply trip's bill: `want` (what the claim is blocked on) first, then `upcoming` (the bot's next place tasks' items in
+/// claim order), as long as the pack can hold it: at most `slots` free slots, partial stacks of what is carried (`have`) counted. The first
+/// entry that does not fit whole ends the bill (the part of it that fits is in). Never more than the pack holds, so a trip cannot fill it
+/// with one material and leave no room for the rest. Items `skip` says are out of stock take no slot.
+pub fn pack_bill(
+    want: &[(String, f64)],
+    upcoming: &mut dyn Iterator<Item = (String, f64)>,
+    have: &Counts,
+    stack_of: &dyn Fn(&str) -> f64,
+    slots: f64,
+    skip: &dyn Fn(&str) -> bool,
+) -> Counts {
+    let mut bill = Counts::new();
+    let mut used = 0.0;
+    for (it, n) in want.iter().cloned().chain(upcoming) {
+        if !(n > 0.0) || skip(&it) {
+            continue;
+        }
+        let (st, h) = (stack_of(&it), get_count(have, &it));
+        let cur = get_count(&bill, &it);
+        let cur_slots = bill_slots(cur, h, st);
+        // the most of it the slots left hold: (slots left + its own) stacks, less what is carried
+        let top = h + (slots - used + cur_slots) * jsmath::max(st, 1.0);
+        let m = jsmath::min(n, jsmath::max(0.0, (top - cur).floor()));
+        if m > 0.0 {
+            used += bill_slots(cur + m, h, st) - cur_slots;
+            set_count(&mut bill, &it, cur + m);
+        }
+        if m < n {
+            break;
         }
     }
-    out
+    bill
 }
 
 /// `worn(bot, it)`: at a fifth of its life (at least 12 uses left). `max`: the item's maxDurability (None or 0: no durability).
@@ -592,30 +609,21 @@ pub fn materials(i: &StockIn<'_>) -> Vec<MatRow> {
     out
 }
 
-/// `outOfStock(job)`: the build's items nobody has any more. `out_of`: `job.outOf` (None: never set); `tool`: supply's TOOL.
-pub fn out_of_stock(i: &StockIn<'_>, out_of: Option<&OrdMap<String, f64>>) -> Vec<String> {
+/// `outOfStock(job)`: the build's items the stock index says nobody has any more (in no chest, no depot box, no pack, not on the ground):
+/// the index answers, no timer. Nothing is out while a chest is not read yet.
+pub fn out_of_stock(i: &StockIn<'_>) -> Vec<String> {
     let mut out = Vec::new();
-    let Some(oo) = out_of else { return out };
+    let Some(held) = stocked(i.site_holds, i.depot_holds) else {
+        return out;
+    };
     let mut packs = Counts::new();
     for p in i.packs {
         sum_into(&mut packs, p);
     }
-    let mut store = Counts::new();
-    for h in i.site_holds.iter().flatten() {
-        sum_into(&mut store, h);
-    }
-    for h in i.depot_holds {
-        sum_into(&mut store, h);
-    }
-    // out only when the index says 0 in every chest: one chest not read yet leaves the question open
-    if i.site_holds.is_empty() || i.site_holds.iter().any(Option::is_none) {
-        return out;
-    }
     for (it, _) in i.items {
-        if oo.has(it)
+        if !held.contains(it)
             && !(get_count(&packs, it) > 0.0)
             && !(get_count(i.ground, it) > 0.0)
-            && !(get_count(&store, it) > 0.0)
             && !crate::build::supply::is_tool(it)
             && !out.contains(it)
         {
@@ -623,6 +631,22 @@ pub fn out_of_stock(i: &StockIn<'_>, out_of: Option<&OrdMap<String, f64>>) -> Ve
         }
     }
     out
+}
+
+/// What the stock index holds: every item some chest or depot box holds (None: no chest, or one not read yet: the index cannot say an
+/// item is out). An item that is not in the set is out of stock, whatever the pack carries.
+pub fn stocked(
+    sites: &[Option<Counts>],
+    depot: &[Counts],
+) -> Option<std::collections::HashSet<String>> {
+    if sites.is_empty() || sites.iter().any(Option::is_none) {
+        return None;
+    }
+    let mut set = std::collections::HashSet::new();
+    for h in sites.iter().flatten().chain(depot) {
+        set.extend(h.iter().filter(|e| e.1 > 0.0).map(|e| e.0.clone()));
+    }
+    Some(set)
 }
 
 /// Whether `h` holds anything of `wants`.

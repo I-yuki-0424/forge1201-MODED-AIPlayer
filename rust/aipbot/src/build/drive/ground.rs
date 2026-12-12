@@ -270,10 +270,7 @@ pub async fn recover_ground(dx: &Dx, mv: &mut Mover<DriveHooks>, cancel: &Tok) -
 }
 
 /// The crew's stock as `materials` / `outOfStock` read it, given to `f`.
-fn with_stock<T>(
-    dx: &Dx,
-    f: impl FnOnce(&StockIn<'_>, Option<&crate::work::ordmap::OrdMap<String, f64>>) -> T,
-) -> T {
+fn with_stock<T>(dx: &Dx, f: impl FnOnce(&StockIn<'_>) -> T) -> T {
     let job = dx.crew.job();
     let mut left_items: Vec<String> = Vec::new();
     for t in job.tasks.values() {
@@ -322,21 +319,29 @@ fn with_stock<T>(
         items: &job.t.items,
         lost: &job.lost,
     };
-    let oo = if ds.out_of.is_empty() && !ds_out_of_set(&ds) {
-        None
-    } else {
-        Some(&ds.out_of)
-    };
-    f(&i, oo)
+    f(&i)
 }
-/// `job.outOf` exists once any trip set it (an empty Map still counts in JS: `if (!job.outOf) return out` is only the never-set case).
-fn ds_out_of_set(ds: &super::DriveShared) -> bool {
-    ds.out_of_ever
+
+/// What the stock index holds now: every item in some chest or depot box (None: no chest, or one not read yet). An item of the build
+/// that is not in it is out of stock ([`pure::stocked`]); the claim, the trips and the quarry ask this, never a timer.
+pub fn stocked(dx: &Dx) -> Option<std::collections::HashSet<String>> {
+    let sites: Vec<Option<Counts>> = dx
+        .crew
+        .ds()
+        .sites
+        .iter()
+        .map(|s| s.holds_all.clone())
+        .collect();
+    let depot: Vec<Counts> = lk(&dx.crew.depot)
+        .iter()
+        .filter_map(|b| lk(b).holds.clone())
+        .collect();
+    pure::stocked(&sites, &depot)
 }
 
 /// `materials(job)`
 pub fn materials(dx: &Dx) -> Vec<MatRow> {
-    with_stock(dx, |i, _| pure::materials(i))
+    with_stock(dx, pure::materials)
 }
 /// `outOfStock(job)`
 pub fn out_of_stock(dx: &Dx) -> Vec<String> {

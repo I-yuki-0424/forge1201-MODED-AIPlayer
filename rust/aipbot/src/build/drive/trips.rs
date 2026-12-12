@@ -59,26 +59,27 @@ pub fn needs_for(dx: &Dx, need: &Counts) -> Counts {
         let reg = bot.kit.reg.clone();
         (have, tools, reg)
     };
-    let now = dx.now();
-    let mut job = dx.crew.job();
-    let crew = job.crew_needs();
+    // (before the job's lock: the index is read under the crew's `ds`)
+    let held = super::ground::stocked(dx);
+    let job = dx.crew.job();
     let ds = dx.crew.ds();
     let kinds = dx.crew.temp_kinds();
     let items = dx.crew.items.clone();
     let stack_of = |it: &str| supply::stack_of(stack.item_by_name(it).map(|d| d.stack_size));
     let i = NeedsIn {
         have: &have,
-        crew: &crew,
         totals: job.supply.as_ref().map(|s| &s.totals),
         stack_of: &stack_of,
         kinds: &kinds,
         build: &|t| items.contains(t),
         temp_item: job.temp_item.as_deref(),
         tools: &tools,
-        out_of: &ds.out_of,
-        now,
     };
     let mut out = pure::needs_for(&i, need);
+    // an item the stock index says is in no chest is not fetched (it is out of stock, not hidden for a while)
+    if let Some(held) = &held {
+        out.retain(|e| held.contains(&e.0));
+    }
     // TASK-090: a target's scaffolding column is raised by one bot (drive/column.rs); the others' bills count its cells too, and one of them
     // carried off 254 of the 342 the crew had while the raiser got 17 (cl30b). Others fetch at most the cells outside the columns.
     let in_cols: i32 = job.f.scaffold_cols.iter().map(|c| c.y1 - c.y0 + 1).sum();
@@ -141,13 +142,6 @@ pub async fn goto_near(
     .await
 }
 
-fn iso_hms(t: f64) -> String {
-    crate::rl::events::iso(t)
-        .get(11..19)
-        .unwrap_or("")
-        .to_string()
-}
-
 /// `supplyTrip(job, name, bot, mv, need, cancel)`: one trip to the materials containers. True when it brought something. The stock is
 /// spread over the chests (the temporary block and the tools in one, the items in others): after a leg that brought something, the next
 /// leg goes to the nearest chest not visited yet that holds something still wanted (at most 3 legs, while the pack has room).
@@ -181,7 +175,7 @@ async fn supply_leg(
 ) -> (bool, Option<Cell>) {
     let name = dx.name.clone();
     let wants0 = needs_for(dx, need);
-    let Some(sc) = pick_site(dx, &wants0, skip) else {
+    let Some(mut sc) = pick_site(dx, &wants0, skip) else {
         return (false, None);
     };
     if wants0.is_empty() {
@@ -200,14 +194,11 @@ async fn supply_leg(
             let carried = dx.hands.carried();
             let parts: Vec<String> = {
                 let job = dx.crew.job();
-                let ds = dx.crew.ds();
                 ks.iter()
                     .take(4)
                     .map(|k| {
-                        let until = ds.out_of.get(k).copied().filter(|v| *v != 0.0);
                         format!(
-                            "{k} out until {}, supply {}, carried {}",
-                            until.map_or("-".into(), iso_hms),
+                            "{k} supply {}, carried {}",
                             js::num_str(
                                 job.supply
                                     .as_ref()
@@ -227,12 +218,27 @@ async fn supply_leg(
         }
         return (false, None);
     }
-    if !enter_supply(dx, mv, sc, cancel).await {
-        let inside = dx.crew.ds().gate.inside_at(sc).join(", ");
-        dx.say(&format!(
-            "{name}: no turn at the supply within 60 s ({inside} at it)"
-        ));
-        return (false, None);
+    for turns in 1.. {
+        if !enter_supply(dx, mv, sc, cancel).await {
+            let inside = dx.crew.ds().gate.inside_at(sc).join(", ");
+            dx.say(&format!(
+                "{name}: no turn at the supply within 60 s ({inside} at it)"
+            ));
+            return (false, None);
+        }
+        // the wait for the turn can be long: the bots ahead of it may have emptied this chest. The index (their reads) is asked again
+        // with the turn in hand; a chest that holds nothing wanted any more gives the turn back and the trip goes to the one that does.
+        let w = needs_for(dx, &trip_bill(dx, need));
+        if turns >= 3 || chest_may_hold(dx, sc, &w) {
+            break;
+        }
+        match pick_site(dx, &w, skip) {
+            Some(c2) if c2 != sc => {
+                dx.crew.ds().gate.delete(&name);
+                sc = c2;
+            }
+            _ => break,
+        }
     }
     let r = supply_trip_in(dx, mv, need, cancel, sc).await;
     dx.crew.ds().gate.delete(&name);
@@ -250,6 +256,16 @@ async fn supply_leg(
 fn pick_site(dx: &Dx, wants: &Counts, skip: &[Cell]) -> Option<Cell> {
     let from = super::bot::pos(&dx.io.bot());
     let temp = dx.crew.job().temp_item.clone();
+    let held = index_of(dx);
+    let open: Vec<(Cell, Option<&Counts>)> = held
+        .iter()
+        .filter(|s| !skip.contains(&s.0))
+        .map(|s| (s.0, s.1.as_ref()))
+        .collect();
+    pure::pick_site(&open, from, wants, temp.as_deref()).map(|i| open[i].0)
+}
+/// The stock index: every chest with what it holds, the depot boxes beside it counted in (None: not read yet).
+fn index_of(dx: &Dx) -> Vec<(Cell, Option<Counts>)> {
     let depot: Vec<(Cell, Counts)> = lk(&dx.crew.depot)
         .iter()
         .filter_map(|b| {
@@ -264,13 +280,13 @@ fn pick_site(dx: &Dx, wants: &Counts, skip: &[Cell]) -> Option<Cell> {
         .map(|s| ((s.x, s.y, s.z), s.holds_all.as_ref()))
         .collect();
     let held = pure::with_depot(&sites, &depot, supply::DEPOT_R);
-    let open: Vec<(Cell, Option<&Counts>)> = sites
+    sites.iter().map(|s| s.0).zip(held).collect()
+}
+/// The index does not rule out that chest `c` holds something of `wants` (a chest not read yet may).
+fn chest_may_hold(dx: &Dx, c: Cell, wants: &Counts) -> bool {
+    index_of(dx)
         .iter()
-        .zip(&held)
-        .filter(|(s, _)| !skip.contains(&s.0))
-        .map(|(s, h)| (s.0, h.as_ref()))
-        .collect();
-    pure::pick_site(&open, from, wants, temp.as_deref()).map(|i| open[i].0)
+        .any(|s| s.0 == c && s.1.as_ref().is_none_or(|h| pure::holds_wanted(h, wants)))
 }
 /// Some chest not in `skip` is known to hold something of `wants`.
 fn holds_wanted_at(dx: &Dx, wants: &Counts, skip: &[Cell]) -> bool {
@@ -316,6 +332,42 @@ fn site_back(dx: &Dx, s: &supply::Site) {
         x.holds_all = s.holds_all.clone();
         x.holds_at = s.holds_at;
     }
+}
+
+/// The pack slots a trip leaves free beside its bill: `fetch` stops at one free slot for loose stacks and opens a box only with three
+/// (it takes the box out of the chest first).
+const FETCH_SLACK: f64 = 3.0;
+
+/// (TASK-097, U3a) What this trip asks for: the claim's `need`, then the bot's own upcoming place tasks in claim order
+/// ([`BuildJob::kit_bill`]), as much as the pack can hold: the free slots less the slots of the temporary block and the tools (their
+/// wants come with the bill, `needs_for`) and [`FETCH_SLACK`]. The bill never exceeds what fits, so a trip cannot fill the pack with one
+/// material and leave `fetch` no room for the rest, and nothing has to be put back first.
+fn trip_bill(dx: &Dx, need: &Counts) -> Counts {
+    let name = dx.name.clone();
+    let have = dx.hands.carried();
+    let stack = |it: &str| supply::stack_of_bot(&dx.io.bot(), it);
+    let reserve: f64 = needs_for(dx, &Counts::new())
+        .iter()
+        .map(|(it, n)| (n / stack(it)).ceil())
+        .sum();
+    let slots = aipcore::jsmath::max(dx.hands.free_slots() - reserve - FETCH_SLACK, 1.0);
+    let held = super::ground::stocked(dx);
+    let skip = |it: &str| held.as_ref().is_some_and(|h| !h.contains(it));
+    let from = {
+        let f = B::feet(&dx.io.bot());
+        (f.0, f.2)
+    };
+    let first: Vec<(String, f64)> = need.to_vec();
+    let up: Vec<(String, f64)> = {
+        let mut job = dx.crew.job();
+        if job.pit_phase.as_ref().is_some_and(|p| !p.done) {
+            Vec::new()
+        } else {
+            job.upcoming(&name, from, 4096)
+        }
+    };
+    let mut it = up.into_iter();
+    pure::pack_bill(&first, &mut it, &have, &stack, slots, &skip)
 }
 
 async fn supply_trip_in(
@@ -368,86 +420,7 @@ async fn supply_trip_in(
         let mut kr = keep_rubble(dx);
         supply::drop_rubble(&dx.hands, &mut |n, c| kr.keep(n, c), 12.0).await;
     }
-    let sn = {
-        let mut job = dx.crew.job();
-        if job.pit_phase.as_ref().is_some_and(|p| !p.done) {
-            Counts::new()
-        } else {
-            job.sector_needs(&name)
-        }
-    };
-    let mut all = sn;
-    for (k, n) in need {
-        let cur = pure::get_count(&all, k);
-        let cur = if cur.is_nan() || cur == 0.0 { 0.0 } else { cur };
-        pure::set_count(&mut all, k, aipcore::jsmath::max(cur, *n));
-    }
-    let wants = needs_for(dx, &all);
-    if dx.hands.free_slots() < 6.0 {
-        let kinds = dx.crew.temp_kinds();
-        let mut names: Vec<String> = Vec::new();
-        for st in dx.hands.pack() {
-            if !names.contains(&st.name) {
-                names.push(st.name.clone());
-            }
-        }
-        names.retain(|n| {
-            dx.crew.builds_with(n)
-                && !pure::counts_has(&wants, n)
-                && !supply::is_tool(n)
-                && !supply::is_shulker(n)
-                && !kinds.contains(n)
-        });
-        let lkk = key(sc.0, sc.1, sc.2);
-        let now = dx.now();
-        let held = lk(&dx.crew.box_locks)
-            .get(&lkk)
-            .is_some_and(|h| h.0 != name && h.1 > now);
-        if !names.is_empty() && !held {
-            lk(&dx.crew.box_locks).insert(lkk.clone(), (name.clone(), now + 30000.0));
-            let mut s = site_of(dx, sc);
-            let r = supply::deposit(&dx.hands, &mut s, &names).await;
-            site_back(dx, &s);
-            match r {
-                Ok(out) => {
-                    {
-                        let mut ds = dx.crew.ds();
-                        for (k, _) in &out {
-                            ds.out_of.delete(k);
-                        }
-                    }
-                    stat_add(&mut dx.crew.job(), "packDeposits", 1.0);
-                    dx.say(&format!(
-                        "{name}: pack full ({} free after): put {} into the chest first",
-                        js::num_str(dx.hands.free_slots()),
-                        super::work::head(&pure::counts_str(&out), 160)
-                    ));
-                }
-                Err(e) => dx.say(&format!("{name}: pack full, deposit failed: {e}")),
-            }
-            let mut l = lk(&dx.crew.box_locks);
-            if l.get(&lkk).is_some_and(|h| h.0 == name) {
-                l.remove(&lkk);
-            }
-        } else {
-            let log = {
-                let mut ds = dx.crew.ds();
-                if now - ds.full_log > 60000.0 {
-                    ds.full_log = now;
-                    true
-                } else {
-                    false
-                }
-            };
-            if log {
-                dx.say(&format!(
-                    "{name}: pack full ({} free), nothing it may put back: {}",
-                    js::num_str(dx.hands.free_slots()),
-                    super::work::head(&pure::counts_str(&dx.hands.carried()), 200)
-                ));
-            }
-        }
-    }
+    let wants = needs_for(dx, &trip_bill(dx, need));
     {
         let found: Vec<DepotBox> = {
             let bot = dx.io.bot();
@@ -516,6 +489,7 @@ async fn supply_trip_in(
         mv: helper_mover(mv),
         site: sc,
     };
+    let free0 = dx.hands.free_slots();
     let res = supply::fetch(&dx.hands, &mut s, &wants, mv, &mut spot, &o).await;
     site_back(dx, &s);
     let mut m2 = spot.mv.mine.clone();
@@ -526,8 +500,13 @@ async fn supply_trip_in(
     let res = res?;
     stat_add(&mut dx.crew.job(), "trips", 1.0);
     dx.say(&format!(
-        "{name}: supply trip for {}: got {}{}",
+        "{name}: supply trip for {} ({} kinds, {} free slots, chest {},{},{}): got {}{}",
         super::work::head(&pure::counts_str(&wants), 160),
+        wants.len(),
+        js::num_str(free0),
+        sc.0,
+        sc.1,
+        sc.2,
         super::work::head(&pure::counts_str(&res.got), 200),
         if res.short.is_empty() {
             String::new()
@@ -538,24 +517,13 @@ async fn supply_trip_in(
             )
         }
     ));
-    let now = dx.now();
-    // out of stock only when the index says 0 in every chest: absent from this chest is not enough
+    // out of stock is the index's word (zero in every chest), said once by the ledger's stock line, never a timer here
     let absent: Vec<String> = res
         .absent
         .iter()
         .filter(|k| none_left(dx, k))
         .cloned()
         .collect();
-    {
-        let mut ds = dx.crew.ds();
-        for k in &absent {
-            ds.out_of.set(k.clone(), now + 180000.0);
-            ds.out_of_ever = true;
-        }
-        for (k, _) in &res.got {
-            ds.out_of.delete(k);
-        }
-    }
     if !res.short.is_empty() && res.got.is_empty() {
         let shorts: Vec<String> = res.short.iter().take(4).map(|e| e.0.clone()).collect();
         tell(
@@ -580,15 +548,6 @@ async fn supply_trip_in(
             ),
             false,
         );
-    }
-    {
-        let mut ds = dx.crew.ds();
-        for (k, _) in &wants {
-            if supply::is_tool(k) && !pure::counts_has(&res.got, k) && absent.contains(k) {
-                ds.out_of.set(k.clone(), now + 600000.0);
-                ds.out_of_ever = true;
-            }
-        }
     }
     if res.got.is_empty() {
         let mut job = dx.crew.job();
