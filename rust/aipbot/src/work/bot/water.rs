@@ -225,6 +225,20 @@ async fn fill(env: &mut BotEnv, b: &PitBox, f: C3, max: usize, out: &mut Obj) ->
     None
 }
 
+/// env.js `drowning()` without its water test (the caller asks `env.in_water()`): the air supply is below 9 of 20, the point where the unit's
+/// watch stops the unit (host/service/pit.rs `drowning`). The one case in which being in water is a danger that comes before the work.
+pub fn air_low(env: &BotEnv) -> bool {
+    env.io
+        .bot()
+        .session
+        .state
+        .oxygen_level
+        .is_some_and(|o| o < AIR_LOW)
+}
+
+/// The air supply (of 20) below which a bot in water first goes up.
+pub const AIR_LOW: f64 = 9.0;
+
 /// env.js `surface(maxMs)`: up to the surface from deep water: jump held, the look up, a roof over the column dug once when it is within
 /// reach; ends with the head out of the water and jump still held (the caller's walk takes the controls over), or after `max_ms`.
 pub async fn surface(env: &mut BotEnv, max_ms: f64) -> Json {

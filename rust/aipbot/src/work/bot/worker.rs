@@ -425,8 +425,10 @@ pub async fn run_worker(
                 ended = Some(Ended::of("cancelled", units, failed));
                 break;
             }
-            // in water: to the surface and the shore first, then the water stopped (the job's rescue, water.js)
-            if env.in_water() {
+            // water is terrain (the planners swim through it): the job's rescue (surface, shore, lift, fill, water.js) runs before a unit only
+            // when the bot is in danger there (the air is low, env.js `drowning()`); a bot that is stuck in it fails its unit and gets the rescue
+            // below, after the failure. Ankle-deep or swimmable water no longer sends the bot to the shore before every unit.
+            if env.in_water() && super::water::air_low(env) {
                 env.act = Some("rescue".into());
                 let rr = match job.rescue(env, "in_water") {
                     Some(f) => Some(f.await),
