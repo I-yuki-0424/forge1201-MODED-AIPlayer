@@ -208,7 +208,7 @@ pub async fn release(
             job.inc("untemp");
             n += 1;
         } else {
-            ledger_fail(dx, c, "the dig failed");
+            ledger_fail(dx, c, &format!("the dig failed ({})", mv.dig_why));
         }
     }
     let why = format!("{label} begins");
@@ -395,7 +395,7 @@ pub async fn leaving(dx: &Dx, mv: &mut Mover<DriveHooks>) -> Option<usize> {
                     job.inc("untemp");
                     n += 1;
                 } else {
-                    ledger_fail(dx, c, "the dig failed");
+                    ledger_fail(dx, c, &format!("the dig failed ({})", mv.dig_why));
                 }
             }
         }
@@ -537,7 +537,7 @@ pub async fn unscaffold(dx: &Dx, mv: &mut Mover<DriveHooks>) -> usize {
             job.inc("untemp");
             n += 1;
         } else {
-            ledger_fail(dx, c, "scaffold: the dig failed");
+            ledger_fail(dx, c, &format!("scaffold: dig failed ({})", mv.dig_why));
         }
     }
     n
@@ -858,7 +858,7 @@ pub async fn sweep(
             stat_add(&mut job, "sweepDug", 1.0);
             n += 1;
         } else {
-            ledger_fail(dx, c, "sweep: the dig failed");
+            ledger_fail(dx, c, &format!("sweep: dig failed ({})", mv.dig_why));
         }
     }
     dx.crew.ds().sweeping.delete(&name);

@@ -256,6 +256,8 @@ pub struct Mover<H: MoverHooks> {
     lean_from: Option<[i32; 3]>,
     pub walk_back_why: Option<String>,
     pub unpillar_why: Option<String>,
+    /// why the last `dig` returned false ("refused": mayDig said no; the client's own error; "aborted"; "stays <block>")
+    pub dig_why: String,
     /// a copy of the trace for a reader outside the mover's task (build/drive.rs: the pump's death and stall reports)
     pub trace_sink: Option<Arc<std::sync::Mutex<VecDeque<String>>>>,
     behind_log: u32,
@@ -373,6 +375,7 @@ impl<H: MoverHooks> Mover<H> {
             lean_from: None,
             walk_back_why: None,
             unpillar_why: None,
+            dig_why: String::new(),
             trace_sink: None,
             behind_log: 0,
             no_start_log: 0,
@@ -885,10 +888,10 @@ impl<H: MoverHooks> Mover<H> {
 
     /// `await bot.dig(block, true)`: Ok when it finished or the server cleared the cell, Err when mineflayer throws (not loaded, not
     /// diggable) or the dig was aborted.
-    async fn dig_raw(&self, c: [i32; 3]) -> Result<(), ()> {
+    async fn dig_raw(&self, c: [i32; 3]) -> Result<(), String> {
         let n1 = {
             let mut b = self.bot();
-            b.dig(c, true).map_err(|_| ())?;
+            b.dig(c, true)?;
             b.act.notes.len()
         };
         let ends0 = self.io.sig().ends;
@@ -897,7 +900,7 @@ impl<H: MoverHooks> Mover<H> {
                 let b = self.bot();
                 if let Some(Note::Dig(d, _)) = b.act.notes.get(n1) {
                     return match d {
-                        crate::act::digger::Done::Aborted => Err(()),
+                        crate::act::digger::Done::Aborted => Err("aborted".into()),
                         _ => Ok(()),
                     };
                 }
@@ -907,7 +910,7 @@ impl<H: MoverHooks> Mover<H> {
                 }
             }
             if self.io.sig().ends > ends0 {
-                return Err(());
+                return Err("the bot ended".into());
             }
             let after = self.io.sig().ticks;
             NextTick {
@@ -926,11 +929,13 @@ impl<H: MoverHooks> Mover<H> {
             let w = format!("dig {} {},{},{}", b.name, c[0], c[1], c[2]);
             self.note(&w);
         }
+        self.dig_why.clear();
         let Some(block) = block else { return true };
         if airish(&block.name) {
             return true;
         }
         if !self.may_dig(c3(c)) {
+            self.dig_why = "refused".into();
             return false;
         }
         {
@@ -971,7 +976,8 @@ impl<H: MoverHooks> Mover<H> {
                 }
             }
         }
-        if self.dig_raw(c).await.is_err() {
+        if let Err(e) = self.dig_raw(c).await {
+            self.dig_why = e.chars().take(24).collect();
             return false;
         }
         let after = self.block_at(c);
@@ -983,6 +989,8 @@ impl<H: MoverHooks> Mover<H> {
         if gone {
             let b = self.io.bot();
             self.hooks.on_dug(&b, c3(c), &block.name);
+        } else {
+            self.dig_why = format!("stays {}", after.as_ref().map_or("?", |a| a.name.as_str()));
         }
         gone
     }
@@ -1920,7 +1928,8 @@ impl<H: MoverHooks> Mover<H> {
                 self.mine_how.remove(&c3(b));
                 self.on_untemp(c3(b));
             } else {
-                self.on_temp_fail(c3(b), "walk back: the dig failed");
+                let w = format!("walk back: dig failed ({})", self.dig_why);
+                self.on_temp_fail(c3(b), &w);
             }
             return 1 + self.unpillar(None, &mut no, cancel, false).await;
         }
@@ -1955,7 +1964,8 @@ impl<H: MoverHooks> Mover<H> {
                 self.mine_how.remove(&c3(b));
                 self.on_untemp(c3(b));
             } else {
-                self.on_temp_fail(c3(b), "onto the column: the dig failed");
+                let w = format!("onto column: dig failed ({})", self.dig_why);
+                self.on_temp_fail(c3(b), &w);
             }
             return true;
         }
@@ -2071,8 +2081,9 @@ impl<H: MoverHooks> Mover<H> {
                 break;
             }
             if !self.dig(c, DigTool::Auto).await {
-                self.on_temp_fail(k, "left behind: the dig failed");
-                why = Some("the dig failed".into());
+                let w = format!("left behind: dig failed ({})", self.dig_why);
+                self.on_temp_fail(k, &w);
+                why = Some(format!("the dig failed ({})", self.dig_why));
                 break;
             }
             self.mine_delete(k);
@@ -2182,8 +2193,9 @@ impl<H: MoverHooks> Mover<H> {
                 break;
             }
             if !self.dig([k.0, k.1, k.2], DigTool::Auto).await {
-                self.on_temp_fail(k, "unpillar: the dig failed");
-                self.unpillar_why = Some("the dig failed".into());
+                let w = format!("unpillar: dig failed ({})", self.dig_why);
+                self.on_temp_fail(k, &w);
+                self.unpillar_why = Some(format!("the dig failed ({})", self.dig_why));
                 break;
             }
             self.mine_delete(k);
