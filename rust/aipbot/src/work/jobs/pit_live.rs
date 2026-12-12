@@ -286,9 +286,9 @@ impl BotEnv {
 }
 
 /// A world with some cells taken away (air).
-struct Without<W> {
-    w: W,
-    cells: Vec<C3>,
+pub(crate) struct Without<W> {
+    pub(crate) w: W,
+    pub(crate) cells: Vec<C3>,
 }
 impl<W: aipcore::world::World> aipcore::world::World for Without<W> {
     fn state(&mut self, x: i32, y: i32, z: i32) -> Option<u32> {
@@ -300,7 +300,7 @@ impl<W: aipcore::world::World> aipcore::world::World for Without<W> {
 }
 
 /// B2 (unit b2mineb): `c` and the gravity blocks stacked on it up to `y_max` (they fall when `c` is mined), bottom first.
-fn falling_column<W: aipcore::world::World + ?Sized>(
+pub(crate) fn falling_column<W: aipcore::world::World + ?Sized>(
     reg: &crate::data::Registry,
     w: &mut W,
     c: C3,
